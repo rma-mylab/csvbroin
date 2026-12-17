@@ -111,8 +111,8 @@ export async function verifyBatch({ panel, page, push }) {
   await at('runDiagnostics').evaluate(el => { el.open = true; });
   assert(await at('runDiagnosticSave').isDisabled());
   await push('runDiagnosticShow');
-  const preview = await at('runDiagnosticPreview').textContent();
-  const events = JSON.parse(preview).events;
+  const diagnosticText = await at('runDiagnosticPreview').textContent();
+  const events = JSON.parse(diagnosticText).events;
   const done = (operation, outcome, row) => events.some(e => e.operation === operation &&
     e.outcome === outcome && (row === undefined || row === e.rowNumber));
   assert(done('single_run', 'verified'));
@@ -120,17 +120,17 @@ export async function verifyBatch({ panel, page, push }) {
   assert(done('batch_run', 'verified', 2));
   assert(done('batch_run', 'not_executed', 1));
   assert(done('batch_run', (await text())[0].includes('結果不明') ? 'unknown' : 'partial', 1));
-  assert(!/"0001"|"0002"|127\.0\.0\.1|batch\.csv|別の部品/.test(preview));
+  assert(!/"0001"|"0002"|127\.0\.0\.1|batch\.csv|別の部品/.test(diagnosticText));
   const downloadEvent = panel.waitForEvent('download');
   await push('runDiagnosticSave');
   const download = await downloadEvent;
   assert.equal(download.suggestedFilename(), 'csvbroin-run-diagnostics.json');
-  assert.deepEqual(await readFile(await download.path()), Buffer.from(preview, 'utf8'));
+  assert.deepEqual(await readFile(await download.path()), Buffer.from(diagnosticText, 'utf8'));
   await push('runDiagnosticCancel');
   assert(await at('runDiagnosticPreview').isHidden());
   assert(await at('runDiagnosticSave').isDisabled());
   await push('runDiagnosticShow');
-  assert.equal(await at('runDiagnosticPreview').textContent(), preview);
+  assert.equal(await at('runDiagnosticPreview').textContent(), diagnosticText);
   await push('runDiagnosticClear');
   await push('runDiagnosticShow');
   assert.deepEqual(JSON.parse(await at('runDiagnosticPreview').textContent()).events, []);
