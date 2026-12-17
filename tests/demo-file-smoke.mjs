@@ -25,9 +25,9 @@ async function until(check, name) {
 }
 try {
   const { root: kitRoot, ext, demo } = await buildKit(root);
-  const license = await readFile(new URL('../LICENSE', import.meta.url), 'utf8');
-  assert.match(license, /^MIT License\n\nCopyright \(c\) 2026 R\.Matsu\n/);
-  assert.equal(await readFile(join(kitRoot, 'LICENSE'), 'utf8'), license);
+  const license = await readFile(new URL('../LICENSE', import.meta.url));
+  assert.match(license.toString('utf8'), /^MIT License\r?\n\r?\nCopyright \(c\) 2026 R\.Matsu\r?\n/);
+  assert.deepEqual(await readFile(join(kitRoot, 'LICENSE')), license);
   const target = pathToFileURL(demo).href;
   const original = JSON.parse(await readFile(new URL('../src/manifest.json', import.meta.url), 'utf8'));
   {
