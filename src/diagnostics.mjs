@@ -59,7 +59,66 @@ export function readChromiumMajor(brands) {
 
 export const diagnosticFilename = 'csvbroin-diagnostics.json';
 
-export function createDiagnosticLog({ extensionVersion, browserMajor, now = () => performance.now() } = {}) {
+export function createDiagnosticLog(options) {
+  return createLog((operation, phase, code) => {
+    // Only exact event keys are accepted, without reading or coercing any extra payload.
+    if (!operations.has(operation) || typeof phase !== 'string' ||
+        typeof code !== 'string' || !Object.hasOwn(definitions, code)) return false;
+    const [phases, outcome, summary] = definitions[code];
+    if (!phases.includes(phase) || (operation === 'pick' && outcome === 'unknown') ||
+        (['PICK_REQUESTED', 'TARGET_SELECTED', 'PICK_CANCELLED', 'CONTENT_UNAVAILABLE', 'PANEL_CONTEXT_UNAVAILABLE', 'PANEL_WINDOW_INVALID', 'PANEL_DOCUMENT_MISSING', 'PANEL_DOCUMENT_AMBIGUOUS', 'PANEL_WINDOW_MISMATCH', 'PANEL_NORMAL_WINDOW_MISSING', 'PANEL_NORMAL_WINDOW_AMBIGUOUS'].includes(code) && operation !== 'pick') ||
+        (['ACTION_REQUESTED', 'ACTION_VERIFIED'].includes(code) && operation === 'pick')) return false;
+    return { operation, phase, code, outcome, summary };
+  }, options);
+}
+
+export const runDiagnosticFilename = 'csvbroin-run-diagnostics.json';
+const runCodes = Object.freeze({
+  PREPARE_REQUESTED: '対象と手順の照合を要求しました。',
+  READY: '対象と手順を照合しました。',
+  START_REQUESTED: '試験実行を要求しました。結果は未確定です。',
+  COMPLETE: '照合しました。登録は行っていません。',
+  ROW_INVALID: '対象行を確認できません。',
+  COLUMN_INVALID: '列の対応を確認できません。',
+  PLAN_SIZE: '手順の件数が無効です。',
+  STEP_INVALID: '手順または対象を確認できません。',
+  EDITING: '手順を編集中です。',
+  CLICK_DENIED: '登録の手順は実行できません。',
+  SEARCH_CHECK: '検索後の待機・確認手順が必要です。',
+  CONDITION_INVALID: '条件と先行手順を照合できません。',
+  OPTION_INVALID: '選択肢の値が無効です。',
+  VALUE_INVALID: '値の種類、形式または長さが無効です。',
+  WAIT_INVALID: '待機時間が範囲外です。',
+  BATCH_LIMIT: '全行試験の件数が上限を超えました。',
+  INVALID: '実行条件を確認できません。',
+  BUSY: '別の操作が進行中です。',
+  IDENTITY: '対象要素を照合できません。',
+  CONTEXT: '対象タブ・ページを照合できません。',
+  VALUE: '対象の入力値を照合できません。',
+  CONDITION: '操作結果を照合できません。',
+  CONNECTION: '接続が終了しました。',
+  PROTOCOL: '手順の順序または応答を照合できません。',
+  TIME: '待機時間を超えました。',
+  CANCEL: '停止しました。',
+  PAUSED: '連続入力を一時停止しました。',
+  RESUMED: '連続入力の再開を要求しました。',
+  RETRIED: '未実行の行の再試行を要求しました。',
+});
+const runPhases = new Set(['prepare', 'dispatch', 'verify_result', 'control']);
+const runOutcomes = new Set(['progress', 'not_executed', 'partial', 'unknown', 'verified']);
+
+export function createRunDiagnosticLog(options) {
+  return createLog((operation, phase, code, outcome, rowNumber) => {
+    if (!['single_run', 'batch_run'].includes(operation) || !runPhases.has(phase) ||
+        !runOutcomes.has(outcome)) return false;
+    if (rowNumber !== undefined && (!Number.isSafeInteger(rowNumber) || rowNumber < 1 || rowNumber > 2000)) return false;
+    const key = typeof code === 'string' && Object.hasOwn(runCodes, code) ? code : 'PROTOCOL';
+    return { operation, phase, code: key, outcome, summary: runCodes[key],
+      ...(rowNumber === undefined ? {} : { rowNumber }) };
+  }, options);
+}
+
+function createLog(describe, { extensionVersion, browserMajor, now = () => performance.now() } = {}) {
   const entries = [];
   const extensionVersionSafe = safeExtensionVersion(extensionVersion);
   const chromeMajorSafe = safeBrowserMajor(browserMajor);
@@ -74,14 +133,9 @@ export function createDiagnosticLog({ extensionVersion, browserMajor, now = () =
     }
   }
 
-  function record(operation, phase, code) {
-    // Only exact event keys are accepted, without reading or coercing any extra payload.
-    if (!operations.has(operation) || typeof phase !== 'string' ||
-        typeof code !== 'string' || !Object.hasOwn(definitions, code)) return false;
-    const [phases, outcome, summary] = definitions[code];
-    if (!phases.includes(phase) || (operation === 'pick' && outcome === 'unknown') ||
-        (['PICK_REQUESTED', 'TARGET_SELECTED', 'PICK_CANCELLED', 'CONTENT_UNAVAILABLE', 'PANEL_CONTEXT_UNAVAILABLE', 'PANEL_WINDOW_INVALID', 'PANEL_DOCUMENT_MISSING', 'PANEL_DOCUMENT_AMBIGUOUS', 'PANEL_WINDOW_MISMATCH', 'PANEL_NORMAL_WINDOW_MISSING', 'PANEL_NORMAL_WINDOW_AMBIGUOUS'].includes(code) && operation !== 'pick') ||
-        (['ACTION_REQUESTED', 'ACTION_VERIFIED'].includes(code) && operation === 'pick')) return false;
+  function record(...event) {
+    const description = describe(...event);
+    if (!description) return false;
     const time = sampleTime();
     if (startMs === null) startMs = time;
     if (time !== null && startMs !== null) {
@@ -93,7 +147,7 @@ export function createDiagnosticLog({ extensionVersion, browserMajor, now = () =
       dropped = Math.min(Number.MAX_SAFE_INTEGER, dropped + 1);
     }
     sequence = Math.min(Number.MAX_SAFE_INTEGER, sequence + 1);
-    entries.push({ sequence, elapsedMs, operation, phase, code, outcome, summary });
+    entries.push({ sequence, elapsedMs, ...description });
     return true;
   }
 

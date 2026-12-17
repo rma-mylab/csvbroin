@@ -1,7 +1,9 @@
 import { batchSnapshot } from './plan.mjs';
 import { createBatch } from './batch-state.mjs';
+import { noteRun } from './diagnostics-panel.mjs';
 
 const $ = id => document.getElementById(id);
+const diagnostic = (...event) => noteRun('batch_run', ...event);
 const tabs = ['dataTab', 'opsTab', 'planTab', 'runTab'].map($);
 const labels = {
   pending: '未処理', preflight: '照合中', 'input-pending-result': '実行中',
@@ -41,10 +43,16 @@ function finish(s, message) {
   for (const id of ['batchStart', 'batchPause', 'batchResume', 'batchRetry']) $(id).disabled = true;
   say(message);
 }
-function stop(s, reason, message) {
+function stop(s, reason, message, row = s.active, code = undefined) {
   if (s !== live) return;
   s.machine.stop(reason);
-  const uncertain = s.machine.snapshot().rows.some(r => r.state === 'unknown');
+  const rows = s.machine.snapshot().rows;
+  const state = row ? rows[row.position - 1]?.state : null;
+  const outcome = state === 'unknown' ? 'unknown' : state === 'partial' ? 'partial'
+    : state === 'input-verified' ? 'verified' : 'not_executed';
+  diagnostic(row ? (row.phase === 'running' ? 'verify_result' : 'prepare') : 'control',
+    code ?? (reason === 'scope' ? 'CONTEXT' : reason === 'stopped' ? 'CANCEL' : 'CONNECTION'), outcome, row?.record.number);
+  const uncertain = rows.some(r => r.state === 'unknown');
   finish(s, uncertain ? message + ' 結果不明の行は再送しません。デモ画面で結果を確認してください。' : message);
 }
 function send(s, msg) {
@@ -55,6 +63,7 @@ function startRow(s) {
   s.active.phase = 'running';
   paint(s);
   say(s.active.record.number + '行目を照合中（登録なし）。');
+  diagnostic('dispatch', 'START_REQUESTED', 'progress', s.active.record.number);
   send(s, { action: 'start', ordinal: s.active.position });
 }
 function next(s) {
@@ -64,10 +73,12 @@ function next(s) {
   s.active = { token: row.token, position: row.position, record: s.rows[row.position - 1],
     phase: 'preparing', count: 0 };
   paint(s);
+  diagnostic('prepare', 'PREPARE_REQUESTED', 'progress', s.active.record.number);
   send(s, { action: 'prepare', ordinal: row.position, windowId: s.windowId, steps: s.active.record.steps });
 }
 function paused(s) {
   paint(s);
+  diagnostic('control', 'PAUSED', 'progress');
   say('一時停止しました。再開の操作まで次の行を実行しません。');
 }
 function read(s, msg) {
@@ -102,6 +113,7 @@ function read(s, msg) {
   if (row.phase === 'pausing' && msg.outcome === 'not-run' && msg.code === 'CANCEL' && msg.count === 0) return paused(s);
   if (msg.outcome === 'done' && row.phase === 'running' && msg.count === row.record.steps.length &&
       row.count === msg.count && s.machine.checkedInput(row.token)) {
+    diagnostic('verify_result', 'COMPLETE', 'verified', row.record.number);
     paint(s);
     if (s.machine.snapshot().phase === 'complete') return finish(s, '全行を照合しました。登録は行っていません。');
     if (s.machine.snapshot().phase === 'paused') return paused(s);
@@ -109,6 +121,7 @@ function read(s, msg) {
     return;
   }
   if (msg.outcome === 'not-run' && msg.count === 0 && s.machine.workerNotRun(row.token, 'preflight')) {
+    diagnostic(row.phase === 'running' ? 'verify_result' : 'prepare', msg.code, 'not_executed', row.record.number);
     if (s.started && recoverable.has(msg.code)) {
       s.retry = row.position;
       paint(s);
@@ -118,9 +131,10 @@ function read(s, msg) {
   }
   if (msg.outcome === 'partial' && row.phase === 'running' && msg.count > 0 &&
       s.machine.workerPartial(row.token, 'invalid-result')) {
+    diagnostic('verify_result', msg.code, 'partial', row.record.number);
     return finish(s, '一部だけ照合して停止しました。次の行には進まず、確認済みの内容も取り消しません。');
   }
-  stop(s, 'connection', '実行が中断しました。');
+  stop(s, 'connection', '実行が中断しました。', row, msg.outcome === 'unknown' ? msg.code : 'PROTOCOL');
 }
 $('batchPrepare').onclick = async () => {
   if (live || requireReview || $('runPane').hidden || tabs.some(tab => tab.disabled) ||
@@ -130,6 +144,7 @@ $('batchPrepare').onclick = async () => {
     s.rows = batchSnapshot($('batchRange').value === 'all');
     s.machine = createBatch(s.rows.map(row => row.id));
   } catch (e) {
+    diagnostic('prepare', e.message, 'not_executed');
     return say(e.message === 'BATCH_LIMIT' ? '全行試験は20行までです。選択1行に切り替えてください。'
       : '見出し以外の架空データ行、列対応、登録を含まない手順を確認してください。');
   }
@@ -165,10 +180,12 @@ $('batchPause').onclick = () => {
 };
 $('batchResume').onclick = () => {
   if (!live || live.active || !live.machine.resume()) return;
+  diagnostic('control', 'RESUMED', 'progress');
   next(live);
 };
 $('batchRetry').onclick = () => {
   if (!live?.retry || !live.machine.retryFailed(live.retry)) return;
+  diagnostic('control', 'RETRIED', 'progress', live.rows[live.retry - 1].number);
   live.retry = null;
   next(live);
 };

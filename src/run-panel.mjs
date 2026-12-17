@@ -1,6 +1,9 @@
 import { runSnapshot } from './plan.mjs';
+import { bindRunDiagnostics, noteRun } from './diagnostics-panel.mjs';
 
 const $ = id => document.getElementById(id);
+bindRunDiagnostics($);
+const diagnostic = (...event) => noteRun('single_run', ...event);
 const nav = ['dataTab', 'opsTab', 'planTab', 'runTab'].map($);
 const names = Object.freeze({
   item: '品名', note: 'メモ', region: '地区', enabled: '有効', priority: '優先度',
@@ -48,6 +51,8 @@ function finish(message) {
   s.port?.disconnect();
   clearPreview();
   needsReview = message.outcome === 'unknown' || message.outcome === 'partial';
+  const outcome = message.outcome === 'done' ? 'verified' : needsReview ? message.outcome : 'not_executed';
+  diagnostic(s.phase === 'running' ? 'verify_result' : 'prepare', message.code, outcome, s.plan.number);
   setLocked(false);
   if (message.outcome === 'done') {
     status(message.count + '件を照合しました。登録は行っていません。');
@@ -82,13 +87,16 @@ $('runPrepare').onclick = async () => {
   if (session || needsReview || $('runPane').hidden || nav.some(tab => tab.disabled)) return;
   let snapshot;
   try { snapshot = runSnapshot(); } catch (error) {
-    status(Object.hasOwn(errors, error.message) ? errors[error.message] : errors.INVALID);
+    const known = Object.hasOwn(errors, error.message);
+    diagnostic('prepare', known ? error.message : 'INVALID', 'not_executed');
+    status(known ? errors[error.message] : errors.INVALID);
     return;
   }
   const s = { plan: snapshot, port: null, checked: 0, phase: 'binding' };
   session = s;
   setLocked(true);
   status('架空デモの対象と手順を照合中…');
+  diagnostic('prepare', 'PREPARE_REQUESTED', 'progress', s.plan.number);
   try {
     const { id: windowId } = await chrome.windows.getCurrent();
     if (s !== session) return;
@@ -99,6 +107,7 @@ $('runPrepare').onclick = async () => {
       if (s !== session) return;
       if (message?.phase === 'ready' && s.phase === 'binding') {
         s.phase = 'ready';
+        diagnostic('prepare', 'READY', 'progress', s.plan.number);
         return show(s);
       }
       if (message?.phase === 'end' && ['done', 'unknown', 'partial', 'not-run'].includes(message.outcome) &&
@@ -125,6 +134,7 @@ $('runStart').onclick = () => {
   s.phase = 'running';
   clearPreview();
   status('試験実行を開始しています…');
+  diagnostic('dispatch', 'START_REQUESTED', 'progress', s.plan.number);
   try { s.port.postMessage({ action: 'start' }); } catch { lost(s); }
 };
 $('runCancel').onclick = () => {

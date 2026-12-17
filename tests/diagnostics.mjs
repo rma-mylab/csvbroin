@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createDiagnosticLog, diagnosticFilename, readChromiumMajor } from '../src/diagnostics.mjs';
+import { createDiagnosticLog, createRunDiagnosticLog, diagnosticFilename, readChromiumMajor } from '../src/diagnostics.mjs';
 
 test('records safe progress and distinct reasons, without claiming uncertain effects', () => {
   let time = 500.5;
@@ -104,4 +104,32 @@ test('retains only validated versions and tolerates a missing, failing or drifti
   const failed = createDiagnosticLog({ now() { throw new Error('not included'); } });
   assert(failed.record('pick', 'binding', 'PICK_REQUESTED'));
   assert.equal(JSON.parse(failed.snapshot()).events[0].elapsedMs, 0);
+});
+
+test('execution records only a bounded set of fixed codes and displayed whole row numbers', () => {
+  const log = createRunDiagnosticLog({ now: () => 0 });
+  const marker = 'https://example.invalid/SECRET';
+  for (const bad of [null, '2', -1, 0, 2001, 1.2, { id: 17 }]) {
+    assert.equal(log.record('batch_run', 'verify_result', 'COMPLETE', 'verified', bad), false);
+  }
+  assert.equal(log.record(marker, 'verify_result', 'COMPLETE', 'verified'), false);
+  assert.equal(log.record('batch_run', marker, 'COMPLETE', 'verified'), false);
+  assert.equal(log.record('batch_run', 'verify_result', 'COMPLETE', marker), false);
+  assert.equal(log.record('batch_run', 'verify_result', marker, 'unknown', 2, { url: marker }), true);
+  assert.equal(log.record('batch_run', 'verify_result', 'TIME', 'partial', 2), true);
+  assert.equal(log.record('batch_run', 'prepare', 'OPTION_INVALID', 'not_executed'), true);
+  assert.equal(log.record('single_run', 'verify_result', 'COMPLETE', 'verified', 2), true);
+  const text = log.snapshot();
+  assert(!text.includes(marker));
+  assert.deepEqual(JSON.parse(text).events.map(e => [e.code, e.outcome, e.rowNumber]), [
+    ['PROTOCOL', 'unknown', 2], ['TIME', 'partial', 2], ['OPTION_INVALID', 'not_executed', undefined],
+    ['COMPLETE', 'verified', 2],
+  ]);
+  for (let i = 0; i < 65; i++) assert(log.record('batch_run', 'dispatch', 'START_REQUESTED', 'progress', 2));
+  const current = JSON.parse(log.snapshot());
+  assert.equal(current.events.length, 64);
+  assert.equal(current.dropped, 5);
+  assert.equal(JSON.parse(text).events.length, 4);
+  log.clear();
+  assert.deepEqual(JSON.parse(log.snapshot()).events, []);
 });
