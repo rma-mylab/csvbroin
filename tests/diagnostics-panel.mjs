@@ -19,13 +19,17 @@ export async function verifyDiagnostics({ panel, page, context, push, choose, ap
   await at('diagnostics').evaluate(details => { details.open = true; });
   await push('diagnosticClear');
 
-  const unresolved = await panel.evaluate(() => new Promise(resolve => {
+  const unresolved = windowId => panel.evaluate(windowId => new Promise(resolve => {
     const port = chrome.runtime.connect({ name: 'panel' });
     port.onMessage.addListener(msg => { resolve(msg); port.disconnect(); });
-    port.postMessage({ action: 'pick', windowId: -1 });
-  }));
-  assert.equal(unresolved.diagnosticCode, 'PANEL_CONTEXT_UNAVAILABLE');
-  assert.match(unresolved.text, /操作するウィンドウを確認できません/);
+    port.postMessage({ action: 'pick', windowId });
+  }), windowId);
+  const invalid = await unresolved(-1);
+  assert.equal(invalid.diagnosticCode, 'PANEL_WINDOW_INVALID');
+  assert.match(invalid.text, /操作するウィンドウを確認できません/);
+  const mismatch = await unresolved(2147483647);
+  assert.equal(mismatch.diagnosticCode, 'PANEL_WINDOW_MISMATCH');
+  assert.match(mismatch.text, /操作するウィンドウを確認できません/);
   const notDemo = await context.newPage();
   try {
     await notDemo.bringToFront();

@@ -65,26 +65,35 @@ async function activeTab(id) {
 
 // Chromium may omit MessageSender.documentId for a non-tab surface. Bind
 // the original Port to one browser-reported document, never to a guessed tab.
-async function panelDocument(sender, id) {
-  if (!Number.isInteger(id) || id < 0) return null;
-  if (sender.tab && !sender.documentId) return null;
+async function panelBinding(sender, id) {
+  const fail = code => ({ id: null, code });
+  if (!Number.isInteger(id) || id < 0) return fail('PANEL_WINDOW_INVALID');
+  if (sender.tab && !sender.documentId) return fail('PANEL_DOCUMENT_MISSING');
   const contexts = await chrome.runtime.getContexts({
     contextTypes: [sender.tab ? 'TAB' : 'SIDE_PANEL'],
     documentUrls: [PANEL],
     ...(sender.documentId ? { documentIds: [sender.documentId] } : {}),
   });
   const [view] = contexts;
-  if (contexts.length !== 1 || !view.documentId || view.documentUrl !== PANEL) return null;
+  if (!contexts.length) return fail('PANEL_DOCUMENT_MISSING');
+  if (contexts.length !== 1) return fail('PANEL_DOCUMENT_AMBIGUOUS');
+  if (!view.documentId || view.documentUrl !== PANEL) return fail('PANEL_DOCUMENT_MISSING');
   if (sender.tab) {
-    if (view.windowId !== id || sender.tab.windowId !== id || view.tabId !== sender.tab.id) return null;
+    if (view.windowId !== id || sender.tab.windowId !== id || view.tabId !== sender.tab.id) return fail('PANEL_WINDOW_MISMATCH');
   } else if (view.windowId >= 0) {
-    if (view.windowId !== id) return null;
+    if (view.windowId !== id) return fail('PANEL_WINDOW_MISMATCH');
   } else {
     // Native SIDE_PANEL can report both tabId and windowId as -1.
     const windows = await chrome.windows.getAll({ windowTypes: ['normal'] });
-    if (windows.length !== 1 || windows[0].id !== id) return null;
+    if (!windows.length) return fail('PANEL_NORMAL_WINDOW_MISSING');
+    if (windows.length !== 1) return fail('PANEL_NORMAL_WINDOW_AMBIGUOUS');
+    if (windows[0].id !== id) return fail('PANEL_WINDOW_MISMATCH');
   }
-  return view.documentId;
+  return { id: view.documentId };
+}
+
+async function panelDocument(sender, id) {
+  return (await panelBinding(sender, id)).id;
 }
 
 async function command(s, msg) {
@@ -95,8 +104,9 @@ async function command(s, msg) {
       const id = msg.windowId;
       s.phase = 'binding';
       s.windowId = id;
-      s.panelDocument = await panelDocument(s.panel.sender, id);
-      if (!s.panelDocument) return end(s, unboundPanel, diagnostic('binding', 'PANEL_CONTEXT_UNAVAILABLE'));
+      const binding = await panelBinding(s.panel.sender, id);
+      if (!binding.id) return end(s, unboundPanel, diagnostic('binding', binding.code));
+      s.panelDocument = binding.id;
       if (!sessions.has(s)) return;
       try { s.tabId = await activeTab(id); }
       catch { return end(s, denied, diagnostic('binding', 'CONTENT_UNAVAILABLE')); }
