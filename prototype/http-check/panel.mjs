@@ -79,14 +79,11 @@ for (const id of ['header', 'row', 'column']) {
 $('pick').onclick = async () => {
   const cell = selection();
   if (live || !cell) return;
-  const s = { phase: 'picking', cell, port: null };
+  const s = { phase: 'picking', cell, port: null, bound: false };
   live = s;
   render();
   $('status').textContent = '現在のページの入力欄を指定してください。';
   try {
-    // Use getCurrent in the calling panel, never in the service worker.
-    const hint = await chrome.windows.getCurrent();
-    if (live !== s) return;
     s.port = chrome.runtime.connect({ name: 'http-check-panel' });
     s.port.onDisconnect.addListener(() => {
       void chrome.runtime.lastError;
@@ -94,7 +91,8 @@ $('pick').onclick = async () => {
     });
     s.port.onMessage.addListener(message => {
       if (live !== s) return;
-      if (message?.kind === 'selected' && s.phase === 'picking' &&
+      if (message?.kind === 'bound' && s.phase === 'picking') { s.bound = true; return; }
+      if (message?.kind === 'selected' && s.bound && s.phase === 'picking' &&
           ['text', 'textarea', 'select'].includes(message.field) && typeof message.origin === 'string') {
         s.phase = 'ready';
         render();
@@ -107,9 +105,19 @@ $('pick').onclick = async () => {
           messages[s.phase === 'running' ? 'unknown' : 'context']);
       } else close(messages[s.phase === 'running' ? 'unknown' : 'context']);
     });
-    s.port.postMessage({ action: 'pick', hint: hint?.id });
+    s.port.postMessage({ action: 'begin' });
+    // Use getCurrent in the calling panel, never in the service worker.
+    const hint = await chrome.windows.getCurrent();
+    if (live === s) s.port.postMessage({ action: 'pick', hint: hint?.id });
   } catch { if (live === s) close(messages.context); }
 };
+function stopEarly() {
+  if (live?.phase === 'picking' && !live.bound) close(messages.context);
+}
+chrome.tabs.onActivated.addListener(stopEarly);
+chrome.tabs.onUpdated.addListener((_tab, change) => {
+  if (change.status === 'loading' || change.discarded || change.url) stopEarly();
+});
 $('apply').onclick = () => {
   const s = live;
   if (s?.phase !== 'ready') return;

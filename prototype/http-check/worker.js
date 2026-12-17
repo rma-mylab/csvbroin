@@ -57,6 +57,7 @@ function failure(s, error) {
 }
 async function pick(s, hint) {
   s.windowId = await panelWindow(s.panel.sender, hint);
+  if (!sessions.has(s)) throw Error('context');
   const { tabId, url, origin } = await active(s.windowId);
   if (!sessions.has(s) || [...sessions].some(other => other !== s && other.tabId === tabId)) throw Error('context');
   Object.assign(s, { tabId, url, origin });
@@ -72,6 +73,7 @@ async function pick(s, hint) {
   if (injection.length !== 1 || injection[0].frameId !== 0 ||
       injection[0].documentId !== s.documentId) throw Error('context');
   await same(s);
+  s.panel.postMessage({ kind: 'bound' });
   const content = chrome.tabs.connect(tabId, { documentId: s.documentId, name: 'http-check-top' });
   s.content = content;
   content.onDisconnect.addListener(() => { void chrome.runtime.lastError; finish(s, 'context'); });
@@ -97,7 +99,9 @@ chrome.runtime.onConnect.addListener(panel => {
   panel.onMessage.addListener(async message => {
     if (!sessions.has(s)) return;
     try {
-      if (s.phase === 'initial' && message?.action === 'pick') {
+      if (s.phase === 'initial' && message?.action === 'begin') {
+        s.phase = 'locating';
+      } else if (s.phase === 'locating' && message?.action === 'pick') {
         s.phase = 'picking';
         await pick(s, message.hint);
       } else if (s.phase === 'selected' && message?.action === 'apply' &&
@@ -111,16 +115,21 @@ chrome.runtime.onConnect.addListener(panel => {
   });
 });
 chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
-  for (const s of sessions) if (s.tabId !== undefined && s.windowId === windowId && s.tabId !== tabId) finish(s, 'context');
+  for (const s of sessions) {
+    if (s.windowId === undefined || (s.windowId === windowId && s.tabId !== tabId)) finish(s, 'context');
+  }
 });
-chrome.tabs.onUpdated.addListener((tabId, change) => {
-  for (const s of sessions) if (s.tabId === tabId &&
-      (change.status === 'loading' || change.discarded || (change.url && change.url !== s.url))) finish(s, 'context');
+chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
+  if (change.status !== 'loading' && !change.discarded && !change.url) return;
+  for (const s of sessions) {
+    if (s.tabId === undefined && (s.windowId === undefined || tab?.windowId === s.windowId)) finish(s, 'context');
+    else if (s.tabId === tabId && (change.status === 'loading' || change.discarded || change.url !== s.url)) finish(s, 'context');
+  }
 });
 chrome.tabs.onRemoved.addListener(tabId => {
   for (const s of sessions) if (s.tabId === tabId) finish(s, 'context');
 });
 chrome.windows.onFocusChanged.addListener(id => {
-  for (const s of sessions) if (windowValid(s.windowId) && id !== s.windowId) finish(s, 'context');
+  for (const s of sessions) if (id !== s.windowId) finish(s, 'context');
 });
 chrome.permissions.onRemoved.addListener(() => { for (const s of sessions) finish(s, 'permission'); });

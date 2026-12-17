@@ -3,8 +3,58 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { runInNewContext } from 'node:vm';
 import { chromium } from 'playwright';
 import { buildHttpCheck } from '../scripts/build-http-check.mjs';
+
+
+// Deterministically invalidate the real worker's start path before a lookup
+// completes. Browser cases below cover the already-selected race separately.
+async function verifyEarlyScope(worker) {
+  const event = () => {
+    const listeners = [];
+    return { addListener(fn) { listeners.push(fn); }, emit(...args) { return listeners.map(fn => fn(...args)); } };
+  };
+  for (const phase of ['context', 'tab']) {
+    for (const hazard of ['activate', 'navigate']) {
+      let suspended, release;
+      const gate = new Promise(resolve => { release = resolve; });
+      const started = new Promise(resolve => { suspended = resolve; });
+      const delayAt = async (where, result) => {
+        if (phase === where) { suspended(); await gate; }
+        return result;
+      };
+      const output = [];
+      const url = 'chrome-extension://prototype/panel.html';
+      const p = { name: 'http-check-panel', sender: { id: 'prototype', url, documentId: 'panel' },
+        onMessage: event(), onDisconnect: event(), postMessage(value) { output.push(value); } };
+      let injected = 0;
+      const chrome = {
+        runtime: { id: 'prototype', getURL: () => url, onInstalled: event(), onConnect: event(),
+          getContexts: () => delayAt('context', [{ windowId: 4, documentUrl: url }]) },
+        sidePanel: { setPanelBehavior: async () => {} },
+        windows: { get: async () => ({ type: 'normal', focused: true }), onFocusChanged: event() },
+        tabs: { query: () => delayAt('tab', [{ id: 8, status: 'complete', url: sites[0] + '/mock' }]),
+          onActivated: event(), onUpdated: event(), onRemoved: event() },
+        permissions: { contains: async () => true, onRemoved: event() },
+        scripting: { async executeScript() { ++injected; return []; } },
+      };
+      runInNewContext(worker, { chrome, URL });
+      chrome.runtime.onConnect.emit(p);
+      p.onMessage.emit({ action: 'begin' });
+      const [pending] = p.onMessage.emit({ action: 'pick', hint: 4 });
+      await started;
+      if (hazard === 'activate') chrome.tabs.onActivated.emit({ windowId: 4, tabId: 8 });
+      else chrome.tabs.onUpdated.emit(8, { status: 'loading' }, { windowId: 4 });
+      release();
+      await pending;
+      assert.equal(injected, 0);
+      assert.equal(output.length, 1);
+      assert.equal(output[0].code, 'context');
+    }
+  }
+  console.log('HTTP_CHECK_EARLY_SCOPE_PASS: tab activation or navigation during window/active lookup is refused before injection');
+}
 
 const root = await mkdtemp(join(tmpdir(), 'csvbroin-http-check-'));
 const sites = ['http://a.csvbroin.invalid', 'https://b.csvbroin.invalid'];
@@ -33,6 +83,7 @@ try {
   assert.deepEqual(original.permissions, ['sidePanel', 'scripting']);
   assert.deepEqual(original.optional_host_permissions, ['http://*/*', 'https://*/*']);
   assert(!original.host_permissions && !original.content_scripts);
+  await verifyEarlyScope(await readFile(join(a.extension, 'worker.js'), 'utf8'));
   // Standard install-time grants in just this disposable CI copy, limited
   // to two intercepted, reserved .invalid hosts. No prompt is bypassed in
   // the packed extension, and one unchanged copy stays ungranted.
