@@ -79,6 +79,17 @@ export async function verifyComboWeb({ context, ungranted, grantedOrigin, csv, u
   const clearFields = page => page.evaluate(() => {
     for (const id of ['item', 'note', 'region']) document.getElementById(id).value = '';
   });
+  await a.bringToFront();
+  await act('click', 'webPick');
+  await until(() => a.evaluate(() => Array.from(document.documentElement.children)
+    .some(node => node.style?.cursor === 'crosshair')), 'overlay for unsupported control absent');
+  const button = await a.getByRole('button', { name: '送信禁止' }).boundingBox();
+  assert(button);
+  await a.mouse.dblclick(button.x + button.width / 2, button.y + button.height / 2);
+  await waitStatus('対象外または重複');
+  assert.deepEqual(await effects(a), [], 'rejected submit control must not receive click, dblclick or submit');
+  assert((await act()).pick, 'the user can explicitly select again');
+  console.log('COMBO_WEB_GESTURE_PASS: rejected submit control gets no click, dblclick or submit; explicit re-selection available');
   await mapThree(a);
   assert.deepEqual(await effects(a), []);
   await act('click', 'webStart');

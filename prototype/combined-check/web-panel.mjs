@@ -79,6 +79,9 @@ function read(s, message) {
     s.stage = 'selecting';
     s.origin = message.origin;
     say('対象: ' + s.origin + '。対応する欄をクリックで指定してください。');
+  } else if (message?.kind === 'rejected' && s.stage === 'selecting' && message.column === s.column) {
+    s.stage = 'mapping';
+    say('この欄は対象外または重複です。選び直すか中止してください。');
   } else if (message?.kind === 'mapped' && s.stage === 'selecting' && message.column === s.column &&
       Object.hasOwn(labels, message.field)) {
     s.mapped.set(message.column, message.field);

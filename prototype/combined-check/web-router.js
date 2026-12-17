@@ -41,6 +41,11 @@ function createComboWebRouter({ panelUrl, isDemoBusy }) {
       const code = ['cancel', 'context', 'target', 'value', 'blank', 'partial', 'unknown'].includes(m.code) ? m.code : 'context';
       return finish(s, code);
     }
+    if (s.stage === 'selecting' && m?.kind === 'rejected' && m.column === s.column) {
+      s.stage = 'mapping';
+      expire(s, 300000);
+      return tell(s, { kind: 'rejected', column: m.column });
+    }
     if (s.stage === 'selecting' && m?.kind === 'mapped' && m.column === s.column &&
         ['text', 'textarea', 'select'].includes(m.field)) {
       s.stage = 'mapping';

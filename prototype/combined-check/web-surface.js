@@ -57,7 +57,15 @@
         if (!s.pendingPick || name !== 'click' || !event.isTrusted || event.button !== 0) return;
         if (!valid(s) || event.target !== shield) return finish(s, 'context');
         const field = identity(under(event));
-        if (!field || [...s.fields.values()].some(other => other.el === field.el)) return finish(s, 'target');
+        if (!field || [...s.fields.values()].some(other => other.el === field.el)) {
+          // A rejected target (including a submit control) is still inside
+          // the same pointer gesture. Keep its remaining events covered.
+          s.pendingPick = false;
+          outline.style.display = 'none';
+          shield.style.cursor = 'default';
+          s.port.postMessage({ kind: 'rejected', column });
+          return;
+        }
         s.fields.set(column, field);
         // Keep covering the page until the next mapping or an explicit
         // row write, including the rest of this click/double-click gesture.
