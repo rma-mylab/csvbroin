@@ -32,7 +32,7 @@
     return { key: JSON.stringify(items), label: label || aria || title, options };
   }
 
-  function identify(el, form) {
+  function identify(el, form, planning = false) {
     expect(el && el.isConnected && el.getRootNode() === document && form.contains(el) &&
       el.form === form && !el.closest('[inert],[hidden],[aria-hidden="true"],[aria-disabled="true"]') &&
       !el.matches(':disabled') && !el.readOnly && el.getClientRects().length &&
@@ -44,6 +44,10 @@
     else if (el.localName === 'select' && !el.multiple) kind = 'select';
     else if (el.localName === 'button' && el.type === 'button' && el.id === 'preview' &&
       el.dataset.action === 'demo-check' && !el.matches('[formaction],[popovertarget],[commandfor]')) kind = 'button';
+    else if (planning && el.localName === 'button' && el.type === 'button' &&
+      ((el.id === 'demoSearch' && el.dataset.action === 'demo-search') ||
+       (el.id === 'demoRegister' && el.dataset.action === 'demo-register')) &&
+      !el.matches('[formaction],[popovertarget],[commandfor]')) kind = 'button';
     else throw new GuardStop(unavailable, 'UNSUPPORTED_TARGET');
 
     const { key, label, options } = fingerprint(el);
@@ -61,7 +65,18 @@
       el.id ? 'ID: ' + el.id : el.name ? 'name: ' + el.name : 'ラベルで照合',
       options.map(([v, text]) => text + '=' + v).join('、')].filter(Boolean).join(' · ');
     expect(description.length <= 300, unavailable, 'UNSUPPORTED_TARGET');
-    return { el, form, kind, key, description };
+    let targetKey = null;
+    if (planning) {
+      const known = [
+        ['item', 'text', 'item'], ['note', 'textarea', '', 'note'], ['region', 'select', ''],
+        ['bottom', 'text', 'bottom'], ['search', 'button', 'demoSearch'],
+        ['preview', 'button', 'preview'], ['register', 'button', 'demoRegister'],
+      ].find(([code, type, id, name]) =>
+        el.dataset.planKey === code && kind === type && el.id === id && (name === undefined || el.name === name));
+      expect(known && form.querySelectorAll('[data-plan-key="' + known[0] + '"]').length === 1, unavailable, 'UNSUPPORTED_TARGET');
+      targetKey = known[0];
+    }
+    return { el, form, kind, key, description, targetKey };
   }
 
   function verify(target) {
@@ -134,7 +149,7 @@
     }
   }
 
-  function startPicker(form, select, cancel) {
+  function startPicker(form, select, cancel, planning) {
     const shield = document.createElement('div');
     const outline = document.createElement('div');
     shield.id = 'csvbroin-picker';
@@ -165,7 +180,7 @@
       if (e.type === 'pointermove') {
         try {
           const el = atPoint(e);
-          identify(el, form);
+          identify(el, form, planning);
           const r = el.getBoundingClientRect();
           Object.assign(outline.style, {
             left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px',
@@ -203,7 +218,7 @@
     active?.close();
     const port = chrome.runtime.connect({ name: 'demo:' + msg.nonce });
     const lifecycle = new AbortController();
-    let selected = null, stop = null;
+    let selected = null, stop = null, planning = false;
     let operationInProgress = false, effectPossible = false;
     function close(text, diagnosticCode, diagnosticPhase) {
       if (active?.port !== port) return;
@@ -212,7 +227,8 @@
       stop?.();
       selected = null;
       if (text) {
-        try { port.postMessage({ phase: 'end', text, diagnosticCode, diagnosticPhase }); } catch { /* disconnected */ }
+        const message = planning ? { phase: 'end', text } : { phase: 'end', text, diagnosticCode, diagnosticPhase };
+        try { port.postMessage(message); } catch { /* disconnected */ }
       } else port.disconnect();
     }
     active = { port, close };
@@ -231,8 +247,9 @@
     function choose(el) {
       try {
         expect(formHere() === form);
-        selected = identify(el, form);
-        describe('選択しました。反映・取消まで選んだ部品への直接クリックを抑止します。');
+        selected = identify(el, form, planning);
+        if (planning) port.postMessage({ phase: 'planned', targetKey: selected.targetKey, text: '設定用の要素を選択しました。' });
+        else describe('選択しました。反映・取消まで選んだ部品への直接クリックを抑止します。');
       } catch (error) { fail(error, 'identify'); }
     }
     function expire() {
@@ -252,11 +269,13 @@
       try {
         expect(formHere() === form);
         if (!stop && !selected && message?.action === 'start') {
-          stop = startPicker(form, choose, close);
+          expect(['manual', 'plan'].includes(message.intent));
+          planning = message.intent === 'plan';
+          stop = startPicker(form, choose, close, planning);
           port.postMessage({ phase: 'picking', text: '選択中：青枠の要素をクリックしてください。' });
           return;
         }
-        expect(selected && stop);
+        expect(!planning && selected && stop);
         // Input/click handlers can synchronously change this page. expire() must
         // already know the effect may have occurred, even before operate() returns.
         const result = operate(selected, message?.action, message?.value, () => { effectPossible = true; });

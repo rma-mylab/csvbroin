@@ -40,6 +40,7 @@ export async function verifyDiagnostics({ panel, page, context, push, choose, ap
     button.addEventListener('click', () => history.pushState({}, '', '?auth=' + value), { once: true });
   }, marker);
   await apply('', false);
+  assert.match(await at('state').textContent(), /結果が不明.*再操作する前に対象画面で結果を確認/);
   assert.equal(await page.locator('#result').textContent(), '確認 1 回');
   await page.evaluate(() => history.replaceState({}, '', '/csvbroin-demo.html'));
 

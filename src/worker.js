@@ -3,6 +3,7 @@ const DEMO = 'http://127.0.0.1:41731/csvbroin-demo.html';
 const PANEL = chrome.runtime.getURL('panel.html');
 const denied = '停止：架空デモを開き、拡張のサイト権限を確認してください。';
 const changed = '停止：タブ・画面・接続が変わりました。再選択してください。';
+const planTargets = new Set(['item', 'note', 'region', 'bottom', 'search', 'preview', 'register']);
 const sessions = new Set();
 const pending = new Map();
 const diagnostic = (diagnosticPhase, diagnosticCode) => ({ diagnosticPhase, diagnosticCode });
@@ -42,7 +43,8 @@ function end(s, text, event) {
   s.page?.disconnect();
   // The panel closes its own end of this port after reading the final status.
   if (text) {
-    try { s.panel.postMessage({ phase: 'end', text, ...event }); } catch { /* panel closed */ }
+    const message = { phase: 'end', text, ...(s.intent === 'manual' ? event : undefined) };
+    try { s.panel.postMessage(message); } catch { /* panel closed */ }
   }
 }
 
@@ -83,7 +85,8 @@ async function panelDocument(sender, id) {
 
 async function command(s, msg) {
   try {
-    if (msg?.action === 'pick' && s.phase === 'new') {
+    if (['pick', 'pickPlan'].includes(msg?.action) && s.phase === 'new') {
+      s.intent = msg.action === 'pickPlan' ? 'plan' : 'manual';
       const id = msg.windowId;
       s.phase = 'binding';
       s.windowId = id;
@@ -103,7 +106,7 @@ async function command(s, msg) {
       } catch { end(s, denied, unavailable); }
       return;
     }
-    if (s.phase !== 'selected' || !['scroll', 'apply'].includes(msg?.action) ||
+    if (s.intent !== 'manual' || s.phase !== 'selected' || !['scroll', 'apply'].includes(msg?.action) ||
         typeof msg.value !== 'string' || msg.value.length > 120 ||
         (msg.action === 'scroll' && msg.value !== '')) return end(s, changed, interrupted(s, 'internal'));
     s.phase = 'running';
@@ -144,6 +147,13 @@ function bindPage(port) {
     if (msg.phase === 'picking' && s.phase === 'picking') {
       return reply(s, { phase: 'picking', text: msg.text });
     }
+    if (s.intent === 'plan') {
+      if (msg.phase !== 'planned' || s.phase !== 'picking' || !planTargets.has(msg.targetKey)) {
+        return end(s, changed);
+      }
+      s.phase = 'planned';
+      return reply(s, { phase: 'planned', targetKey: msg.targetKey });
+    }
     if (msg.phase !== 'selected' || !['picking', 'running'].includes(s.phase) ||
         !['text', 'textarea', 'select', 'button'].includes(msg.kind) ||
         typeof msg.description !== 'string' || msg.description.length > 300) return end(s, changed, interrupted(s, 'internal'));
@@ -152,7 +162,7 @@ function bindPage(port) {
     reply(s, { phase: 'selected', tabId: s.tabId, kind: msg.kind,
       description: msg.description, text: msg.text });
   });
-  port.postMessage({ action: 'start' });
+  port.postMessage({ action: 'start', intent: s.intent });
 }
 
 chrome.runtime.onConnect.addListener(port => {

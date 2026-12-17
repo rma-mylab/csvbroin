@@ -9,15 +9,22 @@ let table = null, row = 0, column = 0, dirty = false, requested = false;
 let generation = 0, pending = null;
 const urls = new Set();
 
-function switchPane(data) {
-  if ($('pick').disabled || $('dataControls').disabled) return;
-  $('dataPane').hidden = !data;
-  $('opsPane').hidden = data;
-  $('dataTab').setAttribute('aria-pressed', String(data));
-  $('opsTab').setAttribute('aria-pressed', String(!data));
+// Expose only in-memory column metadata; no data rows are read by the planner.
+export function scenarioTableView() {
+  return table ? { generation, header: table.header, columns: table.columns.slice(),
+    rows: table.header ? [{ values: table.rows[0].values.slice() }] : [] } : null;
 }
-$('dataTab').onclick = () => switchPane(true);
-$('opsTab').onclick = () => switchPane(false);
+
+const panes = ['data', 'ops', 'plan'];
+function switchPane(next) {
+  if ($('pick').disabled || $('planPick').disabled || $('dataControls').disabled) return;
+  for (const pane of panes) {
+    $(pane + 'Pane').hidden = pane !== next;
+    $(pane + 'Tab').setAttribute('aria-pressed', String(pane === next));
+  }
+  if (next === 'plan') document.dispatchEvent(new Event('plan-show'));
+}
+for (const pane of panes) $(pane + 'Tab').onclick = () => switchPane(pane);
 
 function message(text, error = false) {
   $('dataStatus').textContent = text;

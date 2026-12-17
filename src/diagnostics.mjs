@@ -22,6 +22,10 @@ const definitions = Object.freeze({
   INTERNAL_RESULT_UNKNOWN: [['dispatch', 'verify_result'], 'unknown', '予期しない問題で操作結果を確認できません。再操作前に対象画面を確認してください。'],
 });
 
+export function diagnosticOutcome(code) {
+  return typeof code === 'string' && Object.hasOwn(definitions, code) ? definitions[code][1] : null;
+}
+
 function safeExtensionVersion(value) {
   if (typeof value !== 'string' || value.length > 23 ||
       value.match(/^\d{1,5}(?:\.\d{1,5}){0,3}$/)?.[0] !== value) return null;

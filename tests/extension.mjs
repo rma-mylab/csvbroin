@@ -7,6 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { serveDemo, demoUrl } from './serve-demo.mjs';
 import { verifyData } from './data-panel.mjs';
 import { verifyDiagnostics } from './diagnostics-panel.mjs';
+import { verifyPlan } from './plan-panel.mjs';
 
 const dir = await mkdtemp(join(tmpdir(), 'csvbroin-mv3-'));
 const src = resolve('src');
@@ -111,6 +112,7 @@ try {
   assert.equal(await page.evaluate(() => navigator.onLine), false);
   await panel.bringToFront();
   await verifyData(panel);
+  await verifyPlan({ panel, page, push });
   await page.bringToFront();
   await page.evaluate(() => {
     window.observed = [];
@@ -264,7 +266,25 @@ try {
       doc.getElementById('value').value = '架空の品名 002';
       doc.getElementById('apply').click();
     }
-    return { selected: !doc.getElementById('apply').disabled, state: doc.getElementById('state').textContent };
+    if (action === 'diagnostics') {
+      doc.getElementById('opsTab').click();
+      doc.getElementById('diagnostics').open = true;
+      doc.getElementById('diagnosticShow').click();
+      return doc.getElementById('diagnosticPreview').textContent;
+    }
+    if (action === 'planPick') {
+      doc.getElementById('planTab').click();
+      doc.getElementById('planPick').click();
+    }
+    if (action === 'planAdd') {
+      doc.getElementById('planUseTarget').click();
+      doc.getElementById('planSourceType').value = 'constant';
+      doc.getElementById('planSourceType').dispatchEvent(new views[0].Event('change'));
+      doc.getElementById('planAdd').click();
+    }
+    return { selected: !doc.getElementById('apply').disabled, state: doc.getElementById('state').textContent,
+      planReady: !doc.getElementById('planUseTarget').disabled,
+      planCount: doc.getElementById('planSteps').children.length };
   }, action);
   await waitFor(async () => Boolean(await native('status')), 'panel document not exposed');
   assert(await native('data'));
@@ -320,6 +340,22 @@ try {
       await panel.evaluate(id => chrome.windows.remove(id), second.id);
     }
   }
+  const nativeDiagnosticsBeforePlan = await native('diagnostics');
+  assert(JSON.parse(nativeDiagnosticsBeforePlan).events.some(event => event.code === 'ACTION_VERIFIED'));
+  await page.bringToFront();
+  await native('planPick');
+  await page.locator('#csvbroin-picker').waitFor({ state: 'visible' });
+  const itemForPlan = await page.locator('#item').boundingBox();
+  await page.mouse.click(itemForPlan.x + itemForPlan.width / 2, itemForPlan.y + itemForPlan.height / 2);
+  await waitFor(async () => (await native('status'))?.planReady, 'native panel plan did not receive target');
+  const planned = await native('planAdd');
+  assert.equal(planned.planCount, 1);
+  assert.equal(planned.selected, false);
+  assert.equal(await page.locator('#item').inputValue(), '架空の品名 002');
+  console.log('SIDE_PANEL_PLAN_PASS: real SIDE_PANEL configures one step and does not execute it');
+  const nativeDiagnosticsAfterPlan = await native('diagnostics');
+  assert.equal(nativeDiagnosticsAfterPlan, nativeDiagnosticsBeforePlan, 'plan actions must not reach the diagnostic buffer');
+  console.log('SIDE_PANEL_DIAGNOSTICS_PASS: manual operation recorded in actual SIDE_PANEL; plan excluded');
   assert.deepEqual(external, []);
   assert.deepEqual(errors, []);
   console.log('EXTENSION_PASS: no observed external HTTP(S)/WS requests or unhandled page errors');
