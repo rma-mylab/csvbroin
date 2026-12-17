@@ -63,20 +63,23 @@ try {
   await toggle.waitFor({ state: 'visible' });
   async function openPanel(allow) {
     await details.bringToFront();
-    if (await toggle.evaluate(t => t.checked) !== allow) {
+    const before = await toggle.evaluate(t => t.checked);
+    console.log('FILE_SETTING: before=' + before + ', expected=' + allow);
+    if (before !== allow) {
       await toggle.click();
       await until(() => toggle.evaluate((t, expected) => t.checked === expected, allow), 'file switch');
     }
-    // The regular details UI can restart the unpacked extension. Only continue
-    // once the extension itself reports the intended state.
+    // Re-read the actual setting after the standard UI reloaded the unpacked
+    // extension. An optimistic web component update alone is not sufficient.
+    await details.reload();
+    await toggle.waitFor({ state: 'visible' });
+    assert.equal(await toggle.evaluate(t => t.checked), allow, 'Chrome did not retain file setting');
     const view = await ctx.newPage();
-    await until(async () => {
-      try {
-        await view.goto(origin + 'panel.html', { timeout: 1500 });
-        return await view.evaluate(() => new Promise(resolve =>
-          chrome.extension.isAllowedFileSchemeAccess(resolve))) === allow;
-      } catch { return false; }
-    }, 'file switch not applied');
+    await view.goto(origin + 'panel.html');
+    await view.locator('#opsTab').waitFor();
+    const actual = await view.evaluate(() => chrome.extension.isAllowedFileSchemeAccess());
+    assert.equal(actual, allow, 'extension did not reflect file setting');
+    console.log('FILE_SETTING_CONFIRMED: ' + actual);
     return view;
   }
 
@@ -112,10 +115,6 @@ try {
     await page.close();
   }
 
-  const denied = await openPanel(false);
-  await refuse(denied, target, false);
-  await denied.close();
-  console.log('FILE_OFF_PASS: regular Chrome setting off, no content script or operation');
   const view = await openPanel(true);
   await ctx.setOffline(true);
   await refuse(view, pathToFileURL(alternate).href, false);
@@ -192,8 +191,15 @@ try {
   await until(async () => (await native())?.finished, 'one-row run');
   assert.equal(await page.locator('#item').inputValue(), '架空の品名 001');
   assert.equal(await page.locator('#planDemoClicks').getAttribute('data-count'), '0');
+  console.log('FILE_RUN_PASS: explicit single row, no registration');
+  await page.close();
+  await view.close();
+  const denied = await openPanel(false);
+  await refuse(denied, target, false);
+  await denied.close();
+  console.log('FILE_OFF_PASS: regular Chrome setting off, no content script or operation');
   assert.deepEqual(external, []);
-  console.log('FILE_RUN_PASS: explicit single row, no registration, no HTTP requests');
+  console.log('FILE_OFFLINE_PASS: no observed HTTP requests');
 } finally {
   await ctx?.close();
   await rm(root, { recursive: true, force: true });
