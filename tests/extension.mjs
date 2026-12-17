@@ -108,7 +108,7 @@ try {
   assert.equal(await page.evaluate(() => navigator.onLine), false);
   await page.evaluate(() => {
     window.observed = [];
-    for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'submit']) {
+    for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'submit']) {
       document.addEventListener(type, () => window.observed.push(type), true);
     }
   });
@@ -117,15 +117,27 @@ try {
   assert.equal(await page.locator('#result').textContent(), '未確認');
   await push('cancel');
   await stopped();
+  const box = await page.locator('#preview').boundingBox();
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
   await begin();
-  await page.keyboard.press('Escape');
-  await stopped();
-  await begin();
+  await page.mouse.dblclick(x, y, { delay: 30 });
+  await waitFor(() => panel.locator('#apply').isEnabled(), 'double click selection');
   await push('cancel');
   await stopped();
+  for (const cancelBy of ['Escape', 'panel']) {
+    await begin();
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    if (cancelBy === 'Escape') await page.keyboard.press('Escape');
+    else await push('cancel');
+    await stopped();
+    await page.mouse.up();
+  }
+  assert.deepEqual(await page.evaluate(() => window.observed), [], 'no gesture leaked to demo');
+  assert.equal(await page.locator('#result').textContent(), '未確認');
   await page.locator('#preview').click();
   assert.equal(await page.locator('#result').textContent(), '確認 1 回');
-  console.log('PICKER_PASS: hover, click suppression, explicit cancel, Escape, normal click restored');
+  console.log('PICKER_PASS: hover, single/double click suppression, mid-press cancel/Escape, normal click restored');
 
   const fixture = [['#item', '架空の品名 001'], ['textarea', '二行\nテスト'], ['select', 'N']];
   for (const [selector, value] of fixture) {
@@ -213,19 +225,43 @@ try {
   assert.equal(await page.locator('#result').textContent(), '未確認');
   console.log('SCOPE_PASS: changed URL, other active tab, no receiver on ungranted page, same-URL reload');
 
-  // Probe the browser-owned surface separately. A working extension document
-  // or resolved open() alone does not establish that the native UI was usable.
-  const windowId = await panel.evaluate(async () => (await chrome.windows.getCurrent()).id);
-  const probe = await panel.evaluate(async windowId => {
-    try {
-      await chrome.sidePanel.open({ windowId });
-      return 'resolved';
-    } catch (error) { return 'rejected: ' + error.message; }
-  }, windowId);
-  await delay(500);
-  const views = await worker.evaluate(async () =>
-    (await chrome.runtime.getContexts({ contextTypes: ['SIDE_PANEL'] })).length);
-  console.log('SIDE_PANEL_OBSERVATION: open=' + probe + ', SIDE_PANEL contexts=' + views + '; native UI/focus not asserted');
+  // Open the browser-owned panel separately. Probe its extension document,
+  // not the toolbar, physical display or native focus behavior.
+  await context.setOffline(true);
+  await panel.evaluate(async () => {
+    const { id: windowId } = await chrome.windows.getCurrent();
+    await chrome.sidePanel.open({ windowId });
+  });
+  await waitFor(() => worker.evaluate(async () => {
+    const views = await chrome.runtime.getContexts({ contextTypes: ['SIDE_PANEL'] });
+    return views.length === 1 && views[0].documentUrl === chrome.runtime.getURL('panel.html');
+  }), 'no SIDE_PANEL document');
+  console.log('SIDE_PANEL_PASS: open resolved and one SIDE_PANEL panel.html context');
+  // The initial extension tab and the sole additional panel must not be confused.
+  const native = action => panel.evaluate(action => {
+    const views = chrome.extension.getViews().filter(v => v !== window && v.location.href === location.href);
+    if (views.length !== 1) return null;
+    const doc = views[0].document;
+    if (doc.readyState !== 'complete') return null;
+    if (action === 'pick') doc.getElementById('pick').click();
+    if (action === 'apply') {
+      doc.getElementById('value').value = '架空の品名 002';
+      doc.getElementById('apply').click();
+    }
+    return { selected: !doc.getElementById('apply').disabled, state: doc.getElementById('state').textContent };
+  }, action);
+  await waitFor(async () => Boolean(await native('status')), 'panel document not exposed');
+  await page.locator('#item').scrollIntoViewIfNeeded();
+  await native('pick');
+  await page.locator('#csvbroin-picker').waitFor({ state: 'visible' });
+  const item = await page.locator('#item').boundingBox();
+  await page.mouse.click(item.x + item.width / 2, item.y + item.height / 2);
+  await waitFor(async () => (await native('status'))?.selected, 'panel did not receive selection');
+  assert(await panel.locator('#apply').isDisabled(), 'selection leaked to ordinary tab');
+  await native('apply');
+  await waitFor(async () => (await native('status'))?.state.includes('照合しました'), 'panel apply failed');
+  assert.equal(await page.locator('#item').inputValue(), '架空の品名 002');
+  console.log('SIDE_PANEL_DOCUMENT_PASS: distinct panel DOM → worker → demo → panel; toolbar, pixels and focus not asserted');
   assert.deepEqual(external, []);
   assert.deepEqual(errors, []);
   console.log('EXTENSION_PASS: no observed external HTTP(S)/WS requests or unhandled page errors');

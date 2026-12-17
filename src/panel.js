@@ -24,6 +24,7 @@ function finish(message) {
 function submit(action) {
   if (!port) return;
   ready(false);
+  cancel.disabled = true;
   byId('state').textContent = '照合中…';
   try {
     port.postMessage({ action, value: action === 'apply' && kind !== 'button' ? value.value : '' });
@@ -52,6 +53,7 @@ pick.onclick = async () => {
         kind = message.kind;
         byId('target').textContent = 'タブ ' + message.tabId + ' · 127.0.0.1:41731/csvbroin-demo.html\n' + message.description;
         ready(true);
+        cancel.disabled = false;
       }
       byId('state').textContent = message.text;
     });
@@ -61,6 +63,11 @@ pick.onclick = async () => {
   }
 };
 cancel.onclick = () => finish('選択を取り消しました。');
+window.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || event.isComposing || cancel.disabled) return;
+  event.preventDefault();
+  cancel.click();
+});
 scroll.onclick = () => submit('scroll');
 apply.onclick = () => submit('apply');
 window.addEventListener('pagehide', () => finish('終了'));

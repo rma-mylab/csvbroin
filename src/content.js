@@ -104,6 +104,26 @@
     return '入力値を照合しました。';
   }
 
+  function suppress(event) {
+    event.stopImmediatePropagation();
+    if (event.cancelable) event.preventDefault();
+  }
+
+  // Escape, panel cancellation or disconnect can happen while the mouse is
+  // held. Swallow only the remainder of that press, never the next gesture.
+  function drainRelease() {
+    const tail = new AbortController();
+    const drain = event => {
+      if (!event.isTrusted) return;
+      if (event.type === 'pointerdown') return tail.abort();
+      suppress(event);
+      if (['click', 'auxclick', 'pointercancel'].includes(event.type)) tail.abort();
+    };
+    for (const type of ['pointerdown', 'pointerup', 'mouseup', 'click', 'auxclick', 'pointercancel']) {
+      window.addEventListener(type, drain, { capture: true, signal: tail.signal });
+    }
+  }
+
   function startPicker(form, select, cancel) {
     const shield = document.createElement('div');
     const outline = document.createElement('div');
@@ -115,15 +135,20 @@
     shield.append(outline);
     document.documentElement.append(shield);
     const listeners = new AbortController();
-    let down = null;
+    let down = null, chosen = null, pressed = false;
     const atPoint = e => {
       const hit = document.elementsFromPoint(e.clientX, e.clientY).find(node => !shield.contains(node));
       return hit?.closest('input,textarea,select,button') ?? null;
     };
     const guard = e => {
       if (!e.isTrusted) return;
-      e.stopImmediatePropagation();
-      if (e.cancelable) e.preventDefault();
+      if (e.type === 'pointerup' || e.type === 'pointercancel') pressed = false;
+      // After picking, protect just that control until Apply/Cancel. The second
+      // half of a double click may have a different target and click count.
+      if (chosen && !e.composedPath().includes(chosen)) return;
+      if (e.type === 'pointerdown') pressed = true;
+      suppress(e);
+      if (chosen) return;
       if (!shield.isConnected) return cancel(stopText);
       if (e.type === 'keydown' && e.key === 'Escape') return cancel('選択を取り消しました。');
       if (e.type === 'pointercancel') return cancel('選択を取り消しました。');
@@ -143,6 +168,8 @@
       if (e.type === 'click') {
         const el = atPoint(e);
         if (!el || !down || down !== el || e.target !== shield || e.button !== 0) return cancel(unavailable);
+        chosen = el;
+        shield.remove();
         select(el);
       }
     };
@@ -150,7 +177,11 @@
       'mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu', 'keydown', 'keyup']) {
       window.addEventListener(type, guard, { capture: true, signal: listeners.signal });
     }
-    return () => { listeners.abort(); shield.remove(); };
+    return () => {
+      listeners.abort();
+      shield.remove();
+      if (pressed) drainRelease();
+    };
   }
 
   let active = null;
@@ -179,11 +210,9 @@
     }
     function choose(el) {
       try {
-        stop();
-        stop = null;
         expect(formHere() === form);
         selected = identify(el, form);
-        describe('選択しました。対象と操作内容を確認してください。');
+        describe('選択しました。反映・取消まで選んだ部品への直接クリックを抑止します。');
       } catch (error) { close(error.message); }
     }
     function expire() { close(stopText); }
@@ -203,7 +232,7 @@
           port.postMessage({ phase: 'picking', text: '選択中：青枠の要素をクリックしてください。' });
           return;
         }
-        expect(selected && !stop);
+        expect(selected && stop);
         const result = operate(selected, message?.action, message?.value);
         if (message.action === 'scroll') describe(result);
         else close(result);
