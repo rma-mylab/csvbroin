@@ -26,14 +26,16 @@ async function verifyEarlyScope(worker) {
       };
       const output = [];
       const url = 'chrome-extension://prototype/panel.html';
-      const p = { name: 'http-check-panel', sender: { id: 'prototype', url, documentId: 'panel' },
+      const p = { name: 'http-check-panel', sender: { id: 'prototype', url,
+        ...(phase === 'tab' ? { documentId: 'panel' } : {}) },
         onMessage: event(), onDisconnect: event(), postMessage(value) { output.push(value); } };
       let injected = 0;
       const chrome = {
         runtime: { id: 'prototype', getURL: () => url, onInstalled: event(), onConnect: event(),
-          getContexts: () => delayAt('context', [{ windowId: 4, documentUrl: url }]) },
+          getContexts: () => delayAt('context', [{ windowId: -1, documentId: 'panel', documentUrl: url }]) },
         sidePanel: { setPanelBehavior: async () => {} },
-        windows: { get: async () => ({ type: 'normal', focused: true }), onFocusChanged: event() },
+        windows: { get: async () => ({ type: 'normal', focused: true }),
+          getAll: async () => [{ id: 4 }], onFocusChanged: event() },
         tabs: { query: () => delayAt('tab', [{ id: 8, status: 'complete', url: sites[0] + '/mock' }]),
           onActivated: event(), onUpdated: event(), onRemoved: event() },
         permissions: { contains: async () => true, onRemoved: event() },

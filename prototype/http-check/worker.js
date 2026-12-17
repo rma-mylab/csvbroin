@@ -19,20 +19,23 @@ function finish(s, code, tell = true) {
 }
 
 async function panelWindow(sender, hint) {
-  if (sender?.id !== chrome.runtime.id || sender.url !== panelUrl || !sender.documentId) throw Error('context');
-  const views = await chrome.runtime.getContexts({ contextTypes: ['SIDE_PANEL'], documentIds: [sender.documentId] });
-  if (views.length !== 1 || views[0].documentUrl !== panelUrl) throw Error('context');
-  const own = views[0].windowId;
+  if (sender?.id !== chrome.runtime.id || sender.url !== panelUrl || sender.tab) throw Error('context');
+  // A native panel can omit MessageSender.documentId. Use the sole matching
+  // browser-reported SIDE_PANEL document, as in the existing fixed kit.
+  const views = await chrome.runtime.getContexts({ contextTypes: ['SIDE_PANEL'], documentUrls: [panelUrl],
+    ...(sender.documentId ? { documentIds: [sender.documentId] } : {}) });
+  if (views.length !== 1 || !views[0].documentId || views[0].documentUrl !== panelUrl) throw Error('context');
+  const { windowId: own, documentId } = views[0];
   if (windowValid(own)) {
     if (windowValid(hint) && hint !== own) throw Error('context');
-    return own;
+    return { windowId: own, documentId };
   }
   // Some Chrome builds omit this field. Only corroborate a usable ID
   // reported by the panel with the sole normal window. Never guess.
   if (!windowValid(hint)) throw Error('context');
   const windows = await chrome.windows.getAll({ windowTypes: ['normal'] });
   if (windows.length !== 1 || windows[0].id !== hint) throw Error('context');
-  return hint;
+  return { windowId: hint, documentId };
 }
 async function active(windowId) {
   const win = await chrome.windows.get(windowId);
@@ -50,7 +53,9 @@ async function active(windowId) {
   return { tabId: tab.id, url: url.href, origin: url.origin };
 }
 async function same(s) {
-  if (!sessions.has(s) || await panelWindow(s.panel.sender, s.windowId) !== s.windowId) throw Error('context');
+  if (!sessions.has(s)) throw Error('context');
+  const panel = await panelWindow(s.panel.sender, s.windowId);
+  if (!sessions.has(s) || panel.windowId !== s.windowId || panel.documentId !== s.panelDocument) throw Error('context');
   const current = await active(s.windowId);
   if (!sessions.has(s) || current.tabId !== s.tabId || current.url !== s.url) throw Error('context');
 }
@@ -58,7 +63,9 @@ function failure(s, error) {
   finish(s, ['permission', 'context'].includes(error?.message) ? error.message : 'context');
 }
 async function pick(s, hint) {
-  s.windowId = await panelWindow(s.panel.sender, hint);
+  const panel = await panelWindow(s.panel.sender, hint);
+  s.windowId = panel.windowId;
+  s.panelDocument = panel.documentId;
   if (!sessions.has(s)) throw Error('context');
   const { tabId, url, origin } = await active(s.windowId);
   if (!sessions.has(s) || [...sessions].some(other => other !== s && other.tabId === tabId)) throw Error('context');
