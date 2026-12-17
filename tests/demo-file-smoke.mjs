@@ -49,6 +49,52 @@ try {
     ]) assert.equal(allowed(url), false);
     console.log('FILE_SCOPE_PASS: fixed basename only, reject network and noncanonical URL variants');
   }
+  // Deterministic race test of the generated run router. No product test hook:
+  // model only the asynchronous Chrome API boundary and its activation event.
+  for (const mode of ['run-panel', 'batch-panel']) {
+    let resolveTab, enteringTabQuery;
+    const queryInFlight = new Promise(resolve => { enteringTabQuery = resolve; });
+    const calls = [], replies = [];
+    const globals = {
+      setTimeout, clearTimeout,
+      chrome: {
+        runtime: {},
+        tabs: { sendMessage: async tabId => { calls.push(tabId); return true; } },
+      },
+    };
+    const createRouter = runInNewContext(
+      await readFile(join(ext, 'record-contract.js'), 'utf8') + '\n' +
+      await readFile(join(ext, 'run-worker.js'), 'utf8') + '\ncreateRunRouter', globals);
+    const panel = 'chrome-extension://test/panel.html';
+    const router = createRouter({
+      demo: () => true, panel, activeTab: () => {
+        enteringTabQuery();
+        return new Promise(resolve => { resolveTab = resolve; });
+      },
+      panelDocument: async () => 'panel-doc', otherBusy: () => false,
+    });
+    let onMessage, onDisconnect;
+    assert(router.connect({
+      name: mode, sender: { url: panel },
+      postMessage: message => replies.push(JSON.stringify(message)),
+      onMessage: { addListener: callback => { onMessage = callback; } },
+      onDisconnect: { addListener: callback => { onDisconnect = callback; } },
+    }));
+    const ordinal = mode === 'batch-panel' ? { ordinal: 1 } : {};
+    onMessage({ action: 'prepare', windowId: 1, ...ordinal,
+      steps: [{ type: 'fill', targetKey: 'item', value: '架空の品名' }] });
+    await queryInFlight;
+    router.activate(102, 2); // a different window must not cancel this one
+    assert.deepEqual(replies, []);
+    router.activate(102, 1); // switch from one valid fixture tab to the other
+    resolveTab(102);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(calls, [], 'must never bind the newly selected demo tab');
+    assert.deepEqual(replies.map(reply => JSON.parse(reply)),
+      [{ phase: 'end', code: 'CONTEXT', count: 0, outcome: 'not-run', ...ordinal }]);
+    onDisconnect();
+  }
+  console.log('FILE_BIND_RACE_PASS: early tab switch before lookup resolution stops run and batch');
   console.log('FILE_KIT_PASS: portable Windows fixture and package; no host permission; original CSP');
   const html = await readFile(demo, 'utf8');
   const alternate = join(root, 'not-' + demoName);

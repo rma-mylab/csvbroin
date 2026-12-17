@@ -85,6 +85,10 @@ export async function buildKit(parent) {
       source = swap(source, 'batch.pageId !== sender.documentId', '(batch.pageId !== sender.documentId || batch.pageUrl !== sender.url)');
       source = swap(source, 'batch.pageId = sender.documentId;', 'batch.pageId = sender.documentId;\n      batch.pageUrl = sender.url;');
       source = swap(source, "{ action: 'prepare', steps: s.steps }", "{ action: 'prepare', steps: s.steps, url: sender.url }");
+      // If another tab activates before the first tab lookup returns, do not
+      // silently bind it, even if it is another eligible copy of the demo.
+      source = swap(source, 'batch.tabId !== undefined && batch.tabId !== tabId', 'batch.tabId !== tabId');
+      source = swap(source, 'current.tabId !== undefined && current.tabId !== tabId', 'current.tabId !== tabId');
     } else if (name === 'content.js' || name === 'run-content.js') {
       const manual = name === 'content.js';
       const from = manual ? 'DEMO' : 'demo';
