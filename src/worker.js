@@ -32,16 +32,33 @@ async function activeTab(id) {
   return tab.id;
 }
 
+async function isPanelWindow(sender, id) {
+  if (!Number.isInteger(id) || id < 0) return false;
+  const contexts = await chrome.runtime.getContexts({ documentIds: [sender.documentId] });
+  const [view] = contexts;
+  if (contexts.length !== 1 || view.documentUrl !== PANEL) return false;
+  if (view.contextType === 'TAB') {
+    return view.windowId === id && sender.tab?.windowId === id && view.tabId === sender.tab.id;
+  }
+  // A native side panel is not a tab: Chromium can report -1 for both IDs.
+  // Use the extension document's windows.getCurrent result and reject any
+  // conflicting real ID. Never fall back to an arbitrary active tab.
+  if (view.contextType !== 'SIDE_PANEL') return false;
+  if (view.windowId >= 0 && view.windowId !== id) return false;
+  if (sender.tab?.windowId >= 0 && sender.tab.windowId !== id) return false;
+  if (view.windowId >= 0 || sender.tab?.windowId >= 0) return true;
+  const windows = await chrome.windows.getAll({ windowTypes: ['normal'] });
+  return windows.length === 1 && windows[0].id === id;
+}
+
 async function command(s, msg) {
   try {
     if (msg?.action === 'pick' && s.phase === 'new') {
       const id = msg.windowId;
-      const sender = s.panel.sender;
-      if (!Number.isInteger(id) || id < 0 || (sender.tab && sender.tab.windowId !== id)) {
-        return end(s, denied);
-      }
       s.phase = 'binding';
       s.windowId = id;
+      if (!await isPanelWindow(s.panel.sender, id)) return end(s, denied);
+      if (!sessions.has(s)) return;
       s.tabId = await activeTab(id);
       if (!sessions.has(s)) return;
       // Only a top-frame message can solicit this one-use, document-bound return port.

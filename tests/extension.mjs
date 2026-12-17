@@ -251,9 +251,25 @@ try {
     return { selected: !doc.getElementById('apply').disabled, state: doc.getElementById('state').textContent };
   }, action);
   await waitFor(async () => Boolean(await native('status')), 'panel document not exposed');
+  await page.bringToFront();
   await page.locator('#item').scrollIntoViewIfNeeded();
+  assert.equal(await page.evaluate(() => document.visibilityState), 'visible');
+  const panelInfo = await panel.evaluate(async () => {
+    const [view] = await chrome.runtime.getContexts({ contextTypes: ['SIDE_PANEL'] });
+    const [active] = await chrome.tabs.query({ active: true, currentWindow: true });
+    const other = chrome.extension.getViews().find(v => v !== window && v.location.href === location.href);
+    const current = await other.chrome.windows.getCurrent();
+    return { viewWindow: view?.windowId, viewTab: view?.tabId, currentWindow: current.id,
+      activeWindow: active?.windowId, status: active?.status };
+  });
+  console.log('SIDE_PANEL_BINDING', panelInfo);
   await native('pick');
-  await page.locator('#csvbroin-picker').waitFor({ state: 'visible' });
+  try {
+    await page.locator('#csvbroin-picker').waitFor({ state: 'visible' });
+  } catch (error) {
+    console.error('SIDE_PANEL_STATE', await native('status'));
+    throw error;
+  }
   const item = await page.locator('#item').boundingBox();
   await page.mouse.click(item.x + item.width / 2, item.y + item.height / 2);
   await waitFor(async () => (await native('status'))?.selected, 'panel did not receive selection');
