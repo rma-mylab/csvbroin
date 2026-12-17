@@ -172,7 +172,7 @@ export async function buildRegistrationCheck(parent) {
   const extension = join(parent, 'extension');
   await mkdir(extension);
   for (const name of await readdir(sources)) {
-    let text = await readFile(new URL(name, sources), 'utf8');
+    let text = (await readFile(new URL(name, sources), 'utf8')).replace(/\r\n/g, '\n');
     text = text.replaceAll(originalDemo, registrationDemo);
     if (name === 'manifest.json') {
       const manifest = JSON.parse(text);
@@ -207,7 +207,7 @@ export async function buildRegistrationCheck(parent) {
     await writeFile(join(extension, name), text);
   }
   await copyFile(new URL('terminal-content.js', experiment), join(extension, 'terminal-content.js'));
-  let html = await readFile(new URL('./csvbroin-demo.html', import.meta.url), 'utf8');
+  let html = (await readFile(new URL('./csvbroin-demo.html', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
   // Only the generated, controlled test page can fetch its one fixed
   // receiver and load the fixture client. The extension CSP stays intact.
   html = swap(html, "script-src 'unsafe-inline'; form-action 'none'",
