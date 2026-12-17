@@ -1,0 +1,27 @@
+{
+  "manifest_version": 3,
+  "minimum_chrome_version": "116",
+  "name": "csvbroin | HTTP(S)私的検証専用",
+  "description": "許可された練習用ページに1項目ずつ転記します。自動登録は行いません。",
+  "version": "0.1.0",
+  "permissions": [
+    "sidePanel",
+    "scripting"
+  ],
+  "optional_host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
+  "action": {
+    "default_title": "csvbroin HTTP(S)検証を開く"
+  },
+  "side_panel": {
+    "default_path": "panel.html"
+  },
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "content_security_policy": {
+    "extension_pages": "default-src 'self'; object-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'"
+  }
+}
