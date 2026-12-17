@@ -81,6 +81,8 @@ export async function buildKit(parent) {
   }
   await writeFile(join(root, 'README.txt'), [
     'csvbroin ローカル検証専用 / Windows / 架空データ専用。正式配布物ではありません。',
+    '通常版の本体・権限は変更していません。同梱の未改変デモだけを使用し、別のHTMLを置かないでください。',
+    '実機のChrome 158、組織の管理設定、実機でのウィンドウ照合は未確認です。',
     '1. C:\\csvbroin-check-local\\demo.html になるよう、このフォルダーを新規に配置。上書きしない。',
     '   指定の場所に書けない場合は中止。管理者権限を使ったり、組織の管理設定を変えたりしないこと。',
     '2. 以前の検証版は作業内容を退避後にオフ。chrome://extensions で「extension」フォルダーを読み込む。',

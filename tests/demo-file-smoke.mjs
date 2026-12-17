@@ -52,7 +52,11 @@ try {
   ctx.setDefaultTimeout(10000);
   console.log('FILE_BROWSER: Chromium ' + ctx.browser()?.version());
   const external = [];
-  await ctx.route(/^https?:/, route => { external.push('unexpected'); return route.abort(); });
+  ctx.on('request', request => {
+    if (/^https?:/.test(request.url())) external.push('http');
+  });
+  await ctx.route(/^https?:/, route => route.abort());
+  await ctx.routeWebSocket(/^wss?:/, socket => { external.push('ws'); return socket.close(); });
   const service = ctx.serviceWorkers().find(w => w.url().endsWith('/worker.js')) ??
     await ctx.waitForEvent('serviceworker', { predicate: w => w.url().endsWith('/worker.js'), timeout: 15000 });
   const id = new URL(service.url()).hostname;
@@ -116,98 +120,105 @@ try {
     await page.close();
   }
 
-  const view = await openPanel(true);
-  await ctx.setOffline(true);
-  await refuse(view, pathToFileURL(alternate).href, false);
-  console.log('FILE_OTHER_PASS: identical form under another path, no injected scripts or operation');
-  await writeFile(demo, html.replace('架空の物品確認', '異なる検証用画面'));
-  await refuse(view, target, true);
-  console.log('FILE_CHANGED_PASS: unexpected initial DOM at the exact path, no operation');
-  await writeFile(demo, html);
+  async function checkAllowed() {
+    const view = await openPanel(true);
+    await ctx.setOffline(true);
+    await refuse(view, pathToFileURL(alternate).href, false);
+    console.log('FILE_OTHER_PASS: identical form under another path, no injected scripts or operation');
+    await writeFile(demo, html.replace('架空の物品確認', '異なる検証用画面'));
+    await refuse(view, target, true);
+    console.log('FILE_CHANGED_PASS: unexpected initial DOM at the exact path, no operation');
+    await writeFile(demo, html);
 
-  await view.bringToFront();
-  await view.evaluate(async () => chrome.sidePanel.open({ windowId: (await chrome.windows.getCurrent()).id }));
-  const native = action => view.evaluate(action => {
-    const views = chrome.extension.getViews().filter(v => v !== window && v.location.href === location.href);
-    if (views.length !== 1 || views[0].document.readyState !== 'complete') return null;
-    const doc = views[0].document;
-    const el = id => doc.getElementById(id);
-    if (action === 'pick') { el('opsTab').click(); el('pick').click(); }
-    if (action === 'apply') { el('value').value = '架空の品名 101'; el('apply').click(); }
-    if (action === 'planPick') {
-      el('dataTab').click(); el('createTable').click();
-      el('planTab').click(); el('planPick').click();
+    await view.bringToFront();
+    await view.evaluate(async () => chrome.sidePanel.open({ windowId: (await chrome.windows.getCurrent()).id }));
+    const native = action => view.evaluate(action => {
+      const views = chrome.extension.getViews().filter(v => v !== window && v.location.href === location.href);
+      if (views.length !== 1 || views[0].document.readyState !== 'complete') return null;
+      const doc = views[0].document;
+      const el = id => doc.getElementById(id);
+      if (action === 'pick') { el('opsTab').click(); el('pick').click(); }
+      if (action === 'apply') { el('value').value = '架空の品名 101'; el('apply').click(); }
+      if (action === 'planPick') {
+        el('dataTab').click(); el('createTable').click();
+        el('planTab').click(); el('planPick').click();
+      }
+      if (action === 'prepare') {
+        el('planUseTarget').click();
+        el('planSourceType').value = 'constant';
+        el('planSourceType').dispatchEvent(new views[0].Event('change'));
+        el('planAdd').click(); el('runTab').click(); el('runPrepare').click();
+      }
+      if (action === 'start') el('runStart').click();
+      return { ready: !el('apply').disabled, status: el('state').textContent, planned: !el('planUseTarget').disabled,
+        runnable: !el('runStart').disabled, finished: el('runStatus').textContent.includes('1件を照合') };
+    }, action);
+    await until(async () => Boolean(await native()), 'no native panel');
+    const page = await openFile(target, true);
+    // The Windows file renderer can still report true with setOffline(true).
+    // Do not override navigator. Check actual requests and block HTTP(S) and WS.
+    console.log('FILE_NAVIGATOR_ONLINE: ' + await page.evaluate(() => navigator.onLine));
+    async function select(action) {
+      const item = page.locator('#item');
+      await item.scrollIntoViewIfNeeded();
+      const box = await item.boundingBox();
+      await native(action);
+      try {
+        await page.locator('#csvbroin-picker').waitFor({ state: 'visible' });
+      } catch (err) {
+        console.log('FILE_SELECTION_STATE: ' + (await native())?.status);
+        throw err;
+      }
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
     }
-    if (action === 'prepare') {
-      el('planUseTarget').click();
-      el('planSourceType').value = 'constant';
-      el('planSourceType').dispatchEvent(new views[0].Event('change'));
-      el('planAdd').click(); el('runTab').click(); el('runPrepare').click();
-    }
-    if (action === 'start') el('runStart').click();
-    return { ready: !el('apply').disabled, status: el('state').textContent, planned: !el('planUseTarget').disabled,
-      runnable: !el('runStart').disabled, finished: el('runStatus').textContent.includes('1件を照合') };
-  }, action);
-  await until(async () => Boolean(await native()), 'no native panel');
-  const page = await openFile(target, true);
-  await ctx.setOffline(true);
-  await until(() => page.evaluate(() => !navigator.onLine), 'file not offline');
-  async function select(action) {
-    const item = page.locator('#item');
-    await item.scrollIntoViewIfNeeded();
-    const box = await item.boundingBox();
-    await native(action);
-    try {
-      await page.locator('#csvbroin-picker').waitFor({ state: 'visible' });
-    } catch (err) {
-      console.log('FILE_SELECTION_STATE: ' + (await native())?.status);
-      throw err;
-    }
-    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await select('pick');
+    await until(async () => (await native())?.ready, 'manual selection');
+    // A cloned form can reproduce all attributes but is not the chosen form.
+    const old = await page.evaluateHandle(() => {
+      const form = document.getElementById('demo');
+      form.replaceWith(form.cloneNode(true));
+      return form;
+    });
+    await native('apply');
+    await until(async () => (await native())?.status.startsWith('停止'), 'stale form not stopped');
+    assert.equal((await native()).ready, false);
+    assert.equal(await old.evaluate(form => form.querySelector('#item').value), '');
+    assert.equal(await page.locator('#item').inputValue(), '');
+    assert.equal(await page.locator('#planDemoClicks').getAttribute('data-count'), '0');
+    await old.dispose();
+    console.log('FILE_REPLACED_PASS: replaced form after selection; old and new inputs untouched');
+    await page.reload();
+    await select('pick');
+    await until(async () => (await native())?.ready, 'manual reselection');
+    assert.equal(await page.locator('#item').inputValue(), '');
+    await native('apply');
+    await until(async () => (await native())?.status.includes('照合しました'), 'manual apply');
+    assert.equal(await page.locator('#item').inputValue(), '架空の品名 101');
+    console.log('FILE_PICK_PASS: native panel, worker, top-frame selection and verified Japanese input');
+    await select('planPick');
+    await until(async () => (await native())?.planned, 'plan selection');
+    await native('prepare');
+    await until(async () => (await native())?.runnable, 'prepare');
+    assert.equal(await page.locator('#item').inputValue(), '架空の品名 101');
+    await native('start');
+    await until(async () => (await native())?.finished, 'one-row run');
+    assert.equal(await page.locator('#item').inputValue(), '架空の品名 001');
+    assert.equal(await page.locator('#planDemoClicks').getAttribute('data-count'), '0');
+    console.log('FILE_RUN_PASS: explicit single row, no registration');
+    await page.close();
+    await view.close();
   }
-  await select('pick');
-  await until(async () => (await native())?.ready, 'manual selection');
-  // A cloned form can reproduce all attributes but is not the chosen form.
-  const old = await page.evaluateHandle(() => {
-    const form = document.getElementById('demo');
-    form.replaceWith(form.cloneNode(true));
-    return form;
-  });
-  await native('apply');
-  await until(async () => (await native())?.status.startsWith('停止'), 'stale form not stopped');
-  assert.equal((await native()).ready, false);
-  assert.equal(await old.evaluate(form => form.querySelector('#item').value), '');
-  assert.equal(await page.locator('#item').inputValue(), '');
-  assert.equal(await page.locator('#planDemoClicks').getAttribute('data-count'), '0');
-  await old.dispose();
-  console.log('FILE_REPLACED_PASS: replaced form after selection; old and new inputs untouched');
-  await page.reload();
-  await select('pick');
-  await until(async () => (await native())?.ready, 'manual reselection');
-  assert.equal(await page.locator('#item').inputValue(), '');
-  await native('apply');
-  await until(async () => (await native())?.status.includes('照合しました'), 'manual apply');
-  assert.equal(await page.locator('#item').inputValue(), '架空の品名 101');
-  console.log('FILE_PICK_PASS: native panel, worker, top-frame selection and verified Japanese input');
-  await select('planPick');
-  await until(async () => (await native())?.planned, 'plan selection');
-  await native('prepare');
-  await until(async () => (await native())?.runnable, 'prepare');
-  assert.equal(await page.locator('#item').inputValue(), '架空の品名 101');
-  await native('start');
-  await until(async () => (await native())?.finished, 'one-row run');
-  assert.equal(await page.locator('#item').inputValue(), '架空の品名 001');
-  assert.equal(await page.locator('#planDemoClicks').getAttribute('data-count'), '0');
-  assert.equal(await page.evaluate(() => navigator.onLine), false);
-  console.log('FILE_RUN_PASS: explicit single row, no registration');
-  await page.close();
-  await view.close();
-  const denied = await openPanel(false);
-  await refuse(denied, target, false);
-  await denied.close();
-  console.log('FILE_OFF_PASS: regular Chrome setting off, no content script or operation');
+  const failures = [];
+  try { await checkAllowed(); } catch (err) { failures.push(err); }
+  try {
+    const denied = await openPanel(false);
+    await refuse(denied, target, false);
+    await denied.close();
+    console.log('FILE_OFF_PASS: regular Chrome setting off, no content script or operation');
+  } catch (err) { failures.push(err); }
   assert.deepEqual(external, []);
-  console.log('FILE_OFFLINE_PASS: no observed HTTP requests');
+  console.log('FILE_OFFLINE_PASS: no observed HTTP(S) or WS requests');
+  if (failures.length) throw new AggregateError(failures, 'Windows file checks');
 } finally {
   await ctx?.close();
   await rm(root, { recursive: true, force: true });
