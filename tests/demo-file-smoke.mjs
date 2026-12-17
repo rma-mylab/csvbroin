@@ -96,7 +96,8 @@ try {
     await page.locator('#item').waitFor();
     if (expectScript) await until(() => parsed.has('content.js') && parsed.has('run-content.js'), 'file scripts missing');
     else assert.equal(parsed.size, 0, 'unexpected script on disallowed local file');
-    await session.detach();
+    // Detaching this observer during the test can reset Chromium's network
+    // emulation on Windows. Closing the disposable page detaches it for us.
     return page;
   }
 
@@ -149,13 +150,19 @@ try {
   }, action);
   await until(async () => Boolean(await native()), 'no native panel');
   const page = await openFile(target, true);
-  assert.equal(await page.evaluate(() => navigator.onLine), false);
+  await ctx.setOffline(true);
+  await until(() => page.evaluate(() => !navigator.onLine), 'file not offline');
   async function select(action) {
     const item = page.locator('#item');
     await item.scrollIntoViewIfNeeded();
     const box = await item.boundingBox();
     await native(action);
-    await page.locator('#csvbroin-picker').waitFor({ state: 'visible' });
+    try {
+      await page.locator('#csvbroin-picker').waitFor({ state: 'visible' });
+    } catch (err) {
+      console.log('FILE_SELECTION_STATE: ' + (await native())?.status);
+      throw err;
+    }
     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
   }
   await select('pick');
@@ -191,6 +198,7 @@ try {
   await until(async () => (await native())?.finished, 'one-row run');
   assert.equal(await page.locator('#item').inputValue(), '架空の品名 001');
   assert.equal(await page.locator('#planDemoClicks').getAttribute('data-count'), '0');
+  assert.equal(await page.evaluate(() => navigator.onLine), false);
   console.log('FILE_RUN_PASS: explicit single row, no registration');
   await page.close();
   await view.close();
