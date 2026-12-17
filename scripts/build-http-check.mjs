@@ -8,7 +8,7 @@ export async function buildHttpCheck(parent) {
   await mkdir(root);
   await mkdir(extension);
   const source = new URL('../prototype/http-check/', import.meta.url);
-  for (const file of ['manifest.json', 'panel.html', 'panel.mjs', 'worker.js', 'surface.js']) {
+  for (const file of ['manifest.json', 'panel.html', 'panel.css', 'panel.mjs', 'worker.js', 'surface.js']) {
     await copyFile(new URL(file, source), join(extension, file));
   }
   await copyFile(new URL('../src/table.mjs', import.meta.url), join(extension, 'table.mjs'));
