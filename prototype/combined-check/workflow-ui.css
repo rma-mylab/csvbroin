@@ -1,0 +1,16 @@
+.workflow-ui{min-width:0;overflow-wrap:anywhere}
+.workflow-ui button,.workflow-ui select{max-width:100%;min-width:0}
+.workflow-ui :focus-visible{outline:3px solid #923809;outline-offset:2px}
+.workflow-path{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding:0;list-style:none;font-size:.8rem}
+.workflow-path li{text-align:center;padding:4px 2px;border:1px solid #b9c6d4;border-radius:6px}
+.workflow-path [aria-current]{font-weight:bold;color:#7d3009;background:#fff1e6;border:2px solid #923809}
+.workflow-list{max-height:12rem;overflow-y:auto;list-style:decimal;padding-inline:2em 5px;margin-block:0 8px}
+.workflow-list:empty{display:none}
+.workflow-list li{margin:3px 0;min-width:0}
+.workflow-list button{width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:start}
+.workflow-list button[aria-pressed=true]{background:#edf4ff;border:2px solid #274e7b;font-weight:bold;color:#15273b}
+.workflow-detail,.workflow-problem{border:1px solid #8699ad;border-radius:8px;padding:8px;margin-block:8px}
+.workflow-detail h3{margin:0;font-size:1rem}
+.workflow-detail button{margin:2px 4px 2px 0}
+.workflow-detail select{display:block;width:100%}
+.workflow-problem{border-color:#933819;background:#fff3ef;color:#713018}
