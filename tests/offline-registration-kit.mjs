@@ -12,7 +12,7 @@ function swap(text, before, after) {
 
 export async function buildOfflineRegistrationCheck(root) {
   const { extension, html, client } = await buildRegistrationCheck(root);
-  const read = name => readFile(join(extension, name), 'utf8');
+  const read = async name => (await readFile(join(extension, name), 'utf8')).replace(/\r\n/g, '\n');
   const write = (name, text) => writeFile(join(extension, name), text);
   const manifest = JSON.parse(await read('manifest.json'));
   assert.deepEqual(manifest.permissions, ['sidePanel']);
@@ -82,7 +82,7 @@ export async function buildOfflineRegistrationCheck(root) {
     "        method: 'POST', headers: { 'Content-Type': 'application/json' },\n" +
     "        redirect: 'error', body: JSON.stringify(data),\n" +
     "      });\n      if (!response.ok) throw Error();\n      const answer = await response.json();";
-  const offlineClient = swap(client, transport, "      const answer = await csvbroinOfflineReceipt.receive(data,\n" +
+  const offlineClient = swap(client.replace(/\r\n/g, '\n'), transport, "      const answer = await csvbroinOfflineReceipt.receive(data,\n" +
     "        document.getElementById('withholdReceipt').checked);\n" +
     "      if (!answer) throw Error();");
   assert(!/\bfetch\s*\(|\bXMLHttpRequest\b/.test(offlineClient));
@@ -104,6 +104,15 @@ export async function buildOfflineRegistrationCheck(root) {
   await copyFile(new URL('./fixtures/run/valid.csv', import.meta.url), join(root, 'demo-data.csv'));
   await copyFile(new URL('OFFLINE-README.txt', source), join(root, 'README.txt'));
   await copyFile(new URL('../LICENSE', import.meta.url), join(root, 'LICENSE'));
+  // Stable package bytes regardless of checkout line endings.
+  const { readdir } = await import('node:fs/promises');
+  for (const directory of [root, extension]) {
+    for (const file of await readdir(directory, { withFileTypes: true })) {
+      if (!file.isFile()) continue;
+      const path = join(directory, file.name);
+      await writeFile(path, (await readFile(path, 'utf8')).replace(/\r\n/g, '\n'));
+    }
+  }
   return { root, extension };
 }
 

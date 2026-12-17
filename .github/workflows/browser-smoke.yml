@@ -81,3 +81,5 @@ jobs:
         run: node tests/http-check.mjs
       - name: Test fictional registration with Chromium sandbox
         run: node tests/demo-registration.mjs
+      - name: Test unpacked registration rehearsal ZIP without a server
+        run: node tests/offline-registration-zip.mjs
