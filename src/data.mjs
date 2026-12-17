@@ -2,6 +2,7 @@ import {
   limits, DataError, decode, parse, tableFrom, serialize, headerWarning, formulaRisk,
   addRow, addColumn, deleteRow, deleteColumn, setCell, replacement,
 } from './table.mjs';
+import { selectedRecord } from './record-plan.mjs';
 
 const $ = id => document.getElementById(id);
 const pageRows = 12;
@@ -15,9 +16,14 @@ export function scenarioTableView() {
     rows: table.header ? [{ values: table.rows[0].values.slice() }] : [] } : null;
 }
 
-const panes = ['data', 'ops', 'plan'];
+export function selectedDataRow() {
+  const selected = selectedRecord(table, row);
+  return { number: row + 1 - Number(table.header), columns: table.columns.slice(), values: selected.values.slice() };
+}
+
+const panes = ['data', 'ops', 'plan', 'run'];
 function switchPane(next) {
-  if ($('pick').disabled || $('planPick').disabled || $('dataControls').disabled) return;
+  if ($(next + 'Tab').disabled || $('pick').disabled || $('planPick').disabled || $('dataControls').disabled) return;
   for (const pane of panes) {
     $(pane + 'Pane').hidden = pane !== next;
     $(pane + 'Tab').setAttribute('aria-pressed', String(pane === next));
@@ -144,7 +150,7 @@ function clearData() {
   row = column = 0;
   dirty = requested = false;
   $('importBox').open = true;
-  $('dataControls').disabled = $('opsTab').disabled = false;
+  $('dataControls').disabled = $('opsTab').disabled = $('planTab').disabled = $('runTab').disabled = false;
   render();
   message('データはありません。');
 }
@@ -176,7 +182,7 @@ $('sourceFile').onchange = async event => {
   if (!file || $('dataControls').disabled) return;
   const ticket = ++generation;
   const header = $('hasHeader').checked, encoding = $('encoding').value;
-  $('dataControls').disabled = $('opsTab').disabled = true;
+  $('dataControls').disabled = $('opsTab').disabled = $('planTab').disabled = $('runTab').disabled = true;
   message('読み込み中…');
   try {
     if (!/\.(csv|tsv)$/i.test(file.name)) throw new DataError('CSVまたはTSVを選んでください。');
@@ -190,7 +196,7 @@ $('sourceFile').onchange = async event => {
   } catch (error) {
     if (ticket === generation) message(describe(error), true);
   } finally {
-    if (ticket === generation) $('dataControls').disabled = $('opsTab').disabled = false;
+    if (ticket === generation) $('dataControls').disabled = $('opsTab').disabled = $('planTab').disabled = $('runTab').disabled = false;
   }
 };
 $('pasteArea').onbeforeinput = $('pasteArea').ondrop = event => event.preventDefault();

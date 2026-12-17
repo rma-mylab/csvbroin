@@ -1,11 +1,14 @@
 'use strict';
+importScripts('record-contract.js', 'run-worker.js');
 const DEMO = 'http://127.0.0.1:41731/csvbroin-demo.html';
 const PANEL = chrome.runtime.getURL('panel.html');
 const denied = '停止：架空デモを開き、拡張のサイト権限を確認してください。';
 const changed = '停止：タブ・画面・接続が変わりました。再選択してください。';
-const planTargets = new Set(['item', 'note', 'region', 'bottom', 'search', 'preview', 'register']);
+const planTargets = new Set(['item', 'note', 'region', 'enabled', 'priority', 'bottom', 'search', 'preview', 'register']);
 const sessions = new Set();
 const pending = new Map();
+const runner = createRunRouter({ demo: DEMO, panel: PANEL, activeTab, panelDocument,
+  otherBusy: () => [...sessions].some(s => s.phase !== 'new') });
 const diagnostic = (diagnosticPhase, diagnosticCode) => ({ diagnosticPhase, diagnosticCode });
 const contentCodes = {
   identify: new Set(['PICK_CANCELLED', 'CONTEXT_CHANGED', 'TARGET_AMBIGUOUS', 'TARGET_CHANGED',
@@ -86,6 +89,7 @@ async function panelDocument(sender, id) {
 async function command(s, msg) {
   try {
     if (['pick', 'pickPlan'].includes(msg?.action) && s.phase === 'new') {
+      if (runner.active()) return end(s, changed);
       s.intent = msg.action === 'pickPlan' ? 'plan' : 'manual';
       const id = msg.windowId;
       s.phase = 'binding';
@@ -168,6 +172,7 @@ function bindPage(port) {
 chrome.runtime.onConnect.addListener(port => {
   const from = port.sender;
   if (from?.id !== chrome.runtime.id) return port.disconnect();
+  if (runner.connect(port)) return;
   if (port.name.startsWith('demo:')) return bindPage(port);
   if (port.name !== 'panel' || from.url !== PANEL) return port.disconnect();
   const s = { panel: port, phase: 'new' };
@@ -177,11 +182,13 @@ chrome.runtime.onConnect.addListener(port => {
 });
 
 chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
+  runner.activate(tabId, windowId);
   for (const s of sessions) {
     if (s.windowId === windowId && s.tabId !== tabId) end(s, changed, interrupted(s, 'context'));
   }
 });
 function invalidate(tabId) {
+  runner.invalidate(tabId);
   for (const s of sessions) if (s.tabId === tabId) end(s, changed, interrupted(s, 'context'));
 }
 chrome.tabs.onRemoved.addListener(invalidate);

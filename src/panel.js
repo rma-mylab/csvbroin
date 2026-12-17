@@ -5,7 +5,7 @@ const byId = id => document.getElementById(id);
 const pick = byId('pick'), cancel = byId('cancel'), apply = byId('apply');
 const scroll = byId('scroll'), value = byId('value');
 const planPick = byId('planPick'), planCancel = byId('planCancel'), planUse = byId('planUseTarget');
-const nav = ['dataTab', 'opsTab', 'planTab'].map(byId);
+const nav = ['dataTab', 'opsTab', 'planTab', 'runTab'].map(byId);
 let port = null, kind = '', mode = null, plannedKey = null;
 let operation = 'pick', phase = 'binding';
 const record = bindDiagnostics(byId);

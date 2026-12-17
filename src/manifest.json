@@ -13,7 +13,7 @@
     "include_globs": ["http://127.0.0.1:41731/csvbroin-demo.html"],
     "run_at": "document_start",
     "all_frames": false,
-    "js": ["content.js"]
+    "js": ["content.js", "record-contract.js", "run-content.js"]
   }],
   "content_security_policy": {
     "extension_pages": "default-src 'self'; object-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'"
