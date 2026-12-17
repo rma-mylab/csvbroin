@@ -1,0 +1,221 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdtemp, mkdir, readFile, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright';
+import { buildOfflineRegistrationCheck } from './offline-registration-kit.mjs';
+
+const tmp = await mkdtemp(join(tmpdir(), 'csvbroin-offline-registration-'));
+let context;
+async function until(check, label, ms = 15000) {
+  const limit = Date.now() + ms;
+  do {
+    const value = await check();
+    if (value) return value;
+    await delay(50);
+  } while (Date.now() < limit);
+  throw Error(label);
+}
+try {
+  const source = join(tmp, 'staging'), extract = join(tmp, 'extract'), zip = join(tmp, 'registration-check.zip');
+  await mkdir(source);
+  await buildOfflineRegistrationCheck(source);
+  const archiver = fileURLToPath(new URL('./archive-offline-registration.py', import.meta.url));
+  execFileSync('python', [archiver, 'pack', source, zip], { stdio: 'inherit' });
+  execFileSync('python', [archiver, 'extract', extract, zip], { stdio: 'inherit' });
+  const root = join(extract, 'csvbroin-registration-check'), extension = join(root, 'extension');
+  assert.deepEqual((await readdir(root)).sort(), ['LICENSE', 'README.txt', 'demo-data.csv', 'extension', 'trial-plan.json']);
+  const runtimeFiles = (await readdir(extension)).sort();
+  assert(!runtimeFiles.some(name => /playwright|fixture-client\.js|content\.js$|test|node_modules/.test(name) &&
+    !['run-content.js', 'terminal-content.js', 'offline-fixture-client.js'].includes(name)));
+  for (const dir of ['', 'extension']) {
+    const actual = await readdir(join(root, dir), { withFileTypes: true });
+    for (const file of actual.filter(entry => entry.isFile()))
+      assert.deepEqual(await readFile(join(root, dir, file.name)), await readFile(join(source, dir, file.name)));
+  }
+  const manifest = JSON.parse(await readFile(join(extension, 'manifest.json'), 'utf8'));
+  const ordinary = JSON.parse(await readFile(new URL('../src/manifest.json', import.meta.url), 'utf8'));
+  assert.deepEqual(manifest.permissions, ordinary.permissions);
+  assert.deepEqual(manifest.content_security_policy, ordinary.content_security_policy);
+  for (const key of ['host_permissions', 'optional_host_permissions', 'optional_permissions', 'content_scripts'])
+    assert(!Object.hasOwn(manifest, key));
+  const archive = await readFile(zip);
+  console.log('OFFLINE_REG_ZIP_PASS: ' + createHash('sha256').update(archive).digest('hex') +
+    ' bytes=' + archive.length + ' production permissions and CSP unchanged');
+  const csv = await readFile(join(root, 'demo-data.csv'), 'utf8');
+  const plan = await readFile(join(root, 'trial-plan.json'), 'utf8');
+
+  context = await chromium.launchPersistentContext(join(tmp, 'profile'), {
+    channel: 'chromium', headless: true, chromiumSandbox: true,
+    args: ['--disable-extensions-except=' + extension, '--load-extension=' + extension],
+  });
+  context.setDefaultTimeout(15000);
+  const outside = [], errors = [];
+  await context.route(/^https?:/, route => { outside.push(route.request().url()); return route.abort(); });
+  await context.routeWebSocket(/^wss?:/, socket => { outside.push(socket.url()); return socket.close(); });
+  await context.setOffline(true);
+  const worker = context.serviceWorkers().find(w => w.url().endsWith('/worker.js')) ??
+    await context.waitForEvent('serviceworker', { predicate: w => w.url().endsWith('/worker.js'), timeout: 20000 });
+  const origin = 'chrome-extension://' + new URL(worker.url()).hostname + '/';
+  const viewer = await context.newPage();
+  viewer.on('pageerror', error => errors.push(error.message));
+  await viewer.goto(origin + 'panel.html');
+  await viewer.bringToFront();
+  await viewer.evaluate(async () => chrome.sidePanel.open({ windowId: (await chrome.windows.getCurrent()).id }));
+
+  const act = (action = 'state', payload) => viewer.evaluate(({ action, payload }) => {
+    const views = chrome.extension.getViews().filter(v => v !== window && v.location.href === location.href);
+    if (views.length !== 1 || views[0].document.readyState !== 'complete') return null;
+    const side = views[0], $ = id => side.document.getElementById(id);
+    const click = id => {
+      if (!$(id) || $(id).disabled || !$(id).getClientRects().length) throw Error('unavailable: ' + id);
+      $(id).click();
+    };
+    const upload = (id, name, data, type) => {
+      const files = new side.DataTransfer();
+      files.items.add(new side.File([data], name, { type }));
+      $(id).files = files.files;
+      $(id).dispatchEvent(new side.Event('change', { bubbles: true }));
+    };
+    if (action === 'click') click(payload);
+    else if (action === 'csv') {
+      click('dataTab');
+      $('importBox').open = true;
+      upload('sourceFile', 'demo-data.csv', payload, 'text/csv');
+    } else if (action === 'plan') {
+      click('planTab');
+      upload('planFile', 'trial-plan.json', payload, 'application/json');
+    } else if (action === 'auto') $('demoStrategy').value = 'auto';
+    else if (action === 'reload') side.location.reload();
+    return {
+      spellcheck: side.document.body.getAttribute('spellcheck'), translate: side.document.body.getAttribute('translate'),
+      externalLinks: side.document.querySelectorAll('a[href^="http"]').length,
+      status: $('batchStatus').textContent, data: $('dataStatus').textContent, workspaceShown: !$('workspace').hidden,
+      planReady: $('planLoad').open, start: !$('batchStart').disabled,
+      next: !$('demoContinue').disabled, retry: !$('batchRetry').disabled, resume: !$('batchResume').disabled,
+      rows: [...$('batchRows').children].map(row => row.textContent),
+    };
+  }, { action, payload });
+
+  await until(async () => Boolean(await act()), 'native packaged panel unavailable');
+  const panelSettings = await act();
+  assert.equal(panelSettings.spellcheck, 'false');
+  assert.equal(panelSettings.translate, 'no');
+  assert.equal(panelSettings.externalLinks, 0);
+  const opening = context.waitForEvent('page');
+  await act('click', 'openOfflineDemo');
+  const page = await opening;
+  page.on('pageerror', error => errors.push(error.message));
+  await page.waitForURL(origin + 'offline-demo.html');
+  await page.bringToFront();
+  const ready = async () => until(async () => (await page.locator('#offlineReady').textContent()).includes('試験できます'),
+    'owned demo tab did not bind');
+  await ready();
+
+  async function loadTableAndPlan() {
+    await act('csv', csv);
+    await until(async () => (await act())?.data.includes('表を作成'), 'bundled CSV did not load');
+    await act('plan', plan);
+    await until(async () => (await act())?.planReady, 'bundled plan did not load');
+    await act('click', 'planLoadCommit');
+    await act('click', 'runTab');
+  }
+  const wait = text => until(async () => (await act())?.status.includes(text),
+    'expected panel state: ' + text);
+  async function prepare(auto = false) {
+    await page.bringToFront();
+    if (auto) await act('auto');
+    await act('click', 'batchPrepare');
+    try { await until(async () => (await act())?.start, 'did not prepare'); }
+    catch (error) { throw Error(error.message + ': ' + (await act())?.status); }
+  }
+  const item = () => page.locator('#item').inputValue();
+  const receipt = () => page.locator('#demoReceipt').getAttribute('data-receipt');
+  const start = async (auto = false) => {
+    if (auto) await act('click', 'demoConsent');
+    await act('click', 'batchStart');
+  };
+  await loadTableAndPlan();
+  assert.equal(await page.locator('body').getAttribute('spellcheck'), 'false');
+  assert.equal(await page.locator('body').getAttribute('translate'), 'no');
+
+  const unapproved = await context.newPage(); // about:blank, not the bundled extension document.
+  await unapproved.bringToFront();
+  await act('click', 'batchPrepare');
+  await wait('未実行で停止');
+  assert.equal(await item(), '');
+  assert.equal(await receipt(), '0');
+  assert(!(await act()).start);
+  await unapproved.close();
+  console.log('OFFLINE_REG_TARGET_PASS: no input or receipt from a non-demo active tab');
+
+  await prepare();
+  assert.equal(await item(), '');
+  await start();
+  await wait('架空デモ上の登録ボタン');
+  assert.equal(await item(), '架空品A');
+  assert.equal(await receipt(), '0');
+  const submit = page.locator('#demoRegister');
+  await submit.click();
+  await wait('次の行に進んでください');
+  assert.equal(await receipt(), '1');
+  assert.equal(await item(), '架空品A');
+  assert((await act()).next);
+  await act('click', 'demoContinue');
+  await wait('架空デモ上の登録ボタン');
+  assert.equal(await item(), '000123');
+  await submit.click();
+  await wait('全行の架空受付');
+  assert.equal(await receipt(), '2');
+  console.log('OFFLINE_REG_MANUAL_PASS: bundled CSV, receipt then explicit next row, two local simulated receipts');
+
+  await page.reload(); await ready();
+  await prepare(true);
+  await act('click', 'batchStart');
+  assert.match((await act()).status, /自動受付と対象件数を確認/);
+  assert.equal(await item(), '');
+  await start(true);
+  await wait('全行の架空受付');
+  assert.equal(await item(), '000123');
+  assert.equal(await receipt(), '2');
+  assert.deepEqual((await act()).rows, ['1行目：今回の架空受付を照合済み', '2行目：今回の架空受付を照合済み']);
+  console.log('OFFLINE_REG_AUTO_PASS: actual packaged demo, explicit consent, two local simulated receipts');
+
+  // Reuse the same demo document. Its in-memory receiver must reject the
+  // same fictional records even after a new preparation and trial key.
+  await prepare(true);
+  await start(true);
+  await wait('結果不明の行は再送しません');
+  assert.equal(await receipt(), '2');
+  assert.equal(await item(), '架空品A');
+  let ended = await act();
+  assert.match(ended.rows[0], /結果不明/);
+  assert.match(ended.rows[1], /未処理/);
+  assert(!ended.next && !ended.resume && !ended.retry);
+  console.log('OFFLINE_REG_DEDUP_PASS: same open demo rejects a repeat and ignores its older receipt');
+
+  await act('reload');
+  await until(async () => (await act())?.workspaceShown === false, 'reloaded packaged panel unavailable');
+  await page.reload(); await ready();
+  await loadTableAndPlan();
+  await page.locator('#withholdReceipt').check();
+  await prepare(true);
+  await start(true);
+  await wait('結果不明の行は再送しません');
+  ended = await act();
+  assert.match(ended.rows[0], /結果不明/);
+  assert.match(ended.rows[1], /未処理/);
+  assert(!ended.next && !ended.resume && !ended.retry);
+  assert.equal(await item(), '架空品A');
+  assert.equal(await receipt(), '0');
+  assert.deepEqual(outside, []);
+  assert.deepEqual(errors, []);
+  console.log('OFFLINE_REG_UNKNOWN_PASS: withheld receipt, no next/retry, no observed HTTP(S)/WS');
+} finally {
+  await context?.close();
+  await rm(tmp, { recursive: true, force: true });
+}
