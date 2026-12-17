@@ -24,7 +24,10 @@ async function until(check, name) {
   throw Error(name);
 }
 try {
-  const { ext, demo } = await buildKit(root);
+  const { root: kitRoot, ext, demo } = await buildKit(root);
+  const license = await readFile(new URL('../LICENSE', import.meta.url), 'utf8');
+  assert.match(license, /^MIT License\n\nCopyright \(c\) 2026 R\.Matsu\n/);
+  assert.equal(await readFile(join(kitRoot, 'LICENSE'), 'utf8'), license);
   const target = pathToFileURL(demo).href;
   const original = JSON.parse(await readFile(new URL('../src/manifest.json', import.meta.url), 'utf8'));
   {
@@ -213,6 +216,14 @@ try {
       if (views.length !== 1 || views[0].document.readyState !== 'complete') return null;
       const doc = views[0].document;
       const el = id => doc.getElementById(id);
+      if (action === 'about') {
+        const about = el('about');
+        if (about.open) throw Error('About should start collapsed');
+        about.querySelector('summary').click();
+        const version = about.open && el('aboutVersion').textContent;
+        about.querySelector('summary').click();
+        return version;
+      }
       if (action === 'pick') { el('opsTab').click(); el('pick').click(); }
       if (action === 'apply') { el('value').value = '架空の品名 101'; el('apply').click(); }
       if (action === 'planPick') {
@@ -230,6 +241,8 @@ try {
         runnable: !el('runStart').disabled, finished: el('runStatus').textContent.includes('1件を照合') };
     }, action);
     await until(async () => Boolean(await native()), 'no native panel');
+    assert.equal(await native('about'), JSON.parse(await readFile(join(ext, 'manifest.json'), 'utf8')).version);
+    console.log('FILE_ABOUT_PASS: native panel uses the packaged version; MIT License copied unchanged');
     const page = await openFile(target, true);
     // The Windows file renderer can still report true with setOffline(true).
     // Do not override navigator. Check actual requests and block HTTP(S) and WS.

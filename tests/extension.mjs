@@ -113,6 +113,24 @@ try {
   assert.notEqual(configured.enabled, false);
   panel = context.pages()[0] ?? await context.newPage();
   await panel.goto('chrome-extension://' + id + '/panel.html');
+  // Use the production panel document for keyboard and narrow-width checks.
+  const about = panel.locator('#about');
+  const aboutSummary = about.locator('summary');
+  assert.equal(await aboutSummary.textContent(), 'このアプリについて');
+  assert(await about.locator('a').isHidden(), 'About starts collapsed');
+  await panel.setViewportSize({ width: 280, height: 760 });
+  await aboutSummary.press('Space');
+  assert(await about.locator('a').isVisible(), 'keyboard opens About');
+  assert(await aboutSummary.evaluate(el => el === document.activeElement && getComputedStyle(el).outlineStyle === 'solid'));
+  assert.equal(await about.locator('#aboutVersion').textContent(), manifest.version);
+  assert.equal(await about.locator('#aboutCopyright').textContent(), '© 2026 R.Matsu (MIT License)');
+  assert.equal(await about.locator('a').getAttribute('href'), 'https://github.com/rma-mylab/csvbroin');
+  assert.equal(await about.locator('a').getAttribute('rel'), 'noopener noreferrer');
+  assert(await panel.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'narrow panel has horizontal overflow');
+  await aboutSummary.press('Space');
+  assert(await about.locator('a').isHidden(), 'keyboard closes About');
+  await panel.setViewportSize({ width: 1100, height: 760 });
+  console.log('ABOUT_PANEL_PASS: keyboard, narrow panel, installed version and explicit GitHub link');
   await waitFor(() => worker.evaluate(async () =>
     (await chrome.sidePanel.getPanelBehavior()).openPanelOnActionClick), 'toolbar configuration');
   console.log('MV3_PASS: worker, sidePanel path/behavior, limited permissions');

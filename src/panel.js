@@ -2,6 +2,7 @@ import { bindDiagnostics } from './diagnostics-panel.mjs';
 import { diagnosticOutcome } from './diagnostics.mjs';
 
 const byId = id => document.getElementById(id);
+byId('aboutVersion').textContent = chrome.runtime.getManifest().version;
 const pick = byId('pick'), cancel = byId('cancel'), apply = byId('apply');
 const scroll = byId('scroll'), value = byId('value');
 const planPick = byId('planPick'), planCancel = byId('planCancel'), planUse = byId('planUseTarget');
