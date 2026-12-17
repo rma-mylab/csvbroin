@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { runInThisContext } from 'node:vm';
-import { compileRecord, selectedRecord } from '../src/record-plan.mjs';
+import { compileRecord, inspectRecordCells, selectedRecord } from '../src/record-plan.mjs';
 
 runInThisContext(readFileSync(new URL('../src/record-contract.js', import.meta.url), 'utf8'));
 const fill = { type: 'fill', targetKey: 'item', value: '000123' };
@@ -38,4 +38,26 @@ test('reject out-of-scope operations, values, or unconfirmed search before execu
     [fill, { ...fill, source: 'do not preserve' }], new Array(2), [], Array(25).fill(fill),
   ]) assert.throws(() => csvbroinRun.plan(bad));
   assert.equal(csvbroinRun.plan([search, result, fill])[2].value, '000123');
+});
+
+test('preparation reports all resolved bad cells without values or headings', () => {
+  const item = { type: 'fill', targetKey: 'item', source: { kind: 'column', slot: 'c1' } };
+  const region = { type: 'select', targetKey: 'region', source: { kind: 'column', slot: 'c2' } };
+  const s = { version: 1, scope: 'issue-3-demo',
+    columns: [{ slot: 'c1', headingKey: 'item' }, { slot: 'c2', headingKey: 'region' }],
+    steps: [search, result, item, region, region] };
+  const routes = new Map([['c1', { columnId: 4, reason: 'READY' }], ['c2', { columnId: 6, reason: 'READY' }]]);
+  const rows = [
+    { id: 40, number: 1, columns: [4, 6], values: ['架空データA\n改行', 'N'] },
+    { id: 41, number: 13, columns: [4, 6], values: ['架空データB', '架空の不正選択肢'] },
+  ];
+  assert.deepEqual(inspectRecordCells(s, rows, routes), [
+    { row: 1, column: 1, code: 'VALUE_INVALID' },
+    { row: 13, column: 2, code: 'OPTION_INVALID' },
+  ]);
+  assert.throws(() => compileRecord(s, rows[0], routes), /VALUE_INVALID/);
+  assert.throws(() => compileRecord(s, rows[1], routes), /OPTION_INVALID/);
+  routes.set('c2', { columnId: null, reason: 'AMBIGUOUS' });
+  assert.deepEqual(inspectRecordCells(s, rows, routes), [{ row: 1, column: 1, code: 'VALUE_INVALID' }]);
+  assert.throws(() => compileRecord(s, rows[0], routes), /COLUMN_INVALID/);
 });

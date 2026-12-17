@@ -1,4 +1,5 @@
 import { runSnapshot } from './plan.mjs';
+import { clearPreparationIssues, showPreparationIssues } from './preflight-panel.mjs';
 import { bindRunDiagnostics, noteRun } from './diagnostics-panel.mjs';
 
 const $ = id => document.getElementById(id);
@@ -85,11 +86,13 @@ function show(s) {
 }
 $('runPrepare').onclick = async () => {
   if (session || needsReview || $('runPane').hidden || nav.some(tab => tab.disabled)) return;
+  clearPreparationIssues();
   let snapshot;
   try { snapshot = runSnapshot(); } catch (error) {
-    const known = Object.hasOwn(errors, error.message);
-    diagnostic('prepare', known ? error.message : 'INVALID', 'not_executed');
-    status(known ? errors[error.message] : errors.INVALID);
+    const code = Object.hasOwn(errors, error.message) ? error.message : 'INVALID';
+    diagnostic('prepare', code, 'not_executed');
+    status(errors[code]);
+    showPreparationIssues($('runStatus'), code);
     return;
   }
   const s = { plan: snapshot, port: null, checked: 0, phase: 'binding' };

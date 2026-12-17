@@ -1,5 +1,5 @@
 import { scenarioTableView, selectedDataRow, batchDataRows } from './data.mjs';
-import { compileRecord } from './record-plan.mjs';
+import { compileRecord, inspectRecordCells } from './record-plan.mjs';
 import {
   SCENARIO_VERSION, DEMO_SCOPE, MAX_SCENARIO_BYTES, MAX_SCENARIO_STEPS, ScenarioError,
   demoHeadings, demoConstants, encodeScenario, parseScenario, resolveScenarioColumns, validateScenario,
@@ -74,6 +74,15 @@ export function batchSnapshot(all) {
   const routes = selectedColumns(view());
   return Object.freeze(batchDataRows(all).map(row =>
     Object.freeze({ id: row.id, ...compileRecord(scenario, row, routes) })));
+}
+
+// Called only after the unchanged prepare path has stopped before effects.
+export function describePreparationCells(all) {
+  if (editing >= 0 || pending || $('planPick').disabled) return null;
+  const current = view();
+  if (!current.table) return null;
+  return { generation: current.table.generation,
+    issues: inspectRecordCells(scenario, batchDataRows(all), selectedColumns(current)) };
 }
 
 function form() {

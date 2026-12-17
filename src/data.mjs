@@ -37,11 +37,14 @@ export function batchDataRows(all) {
 const panes = ['data', 'ops', 'plan', 'run'];
 function switchPane(next) {
   if ($(next + 'Tab').disabled || $('pick').disabled || $('planPick').disabled || $('dataControls').disabled) return;
+  const leavingRun = next !== 'run' && !$('runPane').hidden;
   for (const pane of panes) {
     $(pane + 'Pane').hidden = pane !== next;
     $(pane + 'Tab').setAttribute('aria-pressed', String(pane === next));
   }
+  if (leavingRun) document.dispatchEvent(new Event('run-pane-leaving'));
   if (next === 'plan') document.dispatchEvent(new Event('plan-show'));
+  return true;
 }
 for (const pane of panes) $(pane + 'Tab').onclick = () => switchPane(pane);
 
@@ -78,6 +81,17 @@ function choose(r, c) {
   row = r;
   column = c;
   render();
+}
+// Coordinates belong to the current in-memory table, not its file or a DOM selector.
+export function focusDataCell(revision, rowNumber, columnNumber) {
+  if (!table || generation !== revision || $('runPane').hidden ||
+      !Number.isSafeInteger(rowNumber) || rowNumber < 1 ||
+      !Number.isSafeInteger(columnNumber) || columnNumber < 1 ||
+      rowNumber > table.rows.length - Number(table.header) || columnNumber > table.columns.length) return false;
+  if (!switchPane('data')) return false;
+  choose(rowNumber - 1 + Number(table.header), columnNumber - 1);
+  $('grid').querySelector('td.current button')?.focus({ preventScroll: true });
+  return true;
 }
 function changed(text) {
   dirty = true;
