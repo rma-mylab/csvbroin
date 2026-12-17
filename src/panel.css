@@ -1,13 +1,24 @@
-body { font: 15px/1.6 system-ui, sans-serif; margin: 16px; color: #183544; background: #fff; }
+:root {
+  --canvas: #f5f6f8;
+  --surface: #fff;
+  --ink: #1b1f24;
+  --muted: #48535f;
+  --line: #d9dee4;
+  --control-border: #657583;
+  --accent: #923809;
+  --accent-weak: #fff1e6;
+  --radius: 8px;
+}
+body { font: 15px/1.6 system-ui, sans-serif; margin: 12px; color: var(--ink); background: var(--canvas); }
 h1 { font-size: 22px; }
-small { font-size: 13px; color: #41626d; }
+small { font-size: 13px; color: var(--muted); }
 .row { display: flex; flex-wrap: wrap; gap: 8px; }
-button, textarea, select, input:not([type]) { font: inherit; border: 1px solid #54717a; border-radius: 5px; padding: 7px; }
-button { cursor: pointer; background: #fff; color: #13465e; }
+button, textarea, select, input:not([type]) { font: inherit; border: 1px solid var(--control-border); border-radius: var(--radius); padding: 7px; }
+button { cursor: pointer; background: var(--surface); color: var(--ink); }
 button:disabled { cursor: not-allowed; color: #66747a; background: #eff2f3; }
-#pick:enabled, #apply:enabled, #save, #commitCell, nav [aria-pressed="true"] { color: white; background: #07567b; }
+#pick:enabled, #apply:enabled, #save, #commitCell { color: white; background: #07567b; }
 textarea { box-sizing: border-box; width: 100%; margin: 4px 0 12px; }
-:focus-visible { outline: 3px solid #dd7500; outline-offset: 2px; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 #state { background: #eaf5f8; padding: 10px; }
 #target { overflow-wrap: anywhere; white-space: pre-line; }
 #diagnosticPreview { max-height: 18rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -15,9 +26,17 @@ textarea { box-sizing: border-box; width: 100%; margin: 4px 0 12px; }
 h1 { margin: 0; }
 .note, #warnings, #selection { margin: 8px 0; font-size: 13px; }
 nav { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0; }
-nav button { flex: 1; }
+nav button { flex: 1 1 5.5em; }
+nav [aria-pressed="true"] { color: var(--accent); background: var(--accent-weak); border-color: var(--accent); }
+nav [aria-pressed="true"]:disabled { color: #66747a; background: #eff2f3; }
+#dataPane, #opsPane, #planPane, #runPane {
+  padding: 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
 fieldset { margin: 0; padding: 0; min-width: 0; border: 0; }
-details { padding: 8px 10px; border: 1px solid #b7ccd2; border-radius: 6px; }
+details { padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); }
 summary { font-weight: bold; cursor: pointer; }
 label { display: block; margin: 8px 0; }
 input, select, button { box-sizing: border-box; max-width: 100%; }
@@ -58,3 +77,8 @@ dialog::backdrop { background: rgb(3 36 52 / 35%); }
 #batchPane h2 { font-size: 1rem; }
 #batchRows { max-height: 11rem; overflow: auto; padding-left: 1.6rem; }
 #batchStatus { background: #eaf5f8; padding: 8px; }
+
+#runCancel:enabled, #batchStop:enabled { color: #8a2a1b; border-color: #8a2a1b; }
+.about { margin-top: 12px; background: var(--surface); overflow-wrap: anywhere; }
+.about p { margin: 6px 0 0; }
+.about a { color: var(--accent); }
