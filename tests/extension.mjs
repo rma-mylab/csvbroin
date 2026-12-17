@@ -264,7 +264,19 @@ try {
       doc.getElementById('value').value = '架空の品名 002';
       doc.getElementById('apply').click();
     }
-    return { selected: !doc.getElementById('apply').disabled, state: doc.getElementById('state').textContent };
+    if (action === 'planPick') {
+      doc.getElementById('planTab').click();
+      doc.getElementById('planPick').click();
+    }
+    if (action === 'planAdd') {
+      doc.getElementById('planUseTarget').click();
+      doc.getElementById('planSourceType').value = 'constant';
+      doc.getElementById('planSourceType').dispatchEvent(new views[0].Event('change'));
+      doc.getElementById('planAdd').click();
+    }
+    return { selected: !doc.getElementById('apply').disabled, state: doc.getElementById('state').textContent,
+      planReady: !doc.getElementById('planUseTarget').disabled,
+      planCount: doc.getElementById('planSteps').children.length };
   }, action);
   await waitFor(async () => Boolean(await native('status')), 'panel document not exposed');
   assert(await native('data'));
@@ -320,6 +332,17 @@ try {
       await panel.evaluate(id => chrome.windows.remove(id), second.id);
     }
   }
+  await page.bringToFront();
+  await native('planPick');
+  await page.locator('#csvbroin-picker').waitFor({ state: 'visible' });
+  const itemForPlan = await page.locator('#item').boundingBox();
+  await page.mouse.click(itemForPlan.x + itemForPlan.width / 2, itemForPlan.y + itemForPlan.height / 2);
+  await waitFor(async () => (await native('status'))?.planReady, 'native panel plan did not receive target');
+  const planned = await native('planAdd');
+  assert.equal(planned.planCount, 1);
+  assert.equal(planned.selected, false);
+  assert.equal(await page.locator('#item').inputValue(), '架空の品名 002');
+  console.log('SIDE_PANEL_PLAN_PASS: real SIDE_PANEL configures one step and does not execute it');
   assert.deepEqual(external, []);
   assert.deepEqual(errors, []);
   console.log('EXTENSION_PASS: no observed external HTTP(S)/WS requests or unhandled page errors');

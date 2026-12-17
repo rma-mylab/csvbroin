@@ -55,7 +55,9 @@ async function start(nextMode) {
     (mode === 'plan' ? planCancel : cancel).disabled = false;
     current.onDisconnect.addListener(() => {
       void chrome.runtime.lastError;
-      if (current === port) finish('接続終了。再選択してください。');
+      if (current === port) finish(mode === 'manual'
+        ? '接続終了。操作結果を確認してから再選択してください。'
+        : '接続終了。再選択してください。');
     });
     current.onMessage.addListener(message => {
       if (current !== port) return;
