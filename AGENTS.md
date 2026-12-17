@@ -3,7 +3,8 @@
 ## 最初に確認すること
 - [個別の開発環境リファレンス](docs/chatgpt-development-environment.md) と [全体管理 #1](https://github.com/rma-mylab/csvbroin/issues/1)、対象Issue、既存PR、最新main/作業HEADを確認する。
 - 共通開発マニュアル [only-CGPT-manual](https://github.com/rma-mylab/only-CGPT-manual) を参照専用で利用。必要な関連資料だけ読む。個別の承認済み仕様・安全条件を優先する。
-- ChatGPT主体、GitHubプラグインによる履歴管理、必要時のみActions。ローカルCodex等は実施できない項目に理由・範囲・完了条件を添えて切り分ける。環境確認は実作業や差分確認を優先し、未検証を成功扱いしない。
+- ChatGPT主体、GitHubプラグインによる履歴管理。ChatGPTの一時実行環境はコード作成・単体試験に利用し、継続的なブラウザ/Chrome拡張機能試験の主経路はGitHub Actionsとする。環境構築手順・依存バージョン・テストをリポジトリで管理し、スレッドに依存しない再現性を確保する。ChatGPT内のChromiumの修復・導入を開発の前提にしない。
+- Actionsで必要な試験を実装に合わせて行い、ローカルCodex等は両経路で実施できない項目に理由・範囲・完了条件を添えて切り分ける。環境確認は実作業や差分確認を優先し、未検証を成功扱いしない。
 
 ## Issue・PR・承認
 - Issueに目的、範囲、完了条件、リスク分類と必要な検証を記録。重複Issueを作らず、Issue番号を含む作業ブランチを使用する。
