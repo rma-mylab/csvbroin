@@ -9,7 +9,7 @@ export const demoName = 'csvbroin-local-check-demo.html';
 export const demoMatch = 'file:///*/' + demoName;
 const inputs = [
   'batch-panel.mjs', 'batch-state.mjs', 'content.js', 'data.mjs', 'diagnostics-panel.mjs',
-  'diagnostics.mjs', 'manifest.json', 'panel.css', 'panel.html', 'panel.js', 'plan.mjs',
+  'diagnostics.mjs', 'manifest.json', 'panel.css', 'panel.html', 'panel.js', 'plan.mjs', 'preflight-panel.mjs',
   'record-contract.js', 'record-plan.mjs', 'run-content.js', 'run-panel.mjs', 'run-worker.js',
   'scenario.mjs', 'table.mjs', 'worker.js',
 ];

@@ -9,6 +9,7 @@ import { verifyData } from './data-panel.mjs';
 import { verifyDiagnostics } from './diagnostics-panel.mjs';
 import { verifyRun } from './run-panel.mjs';
 import { verifyBatch } from './batch-panel.mjs';
+import { verifyPreflight } from './preflight-panel.mjs';
 import { verifyPlan } from './plan-panel.mjs';
 
 const dir = await mkdtemp(join(tmpdir(), 'csvbroin-mv3-'));
@@ -406,6 +407,7 @@ try {
   await context.setOffline(false);
   await page.reload();
   await context.setOffline(true);
+  await verifyPreflight({ panel, page, push });
   await verifyBatch({ panel, page, push });
   assert.deepEqual(external, []);
   assert.deepEqual(errors, []);

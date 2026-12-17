@@ -1,4 +1,5 @@
 import { batchSnapshot } from './plan.mjs';
+import { clearPreparationIssues, showPreparationIssues } from './preflight-panel.mjs';
 import { createBatch } from './batch-state.mjs';
 import { noteRun } from './diagnostics-panel.mjs';
 
@@ -139,13 +140,18 @@ function read(s, msg) {
 $('batchPrepare').onclick = async () => {
   if (live || requireReview || $('runPane').hidden || tabs.some(tab => tab.disabled) ||
       !$('runAcknowledge').hidden) return;
+  clearPreparationIssues();
+  const all = $('batchRange').value === 'all';
   const s = { started: false, active: null, port: null, retry: null, pausePending: false };
   try {
-    s.rows = batchSnapshot($('batchRange').value === 'all');
+    s.rows = batchSnapshot(all);
     s.machine = createBatch(s.rows.map(row => row.id));
   } catch (e) {
     diagnostic('prepare', e.message, 'not_executed');
+    const listed = showPreparationIssues($('batchStatus'), e.message, all);
     return say(e.message === 'BATCH_LIMIT' ? '全行試験は20行までです。選択1行に切り替えてください。'
+      : e.message === 'COLUMN_INVALID' ? '操作設定で列の対応を確認してください。入力・クリックは未実行です。'
+      : listed ? 'データの不備があるため、入力・クリックは未実行です。修正後に改めて準備してください。'
       : '見出し以外の架空データ行、列対応、登録を含まない手順を確認してください。');
   }
   live = s;
