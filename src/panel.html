@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="panel.css">
   <script src="panel.js" defer></script>
   <script type="module" src="data.mjs"></script>
+  <script type="module" src="plan.mjs"></script>
 </head>
 <body spellcheck="false" translate="no">
   <h1>csvbroin <small>技術検証</small></h1>
@@ -14,6 +15,7 @@
   <nav aria-label="作業の切り替え">
     <button id="dataTab" aria-controls="dataPane" aria-pressed="true">データ</button>
     <button id="opsTab" aria-controls="opsPane" aria-pressed="false">操作確認</button>
+    <button id="planTab" aria-controls="planPane" aria-pressed="false">操作設定</button>
   </nav>
 
   <section id="dataPane" aria-label="表データ">
@@ -119,6 +121,54 @@
       <button id="apply" disabled>反映</button>
     </div>
     <p>1回の反映で選択は終了します。確認ボタンは登録を行いません。</p>
+  </section>
+  <section id="planPane" aria-label="操作設定" hidden>
+    <p>架空デモ用の手順を組み立てます。このタブでは入力・検索・登録を実行しません。</p>
+    <div class="row">
+      <button id="planPick">画面上の要素を選択</button>
+      <button id="planCancel" disabled>取消</button>
+      <button id="planUseTarget" disabled>この要素を使う</button>
+    </div>
+    <p id="planPickState" role="status">架空デモ画面を開いてください。</p>
+    <label for="planType">操作の種類</label>
+    <select id="planType" autocomplete="off">
+      <option value="fill">文字を入力</option><option value="select">選択肢を選ぶ</option>
+      <option value="click">ボタンを押す</option><option value="scroll">表示位置へ移動</option>
+      <option value="wait">条件を待つ</option><option value="assert">結果を確認</option>
+    </select>
+    <p id="planTarget">要素未選択</p>
+    <div id="planSource">
+      <label>値の参照先
+        <select id="planSourceType" autocomplete="off"><option value="column">データタブの列</option><option value="constant">架空の固定値</option></select>
+      </label>
+      <label id="planColumnLabel">列<select id="planColumn" autocomplete="off"></select></label>
+      <label id="planConstantLabel" hidden>固定値<select id="planConstant" autocomplete="off"></select></label>
+    </div>
+    <label id="planConditionLabel" hidden>条件<select id="planCondition" autocomplete="off"></select></label>
+    <label id="planTimeoutLabel" hidden>上限（ミリ秒）<input id="planTimeout" type="number" min="100" max="5000" value="2000" autocomplete="off"></label>
+    <div class="row tools">
+      <button id="planAdd">手順を追加</button>
+      <button id="planEditCancel" hidden>編集を取り消す</button>
+    </div>
+    <p id="planStatus" role="status">列を使う場合は、先にデータタブで架空の表を読み込んでください。</p>
+    <ol id="planSteps"></ol>
+    <section aria-label="列の対応">
+      <h2>列の照合</h2>
+      <p class="note">既知の架空見出しだけを保存します。それ以外の列や重複見出しは再読込後に再割当が必要です。</p>
+      <ul id="planLinks"></ul>
+    </section>
+    <div class="row tools">
+      <button id="planSave">手順だけをJSONに保存</button>
+      <label class="stack">手順を読み込む<input id="planFile" type="file" accept=".json,application/json" autocomplete="off"></label>
+    </div>
+    <p class="note">表の内容や実サイトの情報は保存しません。</p>
+    <dialog id="planLoad" aria-labelledby="planLoadText">
+      <p id="planLoadText"></p>
+      <div class="row">
+        <button id="planLoadCancel" autofocus>取消</button>
+        <button id="planLoadCommit">この手順に置き換える</button>
+      </div>
+    </dialog>
   </section>
 </body>
 </html>

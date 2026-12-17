@@ -19,16 +19,22 @@
   <p>拡張機能の検証用。入力内容は送信・保存されません。実データは入力しないでください。</p>
   <form id="demo" data-csvbroin="issue-3" autocomplete="off">
     <label for="item">品名</label>
-    <input id="item" name="item" type="text" maxlength="80">
-    <label>メモ<textarea name="note" rows="2"></textarea></label>
-    <label>地区<select>
+    <input data-plan-key="item" id="item" name="item" type="text" maxlength="80">
+    <label>メモ<textarea data-plan-key="note" name="note" rows="2"></textarea></label>
+    <label>地区<select data-plan-key="region">
       <option value="">選んでください</option>
       <option value="N">北部</option>
       <option value="S">南部</option>
     </select></label>
-    <button type="button" id="preview" data-action="demo-check"><span>確認する（登録なし）</span></button>
+    <button type="button" id="preview" data-plan-key="preview" data-action="demo-check"><span>確認する（登録なし）</span></button>
     <output id="result" data-count="0">未確認</output>
     <output id="events" data-input="0" data-change="0">入力イベントなし</output>
+    <details id="planDemo">
+      <summary>手順設定の確認用（このボタンで実登録はしません）</summary>
+      <button id="demoSearch" type="button" data-plan-key="search" data-action="demo-search">検索の例</button>
+      <button id="demoRegister" type="button" data-plan-key="register" data-action="demo-register">登録の例（設計のみ）</button>
+      <output id="planDemoClicks" data-count="0">操作 0 回</output>
+    </details>
     <fieldset>
       <legend>対応範囲の確認（以下は操作対象外）</legend>
       <label><input type="checkbox" id="urgent"> 至急</label>
@@ -39,7 +45,7 @@
       <iframe title="埋め込み例" srcdoc="&lt;input aria-label='フレーム内'&gt;"></iframe>
     </fieldset>
     <label for="bottom" id="lower">スクロール確認用</label>
-    <input type="text" id="bottom" aria-label="スクロール確認用">
+    <input type="text" id="bottom" data-plan-key="bottom" aria-label="スクロール確認用">
   </form>
   <script>
     const form = document.querySelector('#demo');
@@ -54,6 +60,13 @@
       result.dataset.count = String(Number(result.dataset.count) + 1);
       result.textContent = '確認 ' + result.dataset.count + ' 回';
     };
+    const countPlanClicks = () => {
+      const out = document.querySelector('#planDemoClicks');
+      out.dataset.count = String(Number(out.dataset.count) + 1);
+      out.textContent = '操作 ' + out.dataset.count + ' 回';
+    };
+    document.querySelector('#demoSearch').onclick = countPlanClicks;
+    document.querySelector('#demoRegister').onclick = countPlanClicks;
     document.querySelector('#replace').onclick = () => {
       const old = document.querySelector('#item');
       old.replaceWith(old.cloneNode());

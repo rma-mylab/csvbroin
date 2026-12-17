@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { serveDemo, demoUrl } from './serve-demo.mjs';
 import { verifyData } from './data-panel.mjs';
+import { verifyPlan } from './plan-panel.mjs';
 
 const dir = await mkdtemp(join(tmpdir(), 'csvbroin-mv3-'));
 const src = resolve('src');
@@ -110,6 +111,7 @@ try {
   assert.equal(await page.evaluate(() => navigator.onLine), false);
   await panel.bringToFront();
   await verifyData(panel);
+  await verifyPlan({ panel, page, push });
   await page.bringToFront();
   await page.evaluate(() => {
     window.observed = [];
