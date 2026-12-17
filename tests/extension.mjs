@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { serveDemo, demoUrl } from './serve-demo.mjs';
+import { demoUrl } from './serve-demo.mjs';
 import { verifyData } from './data-panel.mjs';
 import { verifyDiagnostics } from './diagnostics-panel.mjs';
 import { verifyRun } from './run-panel.mjs';
@@ -14,7 +14,8 @@ import { verifyPlan } from './plan-panel.mjs';
 const dir = await mkdtemp(join(tmpdir(), 'csvbroin-mv3-'));
 const src = resolve('src');
 const errors = [], external = [];
-let context, server, panel, page;
+let context, panel, page;
+let demoResponses = 0;
 
 async function waitFor(check, name, timeout = 5000) {
   const until = Date.now() + timeout;
@@ -75,7 +76,7 @@ async function apply(value = '', success = true) {
 }
 
 try {
-  server = await serveDemo();
+  const demoHtml = await readFile(new URL('./csvbroin-demo.html', import.meta.url));
   context = await chromium.launchPersistentContext(join(dir, 'profile'), {
     channel: 'chromium', headless: true, timeout: 30000, viewport: { width: 1100, height: 760 },
     args: ['--disable-extensions-except=' + src, '--load-extension=' + src],
@@ -88,8 +89,17 @@ try {
       external.push(url.protocol);
     }
   });
-  await context.route(/^https?:/, route =>
-    new URL(route.request().url()).origin === new URL(demoUrl).origin ? route.continue() : route.abort());
+  // This is a test fixture only. There is no listener and unmatched HTTP
+  // requests never go to the network, even when Chromium is online.
+  await context.route(/^https?:/, route => {
+    const request = route.request();
+    if (request.url() === demoUrl && request.method() === 'GET' && request.isNavigationRequest()) {
+      demoResponses++;
+      return route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8',
+        headers: { 'cache-control': 'no-store' }, body: demoHtml });
+    }
+    return route.abort();
+  });
   const worker = context.serviceWorkers().find(w => w.url().endsWith('/worker.js')) ??
     await context.waitForEvent('serviceworker', { predicate: w => w.url().endsWith('/worker.js'), timeout: 15000 });
   const id = new URL(worker.url()).hostname;
@@ -110,6 +120,8 @@ try {
   await page.goto(demoUrl);
   await page.bringToFront();
   assert.equal(await page.title(), '架空フォーム | csvbroin');
+  assert.equal(demoResponses, 1);
+  console.log('SERVERLESS_FIXTURE_PASS: exact navigation served in memory; no HTTP listener');
   await context.setOffline(true);
   assert.equal(await page.evaluate(() => navigator.onLine), false);
   await panel.bringToFront();
@@ -385,6 +397,6 @@ try {
   throw error;
 } finally {
   await context?.close();
-  if (server) await new Promise(done => server.close(done));
+
   await rm(dir, { recursive: true, force: true });
 }
