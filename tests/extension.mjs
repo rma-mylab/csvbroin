@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { serveDemo, demoUrl } from './serve-demo.mjs';
+import { verifyData } from './data-panel.mjs';
 
 const dir = await mkdtemp(join(tmpdir(), 'csvbroin-mv3-'));
 const src = resolve('src');
@@ -36,6 +37,7 @@ const stopped = async () => {
 async function begin() {
   await push('pick');
   await waitFor(async () => (await state()).startsWith('選択中'), 'not picking');
+  assert(await panel.locator('#dataTab').isDisabled());
 }
 async function choose(selector, allowed = true) {
   const el = page.locator(selector);
@@ -106,6 +108,9 @@ try {
   assert.equal(await page.title(), '架空フォーム | csvbroin');
   await context.setOffline(true);
   assert.equal(await page.evaluate(() => navigator.onLine), false);
+  await panel.bringToFront();
+  await verifyData(panel);
+  await page.bringToFront();
   await page.evaluate(() => {
     window.observed = [];
     for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'submit']) {
@@ -243,6 +248,15 @@ try {
     if (views.length !== 1) return null;
     const doc = views[0].document;
     if (doc.readyState !== 'complete') return null;
+    if (action === 'data') {
+      if (doc.getElementById('dataPane').hidden) throw Error('data pane hidden');
+      doc.getElementById('createTable').click();
+      doc.getElementById('edit').click();
+      doc.getElementById('cell').value = '架空001';
+      doc.getElementById('commitCell').click();
+      if (doc.querySelector('td.current').textContent !== '架空001') throw Error('native panel edit');
+      doc.getElementById('opsTab').click();
+    }
     if (action === 'pick') doc.getElementById('pick').click();
     if (action === 'apply') {
       doc.getElementById('value').value = '架空の品名 002';
@@ -251,6 +265,9 @@ try {
     return { selected: !doc.getElementById('apply').disabled, state: doc.getElementById('state').textContent };
   }, action);
   await waitFor(async () => Boolean(await native('status')), 'panel document not exposed');
+  assert(await native('data'));
+  assert(await panel.locator('#workspace').isHidden(), 'data leaked to ordinary tab');
+  console.log('SIDE_PANEL_DATA_PASS: create/edit in actual SIDE_PANEL document, isolated from extension tab');
   await page.bringToFront();
   await page.locator('#item').scrollIntoViewIfNeeded();
   assert.equal(await page.evaluate(() => document.visibilityState), 'visible');

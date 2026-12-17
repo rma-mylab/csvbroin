@@ -3,26 +3,122 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>csvbroin | 操作の確認</title>
+  <title>csvbroin | データと操作の確認</title>
   <link rel="stylesheet" href="panel.css">
   <script src="panel.js" defer></script>
+  <script type="module" src="data.mjs"></script>
 </head>
-<body>
+<body spellcheck="false" translate="no">
   <h1>csvbroin <small>技術検証</small></h1>
-  <p>架空フォーム専用。実データは入力しないでください。</p>
-  <p>① デモ画面で選択を開始し、青枠の要素をクリックします。Esc キーで取り消せます。</p>
-  <div class="row">
-    <button id="pick">要素を選択</button>
-    <button id="cancel" disabled>取消</button>
-  </div>
-  <p id="state" role="status">デモ画面を開いてください。</p>
-  <p id="target"></p>
-  <label for="value">② 試験値（プルダウンは選択肢の値）</label>
-  <textarea id="value" rows="3" maxlength="120" disabled></textarea>
-  <div class="row">
-    <button id="scroll" disabled>表示位置へ移動</button>
-    <button id="apply" disabled>反映</button>
-  </div>
-  <p>1回の反映で選択は終了します。確認ボタンは登録を行いません。</p>
+  <p class="note">架空データ専用です。実データは使わないでください。</p>
+  <nav aria-label="作業の切り替え">
+    <button id="dataTab" aria-controls="dataPane" aria-pressed="true">データ</button>
+    <button id="opsTab" aria-controls="opsPane" aria-pressed="false">操作確認</button>
+  </nav>
+
+  <section id="dataPane" aria-label="表データ">
+    <p class="note">このパネル内でのみ保持します。閉じる前に保存してください。Web画面には送信しません。</p>
+    <fieldset id="dataControls">
+      <details id="importBox" open>
+        <summary>取り込み・新規作成</summary>
+        <label><input id="hasHeader" type="checkbox" autocomplete="off" checked>先頭行を見出しにする</label>
+        <label>読込文字コード
+          <select id="encoding" autocomplete="off">
+            <option value="utf-8">UTF-8（BOMあり／なし）</option>
+            <option value="shift_jis">Shift_JIS（CP932相当）</option>
+          </select>
+        </label>
+        <label class="stack">CSV／TSVファイル
+          <input id="sourceFile" type="file" accept=".csv,.tsv" autocomplete="off">
+        </label>
+        <label for="pasteArea">Excelの範囲を貼り付け</label>
+        <textarea id="pasteArea" rows="1" autocomplete="off" placeholder="ここで Ctrl+V（タブ区切り）"></textarea>
+        <button id="createTable">新しい表</button>
+      </details>
+      <p id="dataStatus" role="status">ファイルか貼り付け、または新しい表で始めます。</p>
+
+      <section id="workspace" hidden aria-label="表の編集と保存">
+        <div id="summary"></div>
+        <p id="warnings" class="warning"></p>
+        <div class="row tools">
+          <button id="edit">選択セルを編集</button>
+          <button id="addRow">＋行</button>
+          <button id="addColumn">＋列</button>
+        </div>
+        <div class="grid">
+          <table aria-label="文字列の表" id="grid"></table>
+        </div>
+        <div class="row tools">
+          <button id="previous">前へ</button>
+          <span id="range"></span>
+          <button id="next">次へ</button>
+        </div>
+        <small id="selection"></small>
+        <div class="row tools">
+          <button id="delRow">選択行を削除</button>
+          <button id="delColumn">選択列を削除</button>
+        </div>
+        <details id="searchBox">
+          <summary>検索・置換（見出しを含む全セル）</summary>
+          <label class="stack">検索語<input id="find" autocomplete="off"></label>
+          <label class="stack">置換後<input id="insert" autocomplete="off"></label>
+          <div class="row">
+            <button id="findNext">次を検索</button>
+            <button id="replaceAll">すべて置換</button>
+          </div>
+        </details>
+        <div class="row tools">
+          <select id="format" aria-label="保存形式" autocomplete="off">
+            <option value="csv">CSV</option>
+            <option value="tsv">TSV</option>
+          </select>
+          <select id="outputEncoding" aria-label="保存文字コード" autocomplete="off">
+            <option value="bom">UTF-8（BOMあり）</option>
+            <option value="plain">UTF-8（BOMなし）</option>
+          </select>
+        </div>
+        <div class="row">
+          <button id="save">ファイルに保存</button>
+          <button id="discard">表を破棄</button>
+        </div>
+        <p class="note">Excelで直接開くと先頭ゼロや日付が変わることがあります。すべて文字列として取り込んでください。</p>
+      </section>
+    </fieldset>
+    <dialog id="editor" aria-labelledby="editorTitle">
+      <strong id="editorTitle"></strong>
+      <textarea id="cell" rows="5" autocomplete="off" aria-label="編集する値"></textarea>
+      <small id="editNote"></small>
+      <p id="editError" role="alert"></p>
+      <div class="row">
+        <button id="commitCell">変更を反映</button>
+        <button id="closeCell">取消</button>
+      </div>
+    </dialog>
+    <dialog id="confirm" aria-labelledby="question">
+      <p id="question"></p>
+      <div class="row">
+        <button id="reject" autofocus>取消</button>
+        <button id="accept">続ける</button>
+      </div>
+    </dialog>
+  </section>
+
+  <section id="opsPane" aria-label="操作確認" hidden>
+    <p>架空フォーム専用です。データタブの表は使用しません。</p>
+    <p>① デモ画面で選択を開始し、青枠の要素をクリックします。Esc キーで取り消せます。</p>
+    <div class="row">
+      <button id="pick">要素を選択</button>
+      <button id="cancel" disabled>取消</button>
+    </div>
+    <p id="state" role="status">デモ画面を開いてください。</p>
+    <p id="target"></p>
+    <label for="value">② 試験値（プルダウンは選択肢の値）</label>
+    <textarea id="value" rows="3" maxlength="120" disabled></textarea>
+    <div class="row">
+      <button id="scroll" disabled>表示位置へ移動</button>
+      <button id="apply" disabled>反映</button>
+    </div>
+    <p>1回の反映で選択は終了します。確認ボタンは登録を行いません。</p>
+  </section>
 </body>
 </html>
