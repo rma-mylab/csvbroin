@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createBatch } from '../src/batch-state.mjs';
+import { serializeBatchResults } from '../src/batch-results.mjs';
 
 const states = batch => batch.snapshot().rows.map(row => row.state);
 
@@ -174,4 +175,24 @@ test('trusted zero-effect report permits explicit retry; an incomplete row does 
   assert(run.workerPartial(retry.token, 'scope'));
   assert.deepEqual(states(run), ['partial', 'pending']);
   assert(!run.retryFailed(1) && !run.resume());
+});
+
+test('finished result CSV is exactly two fields, with displayed row numbers and fixed labels', () => {
+  assert.equal(serializeBatchResults([2, 3, 4, 5, 21],
+    ['input-verified', 'failed-before-effect', 'partial', 'unknown', 'pending']),
+  '\uFEFF行番号,結果\r\n2,照合済み（登録なし）\r\n3,未実行のまま停止\r\n4,一部照合済み・再送不可\r\n' +
+  '5,結果不明・再送不可\r\n21,未処理\r\n');
+  assert.equal(serializeBatchResults([21], ['input-verified']), '\uFEFF行番号,結果\r\n21,照合済み（登録なし）\r\n');
+});
+
+test('result CSV rejects transient, unrecognized or untrusted fields without partial output', () => {
+  for (const state of ['input-pending-result', 'preflight', 'awaiting-demo-confirmation', 'demo-verified',
+    'https://example.invalid/CANARY', '=CANARY()', '__proto__', 'constructor', { state: 'pending' }, null]) {
+    assert.equal(serializeBatchResults([1, 2], ['input-verified', state]), null);
+  }
+  for (const numbers of [[], ['=CANARY()'], ['21'], [0], [-1], [1.5], [1, 1], [2, 1]]) {
+    assert.equal(serializeBatchResults(numbers, numbers.map(() => 'pending')), null);
+  }
+  assert.equal(serializeBatchResults([1], []), null);
+  assert.equal(serializeBatchResults(Array.from({ length: 21 }, (_, i) => i + 1), Array(21).fill('pending')), null);
 });
