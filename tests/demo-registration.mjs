@@ -215,8 +215,35 @@ try {
   assert.deepEqual(requests.map(x => x.item), ['M001', 'M002', 'A001', 'A002', 'A001', 'L001']);
   assert.match((await list())[1], /未処理/);
   assert(await el('demoContinue').isDisabled());
-  assert.deepEqual(outside, []);
   console.log('FICTIONAL_STOP_PASS: a sent row stays unknown on tab switching; no resend or later row');
+
+  // Defensive receiver checks. The previous row was accepted by the
+  // controlled receiver before the browser lost its acknowledgement.
+  const lost = accepted.at(-1);
+  assert.equal(lost.item, 'L001');
+  await page.bringToFront();
+  const replay = await page.evaluate(async data => {
+    const result = await fetch('/csvbroin-fictional-receipt', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+    });
+    return result.status;
+  }, { attempt: lost.attempt, item: lost.item, note: lost.note, region: lost.region });
+  assert.equal(replay, 409);
+  assert.equal(requests.at(-1).attempt, lost.attempt);
+  assert.equal(requests.at(-1).repeat, true);
+  await reset();
+  await prepare(columns + 'L001,切替する架空欄,N\n不明行の後続禁止,,S\n', 'auto');
+  await click('demoConsent');
+  await click('batchStart');
+  await awaitStatus('結果不明の行は再送しません');
+  assert.equal(accepted.length, 5);
+  assert.equal(requests.length, 8);
+  assert.equal(requests.at(-1).item, 'L001');
+  assert.notEqual(requests.at(-1).attempt, lost.attempt);
+  assert.equal(requests.at(-1).repeat, true);
+  assert.match((await list())[1], /未処理/);
+  assert.deepEqual(outside, []);
+  console.log('FICTIONAL_UNKNOWN_DEDUP_PASS: receiver rejects the old key and a new session for the same unknown record');
 } finally {
   releaseHold?.();
   await browser?.close();

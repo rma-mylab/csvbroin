@@ -104,8 +104,6 @@ function panel(text) {
     "  for (const id of ['batchStart', 'batchPause', 'batchResume', 'batchRetry', 'demoContinue']) $(id).disabled = true;");
   text = swap(text, "  say(s.active.record.number + '行目を照合中（登録なし）。');",
     "  say(s.active.record.number + '行目を転記・照合中です。');");
-  text = swap(text, "    phase: 'preparing', count: 0 };\n  paint(s);",
-    "    phase: 'preparing', count: 0 };\n  paint(s);");
   text = swap(text, "  send(s, { action: 'prepare', ordinal: row.position, windowId: s.windowId, steps: s.active.record.steps });",
     "  send(s, { action: 'prepare', ordinal: row.position, windowId: s.windowId, strategy: s.strategy, steps: s.active.record.steps });");
   text = swap(text, "function paused(s) {", "function armTerminal(s) {\n" +
@@ -210,6 +208,12 @@ export async function buildRegistrationCheck(parent) {
   }
   await copyFile(new URL('terminal-content.js', experiment), join(extension, 'terminal-content.js'));
   let html = await readFile(new URL('./csvbroin-demo.html', import.meta.url), 'utf8');
+  // Only the generated, controlled test page can fetch its one fixed
+  // receiver and load the fixture client. The extension CSP stays intact.
+  html = swap(html, "script-src 'unsafe-inline'; form-action 'none'",
+    "script-src 'unsafe-inline' http://127.0.0.1:41731/csvbroin-fictional-client.js; " +
+    "connect-src http://127.0.0.1:41731/csvbroin-fictional-receipt; form-action 'none'");
+
   html = swap(html, '<form id="demo" data-csvbroin="issue-3" autocomplete="off">',
     '<form id="demo" data-csvbroin="issue-3" data-registration-fixture="issue-7-fictional" autocomplete="off" ' +
     'action="/csvbroin-fictional-receipt" method="post">');
