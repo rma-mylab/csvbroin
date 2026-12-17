@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 export async function verifyPreflight({ panel, page, push }) {
   const at = id => panel.locator('#' + id);
   const list = at('preflightIssues');
+  const originalRange = await at('batchRange').inputValue();
   const buttons = list.getByRole('button');
   const upload = (name, text) => ({ name, mimeType: 'text/plain', buffer: Buffer.from(text) });
   const range = value => at('batchRange').evaluate((el, value) => {
@@ -122,5 +123,6 @@ export async function verifyPreflight({ panel, page, push }) {
     e.code === 'VALUE_INVALID' && e.outcome === 'not_executed'));
   await push('runDiagnosticCancel');
   await at('runDiagnostics').evaluate(el => { el.open = false; });
+  await range(originalRange);
   console.log('PREFLIGHT_PASS: aggregate invalid cells, exact paginated focus, stale list removal, 20-row guard and selected row 21, no input/click, redacted logs');
 }
