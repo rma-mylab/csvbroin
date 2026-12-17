@@ -26,7 +26,9 @@
     try { s.port.postMessage({ kind: 'end', code }); } catch {}
   }
   function pointing(s, column) {
-    if (!valid(s) || !Number.isSafeInteger(column) || column < 1 || s.fields.has(column) || s.fields.size >= 24) return finish(s, 'target');
+    if (!valid(s) || s.pendingPick || !Number.isSafeInteger(column) || column < 1 || s.fields.has(column) || s.fields.size >= 24) return finish(s, 'target');
+    releasePick(s);
+    s.pendingPick = true;
     const shield = document.createElement('div'), outline = document.createElement('div');
     s.shield = shield;
     s.pick = new AbortController();
@@ -42,7 +44,7 @@
     const options = { capture: true, signal: s.pick.signal };
     window.addEventListener('pointermove', event => {
       if (!valid(s)) return finish(s, 'context');
-      const selected = identity(under(event));
+      const selected = s.pendingPick ? identity(under(event)) : null;
       if (!selected) { outline.style.display = 'none'; return; }
       const r = selected.el.getBoundingClientRect();
       Object.assign(outline.style, { display: 'block', left: r.left + 'px', top: r.top + 'px',
@@ -52,12 +54,16 @@
       window.addEventListener(name, event => {
         event.preventDefault();
         event.stopImmediatePropagation();
-        if (name !== 'click' || !event.isTrusted || event.button !== 0) return;
+        if (!s.pendingPick || name !== 'click' || !event.isTrusted || event.button !== 0) return;
         if (!valid(s) || event.target !== shield) return finish(s, 'context');
         const field = identity(under(event));
         if (!field || [...s.fields.values()].some(other => other.el === field.el)) return finish(s, 'target');
         s.fields.set(column, field);
-        releasePick(s);
+        // Keep covering the page until the next mapping or an explicit
+        // row write, including the rest of this click/double-click gesture.
+        s.pendingPick = false;
+        outline.style.display = 'none';
+        shield.style.cursor = 'default';
         s.port.postMessage({ kind: 'mapped', column, field: field.field });
       }, options);
     }
@@ -89,7 +95,7 @@
     return null;
   }
   function prepare(s, rows) {
-    if (!valid(s) || s.pick || s.rows || !s.fields.size ||
+    if (!valid(s) || s.pendingPick || s.rows || !s.fields.size ||
         !Array.isArray(rows) || !rows.length || rows.length > 20) return finish(s, 'target');
     if (!rows.every(row => Array.isArray(row) && row.length === s.fields.size &&
       row.every(pair => Array.isArray(pair) && pair.length === 2 && s.fields.has(pair[0])) &&
@@ -104,6 +110,7 @@
   async function fill(s, position) {
     if (!s.rows || s.filling || position !== s.position || !s.rows[position - 1]) return finish(s, 'context');
     s.filling = true;
+    releasePick(s);
     const row = s.rows[position - 1], sent = new Set();
     let affected = false;
     const deadline = performance.now() + 8000;
@@ -157,7 +164,7 @@
         if (m?.action === 'begin' && !s.url && typeof m.url === 'string') {
           s.url = m.url;
           pointing(s, m.column);
-        } else if (m?.action === 'select' && s.url && !s.pick && !s.rows) pointing(s, m.column);
+        } else if (m?.action === 'select' && s.url && !s.pendingPick && !s.rows) pointing(s, m.column);
         else if (m?.action === 'preflight') prepare(s, m.rows);
         else if (m?.action === 'fill') void fill(s, m.position);
         else finish(s, 'context');

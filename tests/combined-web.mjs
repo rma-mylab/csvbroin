@@ -5,7 +5,7 @@ export const comboFixture = '<!doctype html><meta charset="utf-8"><link rel="ico
   '<label>地区 <select id="region"><option value="">空欄</option><option value="N">北</option><option value="S">南</option></select></label>' +
   '<input id="pass" type="password" autocomplete="current-password"><button type="submit">送信禁止</button>' +
   '<script>window.comboEvents=[];const f=document.getElementById("fictional");' +
-  'for(const t of ["input","change","submit","click"]) f.addEventListener(t,e=>{' +
+  'for(const t of ["input","change","submit","click","dblclick"]) f.addEventListener(t,e=>{' +
   'window.comboEvents.push([t,e.target.id]);if(t==="submit") e.preventDefault();});</script>';
 
 export async function verifyComboWeb({ context, ungranted, grantedOrigin, csv, until }) {
@@ -53,18 +53,21 @@ export async function verifyComboWeb({ context, ungranted, grantedOrigin, csv, u
   await act('click', 'webTab');
 
   const waitStatus = text => until(async () => (await act()).status.includes(text), 'Web state: ' + text);
-  async function choose(page, selector, count) {
+  async function choose(page, selector, count, double = false) {
     await page.bringToFront();
     await act('click', 'webPick');
     await until(() => page.evaluate(() => Array.from(document.documentElement.children)
       .some(node => node.style?.cursor === 'crosshair')), 'Web picker overlay missing');
     const box = await page.locator(selector).boundingBox();
     assert(box);
-    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    if (double) await page.mouse.dblclick(x, y);
+    else await page.mouse.click(x, y);
     await until(async () => (await act()).count === count, 'incorrect mapping count');
   }
   async function mapThree(page) {
-    await choose(page, '#item', 1);
+    await choose(page, '#item', 1, true);
+    assert.deepEqual(await effects(page), [], 'mapping must swallow the double-click gesture');
     await choose(page, '#note', 2);
     await choose(page, '#region', 3);
     await act('range', 'all');
