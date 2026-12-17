@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { serveDemo, demoUrl } from './serve-demo.mjs';
 import { verifyData } from './data-panel.mjs';
+import { verifyDiagnostics } from './diagnostics-panel.mjs';
 
 const dir = await mkdtemp(join(tmpdir(), 'csvbroin-mv3-'));
 const src = resolve('src');
@@ -229,6 +230,7 @@ try {
   await stopped();
   assert.equal(await page.locator('#result').textContent(), '未確認');
   console.log('SCOPE_PASS: changed URL, other active tab, no receiver on ungranted page, same-URL reload');
+  await verifyDiagnostics({ panel, page, context, push, choose, apply, stopped });
 
   // Open the browser-owned panel separately. Probe its extension document,
   // not the toolbar, physical display or native focus behavior.

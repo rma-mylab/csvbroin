@@ -10,6 +10,7 @@ textarea { box-sizing: border-box; width: 100%; margin: 4px 0 12px; }
 :focus-visible { outline: 3px solid #dd7500; outline-offset: 2px; }
 #state { background: #eaf5f8; padding: 10px; }
 #target { overflow-wrap: anywhere; white-space: pre-line; }
+#diagnosticPreview { max-height: 18rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 h1 { margin: 0; }
 .note, #warnings, #selection { margin: 8px 0; font-size: 13px; }

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>csvbroin | データと操作の確認</title>
   <link rel="stylesheet" href="panel.css">
-  <script src="panel.js" defer></script>
+  <script type="module" src="panel.js"></script>
   <script type="module" src="data.mjs"></script>
 </head>
 <body spellcheck="false" translate="no">
@@ -119,6 +119,18 @@
       <button id="apply" disabled>反映</button>
     </div>
     <p>1回の反映で選択は終了します。確認ボタンは登録を行いません。</p>
+    <details id="diagnostics">
+      <summary>診断ログ</summary>
+      <p>このパネルの操作確認だけを記録します。閉じると消えます。自動送信は行いません。持ち出しは所属組織の規程と承認に従ってください。</p>
+      <div class="row">
+        <button id="diagnosticShow">保存内容を表示</button>
+        <button id="diagnosticSave" disabled>表示内容を保存</button>
+        <button id="diagnosticCancel" disabled>取消</button>
+        <button id="diagnosticClear">記録を消去</button>
+      </div>
+      <p id="diagnosticStatus" role="status"></p>
+      <pre id="diagnosticPreview" tabindex="0" hidden></pre>
+    </details>
   </section>
 </body>
 </html>
