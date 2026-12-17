@@ -1,19 +1,44 @@
 import { batchSnapshot } from './plan.mjs';
 import { clearPreparationIssues, showPreparationIssues } from './preflight-panel.mjs';
 import { createBatch } from './batch-state.mjs';
+import { batchResultLabels, serializeBatchResults } from './batch-results.mjs';
 import { noteRun } from './diagnostics-panel.mjs';
 
 const $ = id => document.getElementById(id);
 const diagnostic = (...event) => noteRun('batch_run', ...event);
 const tabs = ['dataTab', 'opsTab', 'planTab', 'runTab'].map($);
-const labels = {
-  pending: '未処理', preflight: '照合中', 'input-pending-result': '実行中',
-  'input-verified': '照合済み（登録なし）', 'failed-before-effect': '未実行のまま停止',
-  partial: '一部照合済み・再送不可', unknown: '結果不明・再送不可',
-};
+const labels = { ...batchResultLabels, preflight: '照合中', 'input-pending-result': '実行中' };
 const recoverable = new Set(['IDENTITY', 'VALUE', 'CONDITION', 'TIME']);
 let live = null, requireReview = false;
 const say = text => { $('batchStatus').textContent = text; };
+let resultCSV = null;
+const resultURLs = new Set();
+
+function clearResult() {
+  resultCSV = null;
+  $('batchResultSave').disabled = true;
+  $('batchResultStatus').textContent = '';
+}
+function revokeResultURL(url) {
+  if (resultURLs.delete(url)) URL.revokeObjectURL(url);
+}
+$('batchResultSave').onclick = () => {
+  if (live || resultCSV === null || $('runPane').hidden) return;
+  let url;
+  try {
+    const link = document.createElement('a');
+    url = URL.createObjectURL(new Blob([resultCSV], { type: 'text/csv;charset=utf-8' }));
+    resultURLs.add(url);
+    link.href = url;
+    link.download = 'csvbroin-batch-results.csv';
+    link.click();
+    setTimeout(() => revokeResultURL(url), 30000);
+    $('batchResultStatus').textContent = 'CSVの保存を依頼しました。ダウンロードの完了を確認してください。';
+  } catch {
+    if (url) revokeResultURL(url);
+    $('batchResultStatus').textContent = 'CSVの保存を開始できませんでした。ダウンロード設定を確認してください。';
+  }
+};
 
 function paint(s) {
   const snap = s.machine.snapshot();
@@ -43,6 +68,13 @@ function finish(s, message) {
   lock(false);
   for (const id of ['batchStart', 'batchPause', 'batchResume', 'batchRetry']) $(id).disabled = true;
   say(message);
+  // finish is not reached while a row can resume or be retried. Never
+  // retain records, worker messages, or transient states for this export.
+  if (s.started) {
+    resultCSV = serializeBatchResults(s.rows.map(row => row.number),
+      s.machine.snapshot().rows.map(row => row.state));
+    $('batchResultSave').disabled = resultCSV === null;
+  }
 }
 function stop(s, reason, message, row = s.active, code = undefined) {
   if (s !== live) return;
@@ -141,6 +173,7 @@ $('batchPrepare').onclick = async () => {
   if (live || requireReview || $('runPane').hidden || tabs.some(tab => tab.disabled) ||
       !$('runAcknowledge').hidden) return;
   clearPreparationIssues();
+  clearResult();
   const all = $('batchRange').value === 'all';
   const s = { started: false, active: null, port: null, retry: null, pausePending: false };
   try {
@@ -202,4 +235,6 @@ window.addEventListener('pagehide', () => {
   const s = live;
   live = null;
   s?.port?.disconnect();
+  clearResult();
+  for (const url of resultURLs) revokeResultURL(url);
 });
