@@ -8,6 +8,7 @@ import { serveDemo, demoUrl } from './serve-demo.mjs';
 import { verifyData } from './data-panel.mjs';
 import { verifyDiagnostics } from './diagnostics-panel.mjs';
 import { verifyRun } from './run-panel.mjs';
+import { verifyBatch } from './batch-panel.mjs';
 import { verifyPlan } from './plan-panel.mjs';
 
 const dir = await mkdtemp(join(tmpdir(), 'csvbroin-mv3-'));
@@ -372,6 +373,10 @@ try {
   assert.equal(await native('diagnostics'), nativeDiagnosticsBeforePlan, 'run must not change the diagnostic buffer');
   console.log('SIDE_PANEL_RUN_PASS: real SIDE_PANEL authorizes execution separately; diagnostics unchanged');
   await verifyRun({ panel, page, push });
+  await context.setOffline(false);
+  await page.reload();
+  await context.setOffline(true);
+  await verifyBatch({ panel, page, push });
   assert.deepEqual(external, []);
   assert.deepEqual(errors, []);
   console.log('EXTENSION_PASS: no observed external HTTP(S)/WS requests or unhandled page errors');

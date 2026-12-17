@@ -21,6 +21,19 @@ export function selectedDataRow() {
   return { number: row + 1 - Number(table.header), columns: table.columns.slice(), values: selected.values.slice() };
 }
 
+export function batchDataRows(all) {
+  if (!table) throw Error('ROW_INVALID');
+  const start = Number(table.header);
+  if (all && table.rows.length - start > 20) throw Error('BATCH_LIMIT');
+  const indices = all ? table.rows.slice(start).map((_, i) => i + start) : [row];
+  if (!indices.length) throw Error('ROW_INVALID');
+  const columns = Object.freeze(table.columns.slice());
+  return indices.map(index => {
+    const source = selectedRecord(table, index);
+    return { id: source.id, number: index + 1 - start, columns, values: source.values.slice() };
+  });
+}
+
 const panes = ['data', 'ops', 'plan', 'run'];
 function switchPane(next) {
   if ($(next + 'Tab').disabled || $('pick').disabled || $('planPick').disabled || $('dataControls').disabled) return;
