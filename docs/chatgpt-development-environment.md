@@ -20,9 +20,9 @@ ChatGPTのスレッドを変えた後もインストール状態が残る保証�
 | ChatGPT / GitHubプラグイン | 利用可能 | 共通マニュアルのファイルと両repoのmain HEAD、対象repoのIssue・公開設定・権限を取得。Issue #9作成、作業ブランチ作成に成功 |
 | コード実行・Node.js・npm・Git | 利用可能 | コマンド実行。node v24.24.0、npm 11.21.3、git 2.56.1。バージョンは現セッションの観測値であり製品の指定版ではない |
 | ChatGPT内のChromium / Playwright | 起動不可（調査時点の経路） | Debian 13/x86_64。Playwright 1.62.1は存在するが、Chromium起動スクリプトの参照先 `/opt/codex/browsers/chromium` とPlaywrightのブラウザキャッシュに実体がなく、両経路の起動に失敗。GitHub Actions上の環境ではない。インストーラーのdry-runで配布CDN等を確認したが、当時の外部通信許可範囲外につき実ダウンロードは未実施。修復を前提としない |
-| ネットワーク／Git・npm依存取得 | 未検証 | コマンドの存在だけでは依存取得やGit通信の成功を示さない。必要になった段階で確認する |
-| Actions・runner・CI | 未検証 | 初期mainにworkflowなし。workflow一覧APIのfetchは許可対象外エラー。関連run/job/log/artifact操作機能はツール一覧で確認したが、実行・取得は未試験。ブラウザ検証の採用主経路として #3 の実証で確認する |
-| Chrome拡張・実ブラウザ・日本語画面 | 未検証 | 技術検証 #3 でテスト用Chrome版、sidePanel、要素選択・入力・イベント反映を確認。CIでの拡張起動/サイドパネル検証可否も未確定 |
+| ネットワーク／Git・npm依存取得 | 条件付き | ChatGPT内の直接Git/npm通信は未検証。Actionsでは #11 の最終runで npm ci とPlaywrightのOS依存・Chromium取得に成功 |
+| Actions・runner・CI | 利用可能（先行検証） | #11 / PR #12 にて [run 49943844626](https://github.com/rma-mylab/csvbroin/actions/runs/49943844626)、attempt 1、対象HEAD `9c87452e1fbde99098ee0b8107959a622488dcf6`、最終conclusion success。GitHubプラグインでrun/job/logを取得。Ubuntu 26.04.1 LTS、Node v24.22.3、npm 11.19.1、Playwright 1.62.1、Chromium 151.0.7922.34。PRは承認待ちでmain未反映 |
+| 実ブラウザ・Chrome拡張・日本語画面 | 条件付き | Actionsで同梱Chromiumの永続コンテキスト起動、架空ローカルHTMLのDOM取得・日本語入力・クリック・結果照合に成功。Manifest V3拡張読み込み、sidePanel、要素選択・実画面/日本語フォント・閉域実機は未検証、#3で確認 |
 | artifact取得・ZIP・実際の閉域動作 | 未検証 | 初回の必要な実装/配布で確認する。利用環境のインストール可否は管理者確認済み。Chrome版・運用ポリシーの詳細と閉域実動作は別確認 |
 | 公開範囲・費用 | 条件付き | 公開・MIT repoと書き込み権限をAPIで確認。Actions実行時の条件・費用等は必要な場合のみ確認し、無断で有料サービスや権限拡大を導入しない |
 
@@ -51,18 +51,27 @@ ChatGPTのスレッドを変えた後もインストール状態が残る保証�
 - 記録の正本：AGENTS＝継続ルール、個別リファレンス＝環境・検証方針、Issue＝仕様、PR＝差分・検証・承認・次工程、Actions＝実行証跡、Releases＝正式配布、必要なCHANGELOG＝重要変更。重複資料を作らない。
 - 初回の環境文書のみの変更（#9）はアプリが未実装のため、変更箇所の読み直し・主要参照と方針の整合確認・管理者レビューに限定する。
 
-## CI・配布方針（主経路として採用、設定は未実装）
+## CI・配布方針（主経路として採用、先行環境構築PR #12で実測済み・main未反映）
 
-- 技術検証 #3 の実装・初回CIに環境検証を組み込み、別の専用調査は不要とする。必要なPlaywright版/lockfileを管理し、ActionsでChromium本体と必要なOS依存を取得（候補: `npm ci`、`npx playwright install --with-deps chromium`）。Playwright付属のChromiumと永続コンテキストでManifest V3拡張の読み込み、サービスワーカー、コンテンツスクリプトを確認する。サイドパネルの実画面操作がCIで可能かも確認し、できない部分のみ実機へ切り分ける。実際の起動・読み込み・操作・成果物を確認するまでは未検証とする。[Playwright拡張機能試験](https://playwright.dev/docs/chrome-extensions)・[CI公式ガイド](https://playwright.dev/docs/ci)を参照。
-- 技術検証 #3 で必要最小限のCIを整備する。Ubuntu標準ランナー、一つのジョブ、PR更新起動、同一PRの古いrunのキャンセル、15分程度のタイムアウト・14日程度の成果物保存期間を初期候補とし、必要に応じ調整。pushとPRの重複起動を避ける。文書のみならアプリ試験を省ける設計。ただし必須チェックの取りこぼしを防ぐ。
+- 管理者指示により #11 / PR #12 で先行CIを構築し、Node v24.22.3、Playwright 1.62.1、生成済みlockfileを保持。`npm ci --ignore-scripts --no-audit --no-fund`、`npx --no-install playwright install --with-deps --no-shell chromium`、`npm run test:browser` によるブラウザ実行を確認した。今後 #3 ではこの構成を活用してManifest V3拡張の読み込み、サービスワーカー、コンテンツスクリプト、サイドパネル検証可否を確認する。再調査を重複実施せず、できない部分のみ実機へ切り分ける。[Playwright拡張機能試験](https://playwright.dev/docs/chrome-extensions)・[CI公式ガイド](https://playwright.dev/docs/ci)を参照。
+- #11 / PR #12 の先行CIはUbuntu標準ランナー、一つのジョブ、PR更新起動、同一PRの古いrunのキャンセル、15分タイムアウト・contents: read・認証情報を保持しないcheckout。Playwright版/lockfileとNode版を固定し、OS/ブラウザ版を実行ログで記録。成果物保存期間14日程度は成果物が必要になった時の候補であり、先行CIはログのみ。pushとPRの重複起動を避ける。文書のみならアプリ試験を省ける設計。ただし必須チェックの取りこぼしを防ぐ。
 - checkout等は原則読み取り権限・不要な認証情報を残さず、外部Actionは信頼できるものを完全SHAで固定。依存を採用する場合はlockfile、npm ci等を使用。コスト削減目的で必要なチェックや安全条件を削らない。
 - 架空のCSVとローカルデモフォームを使う。必要な単体、ブラウザ操作、代表画面の日本語表示（必要時Noto CJK）・外部通信/例外を確認。拡張の実画面はCIでの可否を確認してから採用し、UIの全画面網羅や不要な専用試験はしない。
 - PRに検証対象HEAD、run ID/attempt、最終conclusion、ログ/必要な成果物の実確認を残す。旧run、途中結果、未取得artifactを合格としない。必要時だけ軽量artifactと実バイト/ハッシュ照合を採用。
 - 実機に切り分ける例：閉域・組織ポリシー・拡張機能のインストール/権限・サイドパネル固有挙動。CIで同一HEAD・実配布物を確認して目的を代替できる場合のみ管理者合意のもと省略。利用者への依頼は理由・範囲・合格条件を限定。
 - 配布は拡張機能ZIPを予定（#8）。開発artifactと正式Releaseを区別する。承認済みSHAからのZIP内容・ライセンス・必要ならチェックサムを照合し、正式公開は別途承認。公開済み資産を無断で置換しない。
 
+## 先行CI実測結果（2026-12-17 JST、#11 / PR #12）
+
+| 実行 | 対象HEADと結果 |
+| --- | --- |
+| [初回run 49943652596](https://github.com/rma-mylab/csvbroin/actions/runs/49943652596) | `817fdb87df9b80312e73f2e2d8ced4aeff169b94` / attempt 1 / success。npm install、lockfile取得、Chromium・OS依存導入、最小操作試験に合格 |
+| [run 49943844626](https://github.com/rma-mylab/csvbroin/actions/runs/49943844626) | `9c87452e1fbde99098ee0b8107959a622488dcf6` / attempt 1 / success。実際のcheckout HEAD一致、npm ci、ブラウザ導入・起動、ローカルHTMLのDOM取得・日本語入力・クリック・結果照合が成功。最終run開始から更新まで約32秒（費用や将来の実行時間の保証ではない） |
+
+ログ（job 153938436802）で `PLAYWRIGHT_VERSION=1.62.1`、`CHROMIUM_VERSION=Chrome/151.0.7922.34`、`BROWSER_SMOKE_PASS: local file, DOM, Japanese input, click, result` および全ステップのsuccessを照合した。先行PRのlockfileとworkflowを再取得し作成内容と一致。成果物ZIP/拡張機能/sidePanel/日本語画面の目視/閉域実機/意図的な異常系CI実行は未検証。アサーション失敗は非ゼロ終了する構成だが、故意にCIを失敗させる試験は行っていない。
+
 ## 未確認・引継ぎ
-- 次工程は #3（Manifest V3/サイドパネル、要素識別、権限、デモ）。初回CIでGitHub Actions上のChromium起動・拡張読み込みを実測する。今はアプリ/CI未実装であり、実行可能な製品はない。
+- 次工程は #11 / PR #12 と #9 / PR #10 の承認・統合後、#3（Manifest V3/サイドパネル、要素識別、権限、デモ）。単体ブラウザ起動は先行実測済み、拡張読み込み・実機固有機能は未検証。アプリ未実装であり、実行可能な製品はない。
 - 次セッションではAGENTS、本書、最新main/Issue/PRと承認範囲を先に確認。環境変化やエラーがある場合のみ差分調査する。日付だけを理由に全項目再試験しない。
 - 共通マニュアルは参照専用。知見共有は任意で、利用者の明示依頼なしに投稿しない。
 
@@ -71,3 +80,4 @@ ChatGPTのスレッドを変えた後もインストール状態が残る保証�
 | --- | --- |
 | 2026-12-17 | #9 共通マニュアルに基づく初期環境確認、セキュリティ範囲、Issue/PR・承認・CI方針を整備 |
 | 2026-12-17 | #9/PR #10 ChatGPT内のChromiumの再調査と管理者方針に基づき、継続ブラウザ検証の主経路をGitHub Actionsに明確化 |
+| 2026-12-17 | #11/PR #12 GitHub ActionsでPlaywright/Chromiumの起動・ローカルHTML操作・npm ciによる再現を実測し、証跡を追記（いずれも承認待ち） |
