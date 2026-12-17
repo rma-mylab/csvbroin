@@ -9,6 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright';
 import { runInNewContext } from 'node:vm';
 import { buildKit, demoName, demoMatch } from './demo-file-kit.mjs';
+import { verifyNativeFileBatch } from './demo-file-batch.mjs';
 
 // Exercise the Windows file URL and standard Chromium permission on a disposable host.
 assert.equal(process.platform, 'win32');
@@ -294,6 +295,7 @@ try {
     assert.equal(await page.locator('#item').inputValue(), '架空の品名 001');
     assert.equal(await page.locator('#planDemoClicks').getAttribute('data-count'), '0');
     console.log('FILE_RUN_PASS: explicit single row, no registration');
+    await verifyNativeFileBatch({ view, page, until, downloads: join(root, 'batch-downloads') });
     await page.close();
 
     const other = await openFile(pathToFileURL(second).href, true);
