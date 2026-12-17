@@ -8,6 +8,8 @@ const controls = Object.freeze({
   item: 'text',
   note: 'textarea',
   region: 'select',
+  enabled: 'checkbox',
+  priority: 'radio',
   bottom: 'text',
   search: 'search',
   preview: 'preview',
@@ -20,8 +22,13 @@ export const demoConstants = Object.freeze({
   noteExample: '確認用のメモ',
   regionNorth: 'N',
   regionSouth: 'S',
+  enabledOn: '1', enabledOff: '0', priorityNormal: 'normal', priorityUrgent: 'urgent',
 });
-const selectConstants = new Set(['regionNorth', 'regionSouth']);
+const constantsByKind = new Map([
+  ['select', ['regionNorth', 'regionSouth']], ['checkbox', ['enabledOn', 'enabledOff']],
+  ['radio', ['priorityNormal', 'priorityUrgent']], ['text', ['itemExample', 'noteExample']],
+  ['textarea', ['itemExample', 'noteExample']],
+]);
 
 export class ScenarioError extends Error {
   constructor(code) {
@@ -53,7 +60,7 @@ function array(list, max) {
 function hasKey(table, key) {
   return typeof key === 'string' && Object.hasOwn(table, key);
 }
-function canonicalSource(src, used, type) {
+function canonicalSource(src, used, kind) {
   must(src && typeof src === 'object' && Object.hasOwn(Object.getOwnPropertyDescriptor(src, 'kind') || {}, 'value'));
   if (src.kind === 'column') {
     record(src, 'kind', 'slot');
@@ -63,7 +70,7 @@ function canonicalSource(src, used, type) {
   }
   record(src, 'kind', 'key');
   must(src.kind === 'constant' && hasKey(demoConstants, src.key) &&
-    selectConstants.has(src.key) === (type === 'select'), 'CONSTANT');
+    constantsByKind.get(kind)?.includes(src.key), 'CONSTANT');
   return { kind: 'constant', key: src.key };
 }
 function canonicalStep(step, used) {
@@ -73,9 +80,9 @@ function canonicalStep(step, used) {
     case 'select':
       record(step, 'type', 'targetKey', 'source');
       must(hasKey(controls, step.targetKey) && (step.type === 'select'
-        ? controls[step.targetKey] === 'select'
+        ? ['select', 'checkbox', 'radio'].includes(controls[step.targetKey])
         : ['text', 'textarea'].includes(controls[step.targetKey])), 'TARGET');
-      return { type: step.type, targetKey: step.targetKey, source: canonicalSource(step.source, used, step.type) };
+      return { type: step.type, targetKey: step.targetKey, source: canonicalSource(step.source, used, controls[step.targetKey]) };
     case 'click':
       record(step, 'type', 'targetKey', 'purpose');
       must(['search', 'preview', 'register'].includes(step.purpose) &&

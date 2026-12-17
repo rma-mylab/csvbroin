@@ -7,6 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { serveDemo, demoUrl } from './serve-demo.mjs';
 import { verifyData } from './data-panel.mjs';
 import { verifyDiagnostics } from './diagnostics-panel.mjs';
+import { verifyRun } from './run-panel.mjs';
 import { verifyPlan } from './plan-panel.mjs';
 
 const dir = await mkdtemp(join(tmpdir(), 'csvbroin-mv3-'));
@@ -282,7 +283,13 @@ try {
       doc.getElementById('planSourceType').dispatchEvent(new views[0].Event('change'));
       doc.getElementById('planAdd').click();
     }
+    if (action === 'runPrepare') {
+      doc.getElementById('runTab').click();
+      doc.getElementById('runPrepare').click();
+    }
+    if (action === 'runStart') doc.getElementById('runStart').click();
     return { selected: !doc.getElementById('apply').disabled, state: doc.getElementById('state').textContent,
+      runReady: !doc.getElementById('runStart').disabled, runStatus: doc.getElementById('runStatus').textContent,
       planReady: !doc.getElementById('planUseTarget').disabled,
       planCount: doc.getElementById('planSteps').children.length };
   }, action);
@@ -356,6 +363,15 @@ try {
   const nativeDiagnosticsAfterPlan = await native('diagnostics');
   assert.equal(nativeDiagnosticsAfterPlan, nativeDiagnosticsBeforePlan, 'plan actions must not reach the diagnostic buffer');
   console.log('SIDE_PANEL_DIAGNOSTICS_PASS: manual operation recorded in actual SIDE_PANEL; plan excluded');
+  await native('runPrepare');
+  await waitFor(async () => (await native('status'))?.runReady, 'native panel run did not prepare');
+  assert.equal(await page.locator('#item').inputValue(), '架空の品名 002');
+  await native('runStart');
+  await waitFor(async () => (await native('status'))?.runStatus.includes('1件を照合'), 'native panel run did not finish');
+  assert.equal(await page.locator('#item').inputValue(), '架空の品名 001');
+  assert.equal(await native('diagnostics'), nativeDiagnosticsBeforePlan, 'run must not change the diagnostic buffer');
+  console.log('SIDE_PANEL_RUN_PASS: real SIDE_PANEL authorizes execution separately; diagnostics unchanged');
+  await verifyRun({ panel, page, push });
   assert.deepEqual(external, []);
   assert.deepEqual(errors, []);
   console.log('EXTENSION_PASS: no observed external HTTP(S)/WS requests or unhandled page errors');

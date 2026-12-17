@@ -11,6 +11,7 @@
     input, select, button, textarea { padding: 6px; font: inherit; }
     input[type=text], textarea { width: 95%; }
     fieldset { margin: 20px 0; }
+    [hidden] { display: none !important; }
     #lower { margin-top: 80vh; }
   </style>
 </head>
@@ -29,9 +30,16 @@
     <button type="button" id="preview" data-plan-key="preview" data-action="demo-check"><span>確認する（登録なし）</span></button>
     <output id="result" data-count="0">未確認</output>
     <output id="events" data-input="0" data-change="0">入力イベントなし</output>
+    <label><input type="checkbox" id="demoEnabled" name="demoEnabled" data-plan-key="enabled"> 有効</label>
+    <fieldset>
+      <legend>架空の優先度</legend>
+      <label><input type="radio" id="demoPriority" name="demoPriority" value="normal" data-plan-key="priority" checked> 通常</label>
+      <label><input type="radio" id="demoPriorityOther" name="demoPriority" value="urgent"> 至急</label>
+    </fieldset>
+    <button id="demoSearch" type="button" data-plan-key="search" data-action="demo-search">検索の例</button>
+    <output id="demoSearchResult" data-request="0" data-completed="0" hidden>未検索</output>
     <details id="planDemo">
       <summary>手順設定の確認用（このボタンで実登録はしません）</summary>
-      <button id="demoSearch" type="button" data-plan-key="search" data-action="demo-search">検索の例</button>
       <button id="demoRegister" type="button" data-plan-key="register" data-action="demo-register">登録の例（設計のみ）</button>
       <output id="planDemoClicks" data-count="0">操作 0 回</output>
     </details>
@@ -65,7 +73,19 @@
       out.dataset.count = String(Number(out.dataset.count) + 1);
       out.textContent = '操作 ' + out.dataset.count + ' 回';
     };
-    document.querySelector('#demoSearch').onclick = countPlanClicks;
+    document.querySelector('#demoSearch').onclick = () => {
+      countPlanClicks();
+      const out = document.querySelector('#demoSearchResult');
+      const seq = String(Number(out.dataset.request) + 1);
+      out.dataset.request = seq;
+      out.hidden = true;
+      setTimeout(() => {
+        if (out.dataset.request !== seq || !out.isConnected) return;
+        out.dataset.completed = seq;
+        out.textContent = '架空の検索結果：入力できます';
+        out.hidden = false;
+      }, 150);
+    };
     document.querySelector('#demoRegister').onclick = countPlanClicks;
     document.querySelector('#replace').onclick = () => {
       const old = document.querySelector('#item');

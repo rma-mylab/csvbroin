@@ -44,6 +44,8 @@
     else if (el.localName === 'select' && !el.multiple) kind = 'select';
     else if (el.localName === 'button' && el.type === 'button' && el.id === 'preview' &&
       el.dataset.action === 'demo-check' && !el.matches('[formaction],[popovertarget],[commandfor]')) kind = 'button';
+    else if (planning && el.localName === 'input' && el.type === 'checkbox' && el.id === 'demoEnabled') kind = 'checkbox';
+    else if (planning && el.localName === 'input' && el.type === 'radio' && el.id === 'demoPriority') kind = 'radio';
     else if (planning && el.localName === 'button' && el.type === 'button' &&
       ((el.id === 'demoSearch' && el.dataset.action === 'demo-search') ||
        (el.id === 'demoRegister' && el.dataset.action === 'demo-register')) &&
@@ -69,6 +71,7 @@
     if (planning) {
       const known = [
         ['item', 'text', 'item'], ['note', 'textarea', '', 'note'], ['region', 'select', ''],
+        ['enabled', 'checkbox', 'demoEnabled', 'demoEnabled'], ['priority', 'radio', 'demoPriority', 'demoPriority'],
         ['bottom', 'text', 'bottom'], ['search', 'button', 'demoSearch'],
         ['preview', 'button', 'preview'], ['register', 'button', 'demoRegister'],
       ].find(([code, type, id, name]) =>

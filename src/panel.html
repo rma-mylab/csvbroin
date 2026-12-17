@@ -5,9 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>csvbroin | データと操作の確認</title>
   <link rel="stylesheet" href="panel.css">
+  <script src="record-contract.js" defer></script>
   <script type="module" src="panel.js"></script>
   <script type="module" src="data.mjs"></script>
   <script type="module" src="plan.mjs"></script>
+  <script type="module" src="run-panel.mjs"></script>
 </head>
 <body spellcheck="false" translate="no">
   <h1>csvbroin <small>技術検証</small></h1>
@@ -16,6 +18,7 @@
     <button id="dataTab" aria-controls="dataPane" aria-pressed="true">データ</button>
     <button id="opsTab" aria-controls="opsPane" aria-pressed="false">操作確認</button>
     <button id="planTab" aria-controls="planPane" aria-pressed="false">操作設定</button>
+    <button id="runTab" aria-controls="runPane" aria-pressed="false">試験実行</button>
   </nav>
 
   <section id="dataPane" aria-label="表データ">
@@ -181,6 +184,21 @@
         <button id="planLoadCommit">この手順に置き換える</button>
       </div>
     </dialog>
+  </section>
+  <section id="runPane" aria-label="1行の試験実行" hidden>
+    <p>架空フォームだけで、データタブの選択1行を試します。登録は行いません。</p>
+    <p class="note">地区は N/S、有効は 0/1、優先度は normal/urgent。結果を画面で確認してください。</p>
+    <div class="row">
+      <button id="runPrepare">実行前に確認</button>
+      <button id="runCancel" disabled>中止</button>
+    </div>
+    <p id="runStatus" role="status">データを1行選び、操作設定で手順を用意してください。</p>
+    <section id="runPreview" hidden aria-label="実行予定">
+      <p id="runQuote"></p>
+      <ol id="runSteps"></ol>
+      <button id="runStart" disabled>この1行を試す（登録なし）</button>
+    </section>
+    <button id="runAcknowledge" hidden>画面を確認しました</button>
   </section>
 </body>
 </html>

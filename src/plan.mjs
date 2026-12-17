@@ -1,4 +1,5 @@
-import { scenarioTableView } from './data.mjs';
+import { scenarioTableView, selectedDataRow } from './data.mjs';
+import { compileRecord } from './record-plan.mjs';
 import {
   SCENARIO_VERSION, DEMO_SCOPE, MAX_SCENARIO_BYTES, MAX_SCENARIO_STEPS, ScenarioError,
   demoHeadings, demoConstants, encodeScenario, parseScenario, resolveScenarioColumns, validateScenario,
@@ -6,7 +7,7 @@ import {
 
 const $ = id => document.getElementById(id);
 const labels = Object.freeze({
-  item: '品名', note: 'メモ', region: '地区', bottom: 'スクロール確認用',
+  item: '品名', note: 'メモ', region: '地区', enabled: '有効', priority: '優先度', bottom: 'スクロール確認用',
   search: '検索の例', preview: '確認する（登録なし）', register: '登録の例（設計のみ）',
 });
 const commands = Object.freeze({
@@ -17,6 +18,10 @@ const conditions = Object.freeze({
   'item-visible': '品名欄が見える', 'demo-search-result': '架空の検索結果が見える',
   'demo-preview-result': '確認結果が見える', 'demo-registration-marker': '登録結果の目印（設計のみ）',
 });
+const choices = new Map([
+  ['region', ['regionNorth', 'regionSouth']], ['enabled', ['enabledOn', 'enabledOff']],
+  ['priority', ['priorityNormal', 'priorityUrgent']],
+]);
 const purposes = Object.freeze({ search: '検索', preview: '確認', register: '登録（実行しない）' });
 const reasons = Object.freeze({
   READY: '照合済み', REMAP: '再割当が必要', NO_HEADER: '見出しのある表がありません',
@@ -59,6 +64,11 @@ function selectedColumns(current) {
   }));
 }
 
+export function runSnapshot() {
+  if (editing >= 0 || pending || $('planPick').disabled) throw Error('EDITING');
+  return compileRecord(scenario, selectedDataRow(), selectedColumns(view()));
+}
+
 function form() {
   const type = $('planType').value;
   const withSource = type === 'fill' || type === 'select';
@@ -71,7 +81,7 @@ function form() {
   $('planConstantLabel').hidden = columns;
   $('planConditionLabel').hidden = !withCondition;
   $('planTimeoutLabel').hidden = type !== 'wait';
-  const keys = type === 'select' ? ['regionNorth', 'regionSouth'] : ['itemExample', 'noteExample'];
+  const keys = type === 'select' ? (choices.get(target) ?? []) : ['itemExample', 'noteExample'];
   options($('planConstant'), keys.map(k => [k, demoConstants[k]]));
   const current = view();
   options($('planColumn'), [['', '列を選択'], ...current.all.map(c => [String(c.id), describeColumn(c)])]);
@@ -190,8 +200,7 @@ document.addEventListener('plan-target', event => {
   target = event.detail;
   const t = $('planType');
   if (target in purposes) t.value = 'click';
-  else if (target === 'region' && t.value !== 'scroll') t.value = 'select';
-  else if (target !== 'region' && t.value !== 'scroll') t.value = 'fill';
+  else if (t.value !== 'scroll') t.value = choices.has(target) ? 'select' : 'fill';
   form();
 });
 options($('planCondition'), Object.entries(conditions));
