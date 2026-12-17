@@ -8,7 +8,8 @@ const definitions = Object.freeze({
   ACTION_REQUESTED: [['dispatch'], 'progress', '操作を要求しました。この時点では結果は確定していません。'],
   ACTION_VERIFIED: [['verify_result'], 'verified', '試験操作の結果を照合しました。'],
   PICK_CANCELLED: [['binding', 'identify', 'ready'], 'not_executed', '要素選択を取り消しました。'],
-  CONTENT_UNAVAILABLE: [['binding'], 'not_executed', '対象ページから応答がありません。権限と対象ページを確認してください。'],
+  CONTENT_UNAVAILABLE: [['binding'], 'not_executed', '架空デモとの接続を確認できません。対象ページと拡張のサイト権限を確認してください。'],
+  PANEL_CONTEXT_UNAVAILABLE: [['binding'], 'not_executed', '操作するウィンドウを確認できません。'],
   CONTEXT_CHANGED: [['binding', 'identify', 'ready', 'verify_target'], 'not_executed', '対象タブ・画面が変わったため、操作前に停止しました。'],
   CONTEXT_CHANGED_RESULT_UNKNOWN: [['dispatch', 'verify_result'], 'unknown', '対象画面が変わり、操作結果を確認できません。再操作前に対象画面を確認してください。'],
   TARGET_AMBIGUOUS: [['identify', 'verify_target'], 'not_executed', '対象が複数一致しました。対象を再選択してください。'],
@@ -73,7 +74,7 @@ export function createDiagnosticLog({ extensionVersion, browserMajor, now = () =
         typeof code !== 'string' || !Object.hasOwn(definitions, code)) return false;
     const [phases, outcome, summary] = definitions[code];
     if (!phases.includes(phase) || (operation === 'pick' && outcome === 'unknown') ||
-        (['PICK_REQUESTED', 'TARGET_SELECTED', 'PICK_CANCELLED', 'CONTENT_UNAVAILABLE'].includes(code) && operation !== 'pick') ||
+        (['PICK_REQUESTED', 'TARGET_SELECTED', 'PICK_CANCELLED', 'CONTENT_UNAVAILABLE', 'PANEL_CONTEXT_UNAVAILABLE'].includes(code) && operation !== 'pick') ||
         (['ACTION_REQUESTED', 'ACTION_VERIFIED'].includes(code) && operation === 'pick')) return false;
     const time = sampleTime();
     if (startMs === null) startMs = time;

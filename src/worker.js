@@ -2,7 +2,8 @@
 importScripts('record-contract.js', 'run-worker.js');
 const DEMO = 'http://127.0.0.1:41731/csvbroin-demo.html';
 const PANEL = chrome.runtime.getURL('panel.html');
-const denied = '停止：架空デモを開き、拡張のサイト権限を確認してください。';
+const denied = '停止：架空デモとの接続を確認できません。対象ページと拡張のサイト権限を確認してください。';
+const unboundPanel = '停止：操作するウィンドウを確認できません。';
 const changed = '停止：タブ・画面・接続が変わりました。再選択してください。';
 const planTargets = new Set(['item', 'note', 'region', 'enabled', 'priority', 'bottom', 'search', 'preview', 'register']);
 const sessions = new Set();
@@ -95,9 +96,10 @@ async function command(s, msg) {
       s.phase = 'binding';
       s.windowId = id;
       s.panelDocument = await panelDocument(s.panel.sender, id);
-      if (!s.panelDocument) return end(s, denied, interrupted(s, 'context'));
+      if (!s.panelDocument) return end(s, unboundPanel, diagnostic('binding', 'PANEL_CONTEXT_UNAVAILABLE'));
       if (!sessions.has(s)) return;
-      s.tabId = await activeTab(id);
+      try { s.tabId = await activeTab(id); }
+      catch { return end(s, denied, diagnostic('binding', 'CONTENT_UNAVAILABLE')); }
       if (!sessions.has(s)) return;
       // Only a top-frame message can solicit this one-use, document-bound return port.
       s.nonce = crypto.randomUUID();
@@ -184,7 +186,7 @@ chrome.runtime.onConnect.addListener(port => {
 chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
   runner.activate(tabId, windowId);
   for (const s of sessions) {
-    if (s.windowId === windowId && s.tabId !== tabId) end(s, changed, interrupted(s, 'context'));
+    if (s.windowId === windowId && s.tabId !== undefined && s.tabId !== tabId) end(s, changed, interrupted(s, 'context'));
   }
 });
 function invalidate(tabId) {

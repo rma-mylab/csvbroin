@@ -19,6 +19,20 @@ export async function verifyDiagnostics({ panel, page, context, push, choose, ap
   await at('diagnostics').evaluate(details => { details.open = true; });
   await push('diagnosticClear');
 
+  const unresolved = await panel.evaluate(() => new Promise(resolve => {
+    const port = chrome.runtime.connect({ name: 'panel' });
+    port.onMessage.addListener(msg => { resolve(msg); port.disconnect(); });
+    port.postMessage({ action: 'pick', windowId: -1 });
+  }));
+  assert.equal(unresolved.diagnosticCode, 'PANEL_CONTEXT_UNAVAILABLE');
+  assert.match(unresolved.text, /操作するウィンドウを確認できません/);
+  const notDemo = await context.newPage();
+  try {
+    await notDemo.bringToFront();
+    await push('pick');
+    await stopped();
+    assert.match(await at('state').textContent(), /架空デモとの接続を確認できません/);
+  } finally { await notDemo.close(); }
   await page.bringToFront();
   await context.setOffline(true);
   assert.equal(await page.evaluate(() => navigator.onLine), false);
@@ -49,6 +63,7 @@ export async function verifyDiagnostics({ panel, page, context, push, choose, ap
   const preview = await at('diagnosticPreview').textContent();
   assert(preview && !preview.includes(marker), 'private canary leaked in preview');
   const parsed = JSON.parse(preview);
+  assert(parsed.events.some(e => e.code === 'CONTENT_UNAVAILABLE' && e.outcome === 'not_executed'));
   assert(parsed.events.some(e => e.code === 'TARGET_AMBIGUOUS' && e.outcome === 'not_executed'));
   assert(parsed.events.some(e => e.code === 'CONTEXT_CHANGED' && e.outcome === 'not_executed'));
   assert.equal(parsed.events.at(-1).operation, 'check_button');
