@@ -1,15 +1,30 @@
-import { createDiagnosticLog, diagnosticFilename, readChromiumMajor } from './diagnostics.mjs';
+import { createDiagnosticLog, createRunDiagnosticLog, diagnosticFilename, runDiagnosticFilename,
+  readChromiumMajor } from './diagnostics.mjs';
+
+const versions = () => ({
+  extensionVersion: chrome.runtime.getManifest().version,
+  browserMajor: readChromiumMajor(navigator.userAgentData?.brands),
+});
 
 export function bindDiagnostics(byId) {
-  const section = byId('diagnostics');
-  const preview = byId('diagnosticPreview');
-  const status = byId('diagnosticStatus');
-  const save = byId('diagnosticSave');
-  const cancel = byId('diagnosticCancel');
-  const log = createDiagnosticLog({
-    extensionVersion: chrome.runtime.getManifest().version,
-    browserMajor: readChromiumMajor(navigator.userAgentData?.brands),
-  });
+  return bind(byId, 'diagnostic', diagnosticFilename, createDiagnosticLog(versions()));
+}
+
+let recordRun = null;
+export function bindRunDiagnostics(byId) {
+  try { recordRun = bind(byId, 'runDiagnostic', runDiagnosticFilename, createRunDiagnosticLog(versions())); }
+  catch { /* Diagnostic setup cannot block execution. */ }
+}
+export function noteRun(...event) {
+  try { recordRun?.(...event); } catch { /* Diagnostic recording cannot block execution. */ }
+}
+
+function bind(byId, prefix, filename, log) {
+  const section = byId(prefix + 's');
+  const preview = byId(prefix + 'Preview');
+  const status = byId(prefix + 'Status');
+  const save = byId(prefix + 'Save');
+  const cancel = byId(prefix + 'Cancel');
   let snapshot = null;
   const links = new Set();
 
@@ -23,7 +38,7 @@ export function bindDiagnostics(byId) {
     preview.textContent = '';
     status.textContent = message;
   }
-  byId('diagnosticShow').onclick = () => {
+  byId(prefix + 'Show').onclick = () => {
     snapshot = log.snapshot();
     preview.textContent = snapshot;
     preview.hidden = false;
@@ -31,7 +46,7 @@ export function bindDiagnostics(byId) {
     status.textContent = 'この表示と同じ内容を保存します。';
   };
   cancel.onclick = () => closePreview('保存を取り消しました。記録は残っています。');
-  byId('diagnosticClear').onclick = () => {
+  byId(prefix + 'Clear').onclick = () => {
     log.clear();
     closePreview('パネル内の診断記録を消去しました。保存済みファイルは変更していません。');
   };
@@ -45,7 +60,7 @@ export function bindDiagnostics(byId) {
       const link = document.createElement('a');
       url = URL.createObjectURL(new Blob([snapshot], { type: 'application/json;charset=utf-8' }));
       links.add(url);
-      link.download = diagnosticFilename;
+      link.download = filename;
       link.href = url;
       link.click();
       setTimeout(() => release(url), 30000);
@@ -60,5 +75,5 @@ export function bindDiagnostics(byId) {
     log.clear();
     for (const url of links) release(url);
   });
-  return (operation, phase, code) => log.record(operation, phase, code);
+  return (...event) => log.record(...event);
 }
