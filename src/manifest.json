@@ -1,0 +1,21 @@
+{
+  "manifest_version": 3,
+  "minimum_chrome_version": "116",
+  "name": "csvbroin | 架空フォーム検証",
+  "description": "指定のローカルデモで1要素ずつ選択・入力を確認します。業務利用・登録はできません。",
+  "version": "0.1.0",
+  "permissions": ["sidePanel"],
+  "action": { "default_title": "csvbroin を開く" },
+  "side_panel": { "default_path": "panel.html" },
+  "background": { "service_worker": "worker.js" },
+  "content_scripts": [{
+    "matches": ["http://127.0.0.1/csvbroin-demo.html"],
+    "include_globs": ["http://127.0.0.1:41731/csvbroin-demo.html"],
+    "run_at": "document_start",
+    "all_frames": false,
+    "js": ["content.js"]
+  }],
+  "content_security_policy": {
+    "extension_pages": "default-src 'self'; object-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'"
+  }
+}

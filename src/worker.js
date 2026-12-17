@@ -1,0 +1,125 @@
+'use strict';
+const DEMO = 'http://127.0.0.1:41731/csvbroin-demo.html';
+const PANEL = chrome.runtime.getURL('panel.html');
+const denied = '停止：架空デモを開き、拡張のサイト権限を確認してください。';
+const changed = '停止：タブ・画面・接続が変わりました。再選択してください。';
+const sessions = new Set();
+const pending = new Map();
+
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
+});
+
+function end(s, text) {
+  if (!sessions.delete(s)) return;
+  clearTimeout(s.timer);
+  pending.delete(s.nonce);
+  s.page?.disconnect();
+  // The panel closes its own end of this port after reading the final status.
+  if (text) {
+    try { s.panel.postMessage({ phase: 'end', text }); } catch { /* panel closed */ }
+  }
+}
+
+function reply(s, message) {
+  if (!sessions.has(s)) return;
+  try { s.panel.postMessage(message); } catch { end(s); }
+}
+
+async function activeTab(id) {
+  const [tab] = await chrome.tabs.query({ active: true, windowId: id });
+  if (!tab || tab.discarded || tab.status !== 'complete') throw Error('inactive');
+  return tab.id;
+}
+
+async function command(s, msg) {
+  try {
+    if (msg?.action === 'pick' && s.phase === 'new') {
+      const id = msg.windowId;
+      const sender = s.panel.sender;
+      if (!Number.isInteger(id) || id < 0 || (sender.tab && sender.tab.windowId !== id)) {
+        return end(s, denied);
+      }
+      s.phase = 'binding';
+      s.windowId = id;
+      s.tabId = await activeTab(id);
+      if (!sessions.has(s)) return;
+      // Only a top-frame message can solicit this one-use, document-bound return port.
+      s.nonce = crypto.randomUUID();
+      pending.set(s.nonce, s);
+      s.timer = setTimeout(() => end(s, denied), 4000);
+      const answer = await chrome.tabs.sendMessage(s.tabId, { action: 'bind', nonce: s.nonce }, { frameId: 0 });
+      if (answer !== true) end(s, denied);
+      return;
+    }
+    if (s.phase !== 'selected' || !['scroll', 'apply'].includes(msg?.action) ||
+        typeof msg.value !== 'string' || msg.value.length > 120 ||
+        (msg.action === 'scroll' && msg.value !== '')) return end(s, changed);
+    s.phase = 'running';
+    if (await activeTab(s.windowId) !== s.tabId) return end(s, changed);
+    if (sessions.has(s)) s.page.postMessage({ action: msg.action, value: msg.value });
+  } catch {
+    end(s, s.phase === 'binding' ? denied : changed);
+  }
+}
+
+function bindPage(port) {
+  const sender = port.sender;
+  const key = port.name.slice('demo:'.length);
+  const s = pending.get(key);
+  if (!s || s.phase !== 'binding' || sender?.url !== DEMO ||
+      sender.frameId !== 0 || !sender.documentId || sender.tab?.id !== s.tabId ||
+      sender.tab.windowId !== s.windowId || !sender.tab.active) {
+    port.disconnect();
+    return;
+  }
+  pending.delete(key);
+  clearTimeout(s.timer);
+  // The Port belongs to this specific document. Never reconnect to the same tab on failure.
+  s.page = port;
+  s.phase = 'picking';
+  port.onDisconnect.addListener(() => {
+    void chrome.runtime.lastError;
+    end(s, changed);
+  });
+  port.onMessage.addListener(msg => {
+    if (!sessions.has(s)) return;
+    if (typeof msg?.text !== 'string' || msg.text.length > 160) return end(s, changed);
+    if (msg.phase === 'end') return end(s, msg.text);
+    if (msg.phase === 'picking' && s.phase === 'picking') {
+      return reply(s, { phase: 'picking', text: msg.text });
+    }
+    if (msg.phase !== 'selected' || !['picking', 'running'].includes(s.phase) ||
+        !['text', 'textarea', 'select', 'button'].includes(msg.kind) ||
+        typeof msg.description !== 'string' || msg.description.length > 300) return end(s, changed);
+    s.phase = 'selected';
+    reply(s, { phase: 'selected', tabId: s.tabId, kind: msg.kind,
+      description: msg.description, text: msg.text });
+  });
+  port.postMessage({ action: 'start' });
+}
+
+chrome.runtime.onConnect.addListener(port => {
+  const from = port.sender;
+  if (from?.id !== chrome.runtime.id) return port.disconnect();
+  if (port.name.startsWith('demo:')) return bindPage(port);
+  if (port.name !== 'panel' || from.url !== PANEL || !from.documentId) return port.disconnect();
+  const s = { panel: port, phase: 'new' };
+  sessions.add(s);
+  port.onDisconnect.addListener(() => end(s));
+  port.onMessage.addListener(msg => { void command(s, msg); });
+});
+
+chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
+  for (const s of sessions) {
+    if (s.windowId === windowId && s.tabId !== tabId) end(s, changed);
+  }
+});
+function invalidate(tabId) {
+  for (const s of sessions) if (s.tabId === tabId) end(s, changed);
+}
+chrome.tabs.onRemoved.addListener(invalidate);
+chrome.tabs.onDetached.addListener(invalidate);
+chrome.tabs.onUpdated.addListener((tabId, change) => {
+  if (change.status === 'loading' || change.url !== undefined) invalidate(tabId);
+});

@@ -1,0 +1,12 @@
+body { font: 15px/1.6 system-ui, sans-serif; margin: 16px; color: #183544; background: #fff; }
+h1 { font-size: 22px; }
+small { font-size: 13px; color: #41626d; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; }
+button, textarea { font: inherit; border: 1px solid #54717a; border-radius: 5px; padding: 7px; }
+button { cursor: pointer; background: #fff; color: #13465e; }
+button:disabled { cursor: not-allowed; color: #66747a; background: #eff2f3; }
+#pick:enabled, #apply:enabled { color: white; background: #07567b; }
+textarea { box-sizing: border-box; width: 100%; margin: 4px 0 12px; }
+:focus-visible { outline: 3px solid #dd7500; outline-offset: 2px; }
+#state { background: #eaf5f8; padding: 10px; }
+#target { overflow-wrap: anywhere; white-space: pre-line; }

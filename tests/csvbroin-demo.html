@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; frame-src 'self'; base-uri 'none'">
+  <title>架空フォーム | csvbroin</title>
+  <style>
+    body { max-width: 640px; padding: 12px; margin: auto; font: 16px/1.5 system-ui, sans-serif; color: #163446; }
+    label, input[type=text], textarea, select, button, output, iframe { display: block; margin: 5px 0 12px; }
+    input, select, button, textarea { padding: 6px; font: inherit; }
+    input[type=text], textarea { width: 95%; }
+    fieldset { margin: 20px 0; }
+    #lower { margin-top: 80vh; }
+  </style>
+</head>
+<body>
+  <h1>架空の物品確認</h1>
+  <p>拡張機能の検証用。入力内容は送信・保存されません。実データは入力しないでください。</p>
+  <form id="demo" data-csvbroin="issue-3" autocomplete="off">
+    <label for="item">品名</label>
+    <input id="item" name="item" type="text" maxlength="80">
+    <label>メモ<textarea name="note" rows="2"></textarea></label>
+    <label>地区<select>
+      <option value="">選んでください</option>
+      <option value="N">北部</option>
+      <option value="S">南部</option>
+    </select></label>
+    <button type="button" id="preview" data-action="demo-check"><span>確認する（登録なし）</span></button>
+    <output id="result" data-count="0">未確認</output>
+    <output id="events" data-input="0" data-change="0">入力イベントなし</output>
+    <fieldset>
+      <legend>対応範囲の確認（以下は操作対象外）</legend>
+      <label><input type="checkbox" id="urgent"> 至急</label>
+      <label><input type="radio" id="regular" name="priority"> 通常</label>
+      <button id="replace" type="button">品名の入力欄を作り直す</button>
+      <div id="custom" role="textbox" contenteditable="true">独自部品の代替例</div>
+      <div id="shadow"></div>
+      <iframe title="埋め込み例" srcdoc="&lt;input aria-label='フレーム内'&gt;"></iframe>
+    </fieldset>
+    <label for="bottom" id="lower">スクロール確認用</label>
+    <input type="text" id="bottom" aria-label="スクロール確認用">
+  </form>
+  <script>
+    const form = document.querySelector('#demo');
+    form.addEventListener('submit', event => event.preventDefault());
+    const result = document.querySelector('#result');
+    const events = document.querySelector('#events');
+    for (const type of ['input', 'change']) form.addEventListener(type, event => {
+      events.dataset[type] = String(Number(events.dataset[type]) + 1);
+      events.textContent = 'input: ' + events.dataset.input + ' / change: ' + events.dataset.change;
+    });
+    document.querySelector('#preview').onclick = () => {
+      result.dataset.count = String(Number(result.dataset.count) + 1);
+      result.textContent = '確認 ' + result.dataset.count + ' 回';
+    };
+    document.querySelector('#replace').onclick = () => {
+      const old = document.querySelector('#item');
+      old.replaceWith(old.cloneNode());
+    };
+    const root = document.querySelector('#shadow').attachShadow({ mode: 'open' });
+    const input = document.createElement('input');
+    input.placeholder = 'Shadow DOM 内の入力';
+    root.append(input);
+  </script>
+</body>
+</html>
