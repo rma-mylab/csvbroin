@@ -12,7 +12,8 @@ args = parser.parse_args()
 
 if args.operation == "pack":
     with zipfile.ZipFile(args.archive, "x", compression=zipfile.ZIP_STORED) as out:
-        files = sorted(p for p in args.folder.rglob("*") if p.is_file())
+        files = sorted((p for p in args.folder.rglob("*") if p.is_file()),
+                       key=lambda p: p.relative_to(args.folder).as_posix())
         assert 5 < len(files) < 60
         for file in files:
             assert not file.is_symlink()

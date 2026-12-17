@@ -65,6 +65,7 @@ export async function buildOfflineRegistrationCheck(root) {
   await write('offline-demo.css', style[1]);
   await write('offline-demo-ui.js', inline[1]);
   let page = swap(html, style[0], '<link rel="stylesheet" href="offline-demo.css">');
+  page = swap(page, '<body>', '<body spellcheck="false" translate="no">');
   page = swap(page, inline[0], '<script src="offline-demo-ui.js"></script>');
   page = swap(page, page.match(/  <meta http-equiv="Content-Security-Policy"[^>]*>\n/)?.[0], '');
   page = swap(page, page.match(/    <iframe title="埋め込み例"[^\n]*\n/)?.[0], '');
@@ -91,8 +92,10 @@ export async function buildOfflineRegistrationCheck(root) {
 
   let panel = await read('panel.html');
   panel = swap(panel, '</head>', '<link rel="stylesheet" href="offline-panel.css"></head>');
-  panel = swap(panel, '<body spellcheck="false" translate="no">', '<body><p><a id="openOfflineDemo" href="offline-demo.html" target="_blank" ' +
+  panel = swap(panel, '<body spellcheck="false" translate="no">', '<body spellcheck="false" translate="no"><p><a id="openOfflineDemo" href="offline-demo.html" target="_blank" ' +
     'rel="noopener">架空デモを開く</a>（同梱画面だけで試験）</p>');
+  panel = swap(panel, '<p>最新版・使い方：<a href="https://github.com/rma-mylab/csvbroin" target="_blank" rel="noopener noreferrer">GitHub（外部サイト）</a></p>',
+    '<p>確認手順は同梱の README.txt をお読みください。この版に外部リンクはありません。</p>');
   await write('panel.html', panel);
   await write('offline-panel.css', '#opsTab, #planPick, #planUseTarget { display: none !important; }\n');
   const columns = ['item', 'note', 'region'].map((headingKey, i) => ({ slot: 'c' + (i + 1), headingKey }));

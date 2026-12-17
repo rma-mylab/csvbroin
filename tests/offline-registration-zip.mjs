@@ -92,6 +92,8 @@ try {
     } else if (action === 'auto') $('demoStrategy').value = 'auto';
     else if (action === 'reload') side.location.reload();
     return {
+      spellcheck: side.document.body.getAttribute('spellcheck'), translate: side.document.body.getAttribute('translate'),
+      externalLinks: side.document.querySelectorAll('a[href^="http"]').length,
       status: $('batchStatus').textContent, data: $('dataStatus').textContent, workspaceShown: !$('workspace').hidden,
       planReady: $('planLoad').open, start: !$('batchStart').disabled,
       next: !$('demoContinue').disabled, retry: !$('batchRetry').disabled, resume: !$('batchResume').disabled,
@@ -100,6 +102,10 @@ try {
   }, { action, payload });
 
   await until(async () => Boolean(await act()), 'native packaged panel unavailable');
+  const panelSettings = await act();
+  assert.equal(panelSettings.spellcheck, 'false');
+  assert.equal(panelSettings.translate, 'no');
+  assert.equal(panelSettings.externalLinks, 0);
   const opening = context.waitForEvent('page');
   await act('click', 'openOfflineDemo');
   const page = await opening;
@@ -134,6 +140,19 @@ try {
     await act('click', 'batchStart');
   };
   await loadTableAndPlan();
+  assert.equal(await page.locator('body').getAttribute('spellcheck'), 'false');
+  assert.equal(await page.locator('body').getAttribute('translate'), 'no');
+
+  const unapproved = await context.newPage(); // about:blank, not the bundled extension document.
+  await unapproved.bringToFront();
+  await act('click', 'batchPrepare');
+  await wait('未実行で停止');
+  assert.equal(await item(), '');
+  assert.equal(await receipt(), '0');
+  assert(!(await act()).start);
+  await unapproved.close();
+  console.log('OFFLINE_REG_TARGET_PASS: no input or receipt from a non-demo active tab');
+
   await prepare();
   assert.equal(await item(), '');
   await start();
