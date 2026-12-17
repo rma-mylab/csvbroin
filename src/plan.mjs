@@ -1,4 +1,4 @@
-import { scenarioTableView, selectedDataRow } from './data.mjs';
+import { scenarioTableView, selectedDataRow, batchDataRows } from './data.mjs';
 import { compileRecord } from './record-plan.mjs';
 import {
   SCENARIO_VERSION, DEMO_SCOPE, MAX_SCENARIO_BYTES, MAX_SCENARIO_STEPS, ScenarioError,
@@ -67,6 +67,13 @@ function selectedColumns(current) {
 export function runSnapshot() {
   if (editing >= 0 || pending || $('planPick').disabled) throw Error('EDITING');
   return compileRecord(scenario, selectedDataRow(), selectedColumns(view()));
+}
+
+export function batchSnapshot(all) {
+  if (editing >= 0 || pending || $('planPick').disabled) throw Error('EDITING');
+  const routes = selectedColumns(view());
+  return Object.freeze(batchDataRows(all).map(row =>
+    Object.freeze({ id: row.id, ...compileRecord(scenario, row, routes) })));
 }
 
 function form() {

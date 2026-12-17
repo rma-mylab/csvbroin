@@ -53,3 +53,8 @@ dialog::backdrop { background: rgb(3 36 52 / 35%); }
 #planPane button { font-size: 14px; }
 #planPane input[type="number"] { max-width: 7em; }
 #planPane [hidden] { display: none; }
+
+#batchPane { border-top: 1px solid #b7ccd2; margin-top: 16px; padding-top: 8px; }
+#batchPane h2 { font-size: 1rem; }
+#batchRows { max-height: 11rem; overflow: auto; padding-left: 1.6rem; }
+#batchStatus { background: #eaf5f8; padding: 8px; }

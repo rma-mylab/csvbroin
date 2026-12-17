@@ -2,10 +2,10 @@
 function createRunRouter({ demo, panel, activeTab, panelDocument, otherBusy }) {
   const byNonce = new Map();
   const opened = new WeakSet();
-  let current = null;
+  let current = null, batch = null;
   function tell(s, message) {
     if (s !== current) return;
-    try { s.input.postMessage(message); } catch { close(s); }
+    try { s.input.postMessage(s.ordinal ? { ...message, ordinal: s.ordinal } : message); } catch { close(s); }
   }
   function close(s, code) {
     if (s !== current) return;
@@ -13,10 +13,15 @@ function createRunRouter({ demo, panel, activeTab, panelDocument, otherBusy }) {
     clearTimeout(s.timer);
     byNonce.delete(s.nonce);
     s.output?.disconnect();
+    const outcome = code === 'COMPLETE' ? 'done' : s.sent ? 'unknown' : s.checked ? 'partial' : 'not-run';
+    if (batch?.input === s.input) {
+      if (outcome === 'done') batch.ordinal++;
+      if (['unknown', 'partial'].includes(outcome) || code === 'CONTEXT') batch.blocked = true;
+    }
     if (code) {
       try {
-        s.input.postMessage({ phase: 'end', code, count: s.checked,
-          outcome: code === 'COMPLETE' ? 'done' : s.sent ? 'unknown' : s.checked ? 'partial' : 'not-run' });
+        s.input.postMessage({ phase: 'end', code, count: s.checked, outcome,
+          ...(s.ordinal ? { ordinal: s.ordinal } : {}) });
       } catch { /* closed */ }
     }
   }
@@ -41,25 +46,35 @@ function createRunRouter({ demo, panel, activeTab, panelDocument, otherBusy }) {
     const s = current;
     if (s?.input === input) {
       if (msg?.action === 'cancel') return close(s, 'CANCEL');
-      if (msg?.action !== 'start' || s.phase !== 'ready') return close(s, 'PROTOCOL');
+      if (msg?.action !== 'start' || s.phase !== 'ready' || (s.ordinal && msg.ordinal !== s.ordinal)) return close(s, 'PROTOCOL');
       s.phase = 'running';
       expire(s, csvbroinRun.maxRun, 'TIME');
       tell(s, { phase: 'running', count: 0 });
       return void next(s);
     }
-    if (msg?.action !== 'prepare' || s || otherBusy()) {
-      return input.postMessage({ phase: 'end', code: 'BUSY', count: 0, outcome: 'not-run' });
+    const batching = input.name === 'batch-panel';
+    const ordinal = batching ? msg?.ordinal : undefined;
+    const failure = code => input.postMessage({ phase: 'end', code, count: 0, outcome: 'not-run',
+      ...(batching ? { ordinal } : {}) });
+    if (msg?.action !== 'prepare' || s || otherBusy() ||
+        (batch && (batch.input !== input || batch.blocked))) {
+      return failure('BUSY');
     }
-    if (opened.has(input)) return input.postMessage({ phase: 'end', code: 'PROTOCOL', count: 0, outcome: 'not-run' });
-    opened.add(input);
+    if (!batching) {
+      if (opened.has(input)) return failure('PROTOCOL');
+      opened.add(input);
+    }
+    if (batching && (!Number.isSafeInteger(ordinal) || ordinal < 1 || ordinal > 20 ||
+        ordinal !== (batch?.ordinal ?? 1) || (batch && batch.windowId !== msg.windowId))) return failure('CONTEXT');
+    if (batching) batch ??= { input, windowId: msg.windowId, ordinal, blocked: false };
     let steps;
     try {
-      csvbroinRun.shape(msg, 'action', 'windowId', 'steps');
+      csvbroinRun.shape(msg, 'action', 'windowId', 'steps', ...(batching ? ['ordinal'] : []));
       steps = csvbroinRun.plan(msg.steps);
     } catch {
-      return input.postMessage({ phase: 'end', code: 'INVALID', count: 0, outcome: 'not-run' });
+      return failure('INVALID');
     }
-    const state = { input, steps, checked: 0, sent: false, phase: 'binding', windowId: msg.windowId };
+    const state = { input, steps, ordinal, checked: 0, sent: false, phase: 'binding', windowId: msg.windowId };
     current = state;
     expire(state, 4000, 'CONTEXT');
     try {
@@ -68,14 +83,21 @@ function createRunRouter({ demo, panel, activeTab, panelDocument, otherBusy }) {
       if (state !== current) return;
       state.tabId = await activeTab(state.windowId);
       if (state !== current) return;
+      if (batch?.input === input) {
+        if (batch.blocked || (batch.panelId && batch.panelId !== state.documentId) ||
+            (batch.tabId !== undefined && batch.tabId !== state.tabId)) return close(state, 'CONTEXT');
+        batch.panelId = state.documentId;
+        batch.tabId = state.tabId;
+      }
       state.nonce = crypto.randomUUID();
       byNonce.set(state.nonce, state);
-      const ready = await chrome.tabs.sendMessage(state.tabId, { action: 'bindRun', nonce: state.nonce }, { frameId: 0 });
+      const target = batch?.input === input && batch.pageId ? { documentId: batch.pageId } : { frameId: 0 };
+      const ready = await chrome.tabs.sendMessage(state.tabId, { action: 'bindRun', nonce: state.nonce }, target);
       if (ready !== true) close(state, 'CONTEXT');
     } catch { close(state, 'CONNECTION'); }
   }
   function connect(port) {
-    if (port.name === 'run-panel') {
+    if (port.name === 'run-panel' || port.name === 'batch-panel') {
       if (port.sender?.url !== panel) port.disconnect();
       else {
         port.onMessage.addListener(msg => {
@@ -86,6 +108,7 @@ function createRunRouter({ demo, panel, activeTab, panelDocument, otherBusy }) {
         port.onDisconnect.addListener(() => {
           void chrome.runtime.lastError;
           if (current?.input === port) close(current);
+          if (batch?.input === port) batch = null;
         });
       }
       return true;
@@ -97,6 +120,14 @@ function createRunRouter({ demo, panel, activeTab, panelDocument, otherBusy }) {
       sender.tab?.windowId !== s.windowId || !sender.tab.active) {
       port.disconnect();
       return true;
+    }
+    if (batch?.input === s.input) {
+      if (batch.blocked || (batch.pageId && batch.pageId !== sender.documentId)) {
+        port.disconnect();
+        close(s, 'CONTEXT');
+        return true;
+      }
+      batch.pageId = sender.documentId;
     }
     byNonce.delete(nonce);
     s.phase = 'preparing';
@@ -133,11 +164,23 @@ function createRunRouter({ demo, panel, activeTab, panelDocument, otherBusy }) {
     try { port.postMessage({ action: 'prepare', steps: s.steps }); } catch { close(s, 'CONNECTION'); }
     return true;
   }
+  function loseBatch() {
+    if (!batch || batch.blocked) return;
+    batch.blocked = true;
+    if (current?.input === batch.input) close(current, 'CONTEXT');
+    else {
+      try { batch.input.postMessage({ phase: 'batch-stop', code: 'CONTEXT' }); } catch { /* input gone */ }
+    }
+  }
   return {
-    connect, active: () => current !== null,
+    connect, active: () => current !== null || batch !== null,
     activate(tabId, windowId) {
+      if (batch?.windowId === windowId && batch.tabId !== undefined && batch.tabId !== tabId) loseBatch();
       if (current?.windowId === windowId && current.tabId !== undefined && current.tabId !== tabId) close(current, 'CONTEXT');
     },
-    invalidate(tabId) { if (current?.tabId === tabId) close(current, 'CONTEXT'); },
+    invalidate(tabId) {
+      if (batch?.tabId === tabId) loseBatch();
+      if (current?.tabId === tabId) close(current, 'CONTEXT');
+    },
   };
 }

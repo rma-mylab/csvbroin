@@ -10,6 +10,7 @@
   <script type="module" src="data.mjs"></script>
   <script type="module" src="plan.mjs"></script>
   <script type="module" src="run-panel.mjs"></script>
+  <script type="module" src="batch-panel.mjs"></script>
 </head>
 <body spellcheck="false" translate="no">
   <h1>csvbroin <small>技術検証</small></h1>
@@ -199,6 +200,23 @@
       <button id="runStart" disabled>この1行を試す（登録なし）</button>
     </section>
     <button id="runAcknowledge" hidden>画面を確認しました</button>
+    <section id="batchPane" aria-label="複数行の試験">
+      <h2>架空フォームの連続入力</h2>
+      <p class="note">登録なし。選択行または全データ行（最大20行）を順に試します。</p>
+      <label>対象の行
+        <select id="batchRange" autocomplete="off"><option value="all">全データ行</option><option value="current">選択中の1行</option></select>
+      </label>
+      <div class="row">
+        <button id="batchPrepare">連続入力の準備</button>
+        <button id="batchStart" disabled>確認して連続入力（登録なし）</button>
+        <button id="batchPause" disabled>この行の後に一時停止</button>
+        <button id="batchResume" disabled>残りを再開</button>
+        <button id="batchStop" disabled>停止</button>
+        <button id="batchRetry" disabled>未実行の失敗行だけ再試行</button>
+      </div>
+      <p id="batchStatus" role="status">データと操作手順を用意してください。</p>
+      <ol id="batchRows"></ol>
+    </section>
   </section>
 </body>
 </html>
