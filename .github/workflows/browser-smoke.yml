@@ -77,3 +77,5 @@ jobs:
           npx --no-install playwright install --no-shell chromium
       - name: Test the fixed Windows file offline
         run: node tests/demo-file-smoke.mjs
+      - name: Test private HTTP(S) prototype offline with Chromium sandbox
+        run: node tests/http-check.mjs

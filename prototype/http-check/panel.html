@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><title>csvbroin HTTP(S)私的検証</title>
+<link rel="stylesheet" href="panel.css">
+<h1>csvbroin 私的検証</h1>
+<p>許可された練習画面に1欄ずつ入力します。入力イベントでページが反応することがあります。実データ・認証情報は使用しないでください。</p>
+<p><button id="grant" type="button">HTTP(S)の検証を許可</button>
+<button id="revoke" type="button">HTTP(S)の許可を取り消す</button></p>
+<p id="permission" role="status"></p>
+<label>架空のCSV/TSV <input id="source" type="file" accept=".csv,.tsv"></label>
+<label><input id="header" type="checkbox" checked>先頭行を見出しにする</label>
+<label>データ行 <input id="row" type="number" min="1" value="1"> 列 <input id="column" type="number" min="1" value="1"></label>
+<p id="tableStatus" role="status">表を読み込んでください。</p>
+<p><button id="pick" type="button" disabled>前面タブで要素を選択</button>
+<button id="cancel" type="button" disabled>選択・確認を中止</button></p>
+<p id="status" role="status">入力や登録はまだ行っていません。</p>
+<section id="preview" hidden aria-label="入力確認">
+<p id="target"></p><pre id="value"></pre>
+<button id="apply" type="button" disabled>この欄へ入力（登録なし）</button>
+</section>
+<script type="module" src="panel.mjs"></script></html>
