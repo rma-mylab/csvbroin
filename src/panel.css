@@ -2,11 +2,41 @@ body { font: 15px/1.6 system-ui, sans-serif; margin: 16px; color: #183544; backg
 h1 { font-size: 22px; }
 small { font-size: 13px; color: #41626d; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; }
-button, textarea { font: inherit; border: 1px solid #54717a; border-radius: 5px; padding: 7px; }
+button, textarea, select, input:not([type]) { font: inherit; border: 1px solid #54717a; border-radius: 5px; padding: 7px; }
 button { cursor: pointer; background: #fff; color: #13465e; }
 button:disabled { cursor: not-allowed; color: #66747a; background: #eff2f3; }
-#pick:enabled, #apply:enabled { color: white; background: #07567b; }
+#pick:enabled, #apply:enabled, #save, #commitCell, nav [aria-pressed="true"] { color: white; background: #07567b; }
 textarea { box-sizing: border-box; width: 100%; margin: 4px 0 12px; }
 :focus-visible { outline: 3px solid #dd7500; outline-offset: 2px; }
 #state { background: #eaf5f8; padding: 10px; }
 #target { overflow-wrap: anywhere; white-space: pre-line; }
+
+h1 { margin: 0; }
+.note, #warnings, #selection { margin: 8px 0; font-size: 13px; }
+nav { display: flex; gap: 6px; margin: 12px 0; }
+nav button { flex: 1; }
+fieldset { margin: 0; padding: 0; min-width: 0; border: 0; }
+details { padding: 8px 10px; border: 1px solid #b7ccd2; border-radius: 6px; }
+summary { font-weight: bold; cursor: pointer; }
+label { display: block; margin: 8px 0; }
+input, select, button { box-sizing: border-box; max-width: 100%; }
+.stack input { display: block; width: 100%; }
+#dataStatus { background: #eaf5f8; padding: 8px; margin: 10px 0; }
+#dataStatus.error, .warning, #editError { color: #933819; }
+#summary { font-weight: bold; }
+.tools { margin: 8px 0; align-items: center; }
+.tools button { font-size: 14px; }
+.grid { max-height: 40vh; overflow: auto; border: 1px solid #9ab4bd; }
+table { border-collapse: separate; border-spacing: 0; min-width: 100%; font-size: 14px; }
+th, td { padding: 0; border-right: 1px solid #cbdadd; border-bottom: 1px solid #cbdadd; }
+th { background: #eff5f6; position: sticky; left: 0; z-index: 1; min-width: 3.5em; }
+tr:first-child th { top: 0; left: auto; z-index: 2; }
+tr:first-child th:first-child { left: 0; z-index: 3; }
+table button { border: 0; border-radius: 0; width: 100%; background: inherit; }
+td button { text-align: left; min-width: 7em; max-width: 12em; white-space: pre; text-overflow: ellipsis; overflow: hidden; }
+table button:focus-visible { outline-offset: -3px; }
+tr.chosen { background: #ebf6fc; }
+td.current, th.current { background: #bee4fa; box-shadow: inset 0 0 0 2px #07567b; }
+dialog { width: min(88%, 27rem); box-sizing: border-box; border: 1px solid #54717a; border-radius: 8px; color: inherit; }
+dialog::backdrop { background: rgb(3 36 52 / 35%); }
+#question { white-space: pre-line; }

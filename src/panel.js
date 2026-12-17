@@ -14,7 +14,7 @@ function finish(message) {
   const old = port;
   port = null;
   old?.disconnect();
-  pick.disabled = false;
+  byId('dataTab').disabled = pick.disabled = false;
   cancel.disabled = true;
   kind = value.value = byId('target').textContent = '';
   ready(false);
@@ -34,8 +34,8 @@ function submit(action) {
 }
 
 pick.onclick = async () => {
-  if (pick.disabled) return;
-  pick.disabled = true;
+  if (pick.disabled || byId('opsPane').hidden) return;
+  byId('dataTab').disabled = pick.disabled = true;
   byId('state').textContent = 'デモ画面を確認中…';
   try {
     const { id: windowId } = await chrome.windows.getCurrent();
