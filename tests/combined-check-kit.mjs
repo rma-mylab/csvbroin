@@ -1,0 +1,96 @@
+import assert from 'node:assert/strict';
+import { copyFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { buildOfflineRegistrationCheck } from './offline-registration-kit.mjs';
+
+const local = new URL('../prototype/combined-check/', import.meta.url);
+const ordinaryWeb = new URL('../prototype/http-check/', import.meta.url);
+function swap(text, before, after) {
+  assert.equal(text.split(before).length, 2, 'combined source changed near ' + before.slice(0, 50));
+  return text.replace(before, () => after);
+}
+function slice(text, start, end) {
+  const a = text.indexOf(start), b = text.indexOf(end, a + start.length);
+  assert(a >= 0 && b > a);
+  return text.slice(a, b);
+}
+const web = '<section id="webPane" hidden aria-label="通常Web転記"><h2>通常Web転記（登録なし）</h2>' +
+  '<p>許可されている練習画面と架空値だけ。入力イベントにページが反応することがあります。欄が空でない場合は停止します。</p>' +
+  '<p><button id="webGrant">ChromeでHTTP(S)を許可</button> <button id="webRevoke">HTTP(S)の許可を取り消す</button></p>' +
+  '<p id="webPermission" role="status"></p>' +
+  '<label>データの列 <select id="webColumn"></select></label> <button id="webPick" disabled>対応する欄を指定</button>' +
+  '<ul id="webMappings"></ul><label>範囲 <select id="webRange"><option value="selected">選択行</option><option value="all">全行（20行まで）</option></select></label>' +
+  '<p><button id="webPrepare" disabled>転記前に照合</button> <button id="webCancel" disabled>中止</button></p>' +
+  '<p id="webStatus" role="status">データを読み込み、対象欄を割り当ててください。</p><pre id="webPreview" hidden></pre>' +
+  '<p><button id="webStart" disabled>この行の転記を開始</button> <button id="webNext" disabled>空欄を確認して次行を転記</button></p></section>\n';
+
+export async function buildCombinedCheck(root) {
+  const { extension } = await buildOfflineRegistrationCheck(root);
+  const read = async name => (await readFile(join(extension, name), 'utf8')).replace(/\r\n/g, '\n');
+  const write = (name, text) => writeFile(join(extension, name), text);
+  const manifest = JSON.parse(await read('manifest.json'));
+  const fixed = JSON.parse(await readFile(new URL('manifest.json', ordinaryWeb), 'utf8'));
+  assert.deepEqual(manifest.permissions, ['sidePanel']);
+  assert(!manifest.host_permissions && !manifest.optional_host_permissions && !manifest.content_scripts);
+  assert.deepEqual(fixed.permissions, ['sidePanel', 'scripting']);
+  assert.deepEqual(fixed.optional_host_permissions, ['http://*/*', 'https://*/*']);
+  manifest.permissions = fixed.permissions;
+  manifest.optional_host_permissions = fixed.optional_host_permissions;
+  manifest.name = 'csvbroin | Web転記と架空受付の私的検証';
+  manifest.description = '通常Webへの明示転記と、同梱画面の架空受付を試す非配布キット。実業務の登録はできません。';
+  await write('manifest.json', JSON.stringify(manifest, null, 2) + '\n');
+
+  const workerSource = (await readFile(new URL('worker.js', ordinaryWeb), 'utf8')).replace(/\r\n/g, '\n');
+  const fieldSource = (await readFile(new URL('surface.js', ordinaryWeb), 'utf8')).replace(/\r\n/g, '\n');
+  const scope = "const windowValid = id => Number.isInteger(id) && id >= 0;\n" +
+    slice(workerSource, 'async function panelWindow', 'async function same');
+  const fields = slice(fieldSource, '  const secret = ', '  function valid(s)');
+  for (const [input, output, token, value] of [
+    ['web-router.js', 'combo-web-router.js', '/* COMBO_PANEL_SCOPE */', scope],
+    ['web-surface.js', 'combo-web-surface.js', '/* COMBO_FIELD_SCOPE */', fields],
+  ]) {
+    const source = (await readFile(new URL(input, local), 'utf8')).replace(/\r\n/g, '\n');
+    await write(output, swap(source, token, value));
+  }
+  let worker = await read('worker.js');
+  worker = swap(worker, "importScripts('record-contract.js', 'run-worker.js');",
+    "importScripts('record-contract.js', 'run-worker.js', 'combo-web-router.js');");
+  worker = swap(worker, 'const diagnostic =', 'const webRouter = createComboWebRouter({ panelUrl: PANEL,\n' +
+    '  isDemoBusy: () => runner.active() || sessions.size > 0 });\nconst diagnostic =');
+  worker = swap(worker, '  if (runner.connect(port)) return;',
+    '  if (webRouter.connect(port)) return;\n  if (webRouter.active()) { port.disconnect(); return; }\n  if (runner.connect(port)) return;');
+  await write('worker.js', worker);
+
+  let html = await read('panel.html');
+  html = swap(html, '<button id="runTab" aria-controls="runPane" aria-pressed="false">試験実行</button>',
+    '<button id="runTab" aria-controls="runPane" aria-pressed="false">同梱架空受付</button>' +
+    '<button id="webTab" aria-controls="webPane" aria-pressed="false">通常Web転記</button>');
+  html = swap(html, '</head>', '<script type="module" src="combo-web-panel.mjs"></script></head>');
+  html = swap(html, '  <footer>', '  ' + web + '  <footer>');
+  await write('panel.html', html);
+
+  let data = await read('data.mjs');
+  data = swap(data, "const panes = ['data', 'ops', 'plan', 'run'];", "const panes = ['data', 'ops', 'plan', 'run', 'web'];");
+  data = swap(data, "  if (next === 'plan') document.dispatchEvent(new Event('plan-show'));",
+    "  if (next === 'web') document.dispatchEvent(new Event('combo-web-show'));\n" +
+    "  if (next === 'plan') document.dispatchEvent(new Event('plan-show'));");
+  assert(data.split("$('planTab').disabled = $('runTab').disabled = ").length >= 3);
+  data = data.replaceAll("$('planTab').disabled = $('runTab').disabled = ",
+    "$('planTab').disabled = $('runTab').disabled = $('webTab').disabled = ");
+  await write('data.mjs', data);
+  for (const file of ['run-panel.mjs', 'batch-panel.mjs']) {
+    const source = await read(file);
+    await write(file, swap(source, "['dataTab', 'opsTab', 'planTab', 'runTab'].map($)",
+      "['dataTab', 'opsTab', 'planTab', 'runTab', 'webTab'].map($)"));
+  }
+  await write('combo-web-panel.mjs', (await readFile(new URL('web-panel.mjs', local), 'utf8')).replace(/\r\n/g, '\n'));
+  await writeFile(join(root, 'README.txt'), (await readFile(new URL('README.txt', local), 'utf8')).replace(/\r\n/g, '\n'));
+  return { root, extension };
+}
+if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+  assert(process.argv[2], 'usage: node tests/combined-check-kit.mjs <new staging folder>');
+  const root = resolve(process.argv[2]);
+  await mkdir(root);
+  await buildCombinedCheck(root);
+}
