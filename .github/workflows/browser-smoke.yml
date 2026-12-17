@@ -83,3 +83,7 @@ jobs:
         run: node tests/demo-registration.mjs
       - name: Test unpacked registration rehearsal ZIP without a server
         run: node tests/offline-registration-zip.mjs
+      - name: Test unpacked combined private verification ZIP
+        env:
+          CSVBROIN_COMBINED: '1'
+        run: node tests/offline-registration-zip.mjs
