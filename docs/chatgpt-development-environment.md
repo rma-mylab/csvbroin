@@ -3,7 +3,7 @@
 - 調査日：2026-12-17（JST）
 - 対象：rma-mylab/csvbroin、既定ブランチ main、調査開始時HEAD `730360c26804cb7425835f8d73fc6ca559eaa67f`
 - 共通マニュアル：[only-CGPT-manual](https://github.com/rma-mylab/only-CGPT-manual/tree/c882a78f08cadc51e0738b5da6c42a29cded403b)（参照時点 `c882a78f08cadc51e0738b5da6c42a29cded403b`）
-- 参照資料：README、AGENTS、[環境調査](https://github.com/rma-mylab/only-CGPT-manual/tree/c882a78f08cadc51e0738b5da6c42a29cded403b/docs/environment-discovery.md)、[開発ガイド](https://github.com/rma-mylab/only-CGPT-manual/tree/c882a78f08cadc51e0738b5da6c42a29cded403b/docs/development-guide.md)、[セキュリティ](https://github.com/rma-mylab/only-CGPT-manual/tree/c882a78f08cadc51e0738b5da6c42a29cded403b/docs/security-guide.md)、[Actions](https://github.com/rma-mylab/only-CGPT-manual/tree/c882a78f08cadc51e0738b5da6c42a29cded403b/docs/github-actions.md)、個別リファレンスひな型。
+- 参照資料：README、AGENTS、[環境調査](https://github.com/rma-mylab/only-CGPT-manual/blob/c882a78f08cadc51e0738b5da6c42a29cded403b/docs/environment-discovery.md)、[開発ガイド](https://github.com/rma-mylab/only-CGPT-manual/blob/c882a78f08cadc51e0738b5da6c42a29cded403b/docs/development-guide.md)、[セキュリティ](https://github.com/rma-mylab/only-CGPT-manual/blob/c882a78f08cadc51e0738b5da6c42a29cded403b/docs/security-guide.md)、[Actions](https://github.com/rma-mylab/only-CGPT-manual/blob/c882a78f08cadc51e0738b5da6c42a29cded403b/docs/github-actions.md)、個別リファレンスひな型。
 - 対象アプリ： [#1](https://github.com/rma-mylab/csvbroin/issues/1) に定めるサイドパネル型の閉域対応Chrome拡張。Excel/CSV転記、画面上の要素指定、自動入力、操作手順、実行管理。Chrome拡張のインストールは管理者が可能と確認済み（実機試験とは別）。
 
 ## 採用する開発方法
@@ -28,7 +28,7 @@ ChatGPTを開発主体とし、GitHubプラグインでIssue、ブランチ、PR
 
 | 主なリスク | 対策・重点確認 |
 | --- | --- |
-| 不正なCSV/TSV/JSON・DOM由来の値 | 文字列扱い・入力サイズ/構造/許可操作の検証、HTML実行/XSS・任意JSを防ぐ。JSON読込だけで実行しない。 malformed・引用符・改行・数式注入・先頭ゼロ等を代表ケースで確認。無断のデータ変換をしない |
+| 不正なCSV/TSV/JSON・DOM由来の値 | 文字列扱い・入力サイズ/構造/許可操作の検証、HTML実行/XSS・任意JSを防ぐ。JSON読込だけで実行しない。 不正形式・引用符・改行・数式注入・先頭ゼロ等を代表ケースで確認。無断のデータ変換をしない |
 | 過剰権限・誤った対象ページや要素の操作 | 最小権限、明示的な対象サイト/タブ・フレーム・画面確認、選択時クリック抑止、一意な識別と値反映確認。不一致や権限不足で停止。メッセージ送受信元・内容を検証する |
 | 誤登録・重複・結果不明 | 単行半自動から開始し、連続登録には確認・停止・成功条件・結果不明の手動確認を用意。登録クリックだけで成功判定せず無条件再送しない（#6、#7） |
 | 機密データの保存・外部送信・公開混入 | 既定で必要最小限の一時保持、削除・保存範囲を明示。設定・ログに認証情報・不要なデータを含めない。コード/PR/CI/スクリーンショット/成果物は架空データ。非対象の外部通信なしを確認 |
