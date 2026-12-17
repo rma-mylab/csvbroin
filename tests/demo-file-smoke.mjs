@@ -45,26 +45,33 @@ try {
   const html = await readFile(demo, 'utf8');
   const alternate = join(root, 'demo.html');
   await writeFile(alternate, html);
-  ctx = await chromium.launchPersistentContext(join(root, 'profile'), {
-    channel: 'chromium', headless: true, chromiumSandbox: true,
-    args: ['--disable-extensions-except=' + ext, '--load-extension=' + ext],
-  });
-  ctx.setDefaultTimeout(10000);
-  console.log('FILE_BROWSER: Chromium ' + ctx.browser()?.version());
   const external = [];
-  ctx.on('request', request => {
-    if (/^https?:/.test(request.url())) external.push('http');
-  });
-  await ctx.route(/^https?:/, route => route.abort());
-  await ctx.routeWebSocket(/^wss?:/, socket => { external.push('ws'); return socket.close(); });
-  const service = ctx.serviceWorkers().find(w => w.url().endsWith('/worker.js')) ??
-    await ctx.waitForEvent('serviceworker', { predicate: w => w.url().endsWith('/worker.js'), timeout: 15000 });
-  const id = new URL(service.url()).hostname;
-  const origin = 'chrome-extension://' + id + '/';
-  const details = ctx.pages()[0] ?? await ctx.newPage();
-  await details.goto('chrome://extensions/?id=' + id);
-  const toggle = details.locator('extensions-detail-view #allow-on-file-urls cr-toggle');
-  await toggle.waitFor({ state: 'visible' });
+  let origin, details, toggle;
+  async function launch() {
+    ctx = await chromium.launchPersistentContext(join(root, 'profile'), {
+      channel: 'chromium', headless: true, chromiumSandbox: true,
+      args: ['--disable-extensions-except=' + ext, '--load-extension=' + ext],
+    });
+    ctx.setDefaultTimeout(10000);
+    console.log('FILE_BROWSER: Chromium ' + ctx.browser()?.version());
+    ctx.on('request', request => {
+      if (/^https?:/.test(request.url())) external.push('http');
+    });
+    await ctx.route(/^https?:/, route => route.abort());
+    await ctx.routeWebSocket(/^wss?:/, socket => { external.push('ws'); return socket.close(); });
+    await ctx.setOffline(true);
+    if (!origin) {
+      const service = ctx.serviceWorkers().find(w => w.url().endsWith('/worker.js')) ??
+        await ctx.waitForEvent('serviceworker', { predicate: w => w.url().endsWith('/worker.js'), timeout: 15000 });
+      origin = 'chrome-extension://' + new URL(service.url()).hostname + '/';
+    }
+    const id = new URL(origin).hostname;
+    details = ctx.pages()[0] ?? await ctx.newPage();
+    await details.goto('chrome://extensions/?id=' + id);
+    toggle = details.locator('extensions-detail-view #allow-on-file-urls cr-toggle');
+    await toggle.waitFor({ state: 'visible' });
+  }
+  await launch();
   async function openPanel(allow) {
     await details.bringToFront();
     const before = await toggle.evaluate(t => t.checked);
@@ -78,6 +85,17 @@ try {
     await details.reload();
     await toggle.waitFor({ state: 'visible' });
     assert.equal(await toggle.evaluate(t => t.checked), allow, 'Chrome did not retain file setting');
+    if (!allow) {
+      // A permission change reloads the extension. Verify the immediate denial,
+      // then restart normally with the same untouched profile and verify both
+      // that the extension remains usable and the permission stays disabled.
+      const deniedTab = await openFile(target, false);
+      await deniedTab.close();
+      console.log('FILE_OFF_IMMEDIATE_PASS: no injected scripts after switching off');
+      await ctx.close();
+      await launch();
+      assert.equal(await toggle.evaluate(t => t.checked), false, 'file setting changed on restart');
+    }
     const view = await ctx.newPage();
     await view.goto(origin + 'panel.html');
     await view.locator('#opsTab').waitFor();
@@ -100,8 +118,7 @@ try {
     await page.locator('#item').waitFor();
     if (expectScript) await until(() => parsed.has('content.js') && parsed.has('run-content.js'), 'file scripts missing');
     else assert.equal(parsed.size, 0, 'unexpected script on disallowed local file');
-    // Detaching this observer during the test can reset Chromium's network
-    // emulation on Windows. Closing the disposable page detaches it for us.
+    // Keep the observer until the disposable page closes.
     return page;
   }
 
@@ -122,7 +139,6 @@ try {
 
   async function checkAllowed() {
     const view = await openPanel(true);
-    await ctx.setOffline(true);
     await refuse(view, pathToFileURL(alternate).href, false);
     console.log('FILE_OTHER_PASS: identical form under another path, no injected scripts or operation');
     await writeFile(demo, html.replace('架空の物品確認', '異なる検証用画面'));
@@ -212,6 +228,7 @@ try {
   try { await checkAllowed(); } catch (err) { failures.push(err); }
   try {
     const denied = await openPanel(false);
+    await denied.locator('#localNotice').filter({ hasText: 'ファイルへのアクセスが無効です。' }).waitFor();
     await refuse(denied, target, false);
     await denied.close();
     console.log('FILE_OFF_PASS: regular Chrome setting off, no content script or operation');
