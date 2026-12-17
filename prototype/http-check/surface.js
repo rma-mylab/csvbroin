@@ -13,6 +13,13 @@
         el.closest('[hidden], [inert], [aria-hidden="true"]') ||
         !el.getClientRects().length || getComputedStyle(el).visibility !== 'visible' ||
         Number(getComputedStyle(el).opacity) === 0 || sensitive(el)) return null;
+    for (let parent = el; parent; parent = parent.parentElement) {
+      const style = getComputedStyle(parent);
+      if (style.display === 'none' || style.visibility !== 'visible' || Number(style.opacity) === 0) return null;
+    }
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0 || rect.right <= 0 || rect.bottom <= 0 ||
+        rect.left >= innerWidth || rect.top >= innerHeight) return null;
     if (el instanceof HTMLInputElement && el.type === 'text') return 'text';
     if (el instanceof HTMLTextAreaElement) return 'textarea';
     if (el instanceof HTMLSelectElement && !el.multiple && el.type === 'select-one') return 'select';
@@ -73,7 +80,7 @@
       window.addEventListener(type, event => {
         event.preventDefault();
         event.stopImmediatePropagation();
-        if (type !== 'click' || !event.isTrusted || event.button !== 0) return;
+        if (s.pinned || type !== 'click' || !event.isTrusted || event.button !== 0) return;
         if (!valid(s) || event.target !== shield) return end(s, 'context');
         const pinned = identity(under(event));
         if (!pinned) return end(s, 'target');
