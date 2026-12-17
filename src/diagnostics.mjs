@@ -10,6 +10,12 @@ const definitions = Object.freeze({
   PICK_CANCELLED: [['binding', 'identify', 'ready'], 'not_executed', '要素選択を取り消しました。'],
   CONTENT_UNAVAILABLE: [['binding'], 'not_executed', '架空デモとの接続を確認できません。対象ページと拡張のサイト権限を確認してください。'],
   PANEL_CONTEXT_UNAVAILABLE: [['binding'], 'not_executed', '操作するウィンドウを確認できません。'],
+  PANEL_WINDOW_INVALID: [['binding'], 'not_executed', '操作ウィンドウをChromeから確認できませんでした。'],
+  PANEL_DOCUMENT_MISSING: [['binding'], 'not_executed', '拡張パネルの文書をChromeから確認できませんでした。'],
+  PANEL_DOCUMENT_AMBIGUOUS: [['binding'], 'not_executed', '候補のパネル文書が複数あり、操作せず停止しました。'],
+  PANEL_WINDOW_MISMATCH: [['binding'], 'not_executed', 'パネルの所属と要求のウィンドウが一致せず、操作せず停止しました。'],
+  PANEL_NORMAL_WINDOW_MISSING: [['binding'], 'not_executed', 'パネルの所属が不明で、通常ウィンドウも見つからず停止しました。'],
+  PANEL_NORMAL_WINDOW_AMBIGUOUS: [['binding'], 'not_executed', 'パネルの所属が不明で、通常ウィンドウが複数あるため停止しました。'],
   CONTEXT_CHANGED: [['binding', 'identify', 'ready', 'verify_target'], 'not_executed', '対象タブ・画面が変わったため、操作前に停止しました。'],
   CONTEXT_CHANGED_RESULT_UNKNOWN: [['dispatch', 'verify_result'], 'unknown', '対象画面が変わり、操作結果を確認できません。再操作前に対象画面を確認してください。'],
   TARGET_AMBIGUOUS: [['identify', 'verify_target'], 'not_executed', '対象が複数一致しました。対象を再選択してください。'],
@@ -74,7 +80,7 @@ export function createDiagnosticLog({ extensionVersion, browserMajor, now = () =
         typeof code !== 'string' || !Object.hasOwn(definitions, code)) return false;
     const [phases, outcome, summary] = definitions[code];
     if (!phases.includes(phase) || (operation === 'pick' && outcome === 'unknown') ||
-        (['PICK_REQUESTED', 'TARGET_SELECTED', 'PICK_CANCELLED', 'CONTENT_UNAVAILABLE', 'PANEL_CONTEXT_UNAVAILABLE'].includes(code) && operation !== 'pick') ||
+        (['PICK_REQUESTED', 'TARGET_SELECTED', 'PICK_CANCELLED', 'CONTENT_UNAVAILABLE', 'PANEL_CONTEXT_UNAVAILABLE', 'PANEL_WINDOW_INVALID', 'PANEL_DOCUMENT_MISSING', 'PANEL_DOCUMENT_AMBIGUOUS', 'PANEL_WINDOW_MISMATCH', 'PANEL_NORMAL_WINDOW_MISSING', 'PANEL_NORMAL_WINDOW_AMBIGUOUS'].includes(code) && operation !== 'pick') ||
         (['ACTION_REQUESTED', 'ACTION_VERIFIED'].includes(code) && operation === 'pick')) return false;
     const time = sampleTime();
     if (startMs === null) startMs = time;
