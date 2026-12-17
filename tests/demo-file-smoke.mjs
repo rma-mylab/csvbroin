@@ -1,0 +1,180 @@
+// Dedicated temporary extension and profile. No HTTP server, profile edits,
+// private settings APIs, security-disabling flags, or file access by host permission.
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { pathToFileURL } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
+import { chromium } from 'playwright';
+import { buildKit, windowsTarget } from './demo-file-kit.mjs';
+
+const root = await mkdtemp(join(tmpdir(), 'csvbroin-file-'));
+let ctx;
+async function until(check, name) {
+  for (let n = 0; n < 100; n++) {
+    if (await check()) return;
+    await delay(75);
+  }
+  throw Error(name);
+}
+try {
+  const { ext, demo, target } = await buildKit(root, false);
+  const windows = join(root, 'windows');
+  await mkdir(windows);
+  const win = await buildKit(windows);
+  const original = JSON.parse(await readFile(new URL('../src/manifest.json', import.meta.url), 'utf8'));
+  for (const [dir, expected] of [[ext, target], [win.ext, windowsTarget]]) {
+    const m = JSON.parse(await readFile(join(dir, 'manifest.json'), 'utf8'));
+    assert.deepEqual(m.permissions, ['sidePanel']);
+    assert(!m.host_permissions && !m.optional_host_permissions && !m.optional_permissions);
+    assert.deepEqual(m.content_security_policy, original.content_security_policy);
+    assert.equal(m.content_scripts.length, 1);
+    const [rule] = m.content_scripts;
+    assert.equal(rule.all_frames, false);
+    assert.deepEqual(rule.matches, [expected]);
+    assert.deepEqual(rule.include_globs, [expected]);
+    assert(!/[?*#]/.test(expected));
+    for (const file of ['content.js', 'run-content.js', 'worker.js', 'local-fixture.js']) {
+      assert((await readFile(join(dir, file), 'utf8')).includes(expected));
+    }
+  }
+  console.log('FILE_KIT_PASS: fixed Linux fixture and Windows package; no host permission; original CSP');
+  const html = await readFile(demo, 'utf8');
+  const alternate = join(root, 'demo.html');
+  await writeFile(alternate, html);
+  ctx = await chromium.launchPersistentContext(join(root, 'profile'), {
+    channel: 'chromium', headless: true, chromiumSandbox: true,
+    args: ['--disable-extensions-except=' + ext, '--load-extension=' + ext],
+  });
+  ctx.setDefaultTimeout(7000);
+  const external = [];
+  await ctx.route(/^https?:/, route => { external.push('unexpected'); return route.abort(); });
+  const service = ctx.serviceWorkers().find(w => w.url().endsWith('/worker.js')) ??
+    await ctx.waitForEvent('serviceworker', { predicate: w => w.url().endsWith('/worker.js'), timeout: 15000 });
+  const id = new URL(service.url()).hostname;
+  const origin = 'chrome-extension://' + id + '/';
+  const details = ctx.pages()[0] ?? await ctx.newPage();
+  await details.goto('chrome://extensions/?id=' + id);
+  const toggle = details.locator('extensions-detail-view #allow-on-file-urls cr-toggle');
+  await toggle.waitFor({ state: 'visible' });
+  async function openPanel(allow) {
+    await details.bringToFront();
+    if (await toggle.evaluate(t => t.checked) !== allow) {
+      await toggle.click();
+      await until(() => toggle.evaluate((t, expected) => t.checked === expected, allow), 'file switch');
+    }
+    // The regular details UI can restart the unpacked extension. Only continue
+    // once the extension itself reports the intended state.
+    const view = await ctx.newPage();
+    await until(async () => {
+      try {
+        await view.goto(origin + 'panel.html', { timeout: 1500 });
+        return await view.evaluate(() => new Promise(resolve =>
+          chrome.extension.isAllowedFileSchemeAccess(resolve))) === allow;
+      } catch { return false; }
+    }, 'file switch not applied');
+    return view;
+  }
+
+  async function openFile(url, expectScript) {
+    const page = await ctx.newPage();
+    const session = await ctx.newCDPSession(page);
+    const parsed = new Set();
+    session.on('Debugger.scriptParsed', e => {
+      if (e.url.startsWith(origin)) parsed.add(e.url.slice(origin.length));
+    });
+    await session.send('Debugger.enable');
+    await page.goto(url);
+    await page.bringToFront();
+    await page.locator('#item').waitFor();
+    if (expectScript) await until(() => parsed.has('content.js') && parsed.has('run-content.js'), 'file scripts missing');
+    else assert.equal(parsed.size, 0, 'unexpected script on disallowed local file');
+    await session.detach();
+    return page;
+  }
+
+  async function refuse(panel, url, expectScript) {
+    const page = await openFile(url, expectScript);
+    await panel.evaluate(() => {
+      document.getElementById('opsTab').click();
+      document.getElementById('pick').click();
+    });
+    await until(() => panel.evaluate(() => !document.getElementById('pick').disabled &&
+      document.getElementById('state').textContent.startsWith('停止')), 'not stopped');
+    assert(await panel.locator('#apply').isDisabled());
+    assert.equal(await page.locator('#csvbroin-picker').count(), 0);
+    assert.equal(await page.locator('#item').inputValue(), '');
+    assert.equal(await page.locator('#result').textContent(), '未確認');
+    await page.close();
+  }
+
+  const denied = await openPanel(false);
+  await refuse(denied, target, false);
+  await denied.close();
+  console.log('FILE_OFF_PASS: regular Chrome setting off, no content script or operation');
+  const view = await openPanel(true);
+  await ctx.setOffline(true);
+  await refuse(view, pathToFileURL(alternate).href, false);
+  console.log('FILE_OTHER_PASS: identical form under another path, no injected scripts or operation');
+  await writeFile(demo, html.replace('架空の物品確認', '異なる検証用画面'));
+  await refuse(view, target, true);
+  console.log('FILE_CHANGED_PASS: unexpected initial DOM at the exact path, no operation');
+  await writeFile(demo, html);
+
+  await view.bringToFront();
+  await view.evaluate(async () => chrome.sidePanel.open({ windowId: (await chrome.windows.getCurrent()).id }));
+  const native = action => view.evaluate(action => {
+    const views = chrome.extension.getViews().filter(v => v !== window && v.location.href === location.href);
+    if (views.length !== 1 || views[0].document.readyState !== 'complete') return null;
+    const doc = views[0].document;
+    const el = id => doc.getElementById(id);
+    if (action === 'pick') { el('opsTab').click(); el('pick').click(); }
+    if (action === 'apply') { el('value').value = '架空の品名 101'; el('apply').click(); }
+    if (action === 'planPick') {
+      el('dataTab').click(); el('createTable').click();
+      el('planTab').click(); el('planPick').click();
+    }
+    if (action === 'prepare') {
+      el('planUseTarget').click();
+      el('planSourceType').value = 'constant';
+      el('planSourceType').dispatchEvent(new views[0].Event('change'));
+      el('planAdd').click(); el('runTab').click(); el('runPrepare').click();
+    }
+    if (action === 'start') el('runStart').click();
+    return { ready: !el('apply').disabled, status: el('state').textContent, planned: !el('planUseTarget').disabled,
+      runnable: !el('runStart').disabled, finished: el('runStatus').textContent.includes('1件を照合') };
+  }, action);
+  await until(async () => Boolean(await native()), 'no native panel');
+  const page = await openFile(target, true);
+  assert.equal(await page.evaluate(() => navigator.onLine), false);
+  async function select(action) {
+    const item = page.locator('#item');
+    await item.scrollIntoViewIfNeeded();
+    const box = await item.boundingBox();
+    await native(action);
+    await page.locator('#csvbroin-picker').waitFor({ state: 'visible' });
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  }
+  await select('pick');
+  await until(async () => (await native())?.ready, 'manual selection');
+  assert.equal(await page.locator('#item').inputValue(), '');
+  await native('apply');
+  await until(async () => (await native())?.status.includes('照合しました'), 'manual apply');
+  assert.equal(await page.locator('#item').inputValue(), '架空の品名 101');
+  console.log('FILE_PICK_PASS: native panel, worker, top-frame selection and verified Japanese input');
+  await select('planPick');
+  await until(async () => (await native())?.planned, 'plan selection');
+  await native('prepare');
+  await until(async () => (await native())?.runnable, 'prepare');
+  assert.equal(await page.locator('#item').inputValue(), '架空の品名 101');
+  await native('start');
+  await until(async () => (await native())?.finished, 'one-row run');
+  assert.equal(await page.locator('#item').inputValue(), '架空の品名 001');
+  assert.equal(await page.locator('#planDemoClicks').getAttribute('data-count'), '0');
+  assert.deepEqual(external, []);
+  console.log('FILE_RUN_PASS: explicit single row, no registration, no HTTP requests');
+} finally {
+  await ctx?.close();
+  await rm(root, { recursive: true, force: true });
+}
