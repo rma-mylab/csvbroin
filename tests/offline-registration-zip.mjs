@@ -92,7 +92,7 @@ try {
     } else if (action === 'auto') $('demoStrategy').value = 'auto';
     else if (action === 'reload') side.location.reload();
     return {
-      status: $('batchStatus').textContent, data: $('dataStatus').textContent,
+      status: $('batchStatus').textContent, data: $('dataStatus').textContent, workspaceShown: !$('workspace').hidden,
       planReady: $('planLoad').open, start: !$('batchStart').disabled,
       next: !$('demoContinue').disabled, retry: !$('batchRetry').disabled, resume: !$('batchResume').disabled,
       rows: [...$('batchRows').children].map(row => row.textContent),
@@ -180,7 +180,7 @@ try {
   console.log('OFFLINE_REG_DEDUP_PASS: same open demo rejects a repeat and ignores its older receipt');
 
   await act('reload');
-  await until(async () => (await act())?.data.includes('表を'), 'reloaded packaged panel unavailable');
+  await until(async () => (await act())?.workspaceShown === false, 'reloaded packaged panel unavailable');
   await page.reload(); await ready();
   await loadTableAndPlan();
   await page.locator('#withholdReceipt').check();

@@ -91,7 +91,7 @@ export async function buildOfflineRegistrationCheck(root) {
 
   let panel = await read('panel.html');
   panel = swap(panel, '</head>', '<link rel="stylesheet" href="offline-panel.css"></head>');
-  panel = swap(panel, '<body>', '<body><p><a id="openOfflineDemo" href="offline-demo.html" target="_blank" ' +
+  panel = swap(panel, '<body spellcheck="false" translate="no">', '<body><p><a id="openOfflineDemo" href="offline-demo.html" target="_blank" ' +
     'rel="noopener">架空デモを開く</a>（同梱画面だけで試験）</p>');
   await write('panel.html', panel);
   await write('offline-panel.css', '#opsTab, #planPick, #planUseTarget { display: none !important; }\n');
