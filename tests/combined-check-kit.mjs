@@ -43,15 +43,17 @@ export async function buildCombinedCheck(root) {
 
   const workerSource = (await readFile(new URL('worker.js', ordinaryWeb), 'utf8')).replace(/\r\n/g, '\n');
   const fieldSource = (await readFile(new URL('surface.js', ordinaryWeb), 'utf8')).replace(/\r\n/g, '\n');
-  const scope = "const windowValid = id => Number.isInteger(id) && id >= 0;\n" +
-    slice(workerSource, 'async function panelWindow', 'async function same');
+  const scope = slice(workerSource, 'async function panelWindow', 'async function same');
   const fields = slice(fieldSource, '  const secret = ', '  function valid(s)');
   for (const [input, output, token, value] of [
     ['web-router.js', 'combo-web-router.js', '/* COMBO_PANEL_SCOPE */', scope],
     ['web-surface.js', 'combo-web-surface.js', '/* COMBO_FIELD_SCOPE */', fields],
   ]) {
     const source = (await readFile(new URL(input, local), 'utf8')).replace(/\r\n/g, '\n');
-    await write(output, swap(source, token, value));
+    const compiled = swap(source, token, value);
+    // Validate the generated classic script, not just the source template.
+    assert.doesNotThrow(() => new Function(compiled), output + ' must parse');
+    await write(output, compiled);
   }
   let worker = await read('worker.js');
   worker = swap(worker, "importScripts('record-contract.js', 'run-worker.js');",
