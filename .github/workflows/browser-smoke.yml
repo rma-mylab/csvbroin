@@ -79,3 +79,5 @@ jobs:
         run: node tests/demo-file-smoke.mjs
       - name: Test private HTTP(S) prototype offline with Chromium sandbox
         run: node tests/http-check.mjs
+      - name: Test fictional registration with Chromium sandbox
+        run: node tests/demo-registration.mjs
