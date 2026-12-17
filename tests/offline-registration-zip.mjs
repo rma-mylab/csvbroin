@@ -170,7 +170,18 @@ try {
   const unapproved = await context.newPage(); // about:blank, not the bundled extension document.
   await unapproved.bringToFront();
   await act('click', 'batchPrepare');
-  await wait('未実行で停止');
+  if (combined) {
+    try {
+      await until(async () => /停止|接続できませんでした/.test((await act())?.status ?? ''), 'combined demo did not stop on a non-demo tab');
+    } catch (error) {
+      const state = await act();
+      const checks = await worker.evaluate(() => ({
+        baseRouter: typeof runner, webRouter: typeof webRouter,
+      }));
+      throw Error(error.message + ': ' + state?.status + '; ' + JSON.stringify(checks));
+    }
+    assert((await act()).rows.every(row => !/受付を照合済み/.test(row)));
+  } else await wait('未実行で停止');
   assert.equal(await item(), '');
   assert.equal(await receipt(), '0');
   assert(!(await act()).start);
