@@ -32,3 +32,29 @@ export function compileRecord(scenario, selection, routes) {
   });
   return Object.freeze({ number, steps: csvbroinRun.plan(commands) });
 }
+
+// Display information only, never an execution decision. Check isolated
+// resolved inputs; the complete scenario (including ordering) still goes
+// through compileRecord before a connection can be opened.
+export function inspectRecordCells(scenario, rows, routes) {
+  const { steps } = validateScenario(scenario);
+  const inputs = steps.filter(step =>
+    (step.type === 'fill' || step.type === 'select') && step.source.kind === 'column');
+  const issues = new Map();
+  for (const { number, columns, values } of rows) {
+    for (const { type, targetKey, source } of inputs) {
+      const route = routes.get(source.slot);
+      const index = columns.indexOf(route?.columnId);
+      if (route?.reason !== 'READY' || index < 0) continue;
+      try {
+        csvbroinRun.plan([{ type, targetKey, value: values[index] }]);
+      } catch (error) {
+        const code = error.message;
+        if (code !== 'VALUE_INVALID' && code !== 'OPTION_INVALID') continue;
+        const column = index + 1;
+        issues.set(number + ':' + column + ':' + code, { row: number, column, code });
+      }
+    }
+  }
+  return [...issues.values()].sort((a, b) => a.row - b.row || a.column - b.column);
+}
