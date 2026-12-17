@@ -1,15 +1,16 @@
 // Dedicated temporary extension and profile. No HTTP server, profile edits,
 // private settings APIs, security-disabling flags, or file access by host permission.
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright';
-import { buildKit, windowsTarget } from './demo-file-kit.mjs';
+import { runInNewContext } from 'node:vm';
+import { buildKit, demoName, demoMatch } from './demo-file-kit.mjs';
 
-// A fixed C: drive fixture is appropriate only on a disposable hosted runner.
+// Exercise the Windows file URL and standard Chromium permission on a disposable host.
 assert.equal(process.platform, 'win32');
 assert.equal(process.env.GITHUB_ACTIONS, 'true');
 assert.equal(process.env.RUNNER_ENVIRONMENT, 'github-hosted');
@@ -23,8 +24,8 @@ async function until(check, name) {
   throw Error(name);
 }
 try {
-  const { ext, demo, target } = await buildKit('C:/'); // mkdir fails if already present
-  assert.equal(pathToFileURL(demo).href, windowsTarget);
+  const { ext, demo } = await buildKit(root);
+  const target = pathToFileURL(demo).href;
   const original = JSON.parse(await readFile(new URL('../src/manifest.json', import.meta.url), 'utf8'));
   {
     const m = JSON.parse(await readFile(join(ext, 'manifest.json'), 'utf8'));
@@ -34,17 +35,78 @@ try {
     assert.equal(m.content_scripts.length, 1);
     const [rule] = m.content_scripts;
     assert.equal(rule.all_frames, false);
-    assert.deepEqual(rule.matches, [windowsTarget]);
-    assert.deepEqual(rule.include_globs, [windowsTarget]);
-    assert(!/[?*#]/.test(target));
-    for (const file of ['content.js', 'run-content.js', 'worker.js', 'local-fixture.js']) {
-      assert((await readFile(join(ext, file), 'utf8')).includes(windowsTarget));
-    }
+    assert.equal(m.version, '0.1.1');
+    assert.deepEqual(rule.matches, [demoMatch]);
+    assert.deepEqual(rule.include_globs, [demoMatch]);
+    assert.deepEqual(rule.js, ['local-scope.js', 'local-fixture.js', 'content.js', 'record-contract.js', 'run-content.js']);
+    const source = await readFile(join(ext, 'local-scope.js'), 'utf8');
+    const allowed = runInNewContext(source + '\ncsvbroinLocalUrl', { URL });
+    assert.equal(allowed(target), true);
+    for (const url of [
+      'file://host/share/' + demoName, 'file:////host/share/' + demoName,
+      'https://example.invalid/' + demoName, 'file:///C:/not-' + demoName,
+      target + '?', target + '#', target + '.bak',
+    ]) assert.equal(allowed(url), false);
+    console.log('FILE_SCOPE_PASS: fixed basename only, reject network and noncanonical URL variants');
   }
-  console.log('FILE_KIT_PASS: fixed Windows fixture and package; no host permission; original CSP');
+  // Deterministic race test of the generated run router. No product test hook:
+  // model only the asynchronous Chrome API boundary and its activation event.
+  for (const mode of ['run-panel', 'batch-panel']) {
+    let resolveTab, enteringTabQuery;
+    const queryInFlight = new Promise(resolve => { enteringTabQuery = resolve; });
+    const calls = [], replies = [];
+    const globals = {
+      setTimeout, clearTimeout,
+      chrome: {
+        runtime: {},
+        tabs: { sendMessage: async tabId => { calls.push(tabId); return true; } },
+      },
+    };
+    const createRouter = runInNewContext(
+      await readFile(join(ext, 'record-contract.js'), 'utf8') + '\n' +
+      await readFile(join(ext, 'run-worker.js'), 'utf8') + '\ncreateRunRouter', globals);
+    const panel = 'chrome-extension://test/panel.html';
+    const router = createRouter({
+      demo: () => true, panel, activeTab: () => {
+        enteringTabQuery();
+        return new Promise(resolve => { resolveTab = resolve; });
+      },
+      panelDocument: async () => 'panel-doc', otherBusy: () => false,
+    });
+    let onMessage, onDisconnect;
+    assert(router.connect({
+      name: mode, sender: { url: panel },
+      postMessage: message => replies.push(JSON.stringify(message)),
+      onMessage: { addListener: callback => { onMessage = callback; } },
+      onDisconnect: { addListener: callback => { onDisconnect = callback; } },
+    }));
+    const ordinal = mode === 'batch-panel' ? { ordinal: 1 } : {};
+    onMessage({ action: 'prepare', windowId: 1, ...ordinal,
+      steps: [{ type: 'fill', targetKey: 'item', value: '架空の品名' }] });
+    await queryInFlight;
+    router.activate(102, 2); // a different window must not cancel this one
+    assert.deepEqual(replies, []);
+    router.activate(102, 1); // switch from one valid fixture tab to the other
+    resolveTab(102);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(calls, [], 'must never bind the newly selected demo tab');
+    assert.deepEqual(replies.map(reply => JSON.parse(reply)),
+      [{ phase: 'end', code: 'CONTEXT', count: 0, outcome: 'not-run', ...ordinal }]);
+    onDisconnect();
+  }
+  console.log('FILE_BIND_RACE_PASS: early tab switch before lookup resolution stops run and batch');
+  console.log('FILE_KIT_PASS: portable Windows fixture and package; no host permission; original CSP');
   const html = await readFile(demo, 'utf8');
-  const alternate = join(root, 'demo.html');
+  const alternate = join(root, 'not-' + demoName);
+  const renamed = join(root, '任意の 展開場所');
+  const unrelated = join(root, '同名の別ファイル');
+  await mkdir(renamed);
+  await mkdir(unrelated);
+  const second = join(renamed, demoName);
+  const wrong = join(unrelated, demoName);
   await writeFile(alternate, html);
+  await writeFile(second, html);
+  await writeFile(wrong, html.replace('架空の物品確認', '異なる検証用画面'));
   const external = [];
   let origin, details, toggle;
   async function launch() {
@@ -140,11 +202,9 @@ try {
   async function checkAllowed() {
     const view = await openPanel(true);
     await refuse(view, pathToFileURL(alternate).href, false);
-    console.log('FILE_OTHER_PASS: identical form under another path, no injected scripts or operation');
-    await writeFile(demo, html.replace('架空の物品確認', '異なる検証用画面'));
-    await refuse(view, target, true);
-    console.log('FILE_CHANGED_PASS: unexpected initial DOM at the exact path, no operation');
-    await writeFile(demo, html);
+    console.log('FILE_OTHER_PASS: identical form under a different filename, no scripts or operation');
+    await refuse(view, pathToFileURL(wrong).href, true);
+    console.log('FILE_CHANGED_PASS: same filename with mismatched initial DOM, no operation');
 
     await view.bringToFront();
     await view.evaluate(async () => chrome.sidePanel.open({ windowId: (await chrome.windows.getCurrent()).id }));
@@ -174,7 +234,7 @@ try {
     // The Windows file renderer can still report true with setOffline(true).
     // Do not override navigator. Check actual requests and block HTTP(S) and WS.
     console.log('FILE_NAVIGATOR_ONLINE: ' + await page.evaluate(() => navigator.onLine));
-    async function select(action) {
+    async function select(page, action) {
       const item = page.locator('#item');
       await item.scrollIntoViewIfNeeded();
       const box = await item.boundingBox();
@@ -187,7 +247,7 @@ try {
       }
       await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
     }
-    await select('pick');
+    await select(page, 'pick');
     await until(async () => (await native())?.ready, 'manual selection');
     // A cloned form can reproduce all attributes but is not the chosen form.
     const old = await page.evaluateHandle(() => {
@@ -204,14 +264,14 @@ try {
     await old.dispose();
     console.log('FILE_REPLACED_PASS: replaced form after selection; old and new inputs untouched');
     await page.reload();
-    await select('pick');
+    await select(page, 'pick');
     await until(async () => (await native())?.ready, 'manual reselection');
     assert.equal(await page.locator('#item').inputValue(), '');
     await native('apply');
     await until(async () => (await native())?.status.includes('照合しました'), 'manual apply');
     assert.equal(await page.locator('#item').inputValue(), '架空の品名 101');
     console.log('FILE_PICK_PASS: native panel, worker, top-frame selection and verified Japanese input');
-    await select('planPick');
+    await select(page, 'planPick');
     await until(async () => (await native())?.planned, 'plan selection');
     await native('prepare');
     await until(async () => (await native())?.runnable, 'prepare');
@@ -222,6 +282,27 @@ try {
     assert.equal(await page.locator('#planDemoClicks').getAttribute('data-count'), '0');
     console.log('FILE_RUN_PASS: explicit single row, no registration');
     await page.close();
+
+    const other = await openFile(pathToFileURL(second).href, true);
+    await select(other, 'pick');
+    await until(async () => (await native())?.ready, 'selection in renamed folder');
+    await native('apply');
+    await until(async () => (await native())?.status.includes('照合しました'), 'apply in renamed folder');
+    assert.equal(await other.locator('#item').inputValue(), '架空の品名 101');
+    console.log('FILE_SECOND_PATH_PASS: verified input from another folder with Japanese and spaces');
+
+    await select(other, 'pick');
+    await until(async () => (await native())?.ready, 'selection before URL change');
+    await other.evaluate(() => { location.hash = 'other'; });
+    await native('apply');
+    await until(async () => (await native())?.status.startsWith('停止'), 'changed full URL not stopped');
+    assert.equal(await other.locator('#item').inputValue(), '架空の品名 101');
+    assert.equal((await native()).ready, false);
+    assert.equal(await other.locator('#events').getAttribute('data-input'), '1');
+    assert.equal(await other.locator('#events').getAttribute('data-change'), '1');
+    assert.equal(await other.locator('#planDemoClicks').getAttribute('data-count'), '0');
+    console.log('FILE_URL_CHANGED_PASS: same document changed URL, no additional input or click');
+    await other.close();
     await view.close();
   }
   const failures = [];
