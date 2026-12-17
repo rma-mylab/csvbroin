@@ -121,8 +121,7 @@
         if (step.targetKey) forValue(step, targets.get(step.targetKey));
         if (step.type === 'click' && key === 'search') {
           searchOutput = marker(form, 'demoSearchResult');
-          counter(searchOutput.dataset.request);
-          counter(searchOutput.dataset.completed);
+          check(counter(searchOutput.dataset.completed) <= counter(searchOutput.dataset.request), 'CONDITION');
         }
         if (step.type === 'click' && key === 'preview') {
           previewOutput = marker(form, 'result');
@@ -136,9 +135,11 @@
       if (key === 'item-visible') return true; // verify() checked the pinned element
       if (key === 'demo-search-result') return searchNumber !== undefined &&
         searchOutput.dataset.request === String(searchNumber) && searchOutput.dataset.completed === String(searchNumber) &&
+        searchOutput.checkVisibility({ opacityProperty: true, checkOpacity: true }) &&
         !searchOutput.hidden && searchOutput.textContent === '架空の検索結果：入力できます';
       return key === 'demo-preview-result' && previewNumber !== undefined &&
         previewOutput.dataset.count === String(previewNumber) &&
+        previewOutput.checkVisibility({ opacityProperty: true, checkOpacity: true }) &&
         previewOutput.textContent === '確認 ' + previewNumber + ' 回';
     }
     async function execute(step) {

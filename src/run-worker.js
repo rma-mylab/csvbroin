@@ -1,6 +1,7 @@
 // A one-use execution channel, separate from manual and planning ports.
 function createRunRouter({ demo, panel, activeTab, panelDocument, otherBusy }) {
   const byNonce = new Map();
+  const opened = new WeakSet();
   let current = null;
   function tell(s, message) {
     if (s !== current) return;
@@ -49,6 +50,8 @@ function createRunRouter({ demo, panel, activeTab, panelDocument, otherBusy }) {
     if (msg?.action !== 'prepare' || s || otherBusy()) {
       return input.postMessage({ phase: 'end', code: 'BUSY', count: 0, outcome: 'not-run' });
     }
+    if (opened.has(input)) return input.postMessage({ phase: 'end', code: 'PROTOCOL', count: 0, outcome: 'not-run' });
+    opened.add(input);
     let steps;
     try {
       csvbroinRun.shape(msg, 'action', 'windowId', 'steps');

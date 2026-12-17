@@ -80,12 +80,20 @@ export async function verifyRun({ panel, page, push }) {
     const { id: windowId } = await chrome.windows.getCurrent();
     return new Promise(resolve => {
       const port = chrome.runtime.connect({ name: 'run-panel' });
-      port.onMessage.addListener(message => { resolve(message); port.disconnect(); });
+      const results = [];
+      port.onMessage.addListener(message => {
+        results.push(message);
+        if (results.length === 1) {
+          port.postMessage({ action: 'prepare', windowId, steps: [{ type: 'assert', conditionKey: 'item-visible' }] });
+        } else {
+          resolve(results);
+          port.disconnect();
+        }
+      });
       port.postMessage({ action: 'prepare', windowId, steps: [{ type: 'click', targetKey: 'register', purpose: 'register' }] });
     });
   });
-  assert.equal(rejection.code, 'INVALID');
-  assert.equal(rejection.outcome, 'not-run');
+  assert.deepEqual(rejection.map(({ code, outcome }) => [code, outcome]), [['INVALID', 'not-run'], ['PROTOCOL', 'not-run']]);
   assert.equal(await clicks.getAttribute('data-count'), lastCount);
 
   await configure([fill, preview]);
@@ -131,4 +139,29 @@ export async function verifyRun({ panel, page, push }) {
   await push('runAcknowledge');
   assert(await at('runPrepare').isEnabled());
   console.log('RUN_TIMEOUT_PASS: stale completion rejected; subsequent actions and automatic retry remain stopped');
+
+  await configure([search, { ...wait, timeoutMs: 5000 }, fill, preview]);
+  for (const reason of ['cancel', 'tab']) {
+    await prepare();
+    const expected = String(Number(await out.getAttribute('data-request')) + 1);
+    await push('runStart');
+    await page.waitForFunction(n => document.querySelector('#demoSearchResult').dataset.request === n, expected);
+    if (reason === 'cancel') {
+      await push('runCancel');
+      await done('停止しました。照合済み');
+    } else {
+      const switched = await page.context().newPage();
+      try {
+        await switched.bringToFront();
+        await done('画面で結果を確認');
+      } finally { await switched.close(); }
+      await page.bringToFront();
+    }
+    assert.match(await status(), /画面で結果を確認/);
+    assert.equal(await out.getAttribute('data-request'), expected);
+    assert.equal(await item.inputValue(), '別の部品');
+    assert.equal(await page.locator('#result').getAttribute('data-count'), beforePreview);
+    await push('runAcknowledge');
+  }
+  console.log('RUN_INTERRUPT_PASS: in-flight wait stopped by explicit cancel and tab disconnect without later actions');
 }
