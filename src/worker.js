@@ -186,7 +186,11 @@ chrome.runtime.onConnect.addListener(port => {
 chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
   runner.activate(tabId, windowId);
   for (const s of sessions) {
-    if (s.windowId === windowId && s.tabId !== undefined && s.tabId !== tabId) end(s, changed, interrupted(s, 'context'));
+    if (s.windowId !== windowId) continue;
+    if (s.phase === 'binding' && s.tabId === undefined) {
+      // Do not let an outstanding tab query bind a different destination.
+      end(s, unboundPanel, diagnostic('binding', 'PANEL_CONTEXT_UNAVAILABLE'));
+    } else if (s.tabId !== tabId) end(s, changed, interrupted(s, 'context'));
   }
 });
 function invalidate(tabId) {
