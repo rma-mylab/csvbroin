@@ -32,23 +32,28 @@ async function activeTab(id) {
   return tab.id;
 }
 
-async function isPanelWindow(sender, id) {
-  if (!Number.isInteger(id) || id < 0) return false;
-  const contexts = await chrome.runtime.getContexts({ documentIds: [sender.documentId] });
+// Chromium may omit MessageSender.documentId for a non-tab surface. Bind
+// the original Port to one browser-reported document, never to a guessed tab.
+async function panelDocument(sender, id) {
+  if (!Number.isInteger(id) || id < 0) return null;
+  if (sender.tab && !sender.documentId) return null;
+  const contexts = await chrome.runtime.getContexts({
+    contextTypes: [sender.tab ? 'TAB' : 'SIDE_PANEL'],
+    documentUrls: [PANEL],
+    ...(sender.documentId ? { documentIds: [sender.documentId] } : {}),
+  });
   const [view] = contexts;
-  if (contexts.length !== 1 || view.documentUrl !== PANEL) return false;
-  if (view.contextType === 'TAB') {
-    return view.windowId === id && sender.tab?.windowId === id && view.tabId === sender.tab.id;
+  if (contexts.length !== 1 || !view.documentId || view.documentUrl !== PANEL) return null;
+  if (sender.tab) {
+    if (view.windowId !== id || sender.tab.windowId !== id || view.tabId !== sender.tab.id) return null;
+  } else if (view.windowId >= 0) {
+    if (view.windowId !== id) return null;
+  } else {
+    // Native SIDE_PANEL can report both tabId and windowId as -1.
+    const windows = await chrome.windows.getAll({ windowTypes: ['normal'] });
+    if (windows.length !== 1 || windows[0].id !== id) return null;
   }
-  // A native side panel is not a tab: Chromium can report -1 for both IDs.
-  // Use the extension document's windows.getCurrent result and reject any
-  // conflicting real ID. Never fall back to an arbitrary active tab.
-  if (view.contextType !== 'SIDE_PANEL') return false;
-  if (view.windowId >= 0 && view.windowId !== id) return false;
-  if (sender.tab?.windowId >= 0 && sender.tab.windowId !== id) return false;
-  if (view.windowId >= 0 || sender.tab?.windowId >= 0) return true;
-  const windows = await chrome.windows.getAll({ windowTypes: ['normal'] });
-  return windows.length === 1 && windows[0].id === id;
+  return view.documentId;
 }
 
 async function command(s, msg) {
@@ -57,7 +62,8 @@ async function command(s, msg) {
       const id = msg.windowId;
       s.phase = 'binding';
       s.windowId = id;
-      if (!await isPanelWindow(s.panel.sender, id)) return end(s, denied);
+      s.panelDocument = await panelDocument(s.panel.sender, id);
+      if (!s.panelDocument) return end(s, denied);
       if (!sessions.has(s)) return;
       s.tabId = await activeTab(id);
       if (!sessions.has(s)) return;
@@ -73,7 +79,8 @@ async function command(s, msg) {
         typeof msg.value !== 'string' || msg.value.length > 120 ||
         (msg.action === 'scroll' && msg.value !== '')) return end(s, changed);
     s.phase = 'running';
-    if (await activeTab(s.windowId) !== s.tabId) return end(s, changed);
+    if (await panelDocument(s.panel.sender, s.windowId) !== s.panelDocument ||
+        await activeTab(s.windowId) !== s.tabId) return end(s, changed);
     if (sessions.has(s)) s.page.postMessage({ action: msg.action, value: msg.value });
   } catch {
     end(s, s.phase === 'binding' ? denied : changed);
@@ -120,7 +127,7 @@ chrome.runtime.onConnect.addListener(port => {
   const from = port.sender;
   if (from?.id !== chrome.runtime.id) return port.disconnect();
   if (port.name.startsWith('demo:')) return bindPage(port);
-  if (port.name !== 'panel' || from.url !== PANEL || !from.documentId) return port.disconnect();
+  if (port.name !== 'panel' || from.url !== PANEL) return port.disconnect();
   const s = { panel: port, phase: 'new' };
   sessions.add(s);
   port.onDisconnect.addListener(() => end(s));

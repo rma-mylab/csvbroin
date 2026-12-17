@@ -263,13 +263,23 @@ try {
       activeWindow: active?.windowId, status: active?.status };
   });
   console.log('SIDE_PANEL_BINDING', panelInfo);
+  // Observe only metadata availability on the test panel; never log document IDs or input.
+  await worker.evaluate(() => {
+    function observe(port) {
+      if (port.name !== 'panel') return;
+      globalThis.panelSender = { hasTab: Boolean(port.sender.tab), hasDocumentId: Boolean(port.sender.documentId) };
+      chrome.runtime.onConnect.removeListener(observe);
+    }
+    chrome.runtime.onConnect.addListener(observe);
+  });
   await native('pick');
   try {
     await page.locator('#csvbroin-picker').waitFor({ state: 'visible' });
   } catch (error) {
-    console.error('SIDE_PANEL_STATE', await native('status'));
+    console.error('SIDE_PANEL_STATE', await native('status'), await worker.evaluate(() => globalThis.panelSender));
     throw error;
   }
+  console.log('SIDE_PANEL_SENDER', await worker.evaluate(() => globalThis.panelSender));
   const item = await page.locator('#item').boundingBox();
   await page.mouse.click(item.x + item.width / 2, item.y + item.height / 2);
   await waitFor(async () => (await native('status'))?.selected, 'panel did not receive selection');
@@ -278,6 +288,19 @@ try {
   await waitFor(async () => (await native('status'))?.state.includes('照合しました'), 'panel apply failed');
   assert.equal(await page.locator('#item').inputValue(), '架空の品名 002');
   console.log('SIDE_PANEL_DOCUMENT_PASS: distinct panel DOM → worker → demo → panel; toolbar, pixels and focus not asserted');
+  if (panelInfo.viewWindow === -1) {
+    const second = await panel.evaluate(() => chrome.windows.create({ url: 'about:blank', focused: false }));
+    try {
+      await page.bringToFront();
+      await native('pick');
+      await waitFor(async () => (await native('status'))?.state.startsWith('停止'), 'ambiguous window accepted');
+      assert.equal(await page.locator('#csvbroin-picker').count(), 0);
+      assert.equal(await page.locator('#item').inputValue(), '架空の品名 002');
+      console.log('MULTI_WINDOW_PASS: no guessing when the owning window is ambiguous');
+    } finally {
+      await panel.evaluate(id => chrome.windows.remove(id), second.id);
+    }
+  }
   assert.deepEqual(external, []);
   assert.deepEqual(errors, []);
   console.log('EXTENSION_PASS: no observed external HTTP(S)/WS requests or unhandled page errors');
