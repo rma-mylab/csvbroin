@@ -6,19 +6,45 @@ const changed = '停止：タブ・画面・接続が変わりました。再選
 const planTargets = new Set(['item', 'note', 'region', 'bottom', 'search', 'preview', 'register']);
 const sessions = new Set();
 const pending = new Map();
+const diagnostic = (diagnosticPhase, diagnosticCode) => ({ diagnosticPhase, diagnosticCode });
+const contentCodes = {
+  identify: new Set(['PICK_CANCELLED', 'CONTEXT_CHANGED', 'TARGET_AMBIGUOUS', 'TARGET_CHANGED',
+    'UNSUPPORTED_TARGET', 'INTERNAL_BEFORE_ACTION']),
+  ready: new Set(['CONTEXT_CHANGED']),
+  verify_target: new Set(['CONTEXT_CHANGED', 'TARGET_AMBIGUOUS', 'TARGET_CHANGED', 'UNSUPPORTED_TARGET',
+    'INVALID_VALUE', 'INTERNAL_BEFORE_ACTION']),
+  verify_result: new Set(['ACTION_VERIFIED', 'CONTEXT_CHANGED_RESULT_UNKNOWN', 'RESULT_NOT_VERIFIED',
+    'INTERNAL_RESULT_UNKNOWN']),
+};
+function contentDiagnostic(message) {
+  const { diagnosticPhase: phase, diagnosticCode: code } = message;
+  if (typeof phase === 'string' && typeof code === 'string' && Object.hasOwn(contentCodes, phase) &&
+      contentCodes[phase].has(code)) return diagnostic(phase, code);
+}
+function interrupted(s, reason) {
+  if (s.forwarded) {
+    return diagnostic('dispatch', reason === 'context' ? 'CONTEXT_CHANGED_RESULT_UNKNOWN'
+      : reason === 'connection' ? 'CONNECTION_LOST_RESULT_UNKNOWN' : 'INTERNAL_RESULT_UNKNOWN');
+  }
+  const phase = s.phase === 'running' ? 'verify_target'
+    : s.phase === 'selected' ? 'ready' : s.phase === 'picking' ? 'identify' : 'binding';
+  return diagnostic(phase, reason === 'context' ? 'CONTEXT_CHANGED'
+    : reason === 'connection' ? 'CONNECTION_LOST_BEFORE_ACTION' : 'INTERNAL_BEFORE_ACTION');
+}
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
 });
 
-function end(s, text) {
+function end(s, text, event) {
   if (!sessions.delete(s)) return;
   clearTimeout(s.timer);
   pending.delete(s.nonce);
   s.page?.disconnect();
   // The panel closes its own end of this port after reading the final status.
   if (text) {
-    try { s.panel.postMessage({ phase: 'end', text }); } catch { /* panel closed */ }
+    const message = { phase: 'end', text, ...(s.intent === 'manual' ? event : undefined) };
+    try { s.panel.postMessage(message); } catch { /* panel closed */ }
   }
 }
 
@@ -65,27 +91,33 @@ async function command(s, msg) {
       s.phase = 'binding';
       s.windowId = id;
       s.panelDocument = await panelDocument(s.panel.sender, id);
-      if (!s.panelDocument) return end(s, denied);
+      if (!s.panelDocument) return end(s, denied, interrupted(s, 'context'));
       if (!sessions.has(s)) return;
       s.tabId = await activeTab(id);
       if (!sessions.has(s)) return;
       // Only a top-frame message can solicit this one-use, document-bound return port.
       s.nonce = crypto.randomUUID();
       pending.set(s.nonce, s);
-      s.timer = setTimeout(() => end(s, denied), 4000);
-      const answer = await chrome.tabs.sendMessage(s.tabId, { action: 'bind', nonce: s.nonce }, { frameId: 0 });
-      if (answer !== true) end(s, denied);
+      const unavailable = diagnostic('binding', 'CONTENT_UNAVAILABLE');
+      s.timer = setTimeout(() => end(s, denied, unavailable), 4000);
+      try {
+        const answer = await chrome.tabs.sendMessage(s.tabId, { action: 'bind', nonce: s.nonce }, { frameId: 0 });
+        if (answer !== true) end(s, denied, unavailable);
+      } catch { end(s, denied, unavailable); }
       return;
     }
     if (s.intent !== 'manual' || s.phase !== 'selected' || !['scroll', 'apply'].includes(msg?.action) ||
         typeof msg.value !== 'string' || msg.value.length > 120 ||
-        (msg.action === 'scroll' && msg.value !== '')) return end(s, changed);
+        (msg.action === 'scroll' && msg.value !== '')) return end(s, changed, interrupted(s, 'internal'));
     s.phase = 'running';
     if (await panelDocument(s.panel.sender, s.windowId) !== s.panelDocument ||
-        await activeTab(s.windowId) !== s.tabId) return end(s, changed);
-    if (sessions.has(s)) s.page.postMessage({ action: msg.action, value: msg.value });
+        await activeTab(s.windowId) !== s.tabId) return end(s, changed, interrupted(s, 'context'));
+    if (sessions.has(s)) {
+      s.forwarded = true;
+      s.page.postMessage({ action: msg.action, value: msg.value });
+    }
   } catch {
-    end(s, s.phase === 'binding' ? denied : changed);
+    end(s, s.phase === 'binding' ? denied : changed, interrupted(s, 'internal'));
   }
 }
 
@@ -106,12 +138,12 @@ function bindPage(port) {
   s.phase = 'picking';
   port.onDisconnect.addListener(() => {
     void chrome.runtime.lastError;
-    end(s, changed);
+    end(s, changed, interrupted(s, 'connection'));
   });
   port.onMessage.addListener(msg => {
     if (!sessions.has(s)) return;
-    if (typeof msg?.text !== 'string' || msg.text.length > 160) return end(s, changed);
-    if (msg.phase === 'end') return end(s, msg.text);
+    if (typeof msg?.text !== 'string' || msg.text.length > 160) return end(s, changed, interrupted(s, 'internal'));
+    if (msg.phase === 'end') return end(s, msg.text, contentDiagnostic(msg));
     if (msg.phase === 'picking' && s.phase === 'picking') {
       return reply(s, { phase: 'picking', text: msg.text });
     }
@@ -124,8 +156,9 @@ function bindPage(port) {
     }
     if (msg.phase !== 'selected' || !['picking', 'running'].includes(s.phase) ||
         !['text', 'textarea', 'select', 'button'].includes(msg.kind) ||
-        typeof msg.description !== 'string' || msg.description.length > 300) return end(s, changed);
+        typeof msg.description !== 'string' || msg.description.length > 300) return end(s, changed, interrupted(s, 'internal'));
     s.phase = 'selected';
+    s.forwarded = false;
     reply(s, { phase: 'selected', tabId: s.tabId, kind: msg.kind,
       description: msg.description, text: msg.text });
   });
@@ -145,11 +178,11 @@ chrome.runtime.onConnect.addListener(port => {
 
 chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
   for (const s of sessions) {
-    if (s.windowId === windowId && s.tabId !== tabId) end(s, changed);
+    if (s.windowId === windowId && s.tabId !== tabId) end(s, changed, interrupted(s, 'context'));
   }
 });
 function invalidate(tabId) {
-  for (const s of sessions) if (s.tabId === tabId) end(s, changed);
+  for (const s of sessions) if (s.tabId === tabId) end(s, changed, interrupted(s, 'context'));
 }
 chrome.tabs.onRemoved.addListener(invalidate);
 chrome.tabs.onDetached.addListener(invalidate);

@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { serveDemo, demoUrl } from './serve-demo.mjs';
 import { verifyData } from './data-panel.mjs';
+import { verifyDiagnostics } from './diagnostics-panel.mjs';
 import { verifyPlan } from './plan-panel.mjs';
 
 const dir = await mkdtemp(join(tmpdir(), 'csvbroin-mv3-'));
@@ -231,6 +232,7 @@ try {
   await stopped();
   assert.equal(await page.locator('#result').textContent(), '未確認');
   console.log('SCOPE_PASS: changed URL, other active tab, no receiver on ungranted page, same-URL reload');
+  await verifyDiagnostics({ panel, page, context, push, choose, apply, stopped });
 
   // Open the browser-owned panel separately. Probe its extension document,
   // not the toolbar, physical display or native focus behavior.
@@ -263,6 +265,12 @@ try {
     if (action === 'apply') {
       doc.getElementById('value').value = '架空の品名 002';
       doc.getElementById('apply').click();
+    }
+    if (action === 'diagnostics') {
+      doc.getElementById('opsTab').click();
+      doc.getElementById('diagnostics').open = true;
+      doc.getElementById('diagnosticShow').click();
+      return doc.getElementById('diagnosticPreview').textContent;
     }
     if (action === 'planPick') {
       doc.getElementById('planTab').click();
@@ -332,6 +340,8 @@ try {
       await panel.evaluate(id => chrome.windows.remove(id), second.id);
     }
   }
+  const nativeDiagnosticsBeforePlan = await native('diagnostics');
+  assert(JSON.parse(nativeDiagnosticsBeforePlan).events.some(event => event.code === 'ACTION_VERIFIED'));
   await page.bringToFront();
   await native('planPick');
   await page.locator('#csvbroin-picker').waitFor({ state: 'visible' });
@@ -343,6 +353,9 @@ try {
   assert.equal(planned.selected, false);
   assert.equal(await page.locator('#item').inputValue(), '架空の品名 002');
   console.log('SIDE_PANEL_PLAN_PASS: real SIDE_PANEL configures one step and does not execute it');
+  const nativeDiagnosticsAfterPlan = await native('diagnostics');
+  assert.equal(nativeDiagnosticsAfterPlan, nativeDiagnosticsBeforePlan, 'plan actions must not reach the diagnostic buffer');
+  console.log('SIDE_PANEL_DIAGNOSTICS_PASS: manual operation recorded in actual SIDE_PANEL; plan excluded');
   assert.deepEqual(external, []);
   assert.deepEqual(errors, []);
   console.log('EXTENSION_PASS: no observed external HTTP(S)/WS requests or unhandled page errors');
