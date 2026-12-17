@@ -50,3 +50,30 @@ jobs:
         run: npx --no-install playwright install --with-deps --no-shell chromium
       - name: Run local browser smoke test
         run: npm run test:browser
+
+  fixed-file-demo:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Verify checkout and prepare pinned Chromium
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          actual="$(git rev-parse HEAD)"
+          echo "ACTUAL_HEAD=$actual"
+          test "$actual" = "$EXPECTED_HEAD"
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx --no-install playwright install --no-shell chromium
+      - name: Test the fixed Windows file offline
+        run: node tests/demo-file-smoke.mjs

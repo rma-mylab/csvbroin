@@ -1,7 +1,7 @@
 // Dedicated temporary extension and profile. No HTTP server, profile edits,
 // private settings APIs, security-disabling flags, or file access by host permission.
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
@@ -9,6 +9,10 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright';
 import { buildKit, windowsTarget } from './demo-file-kit.mjs';
 
+// A fixed C: drive fixture is appropriate only on a disposable hosted runner.
+assert.equal(process.platform, 'win32');
+assert.equal(process.env.GITHUB_ACTIONS, 'true');
+assert.equal(process.env.RUNNER_ENVIRONMENT, 'github-hosted');
 const root = await mkdtemp(join(tmpdir(), 'csvbroin-file-'));
 let ctx;
 async function until(check, name) {
@@ -19,27 +23,25 @@ async function until(check, name) {
   throw Error(name);
 }
 try {
-  const { ext, demo, target } = await buildKit(root, false);
-  const windows = join(root, 'windows');
-  await mkdir(windows);
-  const win = await buildKit(windows);
+  const { ext, demo, target } = await buildKit('C:/'); // mkdir fails if already present
+  assert.equal(pathToFileURL(demo).href, windowsTarget);
   const original = JSON.parse(await readFile(new URL('../src/manifest.json', import.meta.url), 'utf8'));
-  for (const [dir, expected] of [[ext, target], [win.ext, windowsTarget]]) {
-    const m = JSON.parse(await readFile(join(dir, 'manifest.json'), 'utf8'));
+  {
+    const m = JSON.parse(await readFile(join(ext, 'manifest.json'), 'utf8'));
     assert.deepEqual(m.permissions, ['sidePanel']);
     assert(!m.host_permissions && !m.optional_host_permissions && !m.optional_permissions);
     assert.deepEqual(m.content_security_policy, original.content_security_policy);
     assert.equal(m.content_scripts.length, 1);
     const [rule] = m.content_scripts;
     assert.equal(rule.all_frames, false);
-    assert.deepEqual(rule.matches, [expected]);
-    assert.deepEqual(rule.include_globs, [expected]);
-    assert(!/[?*#]/.test(expected));
+    assert.deepEqual(rule.matches, [windowsTarget]);
+    assert.deepEqual(rule.include_globs, [windowsTarget]);
+    assert(!/[?*#]/.test(target));
     for (const file of ['content.js', 'run-content.js', 'worker.js', 'local-fixture.js']) {
-      assert((await readFile(join(dir, file), 'utf8')).includes(expected));
+      assert((await readFile(join(ext, file), 'utf8')).includes(windowsTarget));
     }
   }
-  console.log('FILE_KIT_PASS: fixed Linux fixture and Windows package; no host permission; original CSP');
+  console.log('FILE_KIT_PASS: fixed Windows fixture and package; no host permission; original CSP');
   const html = await readFile(demo, 'utf8');
   const alternate = join(root, 'demo.html');
   await writeFile(alternate, html);
@@ -47,7 +49,8 @@ try {
     channel: 'chromium', headless: true, chromiumSandbox: true,
     args: ['--disable-extensions-except=' + ext, '--load-extension=' + ext],
   });
-  ctx.setDefaultTimeout(7000);
+  ctx.setDefaultTimeout(10000);
+  console.log('FILE_BROWSER: Chromium ' + ctx.browser()?.version());
   const external = [];
   await ctx.route(/^https?:/, route => { external.push('unexpected'); return route.abort(); });
   const service = ctx.serviceWorkers().find(w => w.url().endsWith('/worker.js')) ??
@@ -158,6 +161,23 @@ try {
   }
   await select('pick');
   await until(async () => (await native())?.ready, 'manual selection');
+  // A cloned form can reproduce all attributes but is not the chosen form.
+  const old = await page.evaluateHandle(() => {
+    const form = document.getElementById('demo');
+    form.replaceWith(form.cloneNode(true));
+    return form;
+  });
+  await native('apply');
+  await until(async () => (await native())?.status.startsWith('停止'), 'stale form not stopped');
+  assert.equal((await native()).ready, false);
+  assert.equal(await old.evaluate(form => form.querySelector('#item').value), '');
+  assert.equal(await page.locator('#item').inputValue(), '');
+  assert.equal(await page.locator('#planDemoClicks').getAttribute('data-count'), '0');
+  await old.dispose();
+  console.log('FILE_REPLACED_PASS: replaced form after selection; old and new inputs untouched');
+  await page.reload();
+  await select('pick');
+  await until(async () => (await native())?.ready, 'manual reselection');
   assert.equal(await page.locator('#item').inputValue(), '');
   await native('apply');
   await until(async () => (await native())?.status.includes('照合しました'), 'manual apply');

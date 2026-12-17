@@ -17,13 +17,12 @@ function swap(text, before, after) {
   return text.replace(before, () => after);
 }
 
-// Build exclusively into a fresh directory. Linux CI substitutes its own exact
-// temporary file, not a wildcard. Never accept a user-supplied target URL.
-export async function buildKit(parent, forWindows = true) {
+// Use a fresh directory and one immutable target. No alternate file or wildcard.
+export async function buildKit(parent) {
   const root = join(parent, 'csvbroin-check-local');
   const ext = join(root, 'extension');
   const demo = join(root, 'demo.html');
-  const target = forWindows ? windowsTarget : pathToFileURL(demo).href;
+  const target = windowsTarget;
   assert.match(target, /^file:\/\/\/[a-zA-Z0-9_./:-]+\/csvbroin-check-local\/demo\.html$/);
   assert.deepEqual((await readdir(new URL('../src/', import.meta.url))).sort(), inputs.slice().sort());
   await mkdir(root);
