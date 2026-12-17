@@ -1,0 +1,243 @@
+(() => {
+  'use strict';
+  const DEMO = 'http://127.0.0.1:41731/csvbroin-demo.html';
+  if (window !== top || location.href !== DEMO) return;
+
+  const stopText = '停止：画面または選択対象が変わりました。再選択してください。';
+  const unavailable = '停止：この部品は対象外です。標準の入力欄か確認ボタンを選んでください。';
+  const expect = (condition, message = stopText) => {
+    if (!condition) throw Error(message);
+  };
+  function formHere() {
+    expect(window === top && location.href === DEMO && document.visibilityState === 'visible');
+    const forms = document.querySelectorAll('form#demo[data-csvbroin="issue-3"]');
+    expect(forms.length === 1);
+    return forms[0];
+  }
+
+  function fingerprint(el) {
+    const label = Array.from(el.labels || [], node => node.textContent.trim()).join(' / ');
+    const role = el.getAttribute('role'), aria = el.getAttribute('aria-label');
+    const title = el.localName === 'button' ? el.textContent.trim() : '';
+    const options = el.localName === 'select'
+      ? Array.from(el.options, o => [o.value, o.text, o.matches(':disabled')]) : [];
+    const items = [el.localName, el.type, el.id, el.name, label, role, aria, title, options];
+    expect(JSON.stringify(items).length <= 512, unavailable);
+    return { key: JSON.stringify(items), label: label || aria || title, options };
+  }
+
+  function identify(el, form) {
+    expect(el && el.isConnected && el.getRootNode() === document && form.contains(el) &&
+      el.form === form && !el.closest('[inert],[hidden],[aria-hidden="true"],[aria-disabled="true"]') &&
+      !el.matches(':disabled') && !el.readOnly && el.getClientRects().length &&
+      getComputedStyle(el).visibility === 'visible' && el.checkVisibility({ opacityProperty: true, checkOpacity: true }),
+      unavailable);
+    let kind;
+    if (el.localName === 'input' && el.type === 'text') kind = 'text';
+    else if (el.localName === 'textarea') kind = 'textarea';
+    else if (el.localName === 'select' && !el.multiple) kind = 'select';
+    else if (el.localName === 'button' && el.type === 'button' && el.id === 'preview' &&
+      el.dataset.action === 'demo-check' && !el.matches('[formaction],[popovertarget],[commandfor]')) kind = 'button';
+    else throw Error(unavailable);
+
+    const { key, label, options } = fingerprint(el);
+    // Never use an ordinal or fall back from an ambiguous ID to a weaker signal.
+    let candidates;
+    if (el.id) candidates = document.querySelectorAll('#' + CSS.escape(el.id));
+    else if (el.name) candidates = form.querySelectorAll(el.localName + '[name=' + CSS.escape(el.name) + ']');
+    else {
+      expect(label, unavailable);
+      candidates = Array.from(form.querySelectorAll(el.localName)).filter(n => fingerprint(n).label === label);
+    }
+    expect(candidates.length === 1 && candidates[0] === el, '停止：対象を一意に識別できません。');
+    const description = [label || el.id || el.name, kind,
+      el.id ? 'ID: ' + el.id : el.name ? 'name: ' + el.name : 'ラベルで照合',
+      options.map(([v, text]) => text + '=' + v).join('、')].filter(Boolean).join(' · ');
+    expect(description.length <= 300, unavailable);
+    return { el, form, kind, key, description };
+  }
+
+  function verify(target) {
+    expect(formHere() === target.form);
+    const current = identify(target.el, target.form);
+    expect(current.key === target.key && current.kind === target.kind);
+  }
+
+  function operate(target, command, value) {
+    const { el, kind, form } = target;
+    verify(target);
+    if (command === 'scroll') {
+      el.scrollIntoView({ behavior: 'instant', block: 'center', inline: 'nearest' });
+      verify(target);
+      const box = el.getBoundingClientRect();
+      expect(box.bottom > 0 && box.top < innerHeight && box.right > 0 && box.left < innerWidth);
+      return '対象を表示しました。';
+    }
+    expect(command === 'apply' && typeof value === 'string' && value.length <= 120);
+    if (kind === 'button') {
+      const results = form.querySelectorAll('output#result');
+      expect(value === '' && results.length === 1);
+      const output = results[0], count = Number(output.dataset.count);
+      expect(Number.isSafeInteger(count) && count >= 0 && count < 10000);
+      el.click();
+      verify(target);
+      expect(output.isConnected && form.querySelector('output#result') === output &&
+        output.dataset.count === String(count + 1) && output.textContent === '確認 ' + (count + 1) + ' 回',
+        '停止：クリック結果が不明です。自動再試行しません。');
+      return '確認ボタンの結果を照合しました。登録は行っていません。';
+    }
+    if (kind === 'select') {
+      const matches = [...el.options].filter(o => o.value === value);
+      expect(matches.length === 1 && !matches[0].matches(':disabled'), '停止：選択肢の値が不正または曖昧です。');
+    } else {
+      expect((kind !== 'text' || !/[\r\n]/.test(value)) &&
+        (el.maxLength < 0 || value.length <= el.maxLength), '停止：改行または長さを確認してください。');
+    }
+    el.value = value;
+    for (const event of ['input', 'change']) {
+      verify(target);
+      expect(el.value === value, '停止：入力結果が一致しません。');
+      el.dispatchEvent(new Event(event, { bubbles: true }));
+    }
+    verify(target);
+    expect(el.value === value, '停止：入力結果が一致しません。');
+    return '入力値を照合しました。';
+  }
+
+  function suppress(event) {
+    event.stopImmediatePropagation();
+    if (event.cancelable) event.preventDefault();
+  }
+
+  // Escape, panel cancellation or disconnect can happen while the mouse is
+  // held. Swallow only the remainder of that press, never the next gesture.
+  function drainRelease() {
+    const tail = new AbortController();
+    const drain = event => {
+      if (!event.isTrusted) return;
+      if (event.type === 'pointerdown') return tail.abort();
+      suppress(event);
+      if (['click', 'auxclick', 'pointercancel'].includes(event.type)) tail.abort();
+    };
+    for (const type of ['pointerdown', 'pointerup', 'mouseup', 'click', 'auxclick', 'pointercancel']) {
+      window.addEventListener(type, drain, { capture: true, signal: tail.signal });
+    }
+  }
+
+  function startPicker(form, select, cancel) {
+    const shield = document.createElement('div');
+    const outline = document.createElement('div');
+    shield.id = 'csvbroin-picker';
+    shield.setAttribute('aria-hidden', 'true');
+    shield.style.cssText = 'position:fixed;inset:0;z-index:2147483647;cursor:crosshair;background:transparent';
+    outline.style.cssText = 'position:fixed;pointer-events:none;outline:3px solid #046bed;background:#0566ff19';
+    outline.hidden = true;
+    shield.append(outline);
+    document.documentElement.append(shield);
+    const listeners = new AbortController();
+    let down = null, chosen = null, pressed = false;
+    const atPoint = e => {
+      const hit = document.elementsFromPoint(e.clientX, e.clientY).find(node => !shield.contains(node));
+      return hit?.closest('input,textarea,select,button') ?? null;
+    };
+    const guard = e => {
+      if (!e.isTrusted) return;
+      if (e.type === 'pointerup' || e.type === 'pointercancel') pressed = false;
+      // After picking, protect just that control until Apply/Cancel. The second
+      // half of a double click may have a different target and click count.
+      if (chosen && !e.composedPath().includes(chosen)) return;
+      if (e.type === 'pointerdown') pressed = true;
+      suppress(e);
+      if (chosen) return;
+      if (!shield.isConnected) return cancel(stopText);
+      if (e.type === 'keydown' && e.key === 'Escape') return cancel('選択を取り消しました。');
+      if (e.type === 'pointercancel') return cancel('選択を取り消しました。');
+      if (e.type === 'pointermove') {
+        try {
+          const el = atPoint(e);
+          identify(el, form);
+          const r = el.getBoundingClientRect();
+          Object.assign(outline.style, {
+            left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px',
+          });
+          outline.hidden = false;
+        } catch { outline.hidden = true; }
+      }
+      if (e.type === 'pointerdown') down = e.target === shield && e.button === 0 ? atPoint(e) : null;
+      // Keep the shield through the terminal click, not just pointerdown.
+      if (e.type === 'click') {
+        const el = atPoint(e);
+        if (!el || !down || down !== el || e.target !== shield || e.button !== 0) return cancel(unavailable);
+        chosen = el;
+        shield.remove();
+        select(el);
+      }
+    };
+    for (const type of ['pointermove', 'pointerdown', 'pointerup', 'pointercancel',
+      'mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu', 'keydown', 'keyup']) {
+      window.addEventListener(type, guard, { capture: true, signal: listeners.signal });
+    }
+    return () => {
+      listeners.abort();
+      shield.remove();
+      if (pressed) drainRelease();
+    };
+  }
+
+  let active = null;
+  chrome.runtime.onMessage.addListener((msg, sender, respond) => {
+    if (sender.id !== chrome.runtime.id || sender.tab || msg?.action !== 'bind' ||
+        typeof msg.nonce !== 'string' || !/^[a-f0-9-]{36}$/.test(msg.nonce)) return;
+    let form;
+    try { form = formHere(); } catch { respond(false); return; }
+    active?.close();
+    const port = chrome.runtime.connect({ name: 'demo:' + msg.nonce });
+    const lifecycle = new AbortController();
+    let selected = null, stop = null;
+    function close(text) {
+      if (active?.port !== port) return;
+      active = null;
+      lifecycle.abort();
+      stop?.();
+      selected = null;
+      if (text) {
+        try { port.postMessage({ phase: 'end', text }); } catch { /* disconnected */ }
+      } else port.disconnect();
+    }
+    active = { port, close };
+    function describe(text) {
+      port.postMessage({ phase: 'selected', kind: selected.kind, description: selected.description, text });
+    }
+    function choose(el) {
+      try {
+        expect(formHere() === form);
+        selected = identify(el, form);
+        describe('選択しました。反映・取消まで選んだ部品への直接クリックを抑止します。');
+      } catch (error) { close(error.message); }
+    }
+    function expire() { close(stopText); }
+    const options = { signal: lifecycle.signal };
+    window.addEventListener('pagehide', expire, options);
+    window.addEventListener('hashchange', expire, options);
+    window.addEventListener('popstate', expire, options);
+    window.navigation?.addEventListener('currententrychange', expire, options);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) expire(); }, options);
+    port.onDisconnect.addListener(() => { void chrome.runtime.lastError; close(); });
+    port.onMessage.addListener(message => {
+      if (active?.port !== port) return;
+      try {
+        expect(formHere() === form);
+        if (!stop && !selected && message?.action === 'start') {
+          stop = startPicker(form, choose, close);
+          port.postMessage({ phase: 'picking', text: '選択中：青枠の要素をクリックしてください。' });
+          return;
+        }
+        expect(selected && stop);
+        const result = operate(selected, message?.action, message?.value);
+        if (message.action === 'scroll') describe(result);
+        else close(result);
+      } catch (error) { close(error.message); }
+    });
+    respond(true);
+  });
+})();
