@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtemp, mkdir, readFile, readdir, rm } from 'node:fs/promises';
+import { cp, mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { buildOfflineRegistrationCheck } from './offline-registration-kit.mjs';
+import { buildCombinedCheck } from './combined-check-kit.mjs';
+import { comboSites, comboFixture, verifyComboWeb } from './combined-web.mjs';
+const combined = process.env.CSVBROIN_COMBINED === '1';
 
 const tmp = await mkdtemp(join(tmpdir(), 'csvbroin-offline-registration-'));
 let context;
@@ -23,7 +26,7 @@ async function until(check, label, ms = 15000) {
 try {
   const source = join(tmp, 'staging'), extract = join(tmp, 'extract'), zip = join(tmp, 'registration-check.zip');
   await mkdir(source);
-  await buildOfflineRegistrationCheck(source);
+  await (combined ? buildCombinedCheck : buildOfflineRegistrationCheck)(source);
   const archiver = fileURLToPath(new URL('./archive-offline-registration.py', import.meta.url));
   execFileSync('python', [archiver, 'pack', source, zip], { stdio: 'inherit' });
   execFileSync('python', [archiver, 'extract', extract, zip], { stdio: 'inherit' });
@@ -39,27 +42,47 @@ try {
   }
   const manifest = JSON.parse(await readFile(join(extension, 'manifest.json'), 'utf8'));
   const ordinary = JSON.parse(await readFile(new URL('../src/manifest.json', import.meta.url), 'utf8'));
-  assert.deepEqual(manifest.permissions, ordinary.permissions);
+  assert.deepEqual(manifest.permissions, combined ? ['sidePanel', 'scripting'] : ordinary.permissions);
   assert.deepEqual(manifest.content_security_policy, ordinary.content_security_policy);
-  for (const key of ['host_permissions', 'optional_host_permissions', 'optional_permissions', 'content_scripts'])
-    assert(!Object.hasOwn(manifest, key));
+  for (const key of ['host_permissions', 'optional_permissions', 'content_scripts']) assert(!Object.hasOwn(manifest, key));
+  if (combined) assert.deepEqual(manifest.optional_host_permissions, ['http://*/*', 'https://*/*']);
+  else assert(!Object.hasOwn(manifest, 'optional_host_permissions'));
   const archive = await readFile(zip);
   console.log('OFFLINE_REG_ZIP_PASS: ' + createHash('sha256').update(archive).digest('hex') +
     ' bytes=' + archive.length + ' production permissions and CSP unchanged');
   const csv = await readFile(join(root, 'demo-data.csv'), 'utf8');
   const plan = await readFile(join(root, 'trial-plan.json'), 'utf8');
 
+  let extensionArgs = extension;
+  if (combined) {
+    // Only the disposable test copy is granted the two intercepted fake
+    // hosts. The exact ZIP handles the ungranted and built-in demo paths.
+    const mock = join(tmp, 'mock-hosts');
+    await cp(extension, mock, { recursive: true });
+    await writeFile(join(mock, 'manifest.json'), JSON.stringify({ ...manifest, host_permissions: comboSites.map(s => s + '/*') }));
+    extensionArgs += ',' + mock;
+  }
   context = await chromium.launchPersistentContext(join(tmp, 'profile'), {
     channel: 'chromium', headless: true, chromiumSandbox: true,
-    args: ['--disable-extensions-except=' + extension, '--load-extension=' + extension],
+    args: ['--disable-extensions-except=' + extensionArgs, '--load-extension=' + extensionArgs],
   });
   context.setDefaultTimeout(15000);
   const outside = [], errors = [];
-  await context.route(/^https?:/, route => { outside.push(route.request().url()); return route.abort(); });
+  await context.route(/^https?:/, route => {
+    const request = route.request();
+    if (combined && request.method() === 'GET' && comboSites.includes(new URL(request.url()).origin))
+      return route.fulfill({ contentType: 'text/html; charset=utf-8', body: comboFixture });
+    outside.push(request.url());
+    return route.abort();
+  });
   await context.routeWebSocket(/^wss?:/, socket => { outside.push(socket.url()); return socket.close(); });
   await context.setOffline(true);
-  const worker = context.serviceWorkers().find(w => w.url().endsWith('/worker.js')) ??
-    await context.waitForEvent('serviceworker', { predicate: w => w.url().endsWith('/worker.js'), timeout: 20000 });
+  await until(() => context.serviceWorkers().length >= (combined ? 2 : 1), 'packaged service worker unavailable', 20000);
+  const workers = await Promise.all(context.serviceWorkers().map(async worker => ({
+    worker, granted: await worker.evaluate(() => Boolean(chrome.runtime.getManifest().host_permissions)),
+  })));
+  const worker = workers.find(entry => !entry.granted)?.worker;
+  assert(worker);
   const origin = 'chrome-extension://' + new URL(worker.url()).hostname + '/';
   const viewer = await context.newPage();
   viewer.on('pageerror', error => errors.push(error.message));
@@ -98,6 +121,7 @@ try {
       planReady: $('planLoad').open, start: !$('batchStart').disabled,
       next: !$('demoContinue').disabled, retry: !$('batchRetry').disabled, resume: !$('batchResume').disabled,
       rows: [...$('batchRows').children].map(row => row.textContent),
+      webStatus: $('webStatus')?.textContent,
     };
   }, { action, payload });
 
@@ -146,7 +170,18 @@ try {
   const unapproved = await context.newPage(); // about:blank, not the bundled extension document.
   await unapproved.bringToFront();
   await act('click', 'batchPrepare');
-  await wait('未実行で停止');
+  if (combined) {
+    try {
+      await until(async () => /停止|接続できませんでした/.test((await act())?.status ?? ''), 'combined demo did not stop on a non-demo tab');
+    } catch (error) {
+      const state = await act();
+      const checks = await worker.evaluate(() => ({
+        baseRouter: typeof runner, webRouter: typeof webRouter,
+      }));
+      throw Error(error.message + ': ' + state?.status + '; ' + JSON.stringify(checks));
+    }
+    assert((await act()).rows.every(row => !/受付を照合済み/.test(row)));
+  } else await wait('未実行で停止');
   assert.equal(await item(), '');
   assert.equal(await receipt(), '0');
   assert(!(await act()).start);
@@ -215,6 +250,15 @@ try {
   assert.deepEqual(outside, []);
   assert.deepEqual(errors, []);
   console.log('OFFLINE_REG_UNKNOWN_PASS: withheld receipt, no next/retry, no observed HTTP(S)/WS');
+  if (combined) {
+    const granted = workers.find(entry => entry.granted)?.worker;
+    assert(granted);
+    const grantedOrigin = 'chrome-extension://' + new URL(granted.url()).hostname + '/';
+    await verifyComboWeb({ context, ungranted: act, grantedOrigin, csv, until });
+    assert.deepEqual(outside, []);
+    assert.deepEqual(errors, []);
+    console.log('COMBO_ZIP_PASS: unpacked kit, shared CSV, both modes, no outside requests or target submission');
+  }
 } finally {
   await context?.close();
   await rm(tmp, { recursive: true, force: true });
