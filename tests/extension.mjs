@@ -1,0 +1,239 @@
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { serveDemo, demoUrl } from './serve-demo.mjs';
+
+const dir = await mkdtemp(join(tmpdir(), 'csvbroin-mv3-'));
+const src = resolve('src');
+const errors = [], external = [];
+let context, server, panel, page;
+
+async function waitFor(check, name, timeout = 5000) {
+  const until = Date.now() + timeout;
+  do {
+    if (await check()) return;
+    await delay(50);
+  } while (Date.now() < until);
+  throw Error(name + ': ' + await state() + ' / ' + errors.join('; '));
+}
+const state = () => panel.locator('#state').textContent();
+// Drive the real extension page in a background tab without activating it.
+// Browser chrome, toolbar/pinning and manual focus are not simulated by this.
+const push = id => panel.evaluate(id => {
+  const element = document.getElementById(id);
+  if (!element || element.disabled) throw Error('unexpected disabled control: ' + id);
+  element.click();
+}, id);
+const stopped = async () => {
+  await waitFor(() => panel.locator('#pick').isEnabled(), 'session not closed');
+  assert(await panel.locator('#apply').isDisabled());
+  assert(await panel.locator('#scroll').isDisabled());
+  await waitFor(() => page.locator('#csvbroin-picker').count().then(n => n === 0), 'shield not removed');
+};
+async function begin() {
+  await push('pick');
+  await waitFor(async () => (await state()).startsWith('選択中'), 'not picking');
+}
+async function choose(selector, allowed = true) {
+  const el = page.locator(selector);
+  await el.scrollIntoViewIfNeeded();
+  const box = await el.boundingBox();
+  assert(box);
+  await begin();
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  await page.mouse.move(x + 2, y);
+  await page.mouse.move(x, y);
+  if (allowed) {
+    const outline = page.locator('#csvbroin-picker > div');
+    await outline.waitFor({ state: 'visible', timeout: 3000 });
+    const rect = await outline.boundingBox();
+    assert(Math.abs(rect.x - box.x) < 2 && Math.abs(rect.width - box.width) < 2, 'hover outline');
+  }
+  await page.mouse.click(x, y);
+  if (allowed) {
+    await waitFor(() => panel.locator('#apply').isEnabled(), 'not selected: ' + selector);
+    assert.equal(await page.locator('#csvbroin-picker').count(), 0);
+  } else {
+    await stopped();
+    assert.match(await state(), /停止/);
+  }
+}
+async function apply(value = '', success = true) {
+  await panel.evaluate(v => { document.getElementById('value').value = v; }, value);
+  await push('apply');
+  await stopped();
+  assert.match(await state(), success ? /照合しました/ : /停止/);
+}
+
+try {
+  server = await serveDemo();
+  context = await chromium.launchPersistentContext(join(dir, 'profile'), {
+    channel: 'chromium', headless: true, timeout: 30000, viewport: { width: 1100, height: 760 },
+    args: ['--disable-extensions-except=' + src, '--load-extension=' + src],
+  });
+  context.setDefaultTimeout(5000);
+  context.on('weberror', err => errors.push(err.error().message));
+  context.on('request', request => {
+    const url = new URL(request.url());
+    if (['http:', 'https:', 'ws:', 'wss:'].includes(url.protocol) && url.origin !== new URL(demoUrl).origin) {
+      external.push(url.protocol);
+    }
+  });
+  await context.route(/^https?:/, route =>
+    new URL(route.request().url()).origin === new URL(demoUrl).origin ? route.continue() : route.abort());
+  const worker = context.serviceWorkers().find(w => w.url().endsWith('/worker.js')) ??
+    await context.waitForEvent('serviceworker', { predicate: w => w.url().endsWith('/worker.js'), timeout: 15000 });
+  const id = new URL(worker.url()).hostname;
+  const manifest = await worker.evaluate(() => chrome.runtime.getManifest());
+  assert.equal(manifest.manifest_version, 3);
+  assert.deepEqual(manifest.permissions, ['sidePanel']);
+  assert(!manifest.host_permissions?.length);
+  assert.equal(manifest.side_panel.default_path, 'panel.html');
+  const configured = await worker.evaluate(() => chrome.sidePanel.getOptions({}));
+  assert.equal(configured.path, 'panel.html');
+  assert.notEqual(configured.enabled, false);
+  panel = context.pages()[0] ?? await context.newPage();
+  await panel.goto('chrome-extension://' + id + '/panel.html');
+  await waitFor(() => worker.evaluate(async () =>
+    (await chrome.sidePanel.getPanelBehavior()).openPanelOnActionClick), 'toolbar configuration');
+  console.log('MV3_PASS: worker, sidePanel path/behavior, limited permissions');
+  page = await context.newPage();
+  await page.goto(demoUrl);
+  await page.bringToFront();
+  assert.equal(await page.title(), '架空フォーム | csvbroin');
+  await context.setOffline(true);
+  assert.equal(await page.evaluate(() => navigator.onLine), false);
+  await page.evaluate(() => {
+    window.observed = [];
+    for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'submit']) {
+      document.addEventListener(type, () => window.observed.push(type), true);
+    }
+  });
+  await choose('#preview');
+  assert.deepEqual(await page.evaluate(() => window.observed), []);
+  assert.equal(await page.locator('#result').textContent(), '未確認');
+  await push('cancel');
+  await stopped();
+  await begin();
+  await page.keyboard.press('Escape');
+  await stopped();
+  await begin();
+  await push('cancel');
+  await stopped();
+  await page.locator('#preview').click();
+  assert.equal(await page.locator('#result').textContent(), '確認 1 回');
+  console.log('PICKER_PASS: hover, click suppression, explicit cancel, Escape, normal click restored');
+
+  const fixture = [['#item', '架空の品名 001'], ['textarea', '二行\nテスト'], ['select', 'N']];
+  for (const [selector, value] of fixture) {
+    await choose(selector);
+    await apply(value);
+    assert.equal(await page.locator(selector).inputValue(), value);
+  }
+  assert.equal(await page.locator('#events').textContent(), 'input: 3 / change: 3');
+  await choose('#bottom');
+  await page.evaluate(() => window.scrollTo(0, 0));
+  assert(await page.locator('#bottom').evaluate(el => el.getBoundingClientRect().top >= innerHeight));
+  await push('scroll');
+  await waitFor(async () => (await state()).includes('対象を表示'), 'scroll verification');
+  assert(await page.locator('#bottom').evaluate(el => el.getBoundingClientRect().bottom <= innerHeight));
+  await push('cancel');
+  await stopped();
+  await choose('#preview');
+  await apply();
+  assert.equal(await page.locator('#result').textContent(), '確認 2 回');
+  assert.equal(await page.evaluate(() => window.observed.includes('submit')), false);
+  console.log('FORM_PASS: offline panel → worker → content; ID/name/label, text/textarea/select, input/change, scroll, verified non-submit click');
+
+  await choose('#item');
+  await page.evaluate(() => {
+    const first = document.querySelector('#item');
+    first.after(first.cloneNode());
+  });
+  await apply('禁止', false);
+  assert.match(await state(), /一意/);
+  assert.deepEqual(await page.locator('#item').evaluateAll(list => list.map(x => x.value)), [fixture[0][1], fixture[0][1]]);
+  await page.locator('#item').last().evaluate(el => el.remove());
+  await choose('#item');
+  await page.locator('#replace').click();
+  await apply('禁止', false);
+  assert.equal(await page.locator('#item').inputValue(), fixture[0][1]);
+  await choose('#preview');
+  await page.locator('#preview').evaluate(el => { el.type = 'submit'; });
+  await apply('', false);
+  assert.equal(await page.locator('#result').textContent(), '確認 2 回');
+  assert.equal(await page.evaluate(() => window.observed.includes('submit')), false);
+  await page.locator('#preview').evaluate(el => { el.type = 'button'; });
+  await choose('select');
+  await apply('invalid', false);
+  assert.equal(await page.locator('select').inputValue(), 'N');
+  await choose('#item');
+  await page.locator('#item').evaluate(el => {
+    el.addEventListener('input', () => { el.value = '画面側の変更'; }, { once: true });
+  });
+  await apply('試験', false);
+  assert.match(await state(), /入力結果/);
+  assert.equal(await page.locator('#events').textContent(), 'input: 4 / change: 3');
+  console.log('IDENTITY_PASS: duplicate, rebuilt element, changed button type, invalid option, site-rewritten value stopped');
+
+  for (const selector of ['#urgent', '#regular', '#custom', 'iframe', '#shadow input']) {
+    await choose(selector, false);
+  }
+  assert.equal(await page.locator('#urgent').isChecked(), false);
+  assert.equal(await page.locator('#regular').isChecked(), false);
+  assert.equal(await page.locator('#shadow input').inputValue(), '');
+  assert.equal(await page.frameLocator('iframe').locator('input').inputValue(), '');
+  console.log('LIMITS_PASS: checkbox/radio, custom surrogate, iframe and open Shadow DOM refused');
+
+  await choose('#preview');
+  await page.evaluate(() => history.pushState({}, '', '?other'));
+  await stopped();
+  await push('pick');
+  await stopped();
+  assert.match(await state(), /停止/);
+  assert.equal(await page.locator('#result').textContent(), '確認 2 回');
+  await page.evaluate(() => history.replaceState({}, '', '/csvbroin-demo.html'));
+  await choose('#preview');
+  const other = await context.newPage();
+  await other.bringToFront();
+  await stopped();
+  await push('pick'); // about:blank: no permitted content script
+  await stopped();
+  assert.match(await state(), /権限/);
+  assert.equal(await page.locator('#result').textContent(), '確認 2 回');
+  await other.close();
+  await page.bringToFront();
+  await context.setOffline(false);
+  await choose('#preview');
+  await page.reload();
+  await stopped();
+  assert.equal(await page.locator('#result').textContent(), '未確認');
+  console.log('SCOPE_PASS: changed URL, other active tab, no receiver on ungranted page, same-URL reload');
+
+  // Probe the browser-owned surface separately. A working extension document
+  // or resolved open() alone does not establish that the native UI was usable.
+  const windowId = await panel.evaluate(async () => (await chrome.windows.getCurrent()).id);
+  const probe = await panel.evaluate(async windowId => {
+    try {
+      await chrome.sidePanel.open({ windowId });
+      return 'resolved';
+    } catch (error) { return 'rejected: ' + error.message; }
+  }, windowId);
+  await delay(500);
+  const views = await worker.evaluate(async () =>
+    (await chrome.runtime.getContexts({ contextTypes: ['SIDE_PANEL'] })).length);
+  console.log('SIDE_PANEL_OBSERVATION: open=' + probe + ', SIDE_PANEL contexts=' + views + '; native UI/focus not asserted');
+  assert.deepEqual(external, []);
+  assert.deepEqual(errors, []);
+  console.log('EXTENSION_PASS: no observed external HTTP(S)/WS requests or unhandled page errors');
+} catch (error) {
+  console.error('PAGE_ERRORS', errors);
+  throw error;
+} finally {
+  await context?.close();
+  if (server) await new Promise(done => server.close(done));
+  await rm(dir, { recursive: true, force: true });
+}
