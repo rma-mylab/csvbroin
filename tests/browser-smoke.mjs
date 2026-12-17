@@ -23,11 +23,12 @@ try {
   context = await chromium.launchPersistentContext(join(dir, 'profile'), {
     channel: 'chromium', headless: true, timeout: 30000,
   });
-  const browser = context.browser();
-  if (!browser) throw new Error('No browser instance returned');
-  console.log('PLAYWRIGHT_VERSION=' + version);
-  console.log('CHROMIUM_VERSION=' + browser.version());
   const page = context.pages()[0] ?? await context.newPage();
+  const cdp = await context.newCDPSession(page);
+  const browserInfo = await cdp.send('Browser.getVersion');
+  await cdp.detach();
+  console.log('PLAYWRIGHT_VERSION=' + version);
+  console.log('CHROMIUM_VERSION=' + browserInfo.product);
   await page.goto(pathToFileURL(pageFile).href);
   assert.equal(await page.title(), '架空の入力画面');
   await page.getByLabel('氏名').fill('テスト利用者');
