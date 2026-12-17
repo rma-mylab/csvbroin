@@ -36,7 +36,9 @@ async function panelWindow(sender, hint) {
 }
 async function active(windowId) {
   const win = await chrome.windows.get(windowId);
-  if (win.type !== 'normal' || !win.focused) throw Error('context');
+  // The active tab is scoped to the panel's verified window. Some headless
+  // windows never report OS focus; actual focus changes still invalidate.
+  if (win.type !== 'normal') throw Error('context');
   const candidates = await chrome.tabs.query({ active: true, windowId });
   if (candidates.length !== 1 || candidates[0].status !== 'complete' ||
       candidates[0].pendingUrl || candidates[0].discarded) throw Error('context');

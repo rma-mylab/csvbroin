@@ -116,10 +116,19 @@ try {
     await tab.goto(binaries.get(granted) + 'panel.html');
     await tab.bringToFront();
     await tab.evaluate(async () => chrome.sidePanel.open({ windowId: (await chrome.windows.getCurrent()).id }));
-    const run = (action = '', arg) => tab.evaluate(({ action, arg }) => {
+    const run = (action = '', arg) => tab.evaluate(async ({ action, arg }) => {
       const views = chrome.extension.getViews().filter(v => v !== window && v.location.href === location.href);
       if (views.length !== 1 || views[0].document.readyState !== 'complete') return null;
       const panel = views[0], $ = id => panel.document.getElementById(id);
+      if (action === 'bindings') {
+        const win = await panel.chrome.windows.getCurrent();
+        const windows = await panel.chrome.windows.getAll({ windowTypes: ['normal'] });
+        const [active] = await panel.chrome.tabs.query({ active: true, windowId: win.id });
+        const side = await panel.chrome.runtime.getContexts({ contextTypes: ['SIDE_PANEL'] });
+        return { hintedWindow: win.id, windowType: win.type, focused: win.focused, windows: windows.map(w => w.id),
+          panelContexts: side.map(x => x.windowId), hasActive: Boolean(active), tabStatus: active?.status,
+          hasTabUrl: Boolean(active?.url) };
+      }
       if (action === 'load') {
         const transfer = new panel.DataTransfer();
         transfer.items.add(new panel.File(['品名,メモ,地区\n000123,架空のメモ,N'], 'fictional.csv', { type: 'text/csv' }));
@@ -158,8 +167,15 @@ try {
   assert.equal(scripts.size, 0);
   const ungranted = await open(false);
   await page.bringToFront();
+  const bindings = await ungranted.run('bindings');
+  assert.equal(bindings.hasActive, true);
+  assert.equal(bindings.hasTabUrl, false);
   await ungranted.run('click', 'pick');
-  await until(async () => (await ungranted.run())?.status.includes('標準のサイト許可'), 'ungranted scope did not reject');
+  try {
+    await until(async () => (await ungranted.run())?.status.includes('標準のサイト許可'), 'ungranted scope did not reject');
+  } catch (err) {
+    throw Error(err.message + ': ' + (await ungranted.run())?.status + '; test binding ' + JSON.stringify(bindings));
+  }
   assert.equal(scripts.size, 0);
   await noEvents(page);
   await ungranted.tab.close();
