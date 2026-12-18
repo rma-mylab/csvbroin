@@ -163,11 +163,12 @@ export async function verifyData(panel) {
   await clickRightEdge(0, 1);
   assert.match(await at('selection').textContent(), /1行・2列/);
   assert.deepEqual(await covered(), [true, true, true], 'narrow: column header, row header, cell');
-  assert(await at('grid').evaluate(grid => {
-    grid.scrollLeft = grid.scrollWidth;
-    const header = grid.querySelector('tr:nth-child(2) th');
+  assert(await at('grid').evaluate(table => {
+    const scroller = table.parentElement;
+    scroller.scrollLeft = scroller.scrollWidth;
+    const header = table.querySelector('tr:nth-child(2) th');
     const box = header.getBoundingClientRect();
-    return grid.scrollLeft > 0 && header.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    return scroller.scrollLeft > 0 && header.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
   }), 'sticky row header stays above scrolled cells');
   await panel.setViewportSize(size);
   console.log('DATA_FRAME_PASS: whole-cell selection frame and click area, focus outline, truncation and sticky header');
