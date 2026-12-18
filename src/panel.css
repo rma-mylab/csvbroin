@@ -54,9 +54,16 @@ tr:first-child th { top: 0; left: auto; z-index: 2; }
 tr:first-child th:first-child { left: 0; z-index: 3; }
 table button { border: 0; border-radius: 0; width: 100%; background: inherit; }
 td button { text-align: left; min-width: 7em; max-width: 12em; white-space: pre; text-overflow: ellipsis; overflow: hidden; }
-table button:focus-visible { outline-offset: -3px; }
+/* The ::after layer covers the whole cell, also where the 12em limit keeps the button narrower than
+   its column, so the selection frame and the click area follow the cell without widening the column. */
+td { position: relative; }
+table button::after { content: ''; position: absolute; inset: 0; }
+table button:focus-visible { outline: none; }
+/* Inside the 2px selection frame, so that both stay visible. */
+table button:focus-visible::after { outline: 3px solid var(--accent); outline-offset: -5px; }
 tr.chosen { background: #ebf6fc; }
-td.current, th.current { background: #bee4fa; box-shadow: inset 0 0 0 2px #07567b; }
+td.current, th.current { background: #bee4fa; }
+.current button::after { box-shadow: inset 0 0 0 2px #07567b; }
 dialog { width: min(88%, 27rem); box-sizing: border-box; border: 1px solid #54717a; border-radius: 8px; color: inherit; }
 dialog::backdrop { background: rgb(3 36 52 / 35%); }
 #question { white-space: pre-line; }
