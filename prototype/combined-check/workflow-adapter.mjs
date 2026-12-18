@@ -16,12 +16,17 @@ export function workflowColumns(table) {
 
 // The panel supplies the functions and local state. There is no execution or permission API here.
 export function connectWorkflowUI(root, bridge, { readContext, onPlan, onReturnToCell } = {}) {
-  let current = {}, initialized = false;
+  let current = {}, initialized = false, reviewing = false;
   const view = mountWorkflowUI(root, {
     onPick(kind, id, columnId) {
       return bridge.pick(kind === 'fill' ? 'input' : kind, id, kind === 'fill' ? columnId : undefined);
     },
-    onConfirm(steps) { return bridge.review(steps); },
+    onConfirm(steps) {
+      if (bridge.review(steps) !== true) return;
+      reviewing = true;
+      refresh();
+    },
+    onEdit() { reviewing = false; refresh(); },
     onCancel() { return bridge.cancelPick(); },
     onPlan,
     onReturnToCell,
@@ -29,7 +34,8 @@ export function connectWorkflowUI(root, bridge, { readContext, onPlan, onReturnT
 
   function refresh() {
     const context = readContext?.() ?? {};
-    view.render({ ...context, pickingStepId: current.pickingStepId, allowRegister: current.allowRegister,
+    const active = reviewing || current.stage === 'ready' || current.stage === 'preflight' ? 'run' : context.active;
+    view.render({ ...context, active, pickingStepId: current.pickingStepId, allowRegister: current.allowRegister,
       columns: workflowColumns(context.table),
       ...(current.target ? { target: current.target } : {}),
       ...(!initialized || current.replaceSteps === true ? { steps: current.steps ?? [] } : {}),
@@ -38,6 +44,10 @@ export function connectWorkflowUI(root, bridge, { readContext, onPlan, onReturnT
     if (current.replaceSteps === true || current.target) current = { ...current, replaceSteps: false, target: null };
   }
 
-  const unsubscribe = bridge.subscribe(next => { current = next; refresh(); });
+  const unsubscribe = bridge.subscribe(next => {
+    if (current.stage && !next.stage) reviewing = false;
+    current = next;
+    refresh();
+  });
   return Object.freeze({ refresh, disconnect: unsubscribe });
 }

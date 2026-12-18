@@ -155,6 +155,7 @@ export function mountWorkflowUI(root, actions = {}) {
             actions.onReturnToCell?.(model.problem.rowNumber, model.problem.columnId)));
         }
       } else body.append(el('p', '対象と手順を確認してください。この画面表示だけでは実行しません。'));
+      if (actions.onEdit) body.append(button('操作設定に戻る', () => actions.onEdit()));
     }
     root.replaceChildren(path, body);
   }
