@@ -47,9 +47,9 @@ export async function buildCombinedCheck(root) {
   assert.deepEqual(fixed.optional_host_permissions, ['http://*/*', 'https://*/*']);
   manifest.permissions = fixed.permissions;
   manifest.optional_host_permissions = fixed.optional_host_permissions;
-  manifest.version = '0.1.2'; // Distinguishes this kit in exported diagnostics.
+  manifest.version = '0.1.3'; // Distinguishes this kit in exported diagnostics.
   manifest.name = 'csvbroin | Web転記と架空受付の私的検証';
-  manifest.description = '通常Webの転記・操作と同梱架空受付を、練習画面と架空データで試す非配布キット。';
+  manifest.description = '通常Webの転記・操作とチュートリアル（架空デモ）を、練習画面と架空データで試す非配布キット。';
   await write('manifest.json', JSON.stringify(manifest, null, 2) + '\n');
 
   const workerSource = (await readFile(new URL('worker.js', ordinaryWeb), 'utf8')).replace(/\r\n/g, '\n');
@@ -99,15 +99,47 @@ export async function buildCombinedCheck(root) {
 
   let html = await read('panel.html');
   html = swap(html, '<button id="runTab" aria-controls="runPane" aria-pressed="false">試験実行</button>',
-    '<button id="runTab" aria-controls="runPane" aria-pressed="false">同梱架空受付</button>' +
+    '<button id="runTab" aria-controls="runPane" aria-pressed="false">デモの受付</button>' +
     '<button id="webTab" aria-controls="webPane" aria-pressed="false">通常Web転記</button>');
   html = swap(html, '</head>', '<link rel="stylesheet" href="workflow-ui.css"><script type="module" src="combo-workflow-entry.mjs"></script></head>');
   html = swap(html, '  <footer>', '  ' + web + '  <footer>');
-  await write('panel.html', swap(html,
-    '<button id="webTab" aria-controls="webPane" aria-pressed="false">通常Web転記</button>',
-    '<button id="webTab" aria-controls="webPane" aria-pressed="false" hidden>通常Web転記</button>' +
-    '<p class="note">通常Webは対象ページを表示し、Chromeのツールバーからcsvbroinを開いてください。</p>'));
-  await write('panel-tab.html', html);
+  // Only the tutorial (bundled demo) pane shows these names, so they cannot be taken for Web controls.
+  html = swap(html, 'aria-pressed="false">操作設定</button>', 'aria-pressed="false">デモの操作設定</button>');
+  html = swap(html, '<section id="planPane" aria-label="操作設定" hidden>',
+    '<section id="planPane" aria-label="デモの操作設定" hidden>');
+  html = swap(html, '操作設定で手順を用意してください。', 'デモの操作設定で手順を用意してください。');
+  html = swap(html, '<summary>試験実行の診断ログ</summary>', '<summary>デモの受付の診断ログ</summary>');
+  const demoLink = '<a id="openOfflineDemo" href="offline-demo.html" target="_blank" rel="noopener">';
+  html = swap(html, '<p>' + demoLink + '架空デモを開く</a>（同梱画面だけで試験）</p>', '');
+  const link = demoLink + 'チュートリアル（架空デモ）を開く</a>';
+
+  let tutorial = swap(html, '<title>csvbroin | データと操作の確認</title>',
+    '<title>csvbroin | チュートリアル（架空デモ）</title>');
+  tutorial = swap(tutorial, '</h1>', '</h1>\n  <section id="tutorialBanner" aria-label="チュートリアル（架空デモ）">' +
+    '<p><strong>チュートリアル（架空デモ）</strong></p>' +
+    '<p class="note">ここでの操作は通常のWebページには作用しません。通常のWebページで使うときは、' +
+    'そのページを表示して、Chromeのツールバーのcsvbroinアイコンを押してください。</p>' +
+    '<p class="note">' + link + '</p></section>');
+  await write('panel.html', swap(tutorial, '<button id="webTab" aria-controls="webPane" aria-pressed="false">',
+    '<button id="webTab" aria-controls="webPane" aria-pressed="false" hidden>'));
+
+  // The ordinary Web pane keeps the demo elements, which shared scripts look up, but never shows them.
+  // `hidden` also takes them out of the keyboard order and the accessibility tree.
+  let webPage = html;
+  for (const id of ['opsTab', 'planTab', 'runTab']) webPage = swap(webPage, '<button id="' + id + '" ', '<button id="' + id + '" hidden ');
+  webPage = swap(webPage, '  <footer>', '  <p id="tutorialEntry" class="note">' + link +
+    '<br>練習用です。開いたデモのページで、Chromeのツールバーのcsvbroinアイコンを押して使います。</p>\n  <footer>');
+  await write('panel-tab.html', webPage);
+  await write('offline-panel.css', await read('offline-panel.css') +
+    '#tutorialBanner { margin: 8px 0; padding: 0 10px; border: 2px solid var(--accent); border-radius: var(--radius); ' +
+    'background: var(--accent-weak); }\n#tutorialEntry { margin-top: 20px; }\n');
+
+  let demo = await read('offline-demo.html');
+  demo = swap(demo, '<title>架空フォーム | csvbroin</title>', '<title>チュートリアル（架空デモ） | csvbroin</title>');
+  demo = swap(demo, '<h1>閉域確認用の架空受付</h1>', '<h1>チュートリアル（架空デモ）の架空受付</h1>' +
+    '<p>練習用のページです。通常のWebページには作用しません。パネルは、このページを表示して' +
+    'Chromeのツールバーのcsvbroinアイコンを押すと使えます。</p>');
+  await write('offline-demo.html', demo);
 
   let data = await read('data.mjs');
   data = swap(data, "const panes = ['data', 'ops', 'plan', 'run'];", "const panes = ['data', 'ops', 'plan', 'run', 'web'];");
@@ -126,8 +158,11 @@ export async function buildCombinedCheck(root) {
     "function focusScopedCell(pane, revision, rowNumber, columnNumber) {\n" +
     "  if (!table || generation !== revision || $(pane).hidden ||");
   await write('data.mjs', data);
-  for (const file of ['run-panel.mjs', 'batch-panel.mjs']) {
-    const source = await read(file);
+  for (const [file, mentions] of [['run-panel.mjs', 3], ['batch-panel.mjs', 1]]) {
+    let source = await read(file);
+    // Their messages name the demo's setup screen.
+    assert.equal(source.split('操作設定で').length + source.split('操作設定の').length - 2, mentions, file);
+    source = source.replaceAll('操作設定で', 'デモの操作設定で').replaceAll('操作設定の', 'デモの操作設定の');
     await write(file, swap(source, "['dataTab', 'opsTab', 'planTab', 'runTab'].map($)",
       "['dataTab', 'opsTab', 'planTab', 'runTab', 'webTab'].map($)"));
   }
