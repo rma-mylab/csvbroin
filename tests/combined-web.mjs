@@ -218,6 +218,24 @@ export async function verifyComboWeb({ context, ungranted, grantedOrigin, csv, u
   await waitStatus('今回の確定受付を確認');
   assert.equal(receiptFixture.counts().attempts,before+1);
   assert.equal(await c.locator('#key').textContent(),'SAMPLE-002');
+  for (const fault of ['BASE_TARGET','DUPLICATE_ATTEMPT_NAME','DETACHED_INPUT']) {
+    const n=await setupReceipt(comboSites[0],'SAMPLE-003','auto');
+    await c.evaluate(fault=>{
+      if (fault==='BASE_TARGET') {
+        const base=document.createElement('base'); base.target='_blank'; document.head.append(base);
+      } else if (fault==='DUPLICATE_ATTEMPT_NAME') {
+        const extra=document.createElement('input'); extra.name='attempt'; document.querySelector('#practice').append(extra);
+      } else {
+        const form=document.createElement('form'); form.id='unrelated'; document.body.append(form);
+        document.querySelector('#case').setAttribute('form','unrelated');
+      }
+    },fault);
+    await act('click','webStart');
+    await until(async()=>!((await act()).start)&&!((await act()).next)&&
+      /停止|入力していません/.test((await act()).status),'unsafe form change was not blocked: '+fault);
+    assert.equal(receiptFixture.counts().attempts,n,'unexpected registration after '+fault);
+    assert.equal(await c.locator('#case').inputValue(),'','data must not be written after '+fault);
+  }
   before=await setupReceipt(comboSites[1],'SAMPLE-002','auto');
   // Fixtures simulate a duplicate (409). Then fabricate the correct row key on
   // screen with a wrong attempt, mimicking a foreign response in the same document.
@@ -234,5 +252,20 @@ export async function verifyComboWeb({ context, ungranted, grantedOrigin, csv, u
   assert.deepEqual(receiptFixture.counts(),{attempts:before+1,accepted:2,duplicates:1,blocked:0});
   assert.equal((await act()).next,false); assert.equal((await act()).start,false);
   assert.equal(await c.locator('#receipt').textContent(),'OLD-1');
-  console.log('COMBO_WEB_RECEIPTS_PASS: two hosts, manual and explicit auto, stale/duplicate receipt stops without resend');
+  console.log('COMBO_WEB_RECEIPTS_PASS: two hosts, manual/explicit auto, unsafe form changes and wrong receipt stop without resend');
+  await c.goto(comboSites[0]+'/fictional-demo');
+  await act('reload');
+  await until(async()=>Boolean(await act()),'panel did not reload for manual handoff');
+  await act('csv','依頼番号\nSAMPLE-003\n');
+  await until(async()=>(await act()).data.includes('表を作成'),'manual-handoff CSV not loaded');
+  await act('click','webTab');
+  await act('configure',{webKind:'input'}); await choose(c,'#case',1);
+  await act('configure',{webKind:'click'}); await choose(c,'#next',2);
+  await act('configure',{webRegisterMode:'handoff'});
+  await act('click','webPrepare');
+  await waitStatus('クリック、スクロール、登録の手順を外してください');
+  assert.equal(await c.locator('#case').inputValue(),'');
+  assert.equal(await c.locator('#details').textContent(),'');
+  assert(!(await act()).start);
+  console.log('COMBO_WEB_HANDOFF_GUARD_PASS: no implicit click with registration handoff');
 }
