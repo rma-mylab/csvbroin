@@ -24,7 +24,7 @@ export function normalizeWebWorkflow(steps, rows, registration = null) {
     if (!registration || !['manual','auto'].includes(registration.mode) ||
         !cols.has(registration.keyColumn) || !key(registration.finalText)) return fail('receipt');
     cfg={mode:registration.mode,keyColumn:registration.keyColumn,finalText:registration.finalText};
-    for (const k of ['keyTarget','receiptTarget','stateTarget']) {
+    for (const k of ['keyTarget','receiptTarget','stateTarget','nonceTarget','echoTarget']) {
       const v=registration[k];
       if (!slot(v) || targets.has(v)) return fail('receipt');
       targets.add(v); cfg[k]=v;
