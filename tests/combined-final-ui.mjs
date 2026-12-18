@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 
 // Called by the final ZIP's existing Windows browser session. It drives
 // the real native side-panel document, never the viewer tab itself.
-async function ui(viewer, command, value) {
-  return viewer.evaluate(({ command, value }) => {
-    const side = chrome.extension.getViews().filter(entry => entry !== window && entry.location.href === location.href);
+async function ui(viewer, panelUrl, command, value) {
+  return viewer.evaluate(({ panelUrl, command, value }) => {
+    const side = chrome.extension.getViews().filter(entry => entry !== window && entry.location.href === panelUrl);
     if (side.length !== 1 || side[0].document.readyState !== 'complete') return null;
     const root = side[0].document.querySelector('[data-workflow-root]');
     if (!root || root.hidden || !root.getClientRects().length) return null;
@@ -40,21 +40,21 @@ async function ui(viewer, command, value) {
       pickStatus: root.querySelector('[data-workflow-pick-status]')?.textContent ?? '',
       canPick: [...root.querySelectorAll('[data-workflow-pick]')].some(button => !button.disabled && button.getClientRects().length),
     };
-  }, { command, value });
+  }, { panelUrl, command, value });
 }
 
-export async function verifyCombinedWorkflowUi({ viewer, page, until, buttonSelector, rejectedSelector, scrollSelector, readEffects }) {
-  const get = () => ui(viewer);
-  const click = name => ui(viewer, 'button', name);
+export async function verifyCombinedWorkflowUi({ viewer, panelUrl, page, until, buttonSelector, rejectedSelector, scrollSelector, readEffects }) {
+  const get = () => ui(viewer, panelUrl);
+  const click = name => ui(viewer, panelUrl, 'button', name);
   const add = async kind => {
     await click('＋手順を追加');
-    await ui(viewer, 'kind', kind);
+    await ui(viewer, panelUrl, 'kind', kind);
     const state = await get();
     assert.equal(state.details, 1);
     assert.equal(state.columnSelectors, 0);
   };
   const startPicker = async (first = false) => {
-    const starting = await ui(viewer, 'pick');
+    const starting = await ui(viewer, panelUrl, 'pick');
     if (first) assert.match(starting.pickStatus, /タブ・ページを確認しています/);
     await until(() => page.evaluate(() => [...document.documentElement.children].some(
       node => node.style?.cursor === 'crosshair')), 'native workflow selection did not enter picker');
@@ -103,18 +103,18 @@ export async function verifyCombinedWorkflowUi({ viewer, page, until, buttonSele
   console.log('COMBO_FINAL_WORKFLOW_PASS: native ZIP panel, click and scroll require no CSV column, cancel keeps another step, review applies no effects');
 }
 
-export async function verifyCombinedWorkflowCellReturn({ viewer, until, rowNumber, columnNumber, readEffects }) {
-  await until(async () => (await ui(viewer))?.active === '実行前確認', 'workflow did not show a row/column issue');
-  await ui(viewer, 'button', '該当セルへ戻る');
+export async function verifyCombinedWorkflowCellReturn({ viewer, panelUrl, until, rowNumber, columnNumber, readEffects }) {
+  await until(async () => (await ui(viewer, panelUrl))?.active === '実行前確認', 'workflow did not show a row/column issue');
+  await ui(viewer, panelUrl, 'button', '該当セルへ戻る');
   await until(async () => {
-    return await viewer.evaluate(({ rowNumber, columnNumber }) => {
-      const side = chrome.extension.getViews().filter(entry => entry !== window && entry.location.href === location.href);
+    return await viewer.evaluate(({ panelUrl, rowNumber, columnNumber }) => {
+      const side = chrome.extension.getViews().filter(entry => entry !== window && entry.location.href === panelUrl);
       if (side.length !== 1 || side[0].document.getElementById('dataPane')?.hidden) return false;
       const panel = side[0].document;
       const selected = panel.querySelector('#grid td.current button');
       return selected != null && selected === panel.activeElement &&
         selected.getAttribute('aria-label')?.startsWith(rowNumber + '行・' + columnNumber + '列 ');
-    }, { rowNumber, columnNumber });
+    }, { panelUrl, rowNumber, columnNumber });
   }, 'workflow did not return to the exact input cell');
   assert.deepEqual(await readEffects(), [], 'returning to an input cell must not touch the website');
   console.log('COMBO_FINAL_CELL_RETURN_PASS: preflight report returns to exact data cell with no page effects');
@@ -122,10 +122,10 @@ export async function verifyCombinedWorkflowCellReturn({ viewer, until, rowNumbe
 
 // Confirm a human handoff without receipt support, distinct from verified
 // manual/automatic receipt on the separate correlated fixture.
-export async function verifyCombinedManualHandoff({ viewer, page, registrationSelector, until,
+export async function verifyCombinedManualHandoff({ viewer, panelUrl, page, registrationSelector, until,
   preparedValue, inputSelector, readRegistrationCount }) {
-  const act = (start = false) => viewer.evaluate(start => {
-    const side = chrome.extension.getViews().filter(entry => entry !== window && entry.location.href === location.href);
+  const act = (start = false) => viewer.evaluate(({ panelUrl, start }) => {
+    const side = chrome.extension.getViews().filter(entry => entry !== window && entry.location.href === panelUrl);
     if (side.length !== 1) return null;
     const panel = side[0].document;
     const begin = panel.getElementById('webStart');
@@ -140,7 +140,7 @@ export async function verifyCombinedManualHandoff({ viewer, page, registrationSe
       next: !panel.getElementById('webNext').disabled,
       canVerify: !panel.getElementById('webVerifyReceipt').disabled,
     };
-  }, start);
+  }, { panelUrl, start });
   const before = await act();
   assert.equal(before.mode, 'handoff');
   assert(before.start);
@@ -165,22 +165,22 @@ export async function verifyCombinedManualHandoff({ viewer, page, registrationSe
 
 // In a stale-generation case the previously rendered control must also fail
 // closed even if its event handler is invoked after the table is replaced.
-export async function verifyCombinedStaleCellReturn({ viewer, replaceTable, reopenSetup, until, readEffects }) {
-  const captured = await viewer.evaluate(() => {
-    const side = chrome.extension.getViews().find(entry => entry !== window && entry.location.href === location.href);
+export async function verifyCombinedStaleCellReturn({ viewer, panelUrl, replaceTable, reopenSetup, until, readEffects }) {
+  const captured = await viewer.evaluate(panelUrl => {
+    const side = chrome.extension.getViews().find(entry => entry !== window && entry.location.href === panelUrl);
     const buttons = [...(side?.document.querySelectorAll('[data-workflow-root] button') ?? [])].filter(button =>
       button.textContent.trim() === '該当セルへ戻る' && button.getClientRects().length && !button.disabled);
     if (!side || buttons.length !== 1) return false;
     side.csvbroinTestOldReturn = () => buttons[0].click();
     return true;
-  });
+  }, panelUrl);
   assert(captured, 'the first table did not offer a live return control');
   try {
     await replaceTable();
     await reopenSetup();
-    await until(async () => (await ui(viewer))?.active === '操作設定', 'old preflight issue survived replacing the table');
-    const result = await viewer.evaluate(() => {
-      const side = chrome.extension.getViews().find(entry => entry !== window && entry.location.href === location.href);
+    await until(async () => (await ui(viewer, panelUrl))?.active === '操作設定', 'old preflight issue survived replacing the table');
+    const result = await viewer.evaluate(panelUrl => {
+      const side = chrome.extension.getViews().find(entry => entry !== window && entry.location.href === panelUrl);
       if (!side?.csvbroinTestOldReturn) return null;
       const view = side.document;
       const current = () => {
@@ -190,36 +190,36 @@ export async function verifyCombinedStaleCellReturn({ viewer, replaceTable, reop
       const before = current();
       side.csvbroinTestOldReturn();
       return { before, after: current() };
-    });
+    }, panelUrl);
     assert(result?.before.web);
     assert.deepEqual(result.after, result.before, 'stale preflight control routed to the replacement table');
     assert.deepEqual(await readEffects(), []);
     console.log('COMBO_FINAL_STALE_CELL_PASS: replacing the table invalidates both the old issue and its return handler');
   } finally {
-    await viewer.evaluate(() => {
-      const side = chrome.extension.getViews().find(entry => entry !== window && entry.location.href === location.href);
+    await viewer.evaluate(panelUrl => {
+      const side = chrome.extension.getViews().find(entry => entry !== window && entry.location.href === panelUrl);
       if (side) delete side.csvbroinTestOldReturn;
-    });
+    }, panelUrl);
   }
 }
 
-export async function prepareCombinedInvalidCell({ viewer, page, until, startChecks }) {
-  const click = name => ui(viewer, 'button', name);
+export async function prepareCombinedInvalidCell({ viewer, panelUrl, page, until, startChecks }) {
+  const click = name => ui(viewer, panelUrl, 'button', name);
   await click('＋手順を追加');
-  await ui(viewer, 'kind', 'fill');
-  await ui(viewer, 'column', 'C');
-  await ui(viewer, 'pick');
+  await ui(viewer, panelUrl, 'kind', 'fill');
+  await ui(viewer, panelUrl, 'column', 'C');
+  await ui(viewer, panelUrl, 'pick');
   await until(() => page.evaluate(() => [...document.documentElement.children].some(
     node => node.style?.cursor === 'crosshair')), 'column C mapping did not begin');
   const box = await page.locator('#region').boundingBox();
   assert(box);
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-  await until(async () => (await ui(viewer))?.list.some(step => /選択肢/.test(step)), 'column C did not map');
-  const assigned = await ui(viewer, 'pick');
+  await until(async () => (await ui(viewer, panelUrl))?.list.some(step => /選択肢/.test(step)), 'column C did not map');
+  const assigned = await ui(viewer, panelUrl, 'pick');
   assert.match(assigned.pickStatus, /このCSV列はすでに対応付けられています/);
   assert(assigned.list.some(step => /選択肢/.test(step)), 'retrying an assigned column lost the existing mapping');
   console.log('COMBO_WEB_PICK_ASSIGNED_PASS: selecting an assigned column explains why and keeps its mapping');
   await click('実行前確認へ');
   await startChecks();
-  await until(async () => (await ui(viewer))?.problem.includes('2行目・3列目：'), 'Web preflight did not report row 2, column 3');
+  await until(async () => (await ui(viewer, panelUrl))?.problem.includes('2行目・3列目：'), 'Web preflight did not report row 2, column 3');
 }
