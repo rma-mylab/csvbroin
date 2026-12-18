@@ -1,19 +1,53 @@
 (() => {
   if (window !== top || globalThis.csvbroinComboWebSurface) return;
   globalThis.csvbroinComboWebSurface = true;
-  /* COMBO_FIELD_SCOPE */
+  /* COMBO_PURE_MODULES */
+  // A field the user can see on the page, wherever the page is scrolled to.
+  function kind(el) {
+    if (!el?.isConnected || el.getRootNode() !== document || el.matches(':disabled, [readonly]') ||
+        el.closest('[hidden], [inert], [aria-hidden="true"]') || !el.getClientRects().length) return null;
+    for (let parent = el; parent; parent = parent.parentElement) {
+      const style = getComputedStyle(parent);
+      if (style.display === 'none' || style.visibility !== 'visible' || Number(style.opacity) === 0) return null;
+    }
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    if (el instanceof HTMLInputElement && el.type === 'text') return 'text';
+    if (el instanceof HTMLTextAreaElement) return 'textarea';
+    if (el instanceof HTMLSelectElement && !el.multiple && el.type === 'select-one') return 'select';
+    return null;
+  }
+  function identity(el) {
+    const field = kind(el), id = el?.id, name = el?.getAttribute('name');
+    if (!field || (!id && !name)) return null;
+    const found = id ? document.querySelectorAll('#' + CSS.escape(id)) : document.getElementsByName(name);
+    if (found.length !== 1 || found[0] !== el) return null;
+    return { el, field, id, name, form: el.form };
+  }
+  function matches(p) {
+    const now = identity(p.el);
+    return now?.field === p.field && now.id === p.id && now.name === p.name && now.form === p.form;
+  }
+  // Brings a field into view before it is written. False if it cannot be shown at all.
+  function reveal(el) {
+    const inside = whole => {
+      const r = el.getBoundingClientRect();
+      return whole ? r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight :
+        r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight;
+    };
+    if (!inside(true)) el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+    return inside(false);
+  }
   let live = null;
   function valid(s) {
-    return s === live && location.href === s.url && document.visibilityState === 'visible' &&
+    return s === live && location.href === s.url &&
       ['http:', 'https:'].includes(location.protocol);
   }
   const leftCode = s => location.href === s.url ? 'context' : 'navigated';
   function releasePick(s) {
-    clearTimeout(s.coverTimer);
     s.pick?.abort();
     s.shield?.remove();
     s.pick = s.shield = null;
-    s.pauseCover = s.down = false;
   }
   // Marks only show which element was chosen for which step. They sit in one
   // fixed, click-through layer of their own (never inside the page's own
@@ -83,10 +117,16 @@
     s.fields.clear();
     s.rows = null;
   }
-  function finish(s, code, issue = null) {
+  function finish(s, code) {
     if (s !== live) return;
     dispose(s);
-    try { s.port.postMessage({ kind: 'end', code, ...(issue ? { issue } : {}) }); } catch {}
+    try { s.port.postMessage({ kind: 'end', code }); } catch {}
+  }
+  // The check found a problem before anything was written: the chosen targets stay.
+  // issue is { step } or { position, columnId }.
+  function refuse(s, code, issue = {}) {
+    s.workflow = s.receiptGate = null;
+    s.port.postMessage({ kind: 'refused', code, ...issue });
   }
   function effectiveTarget(el) {
     return (el.getAttribute('formtarget') || el.form?.getAttribute('target') ||
@@ -98,10 +138,10 @@
     if (!(el instanceof HTMLElement) || !el.id || el.getRootNode() !== document ||
         el.closest('[hidden],[inert],[contenteditable=true],dialog') || !el.getClientRects().length ||
         getComputedStyle(el).visibility !== 'visible' || el.matches(':disabled,[aria-disabled=true]')) return null;
-    if (role==='nonce' && (!identity(el) || el.type!=='text' || el.readOnly || !el.name || sensitive(el))) return null;
+    if (role==='nonce' && (!identity(el) || el.type!=='text' || !el.name)) return null;
     if (role==='click' && !el.matches('button[type=button],input[type=button]')) return null;
     if (role==='register') {
-      if (!el.matches('button,input[type=submit]') || el.type!=='submit' || !el.form || sensitive(el)) return null;
+      if (!el.matches('button,input[type=submit]') || el.type!=='submit' || !el.form) return null;
       const action=new URL(el.hasAttribute('formaction')?el.formAction:el.form.action,location.href);
       const target=effectiveTarget(el);
       const method=(el.getAttribute('formmethod')??el.form.method).toLowerCase();
@@ -132,7 +172,7 @@
   // A repick keeps the former element until the new one is accepted.
   function pointing(s,column,role='input',repick=false,mark=null) {
     const input=role==='input', mappings=input?s.fields:s.actions;
-    if (!(valid(s) || (s.paused && location.href===s.url)) || s.pendingPick || !['input','click','scroll','register','key','receipt','state','nonce','echo'].includes(role) ||
+    if (!valid(s) || s.pendingPick || !['input','click','scroll','register','key','receipt','state','nonce','echo'].includes(role) ||
         !(input?Number.isSafeInteger(column)&&column>0:typeof column==='string'&&/^[1-9][0-9]?$/.test(column)) ||
         mappings.has(column)!==repick || (!repick && s.fields.size+s.actions.size>=30) ||
         !(Number.isSafeInteger(mark) && mark>0 && mark<100)) return finish(s,'target');
@@ -144,8 +184,8 @@
     s.pendingPick = true;
     cover(s);
   }
-  // One transparent layer takes every click on the page: while choosing, after a
-  // choice (including the rest of that gesture), and while paused.
+  // One transparent layer takes every click on the page: while choosing, and after a
+  // choice (including the rest of that gesture).
   function cover(s) {
     releasePick(s);
     const shield = document.createElement('div'), outline = document.createElement('div');
@@ -155,7 +195,7 @@
     Object.assign(outline.style, { position: 'fixed', pointerEvents: 'none', border: '3px solid #07567b', boxSizing: 'border-box', display: 'none' });
     shield.append(outline);
     s.quiet = () => {
-      shield.style.cursor = s.pendingPick && !s.paused ? 'crosshair' : 'default';
+      shield.style.cursor = s.pendingPick ? 'crosshair' : 'default';
       outline.style.display = 'none';
     };
     s.quiet();
@@ -167,7 +207,6 @@
     };
     const options = { capture: true, signal: s.pick.signal };
     window.addEventListener('pointermove', event => {
-      if (s.paused) return;
       if (!valid(s)) return finish(s, leftCode(s));
       const selected = s.pendingPick ? s.choice.identify(under(event)) : null;
       if (!selected) { outline.style.display = 'none'; return; }
@@ -175,21 +214,10 @@
       Object.assign(outline.style, { display: 'block', left: r.left + 'px', top: r.top + 'px',
         width: r.width + 'px', height: r.height + 'px' });
     }, options);
-    for (const name of ['pointerdown', 'pointerup', 'pointercancel', 'mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu']) {
+    for (const name of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu']) {
       window.addEventListener(name, event => {
         event.preventDefault();
         event.stopImmediatePropagation();
-        if (name === 'pointerdown') s.down = true;
-        if (name === 'pointerup' || name === 'pointercancel') s.down = false;
-        // The click that brings the user back chooses nothing: only a gesture that
-        // began after the page was confirmed counts. Cancelling pointerdown means
-        // that no mousedown follows, so pointerdown has to tell when it began.
-        if (name === 'pointerdown' && !s.paused && event.timeStamp >= s.resumedAt) s.stale = false;
-        if (name === 'click') {
-          // The second half of a double click belongs to the returning click.
-          s.returning = s.paused || s.stale || (s.returning && event.detail > 1);
-          if (s.returning) return;
-        }
         if (!s.pendingPick || name !== 'click' || !event.isTrusted || event.button !== 0) return;
         if (!valid(s) || event.target !== shield) return finish(s, leftCode(s));
         const { mappings, former, column, role, mark, identify } = s.choice, input = role === 'input';
@@ -213,7 +241,7 @@
       }, options);
     }
     window.addEventListener('keydown', event => {
-      if (event.key !== 'Escape' || s.pauseCover) return;
+      if (event.key !== 'Escape') return;
       event.preventDefault();
       event.stopImmediatePropagation();
       if (s.rows) return finish(s, 'cancel'); // From the check onwards it stops everything.
@@ -227,45 +255,10 @@
   function uncover(s) {
     s.pendingPick = false;
     releasePick(s);
-    if (s.paused) coverPause(s);
-  }
-  function coverPause(s) { cover(s); s.pauseCover = true; }
-  function pausePage(s) {
-    s.paused = s.stale = true;
-    clearTimeout(s.coverTimer);
-    if (s.shield) s.quiet(); else coverPause(s);
-  }
-  // Same element as when it was chosen. Unlike the check before a run it may be
-  // scrolled out of view: the user may have moved the page while setting up.
-  function sameField(p) {
-    const { el, field, id, name, form } = p;
-    const type = el instanceof HTMLInputElement ? el.type : el instanceof HTMLTextAreaElement ? 'textarea' :
-      el instanceof HTMLSelectElement && !el.multiple ? 'select' : '';
-    const found = id ? document.querySelectorAll('#' + CSS.escape(id)) : document.getElementsByName(name);
-    return el.isConnected && el.getRootNode() === document && type === field && el.id === id && el.getAttribute('name') === name &&
-      el.form === form && found.length === 1 && found[0] === el && !el.matches(':disabled, [readonly]') && !sensitive(el);
-  }
-  function resumePage(s, visit) {
-    // Hidden again: the notice of that is on its way and ends this return.
-    if (!s.paused || document.visibilityState !== 'visible') return;
-    if (!valid(s)) return finish(s, leftCode(s));
-    if (![...s.fields.values()].every(sameField) || ![...s.actions.values()].every(sameAction)) return finish(s, 'target');
-    s.paused = false;
-    s.resumedAt = performance.now();
-    s.quiet();
-    if (s.pauseCover) {
-      // Nothing was covered before: uncover again, but never within the returning gesture.
-      const release = () => {
-        if (s !== live || s.paused || !s.pauseCover) return;
-        if (s.down) s.coverTimer = setTimeout(release, 50); else releasePick(s);
-      };
-      s.coverTimer = setTimeout(release, 300);
-    }
-    s.port.postMessage({ kind: 'resumed', visit });
   }
   function valueAllowed(field, value) {
     const { el, field: type } = field;
-    if (typeof value !== 'string' || value.length > 120 || value.includes('\r') ||
+    if (typeof value !== 'string' || value.includes('\r') ||
         /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\ud800-\udfff]/u.test(value) ||
         (type !== 'textarea' && value.includes('\n')) ||
         (type !== 'select' && el.maxLength >= 0 && value.length > el.maxLength)) return false;
@@ -276,8 +269,8 @@
     if (!valid(s)) return 'context';
     for (const [column, value] of row) {
       const field = s.fields.get(column);
-      const code = !field || !matches(field) ? 'target' : !valueAllowed(field, value) ? 'value' :
-        (sent.has(column) ? field.el.value !== value : field.el.value !== '') ? 'blank' : null;
+      const code = !field || !matches(field) ? 'target' : !valueAllowed(field, value) ||
+        (sent.has(column) && field.el.value !== value) ? 'value' : null;
       if (code) {
         if (issue) issue.columnId = column;
         return code;
@@ -304,41 +297,40 @@
     for (const [index, row] of rows.entries()) {
       const issue = { position: index + 1 };
       const code = checkRow(s, row, new Set(), issue);
-      if (code) {
-        finish(s, code, Number.isSafeInteger(issue.columnId) ? issue : null);
-        return false;
-      }
+      if (code === 'context') finish(s, 'navigated');
+      else if (code) refuse(s, code, issue);
+      if (code) return false;
     }
     return true;
   }
+  // How many fields already hold something. Only the number leaves the page.
+  const overwritten = s => [...s.fields.values()].filter(({ el }) => el.value !== '').length;
   function prepareWorkflow(s,m) {
     const wf=normalizeWebWorkflow(m.steps,m.rows,m.registration);
-    if (!valid(s) || s.pendingPick || s.rows || !wf.ok) return finish(s,wf.code??'target');
-    for (const op of wf.steps) {
-      if (op.kind==='input') {
-        if (!s.fields.has(op.column)) return finish(s,'target');
-      } else {
-        const mapped=s.actions.get(op.target);
-        if (!sameAction(mapped) || mapped.role!==op.kind) return finish(s,'target');
-      }
+    if (!valid(s) || s.pendingPick || s.rows) return finish(s,valid(s)?'context':'navigated');
+    if (!wf.ok) return refuse(s,wf.code);
+    for (const [index,op] of wf.steps.entries()) {
+      const mapped=op.kind==='input'?null:s.actions.get(op.target);
+      if (op.kind==='input' ? !s.fields.has(op.column) : !sameAction(mapped) || mapped.role!==op.kind)
+        return refuse(s,'target',{step:index+1});
     }
     s.workflow=wf;
     if (wf.registration) {
       const refs=[['keyTarget','key'],['receiptTarget','receipt'],['stateTarget','state'],['nonceTarget','nonce'],['echoTarget','echo']];
-      if (refs.some(([k,role])=>s.actions.get(wf.registration[k])?.role!==role)) return finish(s,'receipt');
+      if (refs.some(([k,role])=>s.actions.get(wf.registration[k])?.role!==role)) return refuse(s,'receipt');
       const submit=wf.steps.find(x=>x.kind==='register');
       const nonce=s.actions.get(wf.registration.nonceTarget);
       if (!sameSubmitForm(s,wf,s.actions.get(submit?.target),nonce) || nonce.el.value!=='' ||
-          (nonce.el.maxLength>=0 && nonce.el.maxLength<32)) return finish(s,'receipt');
+          (nonce.el.maxLength>=0 && nonce.el.maxLength<32)) return refuse(s,'receipt');
       const baseline=snapshot(s);
       if (!baseline || !((baseline.rowKey===''&&baseline.receiptId==='') ||
           (baseline.rowKey.trim()&&baseline.receiptId.trim())) ||
           baseline.confirmed || wf.rows.some(row=>row.find(([col])=>col===wf.registration.keyColumn)?.[1]===baseline.rowKey))
-        return finish(s,'receipt');
+        return refuse(s,'receipt');
       s.receiptGate=createReceiptGate();
     }
     if (!preflightRows(s, wf.rows)) return;
-    s.rows=wf.rows; s.port.postMessage({kind:'checked'});
+    s.rows=wf.rows; s.port.postMessage({kind:'checked',overwrite:overwritten(s)});
   }
   function prepare(s, rows) {
     if (!valid(s) || s.pendingPick || s.rows || !s.fields.size ||
@@ -348,7 +340,15 @@
       new Set(row.map(pair => pair[0])).size === s.fields.size)) return finish(s, 'target');
     if (!preflightRows(s, rows)) return;
     s.rows = rows;
-    s.port.postMessage({ kind: 'checked' });
+    s.port.postMessage({ kind: 'checked', overwrite: overwritten(s) });
+  }
+  // Lets queued page work run. Chrome runs the timers of a background tab at most once a
+  // second, and chained ones (no task in between) only once a minute after a while.
+  async function rest(ms = 0) {
+    const { port1, port2 } = new MessageChannel();
+    await new Promise(resolve => { port1.onmessage = resolve; port2.postMessage(0); });
+    port1.close();
+    await new Promise(resolve => setTimeout(resolve, ms));
   }
   async function fill(s, position) {
     if (!s.rows || s.filling || position !== s.position || !s.rows[position - 1]) return finish(s, 'context');
@@ -360,7 +360,8 @@
     const row = s.rows[position - 1], sent = new Set();
     const wf=s.workflow, plan=wf?wf.steps:row.map(([column])=>({kind:'input',column}));
     let affected = false;
-    const deadline = performance.now() + 8000;
+    // Enough for a background tab, where every step may take a second.
+    const deadline = performance.now() + 8000 + plan.length * 1500;
     function inspect() {
       if (s !== live) return false;
       const code = performance.now() > deadline ? 'context' : checkRow(s, row, sent);
@@ -434,7 +435,7 @@
           affected=true;
           if (op.kind==='click') target.el.click();
           else target.el.scrollIntoView({block:'center',behavior:'instant'});
-          await new Promise(resolve=>setTimeout(resolve,0));
+          await rest();
           if (!inspect()) return;
           continue;
         }
@@ -442,6 +443,8 @@
         const { el, field } = s.fields.get(column);
         const prototype = field === 'text' ? HTMLInputElement.prototype :
           field === 'textarea' ? HTMLTextAreaElement.prototype : HTMLSelectElement.prototype;
+        if (!reveal(el)) return finish(s, affected ? 'partial' : 'target');
+        if (!inspect()) return; // Scrolling may have changed the page.
         affected = true;
         Object.getOwnPropertyDescriptor(prototype, 'value').set.call(el, value);
         sent.add(column);
@@ -451,7 +454,7 @@
           if (!inspect()) return;
         }
         // Let queued page effects run before any later field is touched.
-        await new Promise(resolve => setTimeout(resolve, 0));
+        await rest();
         if (!inspect()) return;
       }
       s.position += 1;
@@ -470,7 +473,7 @@
       if (!observed) return finish(s,'unknown');
       if (s.toSubmit.updated.size===4 && observed.confirmed && observed.attempt===s.toSubmit.attempt && observed.receiptId &&
           (observed.rowKey!==s.toSubmit.baseline.rowKey || observed.receiptId!==s.toSubmit.baseline.receiptId)) break;
-      await new Promise(resolve=>setTimeout(resolve,100));
+      await rest(100);
     }
     if (performance.now()>=deadline || s.toSubmit.updated.size!==4 || observed?.attempt!==s.toSubmit.attempt || s.receiptGate.observe(observed)!=='RECEIPT_CONFIRMED') return finish(s,'unknown');
     s.observer?.disconnect(); s.observer=null; s.manual?.abort(); s.manual=null; s.toSubmit=null; s.receiving=false; s.filling=false; ++s.position;
@@ -481,29 +484,14 @@
       port.disconnect();
       return;
     }
-    const s = { port, life: new AbortController(), url: null, fields: new Map(), actions: new Map(), rows: null, position: 1, filling: false,
-      paused: false, stale: false, returning: false, resumedAt: 0, undo: null };
+    const s = { port, life: new AbortController(), url: null, fields: new Map(), actions: new Map(), rows: null, position: 1, filling: false, undo: null };
     live = s;
     port.onDisconnect.addListener(() => { void chrome.runtime.lastError; dispose(s); });
     const scope = { signal: s.life.signal };
     for (const type of ['pagehide', 'popstate', 'hashchange']) window.addEventListener(type, () => finish(s, s.filling ? 'unknown' : 'navigated'), scope);
-    document.addEventListener('visibilitychange', () => {
-      const shown = document.visibilityState === 'visible';
-      // While choosing or setting up this only pauses. The router finds out whether
-      // the user switched tabs (then it stops) or left the window.
-      if (s.url && !s.rows && !s.filling) {
-        if (!shown) pausePage(s);
-        s.port.postMessage({ kind: shown ? 'visible' : 'hidden' });
-      } else if (!shown) finish(s, s.filling ? 'unknown' : 'hidden');
-    }, scope);
-    for (const type of ['blur', 'focus']) window.addEventListener(type, event => {
-      if (event.target === window && s.url && !s.rows && !s.filling) s.port.postMessage({ kind: 'look' });
-    }, scope);
     window.navigation?.addEventListener('currententrychange', () => finish(s, s.filling ? 'unknown' : 'navigated'), scope);
     port.onMessage.addListener(m => {
       try {
-        // Nothing may be checked or run before the page was confirmed again.
-        if (s.paused && ['workflow','preflight','fill','receipt'].includes(m?.action)) return finish(s,'context');
         if (m?.action === 'begin' && !s.url && typeof m.url === 'string') {
           s.url = m.url;
           pointing(s,m.column,m.role,false,m.mark);
@@ -525,8 +513,11 @@
             renderMarks(s);
           }
           uncover(s); s.port.postMessage({kind:'pick-cancelled',id:m.id});
-        } else if (m?.action === 'pause' && s.url && !s.rows) pausePage(s);
-        else if (m?.action === 'resume' && s.url && !s.rows) resumePage(s,m.visit);
+        }
+        else if (m?.action === 'edit' && s.rows && !s.filling && s.position === 1) {
+          // Back to the settings after the check. The targets stay.
+          s.rows = s.workflow = s.receiptGate = null;
+        }
         else if (m?.action === 'workflow') prepareWorkflow(s,m);
         else if (m?.action === 'receipt') void waitReceipt(s,m.position);
         else if (m?.action === 'preflight') prepare(s, m.rows);

@@ -54,7 +54,6 @@ export function mountWorkflowUI(root, actions = {}) {
     const numbers = test => steps.flatMap((step, index) => test(step) ? [index + 1] : []).join('、');
     if (model.halted) return '一部入力または結果不明で停止しました。対象ページの状態を確認し、同じ行は再入力しないでください。' +
       '確認後に別の行を扱う場合は、パネルを閉じて、対象ページのツールバーから開き直してください。';
-    if (model.paused) return '一時停止中です。対象のウィンドウに戻ると続けられます。';
     if (model.pickingStepId != null) return '対象の選択を終えると、実行前確認へ進めます。';
     if (adding) return '追加する操作の種類を選ぶか、追加を取り消してください。';
     if (!steps.length) return '手順を追加してください。';
@@ -87,11 +86,6 @@ export function mountWorkflowUI(root, actions = {}) {
       path.append(item);
     }
     const body = el('div');
-    if (model.paused) {
-      const pausedNote = el('p', model.paused, 'workflow-paused');
-      pausedNote.setAttribute('role', 'status');
-      body.append(pausedNote);
-    }
     const columns = model.columns ?? [];
     const shown = step => model.halted ? { ...step, targetLabel: '結果の確認が必要' } : step;
     if (active === 'data') {
@@ -144,7 +138,7 @@ export function mountWorkflowUI(root, actions = {}) {
         } else {
           const needsColumn = requiresColumn(step.kind) && !columns.some(column => column.id === step.columnId);
           const pick = button('画面の対象を選ぶ', () => actions.onPick?.(step.kind, step.id, step.columnId),
-            picking || model.paused || model.halted || needsColumn);
+            picking || model.halted || needsColumn);
           pick.dataset.workflowPick = '';
           detail.append(pick);
           if (needsColumn) detail.append(el('p', '先にCSVの転記元の列を選んでください。'));
@@ -200,21 +194,22 @@ export function mountWorkflowUI(root, actions = {}) {
       if (model.problem) {
         const column = model.problem.columnId == null ? 0 : columns.findIndex(entry => entry.id === model.problem.columnId) + 1;
         const coord = model.problem.rowNumber != null && column ? model.problem.rowNumber + '行目・' + column + '列目：' : '';
-        const alert = el('p', coord + model.problem.message, 'workflow-problem');
+        const which = model.problem.stepNumber == null ? '' : '手順' + model.problem.stepNumber + '：';
+        const alert = el('p', coord + which + model.problem.message, 'workflow-problem');
         alert.setAttribute('role', 'status');
         body.append(alert);
         if (model.problem.rowNumber != null && model.problem.columnId != null) {
           body.append(button('該当セルへ戻る', () =>
             actions.onReturnToCell?.(model.problem.rowNumber, model.problem.columnId)));
         }
-      } else body.append(el('p', '対象と手順を確認してください。この画面表示だけでは実行しません。'));
+      } else body.append(el('p', '内容を確認し、よければ下の「この手順を開始」を押してください。'));
       if (steps.length) {
         const confirm = el('ol', undefined, 'workflow-list');
         confirm.setAttribute('aria-label', '実行する手順');
         for (const step of steps) confirm.append(el('li', stepSummary(shown(step), columns)));
         body.append(el('p', '実行する手順：'), confirm);
       }
-      if (model.locked) body.append(el('p', '照合を始めた後は手順を変更できません。変更する場合は「中止」を押し、対象を選び直してください。'));
+      if (model.locked) body.append(el('p', '確認中と実行中は手順を変更できません。やめる場合は「中止」を押してください。'));
       else if (actions.onEdit) body.append(button('操作設定に戻る', () => actions.onEdit()));
     }
     root.replaceChildren(path, body);

@@ -34,6 +34,27 @@ class Node {
   closest() { return null; }
   matches() { return false; }
 }
+// Text-like fields keep their value behind a prototype accessor, as in a browser.
+class Field extends Node {
+  constructor(tagName, type, attrs = {}, rect) {
+    super(tagName, attrs);
+    Object.assign(this, { type, form: null, labels: [], maxLength: -1, isConnected: true, current: '', events: [], effect: null, scrolls: 0 });
+    if (rect) this.rect = rect;
+  }
+  getAttribute(name) { return super.getAttribute(name); }
+  dispatchEvent(event) { this.events.push(event.type); this.effect?.(event.type); return true; }
+  scrollIntoView() { this.scrolls++; const by = this.rect.top - 290; for (const field of onPage) field.rect = { ...field.rect, top: field.rect.top - by }; }
+  closest(selector) { return this.hiddenBy && selector.includes(this.hiddenBy) ? this : null; }
+}
+const value = { get() { return this.current; }, set(next) { this.current = next; }, configurable: true };
+class HTMLInputElement extends Field { constructor(...args) { super('INPUT', 'text', ...args); } }
+class HTMLTextAreaElement extends Field { constructor(...args) { super('TEXTAREA', 'textarea', ...args); } }
+class HTMLSelectElement extends Field {
+  constructor(options, ...args) { super('SELECT', 'select-one', ...args); this.multiple = false;
+    this.options = options.map(value => ({ value, matches: () => false })); }
+}
+for (const type of [HTMLInputElement, HTMLTextAreaElement, HTMLSelectElement]) Object.defineProperty(type.prototype, 'value', value);
+let onPage = [];
 const html = new Node('HTML');
 html.isConnected = true;
 const target = new Node('DIV', { id: 'deep' });
@@ -42,8 +63,10 @@ let frames = [], listeners = {}, onConnect, scrolled = [];
 const document = {
   documentElement: html, visibilityState: 'visible',
   createElement: tag => new Node(tag.toUpperCase()),
-  querySelectorAll: selector => selector === '#deep' ? [target] : [],
-  querySelector: selector => selector === '#deep' ? target : null,
+  querySelectorAll: selector => selector === '#deep' ? [target] : onPage.filter(field => '#' + field.id === selector),
+  querySelector: selector => document.querySelectorAll(selector)[0] ?? null,
+  getElementById: id => onPage.find(field => field.id === id) ?? null,
+  getElementsByName: name => onPage.filter(field => field.getAttribute('name') === name),
   elementFromPoint: () => target,
   addEventListener: (type, fn, options) => { (listeners[type] ??= []).push({ fn, signal: options?.signal }); },
 };
@@ -52,8 +75,8 @@ target.scrollIntoView = () => scrolled.push(marksOnPage().length);
 const marksOnPage = () => html.children.filter(node => node.hasAttribute('data-csvbroin-marks'));
 const sandbox = {
   document, location: { href: 'https://a.invalid/p', protocol: 'https:' }, innerWidth: 800, innerHeight: 600,
-  HTMLElement: Node, getComputedStyle: () => ({ visibility: 'visible', display: 'block', opacity: '1' }),
-  CSS: { escape: x => x }, performance, crypto, setTimeout, clearTimeout, Event, Error, AbortController, URL,
+  HTMLElement: Node, HTMLInputElement, HTMLTextAreaElement, HTMLSelectElement, getComputedStyle: el => ({ visibility: 'visible', display: 'block', opacity: '1', ...el.computed }),
+  CSS: { escape: x => x }, performance, crypto, setTimeout, clearTimeout, MessageChannel, Event, Error, AbortController, URL,
   requestAnimationFrame: fn => frames.push(fn), cancelAnimationFrame: id => { frames[id - 1] = null; },
   chrome: { runtime: { id: 'ext', onConnect: { addListener: fn => { onConnect = fn; } } } },
   addEventListener: (type, fn, options) => { (listeners[type] ??= []).push({ fn, signal: options?.signal }); },
@@ -66,12 +89,15 @@ const tick = () => { const run = frames.filter(Boolean); frames = []; for (const
 vm.createContext(sandbox);
 vm.runInContext(code, sandbox);
 
+let latest = null;
 function connect() {
+  latest?.disconnects.forEach(fn => fn()); // The page serves one session at a time.
   const port = { name: 'combo-web-top', sender: { id: 'ext' }, sent: [], handlers: [], disconnects: [], disconnect() {} };
   port.postMessage = message => port.sent.push(structuredClone(message));
   port.onMessage = { addListener: fn => port.handlers.push(fn) };
   port.onDisconnect = { addListener: fn => port.disconnects.push(fn) };
   onConnect(port);
+  latest = port;
   port.say = message => { for (const fn of port.handlers) fn(message); };
   return port;
 }
@@ -113,7 +139,7 @@ test('a chosen element is marked with its number, the mark follows it, and nothi
   port.disconnects.forEach(fn => fn());
 });
 
-test('the mark is gone before the page is operated, and never comes back', () => {
+test('the mark is gone before the page is operated, and never comes back', async () => {
   const port = connect();
   port.say({ action: 'begin', url: 'https://a.invalid/p', column: '1', role: 'scroll', mark: 1 });
   click();
@@ -123,17 +149,14 @@ test('the mark is gone before the page is operated, and never comes back', () =>
   assert.equal(marksOnPage().length, 1, 'checking does not operate the page');
   scrolled = [];
   port.say({ action: 'fill', position: 1 });
-  return new Promise(done => setTimeout(() => {
-    assert.deepEqual(scrolled, [0], 'a mark was on the page when it was scrolled');
-    assert.equal(port.sent.at(-1).kind, 'filled');
-    assert.equal(marksOnPage().length, 0);
-    tick();
-    assert.equal(marksOnPage().length, 0, 'no frame may draw it again');
-    port.say({ action: 'keep', keep: { inputs: [], actions: ['1'] } });
-    assert.equal(marksOnPage().length, 0, 'no sync may draw it again after the run started');
-    port.disconnects.forEach(fn => fn());
-    done();
-  }, 20));
+  assert.equal((await answer(port, 'filled')).kind, 'filled');
+  assert.deepEqual(scrolled, [0], 'a mark was on the page when it was scrolled');
+  assert.equal(marksOnPage().length, 0);
+  tick();
+  assert.equal(marksOnPage().length, 0, 'no frame may draw it again');
+  port.say({ action: 'keep', keep: { inputs: [], actions: ['1'] } });
+  assert.equal(marksOnPage().length, 0, 'no sync may draw it again after the run started');
+  port.disconnects.forEach(fn => fn());
 });
 
 for (const how of ['cancel by Escape after the check', 'disconnect', 'page navigation', 'invalid command']) test('no mark remains after ' + how, () => {
@@ -166,24 +189,21 @@ test('a mark number is required and belongs to one target', () => {
   assert.equal(port.sent.at(-1).kind, 'end', 'another target must not take mark 3');
 });
 
-// ---- Escape, cancel, and leaving the window ----
+// ---- Escape and cancel ----
 const escape = () => fire('keydown', { key: 'Escape', preventDefault() {}, stopImmediatePropagation() {} });
 const begin = port => port.say({ action: 'begin', url: 'https://a.invalid/p', column: '1', role: 'scroll', mark: 1 });
 const repick = { action: 'select', column: '1', role: 'scroll', repick: true, mark: 1, keep: { inputs: [], actions: ['1'] } };
 const pickAgain = { ...repick, repick: false, keep: { inputs: [], actions: [] } };
 const check = { action: 'workflow', steps: [{ kind: 'scroll', target: '1' }], rows: [[]], registration: null };
 const close = port => port.disconnects.forEach(fn => fn());
-const kinds = port => port.sent.map(x => x.kind);
-const show = shown => { document.visibilityState = shown ? 'visible' : 'hidden'; fire('visibilitychange', {}); };
 // One whole mouse click. Returns how many of its events would have reached the page.
-function gesture({ at = performance.now(), detail = 1, between } = {}) {
+function gesture() {
   let reached = 0, cancelled = false;
   for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
-    if (type === 'pointerup') between?.();
     if (cancelled && type.startsWith('mouse')) continue; // As in Chrome, after a cancelled pointerdown.
     let stopped = false;
-    fire(type, { isTrusted: true, button: 0, target: cover(), clientX: 5, clientY: 5, detail: type.startsWith('pointer') ? 0 : detail,
-      timeStamp: at, preventDefault() { if (type === 'pointerdown') cancelled = true; }, stopImmediatePropagation() { stopped = true; } });
+    fire(type, { isTrusted: true, button: 0, target: cover(), clientX: 5, clientY: 5,
+      preventDefault() { if (type === 'pointerdown') cancelled = true; }, stopImmediatePropagation() { stopped = true; } });
     if (!stopped) reached++;
   }
   return reached;
@@ -246,106 +266,198 @@ test('a cancel that arrives after the choice puts the former state back', () => 
   close(port);
 });
 
-test('the click that brings the user back chooses nothing and never reaches the page', () => {
-  const port = connect();
-  begin(port);
-  port.say({ action: 'pause' });
-  assert.equal(cover().style.cursor, 'default');
-  assert.equal(gesture(), 0);
-  assert.deepEqual(port.sent, []);
-  // The confirmation arrives in the middle of the returning click.
-  assert.equal(gesture({ between: () => port.say({ action: 'resume', visit: 3 }) }), 0);
-  assert.deepEqual(port.sent, [{ kind: 'resumed', visit: 3 }]);
-  assert.equal(cover().style.cursor, 'crosshair');
-  gesture({ at: performance.now() - 50 }); // Pressed before, delivered after the confirmation.
-  gesture({ detail: 2 }); // The second half of a double click.
-  assert.deepEqual(kinds(port), ['resumed']);
-  gesture();
-  assert.deepEqual(kinds(port), ['resumed', 'mapped'], 'a new click chooses as usual');
+
+// ---- Fields and values ----
+// Chooses each field for column 1, 2, ... and returns the port, ready to be checked.
+async function fields(...list) {
+  onPage = list;
+  const port = connect(), { elementFromPoint } = document;
+  list.forEach((field, index) => {
+    const column = index + 1, keep = { inputs: list.slice(0, index).map((_, i) => i + 1), actions: [] };
+    const { rect } = field;
+    field.rect = { ...rect, top: 40 }; // The user scrolled there to choose it, and back.
+    document.elementFromPoint = () => field;
+    port.say(index ? { action: 'select', column, role: 'input', repick: false, mark: column, keep } :
+      { action: 'begin', url: 'https://a.invalid/p', column, role: 'input', mark: column });
+    gesture();
+    field.rect = rect;
+    assert.equal(port.sent.at(-1).kind, 'mapped', 'field ' + column + ': ' + JSON.stringify(port.sent.at(-1)));
+  });
+  document.elementFromPoint = elementFromPoint;
+  return port;
+}
+const row = (...values) => values.map((text, index) => [index + 1, text]);
+const answer = async (port, kind) => {
+  for (let i = 0; i < 200 && ![kind, 'end', 'refused'].includes(port.sent.at(-1)?.kind); i++) await new Promise(done => setTimeout(done, 5));
+  return port.sent.at(-1);
+};
+async function run(port, ...rows) {
+  port.say({ action: 'preflight', rows });
+  if (port.sent.at(-1).kind !== 'checked') return port.sent.at(-1);
+  port.say({ action: 'fill', position: 1 });
+  return answer(port, 'filled');
+}
+const below = { left: 10, top: 4000, width: 100, height: 20 };
+
+test('a long form is filled although its fields are never all on screen; each one is scrolled into view first', async () => {
+  const first = new HTMLInputElement({ id: 'first' }), last = new HTMLTextAreaElement({ id: 'last' }, { ...below });
+  const port = await fields(first, last);
+  last.effect = type => { if (type === 'input') assert(last.rect.top < 600 && last.rect.top >= 0, 'written while off screen'); };
+  assert.deepEqual(await run(port, row('a', 'b')), { kind: 'filled', position: 1 });
+  assert.deepEqual([first.value, last.value, first.scrolls, last.scrolls], ['a', 'b', 0, 1]);
   close(port);
 });
 
-test('a page without a cover is covered from the pause until the returning gesture is over', async () => {
-  const port = connect();
-  begin(port);
+test('a field that is not shown on the page is still no target', async () => {
+  for (const change of [x => { x.hiddenBy = 'hidden'; }, x => { x.hiddenBy = 'inert'; }, x => { x.computed = { display: 'none' }; },
+    x => { x.computed = { visibility: 'hidden' }; }, x => { x.computed = { opacity: '0' }; }, x => { x.rect = { ...below, width: 0 }; },
+    x => { x.getClientRects = () => []; }, x => { x.matches = () => true; }, x => { x.type = 'password'; }]) {
+    const first = new HTMLInputElement({ id: 'first' }), other = new HTMLInputElement({ id: 'other' }, { ...below });
+    const port = await fields(first, other);
+    change(other);
+    assert.deepEqual([(await run(port, row('a', 'b'))).code, first.value, other.value], ['target', '', ''], String(change));
+  }
+  // It can no longer be brought on screen: nothing is written there either.
+  const stuck = new HTMLInputElement({ id: 'stuck' });
+  const port = await fields(stuck);
+  stuck.rect = { left: -5000, top: 40, width: 100, height: 20 };
+  assert.deepEqual([(await run(port, row('a'))).code, stuck.value], ['target', '']);
+});
+
+test('a replaced, duplicated or added second match stops before anything is written', async () => {
+  for (const change of [x => { x.isConnected = false; }, () => { onPage = [...onPage, new HTMLInputElement({ id: 'second' })]; },
+    () => { onPage = [onPage[0], new HTMLInputElement({ id: 'second' })]; }, x => { x.form = {}; }]) for (const late of [false, true]) {
+    const first = new HTMLInputElement({ id: 'first' }), second = new HTMLInputElement({ id: 'second' });
+    const port = await fields(first, second);
+    if (late) port.say({ action: 'preflight', rows: [row('a', 'b')] });
+    change(second);
+    port.say(late ? { action: 'fill', position: 1 } : { action: 'preflight', rows: [row('a', 'b')] });
+    assert.equal((await answer(port, 'end')).code, 'target');
+    assert.deepEqual([first.value, second.value], ['', '']);
+  }
+  // The same, caused by the first write: later fields stay as they were.
+  const first = new HTMLInputElement({ id: 'first' }), second = new HTMLInputElement({ id: 'second' });
+  const port = await fields(first, second);
+  first.effect = () => { second.isConnected = false; };
+  assert.equal((await run(port, row('a', 'b'))).code, 'partial');
+  assert.deepEqual([first.value, second.value], ['a', '']);
+});
+
+test('fields that hold something are overwritten, an empty cell empties the field, and only their number is told', async () => {
+  const text = new HTMLInputElement({ id: 'text' }), area = new HTMLTextAreaElement({ id: 'area' }),
+    choice = new HTMLSelectElement(['', 'N', 'S'], { id: 'choice' }), empty = new HTMLInputElement({ id: 'empty' });
+  Object.assign(text, { current: 'SECRET-OLD' });
+  Object.assign(area, { current: 'former row' });
+  Object.assign(choice, { current: 'S' });
+  const port = await fields(text, area, choice, empty);
+  port.say({ action: 'preflight', rows: [row('new', '', '', 'x'), row('next', 'y', 'N', '')] });
+  assert.deepEqual(port.sent.at(-1), { kind: 'checked', overwrite: 3 });
+  port.say({ action: 'fill', position: 1 });
+  assert.deepEqual(await answer(port, 'filled'), { kind: 'filled', position: 1 });
+  assert.deepEqual([text, area, choice, empty].map(x => x.value), ['new', '', '', 'x']);
+  port.sent = [];
+  port.say({ action: 'fill', position: 2 }); // No emptying in between: the next row simply replaces it.
+  assert.deepEqual(await answer(port, 'filled'), { kind: 'filled', position: 2 });
+  assert.deepEqual([text, area, choice, empty].map(x => x.value), ['next', 'y', 'N', '']);
+  close(port);
+  // A list without an empty choice cannot take an empty cell.
+  const strict = new HTMLSelectElement(['N'], { id: 'strict' });
+  strict.current = 'N';
+  assert.equal((await run(await fields(strict), row(''))).code, 'value');
+  assert.equal(strict.value, 'N');
+});
+
+test('only the field itself limits the length, and no word in its name refuses it', async () => {
+  const long = 'あ'.repeat(5000), words = new HTMLInputElement({ id: 'card-token', name: 'auth_code', 'aria-label': '認証カード番号' });
+  words.labels = [{ textContent: 'パスワード', childNodes: [] }];
+  const port = await fields(words);
+  assert.equal((await run(port, row(long))).kind, 'filled');
+  assert.equal(words.value, long);
+  close(port);
+  for (const [text, code] of [['x'.repeat(200), undefined], ['x'.repeat(201), 'value']]) {
+    const field = new HTMLTextAreaElement({ id: 'limited' });
+    field.maxLength = 200;
+    const limited = await fields(field);
+    assert.equal((await run(limited, row(text))).code, code);
+    close(limited);
+  }
+  // The same through the path that clicks or scrolls as well.
+  const field = new HTMLInputElement({ id: 'first' }), both = await fields(field), { elementFromPoint } = document;
+  document.elementFromPoint = () => target;
+  both.say({ action: 'select', column: '2', role: 'scroll', repick: false, mark: 2, keep: { inputs: [1], actions: [] } });
   gesture();
-  escape();
-  port.say({ action: 'pause' });
-  assert(cover());
-  assert.equal(gesture({ between: () => port.say({ action: 'resume', visit: 1 }) }), 0);
-  escape();
-  assert.equal(port.sent.at(-1).kind, 'resumed', 'Escape changes nothing here');
-  await new Promise(done => setTimeout(done, 450));
-  assert.equal(cover(), undefined);
-  assert.equal(gesture(), 5);
+  document.elementFromPoint = elementFromPoint;
+  both.say({ action: 'workflow', steps: [{ kind: 'input', column: 1 }, { kind: 'scroll', target: '2' }], rows: [row(long)], registration: null });
+  assert.equal(both.sent.at(-1).kind, 'checked');
+  both.say({ action: 'fill', position: 1 });
+  assert.equal((await answer(both, 'filled')).kind, 'filled');
+  assert.equal(field.value, long);
+  close(both);
+});
+
+test('a hidden page, or one that loses the focus, goes on: choosing, checking and filling', async () => {
+  document.visibilityState = 'hidden';
+  const field = new HTMLInputElement({ id: 'first' }), port = await fields(field);
+  for (const [type, event] of [['visibilitychange', {}], ['blur', { target: vm.runInContext('window', sandbox) }]]) fire(type, event);
+  assert.equal((await run(port, row('a'))).kind, 'filled');
+  document.visibilityState = 'visible';
+  assert.equal(field.value, 'a');
   close(port);
 });
 
-test('hiding the page pauses while choosing or setting up, and stops once it was checked', () => {
-  const port = connect();
-  begin(port);
-  show(false);
-  show(true);
-  assert.deepEqual(port.sent, [{ kind: 'hidden' }, { kind: 'visible' }]);
-  gesture();
-  assert.equal(port.sent.length, 2, 'visible alone is not enough to go on');
-  show(false);
-  port.say({ action: 'resume', visit: 1 });
-  assert.equal(port.sent.at(-1).kind, 'hidden', 'a hidden page never goes on');
-  show(true);
-  port.say({ action: 'resume', visit: 2 });
-  gesture();
-  assert.equal(port.sent.at(-1).kind, 'mapped');
-  port.say(check);
+test('a page that moved on, or a stop in the middle of a row, gets no further input', async () => {
+  for (const [stop, code] of [[() => { sandbox.location.href = 'https://a.invalid/other'; }, 'unknown'], [port => close(port), undefined]]) {
+    const first = new HTMLInputElement({ id: 'first' }), second = new HTMLInputElement({ id: 'second' });
+    const port = await fields(first, second);
+    first.effect = type => { if (type === 'change') stop(port); };
+    port.say({ action: 'preflight', rows: [row('a', 'b')] });
+    port.say({ action: 'fill', position: 1 });
+    await new Promise(done => setTimeout(done, 60));
+    sandbox.location.href = 'https://a.invalid/p';
+    assert.deepEqual([first.value, second.value], ['a', '']);
+    if (code) assert.equal(port.sent.at(-1).code, code);
+  }
+  const field = new HTMLInputElement({ id: 'first' }), port = await fields(field);
+  port.say({ action: 'preflight', rows: [row('a')] });
+  sandbox.location.href = 'https://a.invalid/other';
+  port.say({ action: 'fill', position: 1 });
+  sandbox.location.href = 'https://a.invalid/p';
+  assert.deepEqual([port.sent.at(-1).kind, field.value], ['end', '']);
+});
+
+test('a problem found by the check, or going back after it, keeps the chosen targets', async () => {
+  const field = new HTMLInputElement({ id: 'first' });
+  field.maxLength = 3;
+  const port = await fields(field), fill = { action: 'fill', position: 1 };
+  port.say({ action: 'preflight', rows: [row('ok'), row('long')] });
+  assert.deepEqual(port.sent.at(-1), { kind: 'refused', code: 'value', position: 2, columnId: 1 });
+  assert.equal(marksOnPage().length, 1);
+  port.say({ action: 'preflight', rows: [row('old')] });
+  port.say({ action: 'edit' });
+  assert.equal(marksOnPage().length, 1);
+  port.say({ action: 'preflight', rows: [row('new')] });
   assert.equal(port.sent.at(-1).kind, 'checked');
-  show(false);
-  assert.deepEqual(port.sent.at(-1), { kind: 'end', code: 'hidden' });
-  assert.equal(marksOnPage().length, 0);
-  show(true);
+  port.say(fill);
+  await answer(port, 'filled');
+  assert.equal(field.value, 'new', 'only what was checked last is written');
+  close(port);
+  const early = await fields(new HTMLInputElement({ id: 'first' }));
+  early.say({ action: 'preflight', rows: [row('a')] });
+  early.say({ action: 'edit' });
+  early.say(fill);
+  assert.deepEqual([early.sent.at(-1).kind, onPage[0].value], ['end', ''], 'nothing runs without a new check');
 });
 
-test('on return the page and every chosen element must be the same, and nothing is checked while paused', () => {
+test('a changed click or scroll target is refused with the number of its step', () => {
   const port = connect();
   begin(port);
   gesture();
-  port.say({ action: 'pause' });
   const { querySelector } = document;
   document.querySelector = () => new Node('DIV', { id: 'deep' });
-  port.say({ action: 'resume', visit: 1 });
-  document.querySelector = querySelector;
-  assert.deepEqual(port.sent.at(-1), { kind: 'end', code: 'target' });
-  assert.equal(cover(), undefined);
-  assert.equal(marksOnPage().length, 0);
-
-  const moved = connect();
-  begin(moved);
-  moved.say({ action: 'pause' });
-  sandbox.location.href = 'https://a.invalid/other';
-  moved.say({ action: 'resume', visit: 1 });
-  sandbox.location.href = 'https://a.invalid/p';
-  assert.deepEqual(moved.sent.at(-1), { kind: 'end', code: 'navigated' });
-
-  const early = connect();
-  begin(early);
-  gesture();
-  early.say({ action: 'pause' });
-  early.say(check);
-  assert.deepEqual(early.sent.at(-1), { kind: 'end', code: 'context' });
-});
-
-test('the page asks for a look when it gains or loses the focus, only while choosing or setting up', () => {
-  const port = connect(), self = vm.runInContext('window', sandbox);
-  fire('blur', { target: self });
-  assert.deepEqual(port.sent, []);
-  begin(port);
-  fire('blur', { target: self });
-  fire('focus', { target: self });
-  fire('focus', { target }); // An element of the page, not the window.
-  assert.deepEqual(port.sent, [{ kind: 'look' }, { kind: 'look' }]);
-  gesture();
   port.say(check);
-  const sent = port.sent.length;
-  fire('blur', { target: self });
-  assert.equal(port.sent.length, sent);
+  document.querySelector = querySelector;
+  assert.deepEqual(port.sent.at(-1), { kind: 'refused', code: 'target', step: 1 });
+  port.say(check);
+  assert.equal(port.sent.at(-1).kind, 'checked');
   close(port);
 });

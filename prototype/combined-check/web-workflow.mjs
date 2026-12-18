@@ -35,8 +35,7 @@ export function normalizeWebWorkflow(steps, rows, registration = null) {
     if (!Array.isArray(row) || row.length!==cols.size) return fail('value');
     const cells=new Map();
     for (const p of row) {
-      if (!Array.isArray(p) || p.length!==2 || !cols.has(p[0]) || cells.has(p[0]) ||
-          typeof p[1]!=='string' || p[1].length>120) return fail('value');
+      if (!Array.isArray(p) || p.length!==2 || !cols.has(p[0]) || cells.has(p[0]) || typeof p[1]!=='string') return fail('value');
       cells.set(p[0],p[1]);
     }
     if (cfg) {

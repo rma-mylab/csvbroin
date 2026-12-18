@@ -57,7 +57,8 @@ test('adapter preserves editable steps on picker notifications and does not star
   const bridge = {
     subscribe(fn) { listener = fn; fn({ steps: [] }); return () => calls.push('unsubscribe'); },
     pick(...args) { calls.push(['pick', ...args]); },
-    review(steps) { calls.push(['review', steps]); return true; },
+    review(steps) { calls.push(['review', steps]); listener({ steps: [], stage: 'ready' }); },
+    edit() { listener({ steps: [], stage: 'mapping' }); },
     cancelPick() { calls.push('cancel'); },
   };
   const { disconnect } = connectWorkflowUI(root, bridge, { readContext: () => ({ active: 'plan', table }) });
@@ -92,7 +93,7 @@ test('a review refused by the panel shows its reason next to the button', () => 
   const mappings = [{ id: 'a', kind: 'click', label: '確認' }];
   connectWorkflowUI(root, {
     subscribe(fn) { listener = fn; fn({ steps: [{ id: 'a', kind: 'click' }], mappings }); return () => {}; },
-    review() { listener({ mappings, reviewNotice: '理由の表示' }); return false; },
+    review() { listener({ mappings, reviewNotice: '理由の表示' }); },
   }, { readContext: () => ({ active: 'plan' }) });
   descendants(root).find(x => x.textContent === '実行前確認へ').onclick();
   assert.equal(descendants(root).find(x => x.attrs['aria-current'] === 'step').textContent, '操作設定');

@@ -70,8 +70,8 @@ export async function verifyCombinedToolbarScope({context,viewer,until,sites}) {
     assert.equal(await overlay(b),false);
     await clone.close();
 
-    // After changing tabs in a window with an armed pane, the old pane
-    // cannot move into the new tab. A fresh toolbar action gets a new scope.
+    // After changing tabs in a window with an armed pane, the selection stays with
+    // the old tab and never moves into the new one, which needs its own toolbar action.
     await a.bringToFront();
     await until(async()=>await side(entryA.url,'read')!==null,'scoped pane A not ready');
     await side(entryA.url,'start');
@@ -80,11 +80,17 @@ export async function verifyCombinedToolbarScope({context,viewer,until,sites}) {
     const c=await until(()=>context.pages().find(page=>page.url()===urlC),'fictional same-window sibling did not open');
     pages.push(c); await c.bringToFront();
     assert.equal((await realTab(c)).windowId,entryA.tab.windowId);
-    await until(async()=>!await overlay(a),'switching tabs did not release the original selection shield');
+    assert.equal(await overlay(a),true,'switching tabs must not end the selection');
     assert.equal(await overlay(c),false);
-    assert.deepEqual(await effects(c),[]);
+    const other=await c.locator('#item').boundingBox();
+    await c.mouse.click(other.x+other.width/2,other.y+other.height/2);
+    assert.match(await side(entryA.url,'read'),/青い枠/,'a click in another tab chose a target');
+    assert((await effects(c)).every(([type])=>type==='click'),'the other tab was operated');
     const entryC=await open(c);
     assert.notEqual(entryC.url,entryA.url);
+    assert.equal(await overlay(a),true);
+    await side(entryA.url,'stop');
+    await until(async()=>!await overlay(a),'the stop button did not release the page');
     console.log('COMBO_TOOLBAR_SCOPE_PASS: real toolbar event, separate windows and tabs, native document proof, no cross-tab operation');
   } finally {
     await Promise.all(pages.map(page=>page.close().catch(()=>{})));

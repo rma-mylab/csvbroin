@@ -1,7 +1,7 @@
 import { verifyCombinedToolbarEntry } from './combined-entry.mjs';
 import { openCombinedToolbar } from './combined-toolbar-scope.mjs';
 import assert from 'node:assert/strict';
-import { verifyCombinedWorkflowUi, verifyCombinedReselection, verifyCombinedPauseAndEscape, prepareCombinedInvalidCell, verifyCombinedStaleCellReturn,
+import { verifyCombinedWorkflowUi, verifyCombinedReselection, verifyCombinedEscape, verifyCombinedStay, verifyCombinedLongForm, prepareCombinedInvalidCell, verifyCombinedStaleCellReturn,
   verifyCombinedWorkflowCellReturn, verifyCombinedManualHandoff, readPageMarks, expectPageMarks } from './combined-final-ui.mjs';
 export const comboSites = ['http://combo-a.csvbroin.invalid', 'https://combo-b.csvbroin.invalid'];
 export const comboFixture = '<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,">' +
@@ -89,6 +89,7 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
       settings: ['webKeyColumn','webFinalText','webRegisterMode','webReceiptTargets','webRegisterConsent','webVerifyReceipt','webRange']
         .filter(id => el(id).getClientRects().length)
         .concat(el('webPane').querySelector('section[aria-label="選択中の手順の設定"] select') ? ['column'] : []),
+      preview: el('webPreview').hidden ? '' : el('webPreview').textContent,
       start: !el('webStart').disabled, next: !el('webNext').disabled,
       pick: [...el('webPane').querySelectorAll('[data-workflow-pick],[data-receipt-target] button')].some(
         button => !button.disabled && button.getClientRects().length) };
@@ -146,7 +147,6 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
     assert.equal(await first.locator('#details').textContent(),'');
     await first.evaluate(()=>scrollTo(0,0));
     assert.deepEqual((await act()).settings,[],'click and scroll alone must show no column, range or registration setting');
-    await act('click','webPrepare');
     await until(async()=>(await act()).start,'CSV-free workflow not ready');
     // No mark may be on the page when it is first operated (the click and the scroll).
     await first.evaluate(()=>{
@@ -171,7 +171,7 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
     assert.deepEqual(receiptFixture.counts(),{attempts:0,accepted:0,duplicates:0,blocked:0});
     await again.close();
     const paused=await newScope(null,comboSites[0]+'/fictional-demo',null);
-    await verifyCombinedPauseAndEscape({viewer:view,panelUrl,page:paused,until});
+    await verifyCombinedEscape({viewer:view,panelUrl,page:paused,until});
     assert.deepEqual(receiptFixture.counts(),{attempts:0,accepted:0,duplicates:0,blocked:0});
     await paused.close();
   }
@@ -202,14 +202,10 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
     await choose(page, { index: 2, kind: 'fill', column: 'C' }, '#region', 3);
     await act('configure', { webRange: 'all' });
     await act('workflow', '実行前確認へ');
-    await act('click', 'webPrepare');
     await until(async () => (await act()).start, 'all-field preflight did not pass');
   }
   const values = page => page.evaluate(() => ['item', 'note', 'region'].map(id => document.getElementById(id).value));
   const effects = page => page.evaluate(() => window.comboEvents);
-  const clearFields = page => page.evaluate(() => {
-    for (const id of ['item', 'note', 'region']) document.getElementById(id).value = '';
-  });
   await a.bringToFront();
   await act('step', { index: 0, kind: 'fill', column: 'A' });
   await act('pick');
@@ -229,32 +225,23 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   assert.deepEqual(await values(a), ['架空品A', '確認用', 'N']);
   assert.deepEqual(await effects(a), [['input', 'item'], ['change', 'item'], ['input', 'note'], ['change', 'note'],
     ['input', 'region'], ['change', 'region']]);
-  await clearFields(a);
-  assert.deepEqual(await values(a), ['', '', '']);
   await act('click', 'webNext');
   await waitStatus('指定した各行を転記');
   assert.deepEqual(await values(a), ['000123', '', 'S']);
   assert.equal((await effects(a)).length, 12);
   assert((await effects(a)).every(([event]) => event !== 'submit' && event !== 'click'));
-  console.log('COMBO_WEB_MULTI_PASS: HTTP, three fields, two confirmed rows, old data cleared, no automatic next or submit');
+  console.log('COMBO_WEB_MULTI_PASS: HTTP, three fields, two rows, the second replaces the first, no automatic next or submit');
 
   await scope(b,csv);
   await mapThree(b);
   assert.deepEqual(await effects(b), []);
   await act('click', 'webStart');
   await until(async () => (await act()).next, 'HTTPS first row did not complete');
-  await act('click', 'webNext');
-  await waitStatus('欄が空でない');
+  await act('click', 'webCancel');
+  await waitStatus('中止しました');
   assert.deepEqual(await values(b), ['架空品A', '確認用', 'N']);
   assert.equal((await effects(b)).length, 6);
-  console.log('COMBO_WEB_BLANK_PASS: HTTPS refuses to overwrite the preceding row, no further effects');
-
-  b=await newScope(b,comboSites[1]+'/practice');
-  await mapThree(b);
-  await a.bringToFront();
-  await contextStopped(b,'別のタブに切り替えた');
-  assert.deepEqual(await effects(b), []);
-  assert.deepEqual(await values(b), ['', '', '']);
+  console.log('COMBO_WEB_CANCEL_PASS: HTTPS, stopped between two rows, no further effects');
 
   b=await newScope(b,comboSites[1]+'/practice');
   await mapThree(b);
@@ -270,7 +257,7 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   await waitStatus('対象欄が重複・置換');
   assert.deepEqual(await values(b), ['', '', '']);
   assert.deepEqual(await effects(b), []);
-  console.log('COMBO_WEB_SCOPE_PASS: switched tab or document, or replaced one mapped field, writes nothing');
+  console.log('COMBO_WEB_SCOPE_PASS: another document, or a replaced mapped field, writes nothing');
 
   await mapThree(b);
   await b.evaluate(() => document.getElementById('item').addEventListener('input', () => { location.hash = 'changed'; }, { once: true }));
@@ -296,7 +283,6 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
     assert.deepEqual(shown.settings,['webKeyColumn','webFinalText','webRegisterMode','webReceiptTargets','webRegisterConsent','webVerifyReceipt','webRange']);
     await act('configure',{webRegisterMode:mode,webFinalText:'受付確定'});
     await act('workflow','実行前確認へ');
-    await act('click','webPrepare');
     await until(async()=>(await act()).start,'receipt setup not ready');
     const before=receiptFixture.counts().attempts;
     await act('click','webStart'); // No consent: click/input must not run.
@@ -369,7 +355,6 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   assert.deepEqual(left.settings,['webRegisterMode','webRange'],'registration settings stayed on screen');
   assert.deepEqual([left.mode,left.modes],['none',['none','handoff']],'the former automatic mode must not survive');
   await act('workflow','実行前確認へ');
-  await act('click','webPrepare');
   await until(async()=>(await act()).start,'input after deleting the registration was not ready');
   await act('click','webStart');
   await waitStatus('指定した各行を転記');
@@ -383,7 +368,6 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   await choose(c,{index:1,kind:'click'},'#next',2);
   await act('configure',{webRegisterMode:'handoff'});
   await act('workflow','実行前確認へ');
-  await act('click','webPrepare');
   await waitStatus('クリック、スクロール、登録の手順を外してください');
   assert.equal(await c.locator('#case').inputValue(),'');
   assert.equal(await c.locator('#details').textContent(),'');
@@ -401,7 +385,6 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   await choose(generic,{index:0,kind:'fill',column:'A'},'#item',1);
   await act('configure',{webRegisterMode:'handoff'});
   await act('workflow','実行前確認へ');
-  await act('click','webPrepare');
   await until(async()=>(await act())?.start, 'handoff without evidence not ready');
   await verifyCombinedManualHandoff({ viewer:view, panelUrl, page:generic, until,
     registrationSelector:'#manual-submit',inputSelector:'#item',preparedValue:'SAMPLE-003',
@@ -415,7 +398,6 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   await choose(generic,{index:1,kind:'register'},'#manual-submit',2);
   await act('configure',{webRegisterMode:'auto'});
   await act('workflow','実行前確認へ');
-  await act('click','webPrepare');
   await until(async()=>(await act())?.status.includes('正式な試行キーの入力/応答欄') && !(await act())?.start,
     'automatic registration without evidence was not refused');
   assert.deepEqual(await effects(generic), []);
@@ -423,7 +405,7 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   console.log('COMBO_FINAL_AUTO_REFUSAL_PASS: unconfigured receipt cannot auto-register the same ordinary form');
 
   const badCsv='品名,メモ,地区\nSAMPLE-001,,N\nSAMPLE-002,,OUTSIDE_OPTIONS\n';
-  const startChecks=async()=>{ await act('configure',{webRange:'all'}); await act('click','webPrepare'); };
+  const startChecks=async()=>{ await act('configure',{webRange:'all'}); };
   await freshCsv(badCsv);
   await prepareCombinedInvalidCell({viewer:view,panelUrl,page:generic,until,startChecks});
   await verifyCombinedStaleCellReturn({viewer:view,panelUrl,until,readEffects:()=>effects(generic),
@@ -446,5 +428,18 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   await prepareCombinedInvalidCell({viewer:view,panelUrl,page:generic,until,startChecks});
   await verifyCombinedWorkflowCellReturn({viewer:view,panelUrl,until,rowNumber:2,columnNumber:3,
     readEffects:()=>effects(generic)});
+  await act('click','webTab');
+  assert.equal((await act()).count,1,'correcting a cell must keep the chosen target');
+  const tools={view,until,act,choose,values,effects};
+  const longNote='あ'.repeat(300);
+  await freshCsv('品名,メモ,地区\nSAMPLE-001,'+longNote+',\n');
+  await verifyCombinedLongForm({...tools,page:generic,longNote});
+  const beside=await context.newPage();
+  await beside.goto(comboSites[0]+'/beside');
+  for (const place of ['tab','window']) {
+    await freshCsv('品名,メモ,地区\nSAMPLE-001,架空,N\n');
+    await verifyCombinedStay({...tools,panelUrl,page:generic,beside,place});
+  }
+  await beside.close();
   await Promise.all([generic.close(), c.close(), b.close(), a.close(), view.close()]);
 }

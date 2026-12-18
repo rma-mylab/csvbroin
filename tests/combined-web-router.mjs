@@ -27,12 +27,11 @@ function open() {
   const page = port('combo-web-top');
   page.onMessage.addListener = fn => page.handlers.push(fn);
   const sandbox = {
-    setTimeout: () => 0, clearTimeout() {}, structuredClone, Error, Array, Object, Number, Set, URL, Promise,
+    setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {}, structuredClone, Error, Array, Object, Number, Set, URL, Promise,
     chrome: {
       runtime: { id: 'ext' },
-      windows: { get: async () => ({ type: 'normal' }), onFocusChanged: event() },
-      tabs: { query: async () => [{ id: 1, status: 'complete', url: 'https://a.invalid/p' }], connect: () => page,
-        onActivated: event(), onUpdated: event(), onDetached: event(), onRemoved: event() },
+      tabs: { get: async id => ({ id, status: 'complete', url: 'https://a.invalid/p' }), connect: () => page,
+        onUpdated: event(), onDetached: event(), onRemoved: event() },
       scripting: { executeScript: async ({ files }) => files ?
         [{ frameId: 0, documentId: 'doc' }] : [{ frameId: 0, documentId: 'doc', result: 'https://a.invalid/p' }] },
       permissions: { contains: async () => true, onRemoved: event() },
@@ -40,7 +39,7 @@ function open() {
   };
   vm.createContext(sandbox);
   vm.runInContext(code, sandbox);
-  const own = { windowId: 5, documentId: 'panel', tabId: 1, binding: {} };
+  const own = { windowId: 5, documentId: 'panel', tabId: 1 };
   const panelScope = { isScopedUrl: () => true, verify: async () => own };
   const router = vm.runInContext('createComboWebRouter', sandbox)({ panelScope, isDemoBusy: () => false });
   const panel = port();
@@ -120,4 +119,46 @@ test('a sync is refused while a selection is in progress', async () => {
   const kit = await selecting('click');
   await kit.panel.say({ action: 'keep', keep: { inputs: [], actions: [] } });
   assert.equal(kit.panel.sent.at(-1).kind, 'end');
+});
+
+test('a problem found by the check returns to the settings; only places that were checked are passed on', async () => {
+  for (const [sent, passed] of [[{ code: 'value', position: 1, columnId: 1 }, { code: 'value', position: 1, columnId: 1 }],
+    [{ code: 'value', position: 2, columnId: 1, text: 'x' }, { code: 'value' }], [{ code: 'target', step: 2 }, { code: 'target', step: 2 }],
+    [{ code: 'target', step: 3 }, { code: 'target' }]]) {
+    const kit = await selecting('input', 1);
+    await kit.page.say({ kind: 'mapped', column: 1, field: 'text', shape: 'input' });
+    const check = { action: 'workflow', steps: [{ kind: 'input', column: 1 }, { kind: 'click', target: '2' }], rows: [[[1, 'a']]], registration: null };
+    await kit.panel.say(check);
+    await kit.page.say({ kind: 'refused', ...sent });
+    assert.deepEqual(kit.panel.sent.at(-1), { kind: 'refused', ...passed });
+    await kit.panel.say({ action: 'fill', position: 1 });
+    assert.equal(kit.panel.sent.at(-1).kind, 'end', 'nothing can be started without a passed check');
+    assert(!kit.page.sent.some(x => x.action === 'fill'));
+  }
+});
+
+test('after the check the settings can be opened again, but not once a row was started', async () => {
+  for (const started of [false, true]) {
+    const kit = await selecting('input', 1), check = { action: 'preflight', rows: [[[1, 'a']], [[1, 'b']]] };
+    await kit.page.say({ kind: 'mapped', column: 1, field: 'text', shape: 'input' });
+    await kit.panel.say(check);
+    await kit.page.say({ kind: 'checked', overwrite: 1 });
+    assert.deepEqual(kit.panel.sent.at(-1), { kind: 'checked', overwrite: 1 });
+    if (started) { await kit.panel.say({ action: 'fill', position: 1 }); await kit.page.say({ kind: 'filled', position: 1 }); }
+    await kit.panel.say({ action: 'edit' });
+    if (started) { assert.equal(kit.panel.sent.at(-1).kind, 'end'); continue; }
+    assert.deepEqual(kit.page.sent.at(-1), { action: 'edit' });
+    await kit.panel.say(check);
+    assert.equal(kit.page.sent.at(-1).action, 'preflight');
+  }
+});
+
+test('the number of fields to overwrite is only ever a number', async () => {
+  for (const overwrite of ['3', -1, 1.5, 31, null, undefined, { value: 'x' }]) {
+    const kit = await selecting('input', 1);
+    await kit.page.say({ kind: 'mapped', column: 1, field: 'text', shape: 'input' });
+    await kit.panel.say({ action: 'preflight', rows: [[[1, 'a']]] });
+    await kit.page.say({ kind: 'checked', overwrite });
+    assert.deepEqual(kit.panel.sent.at(-1), { kind: 'checked', overwrite: 0 });
+  }
 });

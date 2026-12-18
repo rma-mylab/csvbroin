@@ -56,10 +56,9 @@ async function open() {
     window: { addEventListener() {} },
     Option: class { constructor(textContent, value) { Object.assign(this, { textContent, value }); } },
     chrome: {
-      tabs: { onActivated: event(), onUpdated: event() },
       permissions: { contains: async () => true, request: async () => true, remove: async () => true, onRemoved: event() },
       runtime: { connect: () => ({
-        onDisconnect: event(), onMessage: { addListener(fn) { page.receive = fn; } }, disconnect() {},
+        onDisconnect: event(), onMessage: { addListener(fn) { page.receive = fn; } }, disconnect() { page.closed = true; },
         postMessage(message) {
           page.sent.push(message);
           if (['bind', 'select', 'keep'].includes(message.action)) {
@@ -76,9 +75,6 @@ async function open() {
       }) },
     },
   });
-  const beats = new Map(); // Intervals run only when the test says so.
-  globalThis.setInterval = (fn, ms) => { const id = {}; beats.set(id, { fn, ms }); return id; };
-  globalThis.clearInterval = id => beats.delete(id);
   const query = '?load=' + ++loads;
   await import(pathToFileURL(join(kit, 'web-panel.mjs')).href + query);
   const { connectWorkflowUI } = await import(pathToFileURL(join(kit, 'workflow-adapter.mjs')).href);
@@ -107,7 +103,7 @@ async function open() {
     settings: () => ({ column: all().some(x => x.tagName === 'select'), range: !$('webRangeRow').hidden,
       mode: $('webModeRow').hidden ? null : $('webRegisterMode').children.map(x => x.value),
       register: !$('webRegisterPane').hidden, consent: !$('webConsentRow').hidden, verify: !$('webVerifyReceipt').hidden }),
-    $, page, press, button, reply, beats,
+    $, page, press, button, reply,
     list: () => listed().map(x => x.textContent),
     select: index => press(listed()[index]),
     active: () => all().find(x => x.attrs['aria-current'] === 'step')?.textContent,
@@ -153,8 +149,15 @@ async function open() {
   };
   return ui;
 }
-const review = ui => { ui.press('実行前確認へ'); assert.equal(ui.active(), '実行前確認'); };
-const prepare = ui => ui.$('webPrepare').onclick();
+// One press checks the steps and the page. The simulated page finds nothing wrong.
+function review(ui, overwrite = 0) {
+  const before = ui.prepares();
+  ui.press('実行前確認へ');
+  assert.equal(ui.prepares(), before + 1, ui.$('webStatus').textContent);
+  assert.equal(ui.active(), '実行前確認');
+  ui.reply({ kind: 'checked', overwrite });
+  assert.equal(ui.$('webStart').disabled, false);
+}
 
 test('re-picking a click or scroll step uses only the last target', async () => {
   const ui = await open();
@@ -165,7 +168,6 @@ test('re-picking a click or scroll step uses only the last target', async () => 
   ui.choose('old-place');
   ui.choose('new-place');
   review(ui);
-  prepare(ui);
   assert.deepEqual(ui.prepared(), ['click:new-button', 'scroll:new-place']);
   assert.deepEqual([...ui.page.actions.values()], ['new-button', 'new-place'], 'the page must forget replaced targets');
 });
@@ -182,7 +184,6 @@ test('an input step can be re-picked; another step cannot take its column', asyn
   assert.match(ui.text(), /すでに対応付けられています/);
   ui.press('この手順を削除');
   review(ui);
-  prepare(ui);
   assert.deepEqual(ui.prepared(), ['new-field=SAMPLE-A']);
 });
 
@@ -200,7 +201,6 @@ test('a cancelled or rejected re-pick keeps the former target and says so', asyn
   assert.match(ui.text(), /対象外.*以前に選んだ対象のまま/);
   assert.deepEqual(ui.list(), before);
   review(ui);
-  prepare(ui);
   assert.deepEqual(ui.prepared(), ['click:kept-button']);
 });
 
@@ -214,11 +214,9 @@ test('a deleted step is never checked or run, and its element and column are fre
   ui.press('操作設定に戻る');
   ui.select(0);
   ui.press('この手順を削除');
-  prepare(ui); // The former control, without reviewing the change.
-  assert.equal(ui.prepares(), 0, 'unreviewed changes must not be prepared');
-  assert.match(ui.$('webStatus').textContent, /実行前確認へ/);
+  ui.$('webStart').onclick(); // The former control, without reviewing the change.
+  assert(!ui.page.sent.some(x => x.action === 'fill'), 'what was not reviewed must not run');
   review(ui);
-  prepare(ui);
   assert.deepEqual(ui.prepared(), ['click:button']);
 
   const again = await open();
@@ -230,7 +228,6 @@ test('a deleted step is never checked or run, and its element and column are fre
   assert.equal(again.page.inputs.size, 0, 'the page must release the deleted step before the next selection');
   again.point('field');
   review(again);
-  prepare(again);
   assert.deepEqual(again.prepared(), ['field=SAMPLE-A']);
 });
 
@@ -244,11 +241,8 @@ test('changing the CSV column requires selecting the target again', async () => 
   ui.column(1);
   assert.deepEqual(ui.list(), ['入力｜選び直しが必要 ← B列：地区']);
   assert.equal(ui.button('実行前確認へ').disabled, true);
-  prepare(ui);
-  assert.equal(ui.prepares(), 0);
   ui.choose('field');
   review(ui);
-  prepare(ui);
   assert.deepEqual(ui.prepared(), ['field=SAMPLE-B']);
 });
 
@@ -258,7 +252,6 @@ test('steps stay in the confirmed order after a step in the middle is re-picked'
   ui.select(1);
   ui.choose('second-again');
   review(ui);
-  prepare(ui);
   assert.deepEqual(ui.prepared(), ['click:first', 'click:second-again', 'click:third']);
 });
 
@@ -280,7 +273,6 @@ test('after a stop the steps remain, ask for re-selection, and work again', asyn
   ui.select(0);
   ui.choose('field');
   review(ui);
-  prepare(ui);
   assert.deepEqual(ui.prepared(), ['field=SAMPLE-A', 'click:button']);
 });
 
@@ -289,27 +281,99 @@ test('a refused review always gives a reason', async () => {
   ui.add('click');
   ui.choose('button');
   ui.$('webCancel').onclick();
-  assert.equal(window.csvbroinComboWorkflow.review([{ id: 'workflow-1', kind: 'click' }]), false);
+  window.csvbroinComboWorkflow.review([{ id: 'workflow-1', kind: 'click' }]);
   assert.match(ui.text(), /選び直しが必要な手順：1。/);
   assert.match(ui.$('webStatus').textContent, /選び直してください/);
 });
 
-test('no settings can be edited once checking started; a normal end asks for re-selection', async () => {
+test('two presses run one row: the check shows target, row and values at once, then the start', async () => {
+  const ui = await open();
+  ui.add('fill', 0);
+  ui.choose('field', 'text', { shape: 'input', name: '品名' });
+  ui.press('実行前確認へ');
+  assert.deepEqual([ui.active(), ui.$('webPreview').hidden, ui.$('webStart').disabled], ['実行前確認', true, true], 'not before the page was checked');
+  ui.reply({ kind: 'checked', overwrite: 2 });
+  assert.match(ui.$('webPreview').textContent, /対象: https:.*1件\n印1：入力欄「品名」\n1列目: SAMPLE-A\nすでに値が入っている欄が2件あります。上書きします。/);
+  ui.$('webStart').onclick();
+  assert.deepEqual(ui.page.sent.at(-1), { action: 'fill', position: 1 });
+  ui.reply({ kind: 'filled', position: 1 });
+  assert.match(ui.$('webStatus').textContent, /指定した各行を転記しました/);
+
+  const empty = await open();
+  empty.add('fill', 0);
+  empty.choose('field');
+  review(empty);
+  assert.doesNotMatch(empty.$('webPreview').textContent, /上書き/);
+});
+
+test('going back to the settings after the check keeps every target; the data can be opened again', async () => {
+  const ui = await registration(), shown = ui.shown(), list = ui.list(), receipts = ui.receiptTexts();
+  assert.equal(ui.$('dataTab').disabled, false, 'the data can be opened while setting up');
+  review(ui);
+  assert.equal(ui.$('dataTab').disabled, true);
+  ui.$('webRegisterConsent').checked = true;
+  ui.press('操作設定に戻る');
+  assert.equal(ui.page.sent.at(-1).action, 'edit');
+  assert.deepEqual([ui.active(), ui.list(), ui.shown(), ui.receiptTexts()], ['操作設定', list, shown, receipts]);
+  assert.deepEqual([ui.$('dataTab').disabled, ui.$('webStart').disabled, ui.$('webPreview').hidden], [false, true, true]);
+  assert.equal(ui.$('webRegisterConsent').checked, false, 'the approval belongs to one check');
+  ui.chooseReceipt('key', 'other-key');
+  review(ui);
+  assert([...ui.page.actions.values()].includes('other-key'));
+});
+
+test('a problem found by the check names the step and the cell, and loses no target', async () => {
   const ui = await open();
   ui.add('click');
   ui.choose('button');
+  ui.add('fill', 1);
+  ui.choose('field');
+  const list = ui.list();
+  for (const [answer, text, cell] of [[{ code: 'value', position: 1, columnId: 21 }, /2行目・2列目：手順2：文字数/, true],
+    [{ code: 'target', position: 1, columnId: 21 }, /^手順2：対象が見つからない/m, false], [{ code: 'target', step: 1 }, /^手順1：対象が見つからない/m, false],
+    [{ code: 'receipt' }, /^受付照合の対象か行キー/m, false]]) {
+    ui.press('実行前確認へ');
+    ui.reply({ kind: 'refused', ...answer });
+    assert.equal(ui.active(), '実行前確認');
+    assert.match(ui.text(), text);
+    assert.equal(Boolean(ui.button('該当セルへ戻る')), cell);
+    assert.equal(ui.$('webStart').disabled, true);
+    ui.press('操作設定に戻る');
+    assert.deepEqual([ui.active(), ui.list()], ['操作設定', list]);
+  }
+  ui.press('実行前確認へ');
+  ui.reply({ kind: 'refused', code: 'value', position: 1, columnId: 21 });
+  ui.press('該当セルへ戻る');
+  assert.deepEqual([ui.active(), ui.list()], ['操作設定', list], 'the same targets wait while the cell is corrected');
   review(ui);
-  prepare(ui);
-  ui.reply({ kind: 'checked' });
-  assert.equal(ui.active(), '実行前確認');
+  assert.deepEqual(ui.prepared(), ['click:button', 'field=SAMPLE-B']);
+});
+
+test('nothing can be edited while the page is checked or operated, but it can be stopped; a normal end asks for re-selection', async () => {
+  const ui = await open();
+  ui.add('click');
+  ui.choose('button');
+  ui.press('実行前確認へ');
   assert.equal(ui.button('操作設定に戻る'), undefined, 'a control that cannot work must not be shown');
   assert.match(ui.text(), /「中止」/);
+  ui.reply({ kind: 'checked', overwrite: 0 });
   ui.$('webStart').onclick();
   assert.equal(ui.active(), '実行前確認');
+  assert.equal(ui.button('操作設定に戻る'), undefined);
+  assert.equal(ui.$('webCancel').disabled, false);
   ui.reply({ kind: 'filled', position: 1 });
   assert.match(ui.$('webStatus').textContent, /終了しました/);
   assert.deepEqual(ui.list(), ['クリック｜選び直しが必要']);
   ui.press('画面の対象を選ぶ'); // A normal end allows a new selection.
+
+  const stopped = await open();
+  stopped.add('click');
+  stopped.choose('button');
+  review(stopped);
+  stopped.$('webStart').onclick();
+  stopped.$('webCancel').onclick(); // In the middle of the row: what happened is not known.
+  assert.deepEqual(stopped.list(), ['クリック｜結果の確認が必要']);
+  assert.equal(stopped.page.closed, true, 'the page is told to stop');
 });
 
 for (const code of ['partial', 'unknown']) test('after ' + code + ' nothing can be selected or run again', async () => {
@@ -317,8 +381,6 @@ for (const code of ['partial', 'unknown']) test('after ' + code + ' nothing can 
   ui.add('click');
   ui.choose('button');
   review(ui);
-  prepare(ui);
-  ui.reply({ kind: 'checked' });
   ui.$('webStart').onclick();
   ui.reply({ kind: 'end', code });
   assert.equal(ui.active(), '操作設定');
@@ -327,10 +389,10 @@ for (const code of ['partial', 'unknown']) test('after ' + code + ' nothing can 
   assert.match(ui.text(), /再入力しないでください/);
   ui.select(0);
   assert.equal(ui.button('画面の対象を選ぶ').disabled, true);
-  assert.equal(window.csvbroinComboWorkflow.review([{ id: 'workflow-1', kind: 'click' }]), false);
   const sent = ui.page.sent.length;
+  window.csvbroinComboWorkflow.review([{ id: 'workflow-1', kind: 'click' }]);
   await window.csvbroinComboWorkflow.pick('click', 'workflow-1');
-  for (const id of ['webPrepare', 'webStart', 'webNext']) ui.$(id).onclick();
+  for (const id of ['webStart', 'webNext']) ui.$(id).onclick();
   assert.equal(ui.page.sent.length, sent);
 });
 
@@ -352,8 +414,6 @@ test('each chosen target shows a fixed mark number, its kind and a short name ev
   review(ui);
   assert.match(ui.text(), /クリック｜印1：ボタン「次へ」/);
   assert.match(ui.text(), /スクロール｜印2：見出し/);
-  prepare(ui);
-  ui.reply({ kind: 'checked' });
   const preview = ui.$('webPreview').textContent;
   assert.match(preview, /印1：ボタン「次へ」 → 印2：見出し → 印3：入力欄「品名」/);
   assert.doesNotMatch(preview, /place|next|field/, 'element objects must not reach the screen');
@@ -375,7 +435,7 @@ test('numbers belong to their target: deleting or adding steps never moves a num
   assert.deepEqual(ui.shown(), ['first=1', 'fourth=4', 'third=3'], 'a deletion alone is not reported to the page yet');
   review(ui);
   assert.deepEqual(ui.shown(), ['fourth=4', 'third=3'], 'the review synchronizes the page');
-  assert.equal(ui.page.sent.at(-1).action, 'keep');
+  assert.equal(ui.page.sent.at(-2).action, 'keep');
 });
 
 test('selecting again moves the same number to the new element; a refusal or a cancel keeps the former mark and name', async () => {
@@ -461,10 +521,9 @@ test('a name from the page is checked again: only a short clean name of a contro
   assert.doesNotMatch(receipt.receiptTexts().join(), /R-12345/);
 });
 
-// ---- Why it stopped, pausing, and a cancel that crosses the choice ----
+// ---- Why it stopped, and a cancel that crosses the choice ----
 test('each reason for stopping is explained with the next step, while choosing and after the check', async () => {
-  const words = { 'tab-switched': /別のタブに切り替えた.*対象のタブに戻り/, 'window-switched': /別のウィンドウやアプリに移った.*対象のウィンドウに戻り/,
-    navigated: /ページが移動したか、読み込み直された.*選び直して/, timeout: /制限時間を過ぎた.*選び直し/, context: /接続が変わったため/ };
+  const words = { navigated: /ページが移動したか、読み込み直された.*選び直して/, timeout: /応答がない.*選び直し/, context: /接続が変わったため/ };
   for (const [code, text] of Object.entries(words)) {
     const ui = await open();
     ui.add('click');
@@ -473,46 +532,12 @@ test('each reason for stopping is explained with the next step, while choosing a
     assert.match(ui.$('webStatus').textContent, text);
     ui.choose('button');
     review(ui);
-    prepare(ui);
-    ui.reply({ kind: 'checked' });
-    ui.$('webStart').onclick();
+      ui.$('webStart').onclick();
     ui.reply({ kind: 'end', code }); // Refused before anything was sent to the page.
     assert.match(ui.$('webStatus').textContent, text);
     assert.deepEqual(ui.list(), ['クリック｜選び直しが必要']);
     ui.press('画面の対象を選ぶ'); // Nothing was run, so it may be set up again.
   }
-});
-
-test('a pause is shown, blocks choosing and checking, keeps every target, and ends with the confirmation', async () => {
-  const ui = await open();
-  ui.add('click');
-  ui.choose('button');
-  ui.reply({ kind: 'paused' });
-  assert.match(ui.text(), /一時停止中：.*戻ると.*続けられます/);
-  assert.match(ui.$('webStatus').textContent, /一時停止中/);
-  assert.deepEqual(ui.list(), ['クリック｜印1：ボタン']);
-  for (const name of ['画面の対象を選ぶ', '実行前確認へ']) assert.equal(Boolean(ui.button(name).disabled), true, name);
-  assert.equal(ui.$('webPrepare').disabled, true);
-  assert.equal(ui.$('webCancel').disabled, false);
-  const sent = ui.page.sent.length;
-  prepare(ui);
-  assert.equal(await window.csvbroinComboWorkflow.pick('click', 'workflow-1'), false);
-  assert.equal(window.csvbroinComboWorkflow.review([{ id: 'workflow-1', kind: 'click' }]), false);
-  assert.equal(ui.page.sent.length, sent);
-  ui.reply({ kind: 'resumed' });
-  assert.doesNotMatch(ui.text(), /一時停止中：/);
-  review(ui);
-  prepare(ui);
-  assert.deepEqual(ui.prepared(), ['click:button']);
-
-  const choosing = await open();
-  choosing.add('click');
-  choosing.press('画面の対象を選ぶ');
-  choosing.reply({ kind: 'paused' });
-  assert.match(choosing.text(), /一時停止中：/);
-  choosing.reply({ kind: 'resumed' });
-  choosing.point('button');
-  assert.deepEqual(choosing.list(), ['クリック｜印1：ボタン']);
 });
 
 test('a choice that was already cancelled in the panel never takes effect', async () => {
@@ -544,33 +569,6 @@ test('the panel says that the cover takes clicks and how to remove it', async ()
   assert.doesNotMatch(ui.text(), /邪魔になりません/);
 });
 
-test('the panel keeps the worker awake only while choosing or setting up, paused or not', async () => {
-  const ui = await open();
-  const beat = () => {
-    const before = ui.page.sent.length;
-    for (const { fn, ms } of [...ui.beats.values()]) { assert(ms < 30000); fn(); }
-    return ui.page.sent.slice(before);
-  };
-  const stay = [{ action: 'look' }];
-  assert.equal(ui.beats.size, 0, 'nothing runs without a session');
-  ui.add('click');
-  ui.press('画面の対象を選ぶ');
-  assert.deepEqual(beat(), stay);
-  ui.reply({ kind: 'paused' });
-  assert.deepEqual(beat(), stay);
-  ui.reply({ kind: 'resumed' });
-  ui.point('button');
-  assert.deepEqual(beat(), stay);
-  review(ui);
-  prepare(ui);
-  assert.deepEqual(beat(), [], 'checking');
-  ui.reply({ kind: 'checked' });
-  assert.deepEqual(beat(), [], 'ready');
-  ui.$('webStart').onclick();
-  assert.deepEqual(beat(), [], 'running');
-  ui.reply({ kind: 'end', code: 'timeout' });
-  assert.equal(ui.beats.size, 0, 'it ends with the session');
-});
 
 // ---- One place for the settings: the step list; registration settings belong to its step ----
 const roles = ['key', 'receipt', 'state', 'nonce', 'echo'];
@@ -617,21 +615,6 @@ test('a target can be chosen only for a listed step, or a receipt target of a li
   assert.deepEqual(ui.page.sent, []);
 });
 
-test('nothing is checked without 実行前確認へ, also after a receipt target changed', async () => {
-  const ui = await registration();
-  prepare(ui);
-  assert.equal(ui.prepares(), 0);
-  assert.match(ui.$('webStatus').textContent, /実行前確認へ/);
-  review(ui);
-  ui.chooseReceipt('key', 'other-key');
-  assert.equal(ui.active(), '操作設定', 'a changed receipt target needs another review');
-  prepare(ui);
-  assert.equal(ui.prepares(), 0);
-  review(ui);
-  prepare(ui);
-  assert.equal(ui.prepares(), 1);
-});
-
 test('the receipt targets show what is set and what is missing, and all five reach the check', async () => {
   const ui = await open();
   ui.add('fill', 0);
@@ -645,25 +628,23 @@ test('the receipt targets show what is set and what is missing, and all five rea
     '受付照合の対象：2／5 指定済み。足りない対象：受付番号の表示欄、確定状態の表示欄、確定応答の試行キーの表示欄');
   ui.$('webFinalText').value = '受付確定';
   ui.$('webKeyColumn').value = '17';
-  review(ui);
-  prepare(ui);
+  ui.press('実行前確認へ');
+  assert.equal(ui.active(), '操作設定');
   assert.equal(ui.prepares(), 0, 'missing receipt targets must refuse the check');
   assert.match(ui.$('webStatus').textContent, /登録は最後に1件。.*指定してください/);
   for (const role of ['receipt', 'state', 'echo']) ui.chooseReceipt(role);
   assert.equal(ui.$('webReceiptSummary').textContent, '受付照合の対象は5つとも指定済みです。');
   review(ui);
-  prepare(ui);
   assert.deepEqual(ui.prepared(), ['field=SAMPLE-A', 'register:submit']);
   const sent = ui.page.sent.at(-1).registration;
   assert.deepEqual(roles.map(role => ui.page.actions.get(sent[role + 'Target'])), roles);
   assert.deepEqual([sent.mode, sent.keyColumn, sent.finalText], ['manual', 17, '受付確定']);
-  ui.reply({ kind: 'checked' });
   ui.$('webStart').onclick(); // Without the approval nothing is sent.
   assert.match(ui.$('webStatus').textContent, /チェックしてください/);
   assert.equal(ui.page.sent.filter(x => x.action === 'fill').length, 0);
 });
 
-test('a receipt target can be selected again; a cancel, a refusal and a pause behave as for a step', async () => {
+test('a receipt target can be selected again; a cancel and a refusal behave as for a step', async () => {
   const ui = await registration();
   const key = () => ui.receiptRow('key');
   assert.equal(key().cancel.hidden, true);
@@ -680,11 +661,6 @@ test('a receipt target can be selected again; a cancel, a refusal and a pause be
   ui.reject();
   assert.match(key().status, /対象外.*以前に選んだ対象のまま/);
   assert([...ui.page.actions.values()].includes('new-key'));
-  ui.reply({ kind: 'paused' });
-  for (const role of roles) assert.equal(ui.receiptRow(role).pick.disabled, true);
-  ui.reply({ kind: 'resumed' });
-  assert.equal(key().pick.disabled, false);
-  assert.equal(key().text, '受付の行キーの表示欄：指定済み（印3）');
   ui.$('webCancel').onclick();
   assert.deepEqual(ui.receiptTexts().map(x => x.split('：')[1]), Array(5).fill('選び直しが必要'));
   ui.page.actions.clear(); ui.page.inputs.clear(); ui.page.marks.clear();
@@ -714,7 +690,6 @@ test('deleting the registration step removes its receipt targets and settings, i
   assert.equal(ui.$('webFinalText').value, '');
   assert.equal(ui.$('webRegisterConsent').checked, false);
   review(ui);
-  prepare(ui);
   assert.equal(ui.page.sent.at(-1).action, 'preflight');
   assert.deepEqual(ui.prepared(), ['field=SAMPLE-A']);
   // Added again it starts empty, and takes no number that another target had.
@@ -745,10 +720,8 @@ test('values left in hidden settings have no effect', async () => {
   ui.$('webRegisterConsent').checked = true;
   assert.deepEqual(ui.settings(), none);
   review(ui);
-  prepare(ui);
   const sent = ui.page.sent.at(-1);
   assert.deepEqual(sent, { action: 'workflow', rows: [[]], registration: null, steps: [{ kind: 'click', target: '1' }] });
-  ui.reply({ kind: 'checked' });
   assert.doesNotMatch(ui.$('webPreview').textContent, /登録|残った値/);
   ui.$('webStart').onclick();
   ui.reply({ kind: 'filled', position: 1 });
@@ -787,22 +760,19 @@ test('registering by oneself still refuses other steps and several rows, and end
   ui.add('click');
   ui.choose('button');
   ui.$('webRegisterMode').value = 'handoff';
-  review(ui);
-  prepare(ui);
+  ui.press('実行前確認へ');
   assert.equal(ui.prepares(), 0);
   assert.match(status(), /クリック、スクロール、登録の手順を外してください/);
-  ui.press('操作設定に戻る');
   ui.select(1);
   ui.press('この手順を削除');
   ui.$('webRange').value = 'all';
-  review(ui);
-  prepare(ui);
+  ui.press('実行前確認へ');
   assert.equal(ui.prepares(), 0);
   assert.match(status(), /選択行の入力だけ/);
+  assert.match(ui.text(), /選択行の入力だけ/, 'the reason is next to the button as well');
   ui.$('webRange').value = 'selected';
-  prepare(ui);
+  review(ui);
   assert.deepEqual(ui.prepared(), ['field=SAMPLE-A']);
-  ui.reply({ kind: 'checked' });
   ui.$('webStart').onclick();
   ui.reply({ kind: 'filled', position: 1 });
   assert.match(status(), /受付は未確認です/);

@@ -3,7 +3,6 @@
 // Neither a URL in page content nor a caller-provided hint can choose the tab.
 function createComboPanelScope({browser, demoUrl}) {
   const panelUrl = browser.runtime.getURL('panel-tab.html');
-  const opened = new Map();
   const validId = id => Number.isSafeInteger(id) && id >= 0;
   const pathFor = (tabId,windowId) => 'panel-tab.html?webTab='+tabId+'&webWindow='+windowId;
   function parse(url) {
@@ -22,21 +21,15 @@ function createComboPanelScope({browser, demoUrl}) {
       return true;
     }
     const path = pathFor(tab.id,tab.windowId);
-    if (opened.size >= 32 && !opened.has(tab.id)) opened.delete(opened.keys().next().value);
-    const record = {windowId:tab.windowId,path,documentId:null};
-    opened.set(tab.id,record);
     // Chromium dispatches extension API calls in order; do not await here,
     // because only this action callback holds the toolbar's user gesture.
-    const revoke = () => { if (opened.get(tab.id) === record) opened.delete(tab.id); };
-    void browser.sidePanel.setOptions({tabId:tab.id, path, enabled:true}).catch(revoke);
-    void browser.sidePanel.open({tabId:tab.id}).catch(revoke);
+    void browser.sidePanel.setOptions({tabId:tab.id, path, enabled:true}).catch(()=>{});
+    void browser.sidePanel.open({tabId:tab.id}).catch(()=>{});
     return true;
   }
   async function verify(sender) {
     const scope = parse(sender?.url);
     if (!scope) throw Error('panel-record');
-    const known = opened.get(scope.tabId);
-    if (known && (known.path !== scope.path || known.windowId !== scope.windowId)) throw Error('panel-record');
     if (sender.id !== browser.runtime.id ||
         (sender.tab && (sender.tab.id !== scope.tabId || sender.tab.windowId !== scope.windowId))) {
       throw Error('panel-sender');
@@ -50,7 +43,6 @@ function createComboPanelScope({browser, demoUrl}) {
       browser.tabs.get(scope.tabId),
     ]);
     const view = views?.[0];
-    if (opened.get(scope.tabId) !== known) throw Error('panel-record');
     if (views?.length !== 1 || view.contextType !== 'SIDE_PANEL' || !view.documentId ||
         (sender.documentId && view.documentId !== sender.documentId) ||
         view.documentUrl !== sender.url) throw Error('panel-document');
@@ -59,27 +51,13 @@ function createComboPanelScope({browser, demoUrl}) {
         (typeof view.incognito === 'boolean' && view.incognito !== Boolean(tab?.incognito))) throw Error('panel-owner');
     if (options?.path !== scope.path || options.enabled !== true ||
         (options.tabId !== undefined && options.tabId !== scope.tabId)) throw Error('panel-options');
-    if (tab?.id !== scope.tabId || tab.windowId !== scope.windowId || tab.active !== true) throw Error('panel-tab');
-    // The in-memory record disappears when Chrome idles the worker. Only the
-    // toolbar action sets this tab's path, so the checks above can restore it.
-    // A recreated document gets a new record, which ends any older session.
-    let record = known;
-    if (!record || (record.documentId && record.documentId !== view.documentId)) {
-      record = {windowId:scope.windowId,path:scope.path,documentId:null};
-      opened.set(scope.tabId,record);
-    }
-    record.documentId = view.documentId;
-    return {tabId:scope.tabId, windowId:scope.windowId, documentId:view.documentId, binding:record};
+    // Which tab is in front does not matter: the panel stays with the tab it was opened for.
+    // Only the toolbar action sets a tab's path, so these checks need no record of it.
+    if (tab?.id !== scope.tabId || tab.windowId !== scope.windowId) throw Error('panel-tab');
+    return {tabId:scope.tabId, windowId:scope.windowId, documentId:view.documentId};
   }
   function install() {
     browser.action.onClicked.addListener(openFromAction);
-    const drop = tabId=>opened.delete(tabId);
-    browser.tabs.onRemoved.addListener(drop);
-    browser.tabs.onDetached.addListener(drop);
-    browser.sidePanel.onClosed?.addListener(({path,tabId,windowId}) => {
-      const record = opened.get(tabId);
-      if (record?.path === path && record.windowId === windowId) drop(tabId);
-    });
     void browser.sidePanel.setPanelBehavior({openPanelOnActionClick:false}).catch(()=>{});
   }
   return Object.freeze({isScopedUrl:url=>parse(url)!==null, verify, install});
