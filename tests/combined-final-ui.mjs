@@ -560,7 +560,8 @@ export async function prepareCombinedInvalidCell({ viewer, panelUrl, page, until
   await until(async () => (await ui(viewer, panelUrl))?.list.some(step => /選択肢/.test(step)), 'column C did not map');
   const shown = await ui(viewer, panelUrl);
   assert(shown.list.some(step => /^入力｜印1：選択肢「地区」 ← C列/.test(step)), 'the select was not named by its label: ' + shown.list);
-  assert.doesNotMatch(shown.text, /北|南|空欄/, 'a choice of the select reached the panel');
+  // "（空欄）" alone also describes an empty CSV cell, so only the page's own captions are looked for.
+  assert.doesNotMatch(shown.text, /北|南/, 'a choice of the select reached the panel');
   await selectTarget({ viewer, panelUrl, page, until }, '#note');
   assert((await ui(viewer, panelUrl)).list.some(step => /複数行入力欄/.test(step)), 'the same step did not take a new field');
   await selectTarget({ viewer, panelUrl, page, until }, '#region');
