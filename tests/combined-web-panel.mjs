@@ -78,6 +78,9 @@ async function open() {
       }) },
     },
   });
+  const beats = new Map(); // Intervals run only when the test says so.
+  globalThis.setInterval = (fn, ms) => { const id = {}; beats.set(id, { fn, ms }); return id; };
+  globalThis.clearInterval = id => beats.delete(id);
   const query = '?load=' + ++loads;
   await import(pathToFileURL(join(kit, 'web-panel.mjs')).href + query);
   const { connectWorkflowUI } = await import(pathToFileURL(join(kit, 'workflow-adapter.mjs')).href);
@@ -95,7 +98,7 @@ async function open() {
   };
   const listed = () => all().filter(x => x.dataset.workflowSelected !== undefined);
   const ui = {
-    $, page, press, button, reply,
+    $, page, press, button, reply, beats,
     list: () => listed().map(x => x.textContent),
     select: index => press(listed()[index]),
     active: () => all().find(x => x.attrs['aria-current'] === 'step')?.textContent,
@@ -554,4 +557,32 @@ test('the panel says that the cover takes clicks and how to remove it', async ()
   ui.choose('button');
   assert.match(ui.text(), /透明な覆いがページへのクリックを受け止めます。外すには、ページをクリックして Esc を押します/);
   assert.doesNotMatch(ui.text(), /邪魔になりません/);
+});
+
+test('the panel keeps the worker awake only while choosing or setting up, paused or not', async () => {
+  const ui = await open();
+  const beat = () => {
+    const before = ui.page.sent.length;
+    for (const { fn, ms } of [...ui.beats.values()]) { assert(ms < 30000); fn(); }
+    return ui.page.sent.slice(before);
+  };
+  const stay = [{ action: 'stay' }];
+  assert.equal(ui.beats.size, 0, 'nothing runs without a session');
+  ui.add('click');
+  ui.press('画面の対象を選ぶ');
+  assert.deepEqual(beat(), stay);
+  ui.reply({ kind: 'paused' });
+  assert.deepEqual(beat(), stay);
+  ui.reply({ kind: 'resumed' });
+  ui.point('button');
+  assert.deepEqual(beat(), stay);
+  review(ui);
+  prepare(ui);
+  assert.deepEqual(beat(), [], 'checking');
+  ui.reply({ kind: 'checked' });
+  assert.deepEqual(beat(), [], 'ready');
+  ui.$('webStart').onclick();
+  assert.deepEqual(beat(), [], 'running');
+  ui.reply({ kind: 'end', code: 'timeout' });
+  assert.equal(ui.beats.size, 0, 'it ends with the session');
 });

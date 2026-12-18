@@ -159,6 +159,7 @@ function finish(code, message) {
     s.machine.workerNotRun(s.active.token, 'scope');
   s?.machine?.stop(code === 'cancel' ? 'stopped' : 'scope');
   if (code === 'unknown' || code === 'partial') needsReview = true;
+  clearInterval(s?.stay);
   s?.port?.disconnect();
   lock(false);
   const selecting = s?.pickingId != null;
@@ -286,6 +287,11 @@ async function pick(pickRole=role(),id='web-'+nextStep++,columnId=selected()) {
       if (live === s) finish(inFlight(s) ? 'unknown' : s.pickingId != null ? 'connection' : 'context');
     });
     s.port.onMessage.addListener(message => read(s, message));
+    // Without this Chrome may end the idle worker, and the session with it, long before
+    // the router's own limits (60 s, 5 min). From the check onwards nothing is sent.
+    s.stay = setInterval(() => {
+      if (live === s && ['selecting', 'mapping'].includes(s.stage)) post(s, { action: 'stay' });
+    }, 20000);
     post(s, { action: 'bind', column, role:pickRole, mark });
   } catch { if (live === s) finish('connection'); }
 }

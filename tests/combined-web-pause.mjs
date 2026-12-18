@@ -385,3 +385,17 @@ test('leaving again before the page confirmed needs a new confirmation', async (
   await comeBack(kit, w);
   assert.deepEqual(kit.last(), { kind: 'resumed' });
 });
+
+test('the panel\'s sign of life changes nothing: no stage, no limit, no pause, no message to the page', async () => {
+  for (const [start, limit] of [[w => w.open(), 60000], [w => mapping(w), 300000], [w => ready(w), 300000]]) {
+    const w = world(), kit = await start(w), sent = [kit.panel.sent.length, kit.page.sent.length];
+    for (let passed = 20000; passed < limit; passed += 20000) { await w.pass(20000); await kit.panel.say({ action: 'stay' }); }
+    assert.deepEqual([kit.panel.sent.length, kit.page.sent.length], sent);
+    await w.pass(20000);
+    assert.deepEqual(kit.codes(), ['timeout'], 'the limit must not be extended');
+  }
+  const w = world(), kit = await mapping(w);
+  await w.fire('focus', NONE);
+  await kit.panel.say({ action: 'stay' });
+  assert.deepEqual(kit.last(), { kind: 'paused' });
+});

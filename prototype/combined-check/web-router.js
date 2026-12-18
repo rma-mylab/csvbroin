@@ -235,7 +235,9 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     expire(s, 10000);
     port.onDisconnect.addListener(() => finish(s, 'context', false));
     port.onMessage.addListener(async m => {
-      if (!live.has(s)) return;
+      // Sent by the panel while choosing or setting up. Receiving it is all it is for:
+      // Chrome stops an idle worker after about 30 seconds. No limit or stage changes.
+      if (!live.has(s) || m?.action === 'stay') return;
       try {
         if (m?.action === 'bind' && s.stage === 'initial') {
           if (!markValid(m.mark)) throw Error('context');
