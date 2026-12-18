@@ -96,3 +96,46 @@ export async function verifyCombinedWorkflowCellReturn({ viewer, until, rowNumbe
   assert.deepEqual(await readEffects(), [], 'returning to an input cell must not touch the website');
   console.log('COMBO_FINAL_CELL_RETURN_PASS: preflight report returns to exact data cell with no page effects');
 }
+
+// Confirm a human handoff without receipt support, distinct from verified
+// manual/automatic receipt on the separate correlated fixture.
+export async function verifyCombinedManualHandoff({ viewer, page, registrationSelector, until,
+  preparedValue, inputSelector, readRegistrationCount }) {
+  const act = (start = false) => viewer.evaluate(start => {
+    const side = chrome.extension.getViews().filter(entry => entry !== window && entry.location.href === location.href);
+    if (side.length !== 1) return null;
+    const panel = side[0].document;
+    const begin = panel.getElementById('webStart');
+    if (start) {
+      if (!begin || !begin.getClientRects().length || begin.disabled) throw Error('No eligible human-handoff start control');
+      begin.click();
+    }
+    return {
+      mode: panel.getElementById('webRegisterMode').value,
+      status: panel.getElementById('webStatus').textContent,
+      start: !begin.disabled,
+      next: !panel.getElementById('webNext').disabled,
+      canVerify: !panel.getElementById('webVerifyReceipt').disabled,
+    };
+  }, start);
+  const before = await act();
+  assert.equal(before.mode, 'handoff');
+  assert(before.start);
+  assert.equal(await readRegistrationCount(), 0);
+  assert.equal(await page.locator(inputSelector).inputValue(), '');
+  await act(true);
+  await until(async () => (await act())?.status.includes('受付は未確認です'), 'unverified registration did not hand off to the user');
+  assert.equal(await page.locator(inputSelector).inputValue(), preparedValue);
+  assert.equal(await readRegistrationCount(), 0, 'the extension registered despite human handoff');
+  const verifyStop = async () => {
+    const done = await act();
+    assert.match(done.status, /受付は未確認です/);
+    assert.doesNotMatch(done.status, /受付を照合|登録に成功/);
+    assert(!done.next && !done.canVerify && !done.start);
+  };
+  await verifyStop();
+  await page.locator(registrationSelector).click(); // The user, not the extension.
+  await until(async () => (await readRegistrationCount()) === 1, 'synthetic manual button did not respond');
+  await verifyStop();
+  console.log('COMBO_FINAL_HANDOFF_PASS: only the user registers without receipt support, no success, next row or retry');
+}
