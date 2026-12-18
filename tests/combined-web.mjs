@@ -18,9 +18,9 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   await b.goto(comboSites[1] + '/practice');
   const original = await a.evaluate(() => window.comboEvents);
   assert.deepEqual(original, []);
-  const locked = await openCombinedToolbar({ context, viewer: ungrantedViewer, page: a, until });
   const view = await context.newPage();
   await view.goto(grantedOrigin + 'panel.html');
+  const locked = await openCombinedToolbar({ context, viewer: ungrantedViewer, page: a, until });
   let panelUrl;
   const panelAct = (viewer, url, op='state', value) => viewer.evaluate(({ url, op, value }) => {
     const list = chrome.extension.getViews().filter(v => v !== window && v.location.href === url);
