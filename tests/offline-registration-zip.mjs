@@ -94,6 +94,7 @@ try {
   const worker = workers.find(entry => !entry.granted)?.worker;
   assert(worker);
   const origin = 'chrome-extension://' + new URL(worker.url()).hostname + '/';
+  if (combined) await verifyCombinedEntry({ context, origin });
   const viewer = await context.newPage();
   viewer.on('pageerror', error => errors.push(error.message));
   await viewer.goto(origin + 'panel.html');
@@ -161,6 +162,10 @@ try {
   const ready = async () => until(async () => (await page.locator('#offlineReady').textContent()).includes('試験できます'),
     'owned demo tab did not bind');
   await ready();
+  if (combined) {
+    assert.match(await page.title(), /チュートリアル（架空デモ）/);
+    assert.match(await page.locator('h1').textContent(), /チュートリアル（架空デモ）/);
+  }
 
   async function loadTableAndPlan() {
     await act('csv', csv);
