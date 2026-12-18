@@ -11,6 +11,7 @@ import { chromium } from 'playwright';
 import { buildOfflineRegistrationCheck } from './offline-registration-kit.mjs';
 import { buildCombinedCheck } from './combined-check-kit.mjs';
 import { comboSites, comboFixture, verifyComboWeb } from './combined-web.mjs';
+import { verifyCombinedEntry } from './combined-entry.mjs';
 import { verifyCombinedToolbarScope } from './combined-toolbar-scope.mjs';
 import {createReceiptFixture,receiptPath} from './combined-web-receipt-fixture.mjs';
 const combined = process.env.CSVBROIN_COMBINED === '1';
