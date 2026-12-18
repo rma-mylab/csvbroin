@@ -16,7 +16,7 @@ function fake() {
   const browser = {
     runtime:{id:'fictional-id',getURL:path=>origin+path,
       async getContexts(query){return docs.filter(doc=>query.contextTypes.includes(doc.contextType) &&
-        query.documentUrls.includes(doc.documentUrl) && query.documentIds.includes(doc.documentId));}},
+        query.documentUrls.includes(doc.documentUrl) && (!query.documentIds || query.documentIds.includes(doc.documentId)));}},
     action:{onClicked:on('action')},
     tabs:{onRemoved:on('removed'),onDetached:on('detached'),async get(id){return tabs.get(id);}},
     sidePanel:{onClosed:on('closed'),setPanelBehavior:async()=>{},
@@ -55,7 +55,6 @@ test('wrong option, document, identity, and moved or inactive tab all fail close
   const option=opts.get(1); opts.delete(1);
   await assert.rejects(scope.verify(sender('actual',1,10)),/panel-/);
   opts.set(1,option);
-  await assert.rejects(scope.verify(sender('actual',1,10,{documentId:undefined})),/panel-/);
   await assert.rejects(scope.verify(sender('forged',1,10)),/panel-/);
   await assert.rejects(scope.verify(sender('actual',1,10,{tab:{id:2,windowId:10}})),/panel-/);
   expected.windowId=20;
@@ -71,18 +70,32 @@ test('wrong option, document, identity, and moved or inactive tab all fail close
   a.active=true; a.windowId=20;
   await assert.rejects(scope.verify(sender('actual',1,10)),/panel-/);
 });
-test('records are erased when a document is recreated unbound, on detach, or on worker restart', async () => {
-  const {scope,init,docs,tabs,handlers}=fake(), a=tab(1,10);
+test('an omitted sender document ID resolves only to the sole native pane at the scoped path', async () => {
+  const {scope,docs,tabs,handlers}=fake(), a=tab(1,10), b=tab(2,20);
+  const anonymous=(t,w,overrides={})=>sender(undefined,t,w,overrides);
+  tabs.set(1,a); tabs.set(2,b); handlers.action(a); handlers.action(b);
+  await assert.rejects(scope.verify(anonymous(1,10)),/panel-document/);
+  docs.push(context('a',1,10),context('b',2,20));
+  assert.equal((await scope.verify(anonymous(1,10))).documentId,'a');
+  assert.equal((await scope.verify(anonymous(2,20))).documentId,'b');
+  await assert.rejects(scope.verify(anonymous(1,10,{tab:{id:9,windowId:10}})),/panel-sender/);
+  docs.push(context('duplicate',1,10));
+  await assert.rejects(scope.verify(anonymous(1,10)),/panel-document/);
+});
+test('a worker restart restores the toolbar record; replaced documents and moved tabs do not reuse it', async () => {
+  const {scope,init,docs,opts,tabs,handlers}=fake(), a=tab(1,10);
   tabs.set(1,a); docs.push(context('old',1,10)); handlers.action(a);
-  await scope.verify(sender('old',1,10));
+  const first=await scope.verify(sender('old',1,10));
+  assert.equal((await scope.verify(sender('old',1,10))).binding,first.binding);
   docs[0]=context('new',1,10);
-  await assert.rejects(scope.verify(sender('new',1,10)),/panel-/);
-  handlers.closed({path:'panel-tab.html?webTab=1&webWindow=10',tabId:1,windowId:10});
-  handlers.action(a);
-  await scope.verify(sender('new',1,10));
-  handlers.detached(1);
-  await assert.rejects(scope.verify(sender('new',1,10)),/panel-/);
-  handlers.action(a);
+  const second=await scope.verify(sender('new',1,10));
+  assert.notEqual(second.binding,first.binding,'an older session must not continue in a new document');
   const restarted=init();
-  await assert.rejects(restarted.verify(sender('new',1,10)),/panel-/);
+  const restored=await restarted.verify(sender('new',1,10));
+  assert.equal(restored.documentId,'new');
+  assert.equal((await restarted.verify(sender('new',1,10))).binding,restored.binding);
+  a.windowId=20; handlers.detached(1);
+  await assert.rejects(restarted.verify(sender('new',1,10)),/panel-tab/);
+  a.windowId=10; opts.delete(1);
+  await assert.rejects(init().verify(sender('new',1,10)),/panel-options/);
 });

@@ -26,7 +26,7 @@ const pickNotices = Object.freeze({
   permission: '対象はHTTP(S)のWebページです。Chromeのサイト許可を確認してください。',
   panel: 'サイドパネルの情報をChromeから取得できませんでした。',
   'panel-record': 'このパネルを開いた記録を確認できません。対象ページのツールバーから開き直してください。',
-  'panel-sender': '開いたパネルの文書IDを確認できません。',
+  'panel-sender': 'パネルの通信元が、開いた対象タブと一致しません。',
   'panel-document': 'Chromeが報告するサイドパネル文書を一意に照合できません。',
   'panel-owner': 'パネルが報告するタブ・ウィンドウが開いた対象と一致しません。',
   'panel-options': 'Chromeのタブ別パネル設定が一致しません。',

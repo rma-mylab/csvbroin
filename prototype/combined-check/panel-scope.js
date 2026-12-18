@@ -34,21 +34,25 @@ function createComboPanelScope({browser, demoUrl}) {
   }
   async function verify(sender) {
     const scope = parse(sender?.url);
-    const record = scope && opened.get(scope.tabId);
-    if (!record || record.path !== scope.path || record.windowId !== scope.windowId) throw Error('panel-record');
-    if (sender.id !== browser.runtime.id || typeof sender.documentId !== 'string' || !sender.documentId ||
-        (record.documentId && record.documentId !== sender.documentId) ||
+    if (!scope) throw Error('panel-record');
+    const known = opened.get(scope.tabId);
+    if (known && (known.path !== scope.path || known.windowId !== scope.windowId)) throw Error('panel-record');
+    if (sender.id !== browser.runtime.id ||
         (sender.tab && (sender.tab.id !== scope.tabId || sender.tab.windowId !== scope.windowId))) {
       throw Error('panel-sender');
     }
+    // Chromium may omit MessageSender.documentId for a side panel. The path is
+    // unique per tab, so the only native document at that URL identifies it.
     const [views, options, tab] = await Promise.all([
-      browser.runtime.getContexts({contextTypes:['SIDE_PANEL'], documentUrls:[sender.url], documentIds:[sender.documentId]}),
+      browser.runtime.getContexts({contextTypes:['SIDE_PANEL'], documentUrls:[sender.url],
+        ...(sender.documentId ? {documentIds:[sender.documentId]} : {})}),
       browser.sidePanel.getOptions({tabId:scope.tabId}),
       browser.tabs.get(scope.tabId),
     ]);
     const view = views?.[0];
-    if (opened.get(scope.tabId) !== record || (record.documentId && record.documentId !== sender.documentId)) throw Error('panel-record');
-    if (views?.length !== 1 || view.contextType !== 'SIDE_PANEL' || view.documentId !== sender.documentId ||
+    if (opened.get(scope.tabId) !== known) throw Error('panel-record');
+    if (views?.length !== 1 || view.contextType !== 'SIDE_PANEL' || !view.documentId ||
+        (sender.documentId && view.documentId !== sender.documentId) ||
         view.documentUrl !== sender.url) throw Error('panel-document');
     const idAgrees = (reported, expected) => reported === undefined || reported === -1 || reported === expected;
     if (!idAgrees(view.windowId,scope.windowId) || !idAgrees(view.tabId,scope.tabId) ||
@@ -56,6 +60,14 @@ function createComboPanelScope({browser, demoUrl}) {
     if (options?.path !== scope.path || options.enabled !== true ||
         (options.tabId !== undefined && options.tabId !== scope.tabId)) throw Error('panel-options');
     if (tab?.id !== scope.tabId || tab.windowId !== scope.windowId || tab.active !== true) throw Error('panel-tab');
+    // The in-memory record disappears when Chrome idles the worker. Only the
+    // toolbar action sets this tab's path, so the checks above can restore it.
+    // A recreated document gets a new record, which ends any older session.
+    let record = known;
+    if (!record || (record.documentId && record.documentId !== view.documentId)) {
+      record = {windowId:scope.windowId,path:scope.path,documentId:null};
+      opened.set(scope.tabId,record);
+    }
     record.documentId = view.documentId;
     return {tabId:scope.tabId, windowId:scope.windowId, documentId:view.documentId, binding:record};
   }
