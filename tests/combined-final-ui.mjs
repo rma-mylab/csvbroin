@@ -368,88 +368,88 @@ export async function verifyCombinedPauseAndEscape(scope) {
   assert.deepEqual((await get()).list, [chosen]);
   console.log('COMBO_ESCAPE_PASS: Escape cancels one selection or only the cover; chosen targets stay');
 
-  // Chrome's own window focus events. Playwright keeps every page "visible", so the
-  // hidden-page path is covered by the unit tests only.
+  // Chrome's own window focus events, never simulated ones. Playwright keeps every page
+  // "visible", so the hidden-page path is covered by the unit tests only. The headless
+  // browser reports leaving when a window is created; coming back it reports only on
+  // Windows, and only when the window is minimized and restored.
+  const canReturn = process.platform === 'win32';
   const home = await viewer.evaluate(async url => {
     window.focusLog = [];
     chrome.windows.onFocusChanged.addListener(id => window.focusLog.push(id));
     return (await chrome.tabs.query({ url }))[0].windowId;
   }, page.url());
   const paused = async () => (await get())?.text.includes('一時停止中：');
-  const explain = async message => message + ': home ' + home + ', focus events ' + JSON.stringify(await viewer.evaluate(() => window.focusLog)) +
-    ', panel ' + JSON.stringify(await get());
-  const when = async (check, message) => { try { await until(check, message); } catch { throw Error(await explain(message)); } };
-  const focus = id => viewer.evaluate(id => chrome.windows.update(id, { focused: true }), id);
-  { // PROBE: which ways of returning raise a real focus event here?
-    const create = () => viewer.evaluate(async () => (await chrome.windows.create({ url: 'about:blank', focused: true })).id);
-    const ways = {
-      update: () => focus(home), bringToFront: () => page.bringToFront(),
-      blurThenUpdate: async id => { await viewer.evaluate(id => chrome.windows.update(id, { focused: false }), id); await focus(home); },
-      minimizeOther: id => viewer.evaluate(id => chrome.windows.update(id, { state: 'minimized' }), id),
-      removeOther: id => viewer.evaluate(id => chrome.windows.remove(id), id),
-      minimizeHomeRestore: async () => { await viewer.evaluate(id => chrome.windows.update(id, { state: 'minimized' }), home);
-        await viewer.evaluate(id => chrome.windows.update(id, { state: 'normal', focused: true }), home); },
-    };
-    for (const [name, way] of Object.entries(ways)) {
-      const id = await create();
-      await new Promise(done => setTimeout(done, 700));
-      const before = await viewer.evaluate(() => window.focusLog.length);
-      let error = '';
-      try { await way(id); } catch (e) { error = e.message.slice(0, 120); }
-      await new Promise(done => setTimeout(done, 700));
-      const log = await viewer.evaluate(async home => ({ log: window.focusLog, focused: (await chrome.windows.get(home)).focused }), home);
-      console.log('PROBE ' + name + ': home ' + home + ' other ' + id + ' before ' + before + ' ' + JSON.stringify(log) + ' ' + error +
-        ' paused=' + await paused());
-      await viewer.evaluate(id => chrome.windows.remove(id).catch(() => {}), id);
-      await new Promise(done => setTimeout(done, 300));
+  const when = async (check, message) => {
+    try { await until(check, message); } catch {
+      throw Error(message + ': home ' + home + ', focus events ' + JSON.stringify(await viewer.evaluate(() => window.focusLog)) +
+        ', panel ' + JSON.stringify(await get()));
     }
-  }
-  const other = await viewer.evaluate(async () => (await chrome.windows.create({ url: 'about:blank', focused: true })).id);
+  };
+  const others = [];
+  const leave = async () => others.push(await viewer.evaluate(async () =>
+    (await chrome.windows.create({ url: 'about:blank', focused: true })).id));
+  const comeBack = () => viewer.evaluate(async id => {
+    await chrome.windows.update(id, { state: 'minimized' });
+    await chrome.windows.update(id, { state: 'normal', focused: true });
+  }, home);
+  const crosshair = () => page.evaluate(() => [...document.documentElement.children].some(node => node.style?.cursor === 'crosshair'));
+  const status = press => viewer.evaluate(({ panelUrl, press }) => {
+    const panel = chrome.extension.getViews().find(entry => entry !== window && entry.location.href === panelUrl).document;
+    if (press) panel.getElementById(press).click();
+    return { text: panel.getElementById('webStatus').textContent, start: !panel.getElementById('webStart').disabled };
+  }, { panelUrl, press });
   try {
-    await when(paused, 'leaving while setting up did not pause');
-    assert.deepEqual((await get()).list, [chosen]);
-    assert(!(await get()).canReview && !(await get()).canPick);
-    await focus(home);
-    await when(async () => !await paused(), 'coming back did not go on');
-    assert((await get()).canReview && (await get()).canPick);
-    await until(async () => !await covered(), 'the cover of the pause remained');
-
+    if (canReturn) {
+      await leave();
+      await when(paused, 'leaving while setting up did not pause');
+      assert.deepEqual((await get()).list, [chosen]);
+      assert(!(await get()).canReview && !(await get()).canPick);
+      await comeBack();
+      await when(async () => !await paused(), 'coming back did not go on');
+      assert((await get()).canReview && (await get()).canPick);
+      await until(async () => !await covered(), 'the cover of the pause remained');
+    }
     await click('＋手順を追加');
     await ui(viewer, panelUrl, 'kind', 'scroll');
     await page.locator('#deep').scrollIntoViewIfNeeded();
     await startSelection(scope);
-    await focus(other);
+    await leave();
     await when(paused, 'leaving while choosing did not pause');
-    await until(async () => await covered() && !await page.evaluate(() => [...document.documentElement.children].some(
-      node => node.style?.cursor === 'crosshair')), 'the page did not pause');
+    await until(async () => await covered() && !await crosshair(), 'the page did not pause');
     await page.mouse.click(...await centre('#deep'));
     assert.deepEqual(await clicks(), ['case'], 'a click during the pause reached the page');
     assert.equal((await get()).list[1], 'スクロール｜移動先の要素を選択', 'a click during the pause chose a target');
-    await focus(home);
-    await when(async () => !await paused(), 'coming back to the selection did not go on');
-    await page.mouse.click(...await centre('#deep'));
-    await until(async () => (await get())?.list[1] === 'スクロール｜印2：区画', 'the selection did not go on after the pause');
+    assert.equal((await get()).list[0], chosen);
+    if (canReturn) {
+      await comeBack();
+      await when(async () => !await paused() && await crosshair(), 'coming back to the selection did not go on');
+      await page.mouse.click(...await centre('#deep'));
+    } else {
+      await status('webCancel'); // A new session in the same page; it has not been left yet.
+      await until(async () => !await paused() && !await covered(), 'a paused selection could not be stopped');
+      await ui(viewer, panelUrl, 'select', 0);
+      await selectTarget(scope, '#next');
+      await ui(viewer, panelUrl, 'select', 1);
+      await selectTarget(scope, '#deep');
+    }
+    await until(async () => (await get())?.list[1] === 'スクロール｜印2：区画', 'the second target was not chosen');
     assert.equal((await get()).list[0], chosen);
     assert.deepEqual(await clicks(), ['case']);
     // From the check onwards leaving stops, with its own reason.
     await click('実行前確認へ');
-    const status = press => viewer.evaluate(({ panelUrl, press }) => {
-      const panel = chrome.extension.getViews().find(entry => entry !== window && entry.location.href === panelUrl).document;
-      if (press) panel.getElementById(press).click();
-      return { text: panel.getElementById('webStatus').textContent, start: !panel.getElementById('webStart').disabled };
-    }, { panelUrl, press });
     await status('webPrepare');
-    await until(async () => (await status()).start, 'the resumed steps were not ready');
-    await focus(other);
+    await until(async () => (await status()).start, 'the steps were not ready');
+    await leave();
     await when(async () => /別のウィンドウやアプリに移った/.test((await status()).text), 'leaving after the check did not stop with its reason');
     assert.equal((await status()).start, false);
     assert((await get()).list.every(step => step.includes('選び直しが必要')));
     assert.deepEqual(await clicks(), ['case']);
-    await focus(home);
   } finally {
-    await viewer.evaluate(id => chrome.windows.remove(id), other);
+    await viewer.evaluate(ids => Promise.all(ids.map(id => chrome.windows.remove(id))), others);
   }
-  console.log('COMBO_PAUSE_PASS: another window pauses choosing and setting up, the same page goes on; after the check it stops');
+  console.log('COMBO_PAUSE_PASS: another window pauses choosing without any click taking effect; after the check it stops with its reason');
+  console.log(canReturn ? 'COMBO_RESUME_PASS: back in the window, the same page and targets go on' :
+    'COMBO_RESUME_NOT_TESTED: this headless browser reports no return to a window');
 }
 
 export async function verifyCombinedWorkflowCellReturn({ viewer, panelUrl, until, rowNumber, columnNumber, readEffects }) {
