@@ -18,6 +18,14 @@ async function ui(viewer, command, value) {
       case 'button': onlyButton('button', value).click(); break;
       case 'kind': onlyButton('[data-workflow-kind="' + value + '"]').click(); break;
       case 'pick': onlyButton('[data-workflow-pick]').click(); break;
+      case 'column': {
+        const select = root.querySelector('section[aria-label="選択中の手順の設定"] select');
+        const options = [...(select?.options ?? [])].filter(option => option.textContent.startsWith(value + '列'));
+        if (options.length !== 1 || select.disabled) throw Error('Native workflow column is unavailable');
+        select.value = options[0].value;
+        select.dispatchEvent(new side[0].Event('change'));
+        break;
+      }
     }
     const details = root.querySelectorAll('section[aria-label="選択中の手順の設定"]');
     return {
@@ -28,6 +36,7 @@ async function ui(viewer, command, value) {
         select => select.getClientRects().length).length,
       list: [...root.querySelectorAll('button[data-workflow-selected]')].map(button => button.textContent),
       detail: (details[0]?.textContent ?? ''),
+      problem: root.querySelector('.workflow-problem')?.textContent ?? '',
     };
   }, { command, value });
 }
@@ -48,6 +57,7 @@ export async function verifyCombinedWorkflowUi({ viewer, page, until, buttonSele
       node => node.style?.cursor === 'crosshair')), 'native workflow selection did not enter picker');
   };
   const choose = async selector => {
+    await page.locator(selector).scrollIntoViewIfNeeded();
     await startPicker();
     const target = await page.locator(selector).boundingBox();
     assert(target, 'the synthetic workflow target is not visible');
@@ -178,4 +188,21 @@ export async function verifyCombinedStaleCellReturn({ viewer, replaceTable, reop
       if (side) delete side.csvbroinTestOldReturn;
     });
   }
+}
+
+export async function prepareCombinedInvalidCell({ viewer, page, until, startChecks }) {
+  const click = name => ui(viewer, 'button', name);
+  await click('＋手順を追加');
+  await ui(viewer, 'kind', 'fill');
+  await ui(viewer, 'column', 'C');
+  await ui(viewer, 'pick');
+  await until(() => page.evaluate(() => [...document.documentElement.children].some(
+    node => node.style?.cursor === 'crosshair')), 'column C mapping did not begin');
+  const box = await page.locator('#region').boundingBox();
+  assert(box);
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await until(async () => (await ui(viewer))?.list.some(step => /選択肢/.test(step)), 'column C did not map');
+  await click('実行前確認へ');
+  await startChecks();
+  await until(async () => (await ui(viewer))?.problem.includes('2行目・3列目：'), 'Web preflight did not report row 2, column 3');
 }
