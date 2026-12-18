@@ -8,6 +8,11 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     return roles.includes(role) && (role === 'input' ?
       Number.isSafeInteger(column) && column > 0 : typeof column === 'string' && /^[1-9][0-9]?$/.test(column));
   }
+  // Mappings the panel still uses. The page releases all others.
+  function keepValid(keep) {
+    return Array.isArray(keep?.inputs) && Array.isArray(keep.actions) && keep.inputs.length + keep.actions.length <= 30 &&
+      keep.inputs.every(x => pickValid(x,'input')) && keep.actions.every(x => pickValid(x,'click'));
+  }
   function tell(s, message) {
     if (!live.has(s)) return;
     try { s.port.postMessage(message); } catch { finish(s, 'context', false); }
@@ -142,11 +147,12 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
           s.stage = 'binding';
           await bind(s, m.column, m.role ?? 'input');
         } else if (m?.action === 'select' && s.stage === 'mapping' &&
-            pickValid(m.column,m.role ?? 'input')) {
+            pickValid(m.column,m.role ?? 'input') && typeof m.repick === 'boolean' && keepValid(m.keep)) {
           s.column = m.column;
           s.role = m.role ?? 'input';
           s.stage = 'checking';
-          await dispatch(s, { action: 'select', column: m.column, role: s.role }, 'selecting', 60000);
+          await dispatch(s, { action: 'select', column: m.column, role: s.role,
+            repick: m.repick, keep: { inputs: m.keep.inputs, actions: m.keep.actions } }, 'selecting', 60000);
         } else if (m?.action === 'cancel-pick' && s.stage === 'selecting') {
           s.page.postMessage({action:'cancel-pick'});
         } else if (m?.action === 'workflow' && s.stage === 'mapping' && Array.isArray(m.steps) &&

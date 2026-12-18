@@ -1,6 +1,6 @@
 import { openCombinedToolbar } from './combined-toolbar-scope.mjs';
 import assert from 'node:assert/strict';
-import { verifyCombinedWorkflowUi, prepareCombinedInvalidCell, verifyCombinedStaleCellReturn,
+import { verifyCombinedWorkflowUi, verifyCombinedReselection, prepareCombinedInvalidCell, verifyCombinedStaleCellReturn,
   verifyCombinedWorkflowCellReturn, verifyCombinedManualHandoff } from './combined-final-ui.mjs';
 export const comboSites = ['http://combo-a.csvbroin.invalid', 'https://combo-b.csvbroin.invalid'];
 export const comboFixture = '<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,">' +
@@ -120,6 +120,10 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
     assert.deepEqual(receiptFixture.counts(),{attempts:0,accepted:0,duplicates:0,blocked:0});
     await first.close();
     console.log('COMBO_WEB_ACTIONS_PASS: choose, click and scroll once with no CSV; no registration');
+    const again=await newScope(null,comboSites[0]+'/fictional-demo','依頼番号,メモ\nSAMPLE-003,架空\n');
+    await verifyCombinedReselection({viewer:view,panelUrl,page:again,until,act});
+    assert.deepEqual(receiptFixture.counts(),{attempts:0,accepted:0,duplicates:0,blocked:0});
+    await again.close();
   }
   await scope(a,csv);
 

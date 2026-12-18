@@ -21,6 +21,7 @@ export function connectWorkflowUI(root, bridge, { readContext, onPlan, onReturnT
     onPick(kind, id, columnId) {
       return bridge.pick(kind === 'fill' ? 'input' : kind, id, kind === 'fill' ? columnId : undefined);
     },
+    onChange(steps) { bridge.syncSteps?.(steps); },
     onConfirm(steps) {
       if (bridge.review(steps) !== true) return;
       reviewing = true;
@@ -38,8 +39,11 @@ export function connectWorkflowUI(root, bridge, { readContext, onPlan, onReturnT
   function refresh() {
     const context = readContext?.() ?? {};
     const problem = context.table?.generation === current.problem?.generation ? current.problem : null;
-    const active = problem || reviewing || current.stage === 'ready' || current.stage === 'preflight' ? 'run' : context.active;
-    view.render({ ...context, active, problem, pickingStepId: current.pickingStepId, allowRegister: current.allowRegister,
+    // From checking to the end of the run, what was checked cannot be edited.
+    const locked = ['preflight', 'ready', 'applying', 'next', 'pending-receipt'].includes(current.stage);
+    const active = problem || reviewing || locked ? 'run' : context.active;
+    view.render({ ...context, active, problem, locked, halted: current.halted, mappings: current.mappings,
+      reviewNotice: current.reviewNotice, pickingStepId: current.pickingStepId, allowRegister: current.allowRegister,
       pickFeedback: current.pickFeedback,
       columns: workflowColumns(context.table),
       ...(current.target ? { target: current.target } : {}),
@@ -50,7 +54,7 @@ export function connectWorkflowUI(root, bridge, { readContext, onPlan, onReturnT
   }
 
   const unsubscribe = bridge.subscribe(next => {
-    if (current.stage && !next.stage) reviewing = false;
+    if ((current.stage && !next.stage) || next.reviewed === false) reviewing = false;
     current = next;
     refresh();
   });

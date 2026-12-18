@@ -13,7 +13,7 @@ const notices = Object.freeze({
   blank: '欄が空でないため、この行には入力していません。前の行を利用者が処理し、空欄を確認してください。',
   partial: '一部入力の後に停止しました。後続の欄や行には進みません。画面を確認し、この行は再入力しないでください。',
   unknown: '入力結果を確認できないため停止しました。後続の欄や行には進みません。同じ行は再入力しないでください。',
-  cancel: '対応付けを中止しました。',
+  cancel: '対応付けを中止しました。続ける場合は対象を選び直してください。',
   receipt: '現在行のキーまたは今回分を識別できる確定表示がありません。登録せず停止しました。',
 });
 const labels = { text: '入力欄', textarea: '複数行入力欄', select: '選択肢', click:'クリック', scroll:'スクロール', register:'登録', key:'受付の行キー', receipt:'受付番号', state:'確定状態',nonce:'試行キー入力欄',echo:'確定応答の試行キー' };
@@ -23,6 +23,8 @@ const pickNotices = Object.freeze({
   selected: '対象を選びました。',
   rejected: 'この要素は対象外または選択済みです。別の要素を選び直してください。',
   cancel: '対象の選択を取り消しました。',
+  'rejected-kept': 'この要素は対象外または選択済みです。以前に選んだ対象のままです。変える場合は別の要素を選び直してください。',
+  'cancel-kept': '対象の選び直しを取り消しました。以前に選んだ対象のままです。',
   permission: '対象はHTTP(S)のWebページです。Chromeのサイト許可を確認してください。',
   panel: 'サイドパネルの情報をChromeから取得できませんでした。',
   'panel-record': 'このパネルを開いた記録を確認できません。対象ページのツールバーから開き直してください。',
@@ -37,9 +39,14 @@ const pickNotices = Object.freeze({
   assigned: 'このCSV列はすでに対応付けられています。他の列を選ぶか、「中止」して対応付けをやり直してください。',
   column: '先にCSVの転記元の列を選んでください。',
   limit: '対象をこれ以上設定できません。「中止」して設定し直してください。',
+  halted: '一部入力または結果不明で停止したため、対象を選べません。対象ページの状態を確認してください。',
   busy: '別の操作中は対象を選べません。現在の処理を終了してから選び直してください。',
 });
+const evidenceRoles = ['key','receipt','state','nonce','echo'];
+const maxTargets = 30; // Same limit as the page script.
 let live=null, needsReview=false, nextSlot=1, nextStep=1, preflightProblem=null, pickFeedback=null;
+// Steps shown in the workflow list. Their targets live only in live.entries.
+let listedSteps=[], reviewNotice='';
 function pickNotice(id, code) {
   const text = Object.hasOwn(pickNotices, code) ? pickNotices[code] : pickNotices.context;
   pickFeedback = { id, text };
@@ -55,15 +62,17 @@ const listeners=new Set(), emitted=()=> {
   const s=live, table=scenarioTableView();
   const problem = webCellReturnPosition(preflightProblem, table?.generation, table?.columns) ?
     { ...preflightProblem, message: notices[preflightProblem.code] } : null;
-  const snapshot={steps:s?.entries?.map(x=>({id:x.id,kind:x.kind==='input'?'fill':x.kind,
-    columnId:x.kind==='input'?x.map:undefined,targetLabel:labels[x.field]}))??[],
-    stage:s?.stage??null,pickingStepId:s?.pickingId??null,target:s?.lastTarget??null,allowRegister:true,problem,pickFeedback};
+  const snapshot={mappings:s?.entries?.map(x=>({id:x.id,kind:x.kind==='input'?'fill':x.kind,
+    columnId:x.kind==='input'?x.map:undefined,label:labels[x.field]}))??[],
+    halted:needsReview,reviewed:Boolean(s?.reviewed),reviewNotice,
+    stage:s?.stage??null,pickingStepId:s?.pickingId??null,allowRegister:true,problem,pickFeedback};
   for (const fn of listeners) { try { fn(snapshot); } catch {} }
 };
 const role = () => $('webKind').value;
 const bindingControls = ['webKind','webKeyColumn','webFinalText','webRegisterMode'];
 const inFlight = s => ['applying','pending-receipt'].includes(s?.stage);
 const selected = () => Number($('webColumn').value);
+const columnUsed = (id, stepId) => Boolean(live?.entries.some(x => x.kind==='input' && x.map===id && x.id!==stepId));
 const say = message => { $('webStatus').textContent = message; };
 function lock(on) {
   for (const tab of tabs) tab.disabled = on;
@@ -73,14 +82,14 @@ function refreshColumns() {
   const old = selected();
   $('webColumn').replaceChildren(...cols.map((id, i) => {
     const opt = new Option((i + 1) + '列目', String(id));
-    opt.disabled = Boolean(live?.mapped.has(id));
+    opt.disabled = columnUsed(id);
     return opt;
   }));
   const keyColumn=$('webKeyColumn'), oldKey=keyColumn.value;
   keyColumn.replaceChildren(...cols.map((id,i)=>new Option((i+1)+'列目',String(id))));
   if (cols.includes(Number(oldKey))) keyColumn.value=oldKey;
   else if (cols.length) keyColumn.value=String(cols[0]);
-  const available = cols.filter(id => !live?.mapped.has(id));
+  const available = cols.filter(id => !columnUsed(id));
   if (available.includes(old)) $('webColumn').value = String(old);
   else if (available.length) $('webColumn').value = String(available[0]);
 }
@@ -88,7 +97,7 @@ function state() {
   refreshColumns();
   const s = live, stage = s?.stage;
   $('webPick').disabled = needsReview || (s !== null && stage !== 'mapping') ||
-    (role()==='input' && (!Number.isSafeInteger(selected()) || selected()<=0 || Boolean(s?.mapped.has(selected()))));
+    (role()==='input' && (!Number.isSafeInteger(selected()) || selected()<=0 || columnUsed(selected())));
   $('webColumn').hidden=role()!=='input';
   $('webPrepare').disabled=needsReview || stage!=='mapping' || !s?.entries.length;
   for (const id of bindingControls) $(id).disabled=Boolean(s && stage!=='mapping');
@@ -118,7 +127,7 @@ function state() {
 }
 function finish(code, message) {
   const s = live;
-  live = null; nextSlot = 1;
+  live = null; nextSlot = 1; reviewNotice = '';
   $('webRegisterConsent').checked=false;
   $('webRegisterMode').value='manual';
   if (s?.active && code === 'partial') s.machine.workerPartial(s.active.token, 'invalid-result');
@@ -151,20 +160,23 @@ function read(s, message) {
     s.origin = message.origin;
     say(pickNotice(s.pickingId, 'selecting'));
   } else if (message?.kind==='pick-cancelled' && s.stage==='selecting') {
-    say(pickNotice(s.pickingId, 'cancel'));
-    s.stage='mapping'; s.pickingId=null; s.lastTarget=null;
+    say(pickNotice(s.pickingId, s.repick ? 'cancel-kept' : 'cancel'));
+    s.stage='mapping'; s.pickingId=null;
   } else if (message?.kind === 'rejected' && s.stage === 'selecting' && message.column === s.column) {
-    pickNotice(s.pickingId, 'rejected');
+    pickNotice(s.pickingId, s.repick ? 'rejected-kept' : 'rejected');
     s.stage = 'mapping';
     s.pickingId=null;
-    s.lastTarget=null;
     say('この欄は対象外または重複です。選び直すか中止してください。');
   } else if (message?.kind === 'mapped' && s.stage === 'selecting' && message.column === s.column &&
       Object.hasOwn(labels, message.field)) {
     if (s.pickRole==='input') s.mapped.set(message.column,message.field);
-    if (['key','receipt','state','nonce','echo'].includes(s.pickRole)) s.evidence.set(s.pickRole,message.column);
-    else s.entries.push({id:s.pickingId,kind:s.pickRole,map:message.column,field:message.field});
-    s.lastTarget={id:s.pickingId,label:labels[message.field]};
+    if (evidenceRoles.includes(s.pickRole)) s.evidence.set(s.pickRole,message.column);
+    else {
+      const entry={id:s.pickingId,kind:s.pickRole,map:message.column,field:message.field,listed:s.listed};
+      const at=s.entries.findIndex(x=>x.id===entry.id);
+      if (at<0) s.entries.push(entry); else s.entries[at]=entry;
+      s.reviewed=false;
+    }
     pickNotice(s.pickingId, 'selected');
     s.pickingId=null;
     s.stage = 'mapping';
@@ -188,19 +200,32 @@ function read(s, message) {
 }
 async function pick(pickRole=role(),id='web-'+nextStep++,columnId=selected()) {
   if ($('webPane').hidden || !Object.hasOwn(labels,pickRole)&&pickRole!=='input') return false;
-  if (needsReview || (live && live.stage !== 'mapping')) return refusePick(id, 'busy');
+  if (needsReview) return refusePick(id, 'halted');
+  if (live && live.stage !== 'mapping') return refusePick(id, 'busy');
   if (pickRole==='input' && (!Number.isSafeInteger(columnId)||columnId<1)) return refusePick(id, 'column');
-  if (pickRole==='input' && live?.mapped.has(columnId)) return refusePick(id, 'assigned');
-  if (pickRole!=='input' && nextSlot>99) return refusePick(id, 'limit');
-  const column=pickRole==='input'?columnId:String(nextSlot++);
+  if (pickRole==='input' && columnUsed(columnId, id)) return refusePick(id, 'assigned');
+  // Selecting again for the same step (or receipt role) takes over its key, so
+  // the page swaps the element only when the new selection succeeds.
+  const former=evidenceRoles.includes(pickRole) ? live?.evidence.get(pickRole) :
+    live?.entries.find(x=>x.id===id && x.kind===pickRole)?.map;
+  const repick=former!==undefined;
+  if (!repick && ((pickRole!=='input' && nextSlot>99) ||
+      (live && live.entries.length+live.evidence.size>=maxTargets))) return refusePick(id, 'limit');
+  const column=repick?former:pickRole==='input'?columnId:String(nextSlot++);
+  const listed=listedSteps.some(x=>x.id===id);
+  reviewNotice='';
   if (live) {
     live.stage = 'selecting';
-    live.column = column; live.pickRole=pickRole; live.pickingId=id; live.lastTarget=null;
+    live.column = column; live.pickRole=pickRole; live.pickingId=id; live.repick=repick; live.listed=listed;
     say(pickNotice(id, 'selecting'));
     state();
-    return post(live, { action: 'select', column, role:pickRole });
+    // The page releases every mapping that is no longer used here.
+    const inputs=live.entries.filter(x=>x.kind==='input').map(x=>x.map);
+    const actions=[...live.entries.filter(x=>x.kind!=='input').map(x=>x.map),...live.evidence.values()];
+    for (const mapped of [...live.mapped.keys()]) if (!inputs.includes(mapped)) live.mapped.delete(mapped);
+    return post(live, { action: 'select', column, role:pickRole, repick, keep:{inputs,actions} });
   }
-  const s={stage:'binding',column,pickRole,pickingId:id,position:1,mapped:new Map(),entries:[],evidence:new Map(),port:null};
+  const s={stage:'binding',column,pickRole,pickingId:id,repick:false,listed,reviewed:false,position:1,mapped:new Map(),entries:[],evidence:new Map(),port:null};
   live = s;
   lock(true);
   say(pickNotice(id, 'checking'));
@@ -219,14 +244,33 @@ $('webPick').onclick=()=>void pick();
 $('webKind').onchange=state;
 function review(steps){
   const s=live;
-  if (s?.stage!=='mapping'||!Array.isArray(steps)||steps.length>24||new Set(steps.map(x=>x?.id)).size!==steps.length) return false;
+  const refuse=text=>{ reviewNotice=text; say(text); state(); return false; };
+  if (needsReview) return refuse(pickNotices.halted);
+  if (!s) return refuse('対象の対応付けがありません。各手順で「画面の対象を選ぶ」を押して選び直してください。');
+  if (s.stage!=='mapping') return refuse(['binding','selecting'].includes(s.stage) ?
+    '対象の選択を終えてから、もう一度押してください。' : '照合または実行の途中です。変更する場合は「中止」を押してください。');
+  if (!Array.isArray(steps)||!steps.length||steps.length>24||new Set(steps.map(x=>x?.id)).size!==steps.length)
+    return refuse('手順を確認できません。手順を追加し直してください。');
   const updated=steps.map(x=>s.entries.find(y=>y.id===x.id && y.kind===(x.kind==='fill'?'input':x.kind) &&
       (y.kind!=='input'||y.map===x.columnId)));
-  if (updated.some(x=>!x)) { say('すべての手順で対象を指定してください。'); return false; }
-  s.entries=updated; say('手順を確認しました。実行前に照合してください。'); state(); return true;
+  if (updated.some(x=>!x)) return refuse('すべての手順で対象を指定してください。');
+  const dropped=s.entries.length>updated.length;
+  s.entries=updated; s.reviewed=true; reviewNotice='';
+  say('手順を確認しました。実行前に照合してください。'+(dropped?'手順の一覧にない対応は外しました。':'')); state(); return true;
+}
+// The list reports every edit. A target whose step was deleted or changed to
+// another column is dropped, and nothing is prepared until the next review.
+function syncSteps(steps) {
+  listedSteps=steps; reviewNotice=''; pickFeedback=null;
+  if (live && ['binding','selecting','mapping'].includes(live.stage)) {
+    live.entries=live.entries.filter(x=>!x.listed || steps.some(y=>y.id===x.id &&
+      (x.kind!=='input' || y.columnId===x.map)));
+    live.reviewed=false;
+  }
+  state();
 }
 window.csvbroinComboWorkflow=Object.freeze({
-  pick,review,returnToCell(rowNumber,columnId) {
+  pick,review,syncSteps,returnToCell(rowNumber,columnId) {
     const table = scenarioTableView(), issue = preflightProblem;
     if (live || issue?.rowNumber !== rowNumber || issue?.columnId !== columnId) return false;
     const pos = webCellReturnPosition(issue, table?.generation, table?.columns);
@@ -248,6 +292,9 @@ chrome.tabs.onUpdated.addListener((_tab, info) => {
 $('webPrepare').onclick = () => {
   const s = live;
   if (s?.stage!=='mapping'||!s.entries.length) return;
+  if (listedSteps.length && !s.reviewed) {
+    say('手順をまだ確認していません。「操作設定」の「実行前確認へ」を押してから照合してください。'); return;
+  }
   try {
     const inputs=s.entries.filter(x=>x.kind==='input');
     s.advanced=s.entries.some(x=>x.kind!=='input')||s.mapped.size!==inputs.length;

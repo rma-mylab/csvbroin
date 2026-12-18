@@ -86,6 +86,21 @@ test('adapter preserves editable steps on picker notifications and does not star
   assert.equal(calls.at(-1), 'unsubscribe');
 });
 
+test('a review refused by the panel shows its reason next to the button', () => {
+  const root = document.createElement('div');
+  let listener;
+  const mappings = [{ id: 'a', kind: 'click', label: '確認' }];
+  connectWorkflowUI(root, {
+    subscribe(fn) { listener = fn; fn({ steps: [{ id: 'a', kind: 'click' }], mappings }); return () => {}; },
+    review() { listener({ mappings, reviewNotice: '理由の表示' }); return false; },
+  }, { readContext: () => ({ active: 'plan' }) });
+  descendants(root).find(x => x.textContent === '実行前確認へ').onclick();
+  assert.equal(descendants(root).find(x => x.attrs['aria-current'] === 'step').textContent, '操作設定');
+  const why = descendants(root).find(x => x.dataset.workflowNextStatus !== undefined);
+  assert.equal(why.textContent, '理由の表示');
+  assert.equal(why.attrs.role, 'status');
+});
+
 test('adapter hides a preflight issue when the spreadsheet generation changes', () => {
   const root=document.createElement('div');
   let listen,generation=2;
