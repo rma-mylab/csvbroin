@@ -41,7 +41,7 @@ export async function verifyComboWeb({ context, ungranted, grantedOrigin, csv, u
         else el(id).value=v;
         el(id).dispatchEvent(new panel.Event('change'));
       }
-    } else if (op==='reload') panel.location.reload();
+    } else if (op==='reload') { panel.location.reload(); return null; }
     else if (op === 'csv') {
       click('dataTab');
       el('importBox').open = true;
@@ -50,11 +50,17 @@ export async function verifyComboWeb({ context, ungranted, grantedOrigin, csv, u
       el('sourceFile').files = dt.files;
       el('sourceFile').dispatchEvent(new panel.Event('change', { bubbles: true }));
     }
-    return { data: el('dataStatus').textContent, status: el('webStatus').textContent,
+    return { epoch: panel.performance.timeOrigin, data: el('dataStatus').textContent, status: el('webStatus').textContent,
       count: el('webMappings').children.length, start: !el('webStart').disabled,
       next: !el('webNext').disabled, pick: !el('webPick').disabled };
   }, { op, value });
   await until(async () => Boolean(await act()), 'native Web panel unavailable');
+  async function reloadPanel() {
+    const previous=(await act())?.epoch;
+    assert.notEqual(previous,undefined,'native Web panel unavailable before reload');
+    await act('reload');
+    await until(async()=>{ const state=await act(); return Boolean(state && state.epoch!==previous); },'native Web panel did not reload');
+  }
   if (receiptFixture) {
     const first=await context.newPage();
     await first.goto(comboSites[0]+'/fictional-demo');
@@ -74,7 +80,7 @@ export async function verifyComboWeb({ context, ungranted, grantedOrigin, csv, u
     await act('click','webPrepare');
     await until(async()=>(await act()).start,'CSV-free workflow not ready');
     await act('click','webStart');
-    await until(async()=>(await act()).status.includes('指定した操作が終了'),'CSV-free workflow did not finish');
+    await until(async()=>(await act())?.status.includes('指定した操作が終了'),'CSV-free workflow did not finish');
     assert.equal(await first.locator('#details').textContent(),'詳細');
     assert(await first.evaluate(()=>scrollY>0));
     assert.deepEqual(receiptFixture.counts(),{attempts:0,accepted:0,duplicates:0,blocked:0});
@@ -83,10 +89,10 @@ export async function verifyComboWeb({ context, ungranted, grantedOrigin, csv, u
     console.log('COMBO_WEB_ACTIONS_PASS: choose, click and scroll once with no CSV; no registration');
   }
   await act('csv', csv);
-  await until(async () => (await act()).data.includes('表を作成'), 'bundled table not loaded in Web mode');
+  await until(async () => (await act())?.data.includes('表を作成'), 'bundled table not loaded in Web mode');
   await act('click', 'webTab');
 
-  const waitStatus = text => until(async () => (await act()).status.includes(text), 'Web state: ' + text);
+  const waitStatus = text => until(async () => (await act())?.status.includes(text), 'Web state: ' + text);
   async function choose(page, selector, count, double = false) {
     await page.bringToFront();
     await act('click', 'webPick');
@@ -184,10 +190,9 @@ export async function verifyComboWeb({ context, ungranted, grantedOrigin, csv, u
   const c=await context.newPage();
   async function setupReceipt(host,key,mode) {
     await c.goto(host+'/fictional-demo');
-    await act('reload');
-    await until(async()=>Boolean(await act()),'native Web panel did not reload');
+    await reloadPanel();
     await act('csv','依頼番号\n'+key+'\n');
-    await until(async()=>(await act()).data.includes('表を作成'),'receipt CSV did not load');
+    await until(async()=>(await act())?.data.includes('表を作成'),'receipt CSV did not load');
     await act('click','webTab');
     for (const [i,kind,selector] of [[1,'input','#case'],[2,'register','#submit'],
         [3,'key','#key'],[4,'receipt','#receipt'],[5,'state','#final'],[6,'nonce','#attempt'],[7,'echo','#echo']]) {
@@ -254,10 +259,9 @@ export async function verifyComboWeb({ context, ungranted, grantedOrigin, csv, u
   assert.equal(await c.locator('#receipt').textContent(),'OLD-1');
   console.log('COMBO_WEB_RECEIPTS_PASS: two hosts, manual/explicit auto, unsafe form changes and wrong receipt stop without resend');
   await c.goto(comboSites[0]+'/fictional-demo');
-  await act('reload');
-  await until(async()=>Boolean(await act()),'panel did not reload for manual handoff');
+  await reloadPanel();
   await act('csv','依頼番号\nSAMPLE-003\n');
-  await until(async()=>(await act()).data.includes('表を作成'),'manual-handoff CSV not loaded');
+  await until(async()=>(await act())?.data.includes('表を作成'),'manual-handoff CSV not loaded');
   await act('click','webTab');
   await act('configure',{webKind:'input'}); await choose(c,'#case',1);
   await act('configure',{webKind:'click'}); await choose(c,'#next',2);
