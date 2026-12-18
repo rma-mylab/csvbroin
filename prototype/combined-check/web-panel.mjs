@@ -15,13 +15,13 @@ const notices = Object.freeze({
   cancel: '対応付けを中止しました。',
   receipt: '現在行のキーまたは今回分を識別できる確定表示がありません。登録せず停止しました。',
 });
-const labels = { text: '入力欄', textarea: '複数行入力欄', select: '選択肢', click:'クリック', scroll:'スクロール', register:'登録', key:'受付の行キー', receipt:'受付番号', state:'確定状態' };
+const labels = { text: '入力欄', textarea: '複数行入力欄', select: '選択肢', click:'クリック', scroll:'スクロール', register:'登録', key:'受付の行キー', receipt:'受付番号', state:'確定状態',nonce:'試行キー入力欄',echo:'確定応答の試行キー' };
 let live=null, needsReview=false, nextSlot=1, nextStep=1;
 const listeners=new Set(), emitted=()=> {
   const s=live;
   const snapshot={steps:s?.entries?.map(x=>({id:x.id,kind:x.kind==='input'?'fill':x.kind,
     columnId:x.kind==='input'?x.map:undefined,targetLabel:labels[x.field]}))??[],
-    pickingStepId:s?.pickingId??null,target:s?.lastTarget??null,allowRegister:true};
+    stage:s?.stage??null,pickingStepId:s?.pickingId??null,target:s?.lastTarget??null,allowRegister:true};
   for (const fn of listeners) { try { fn(snapshot); } catch {} }
 };
 const role = () => $('webKind').value;
@@ -114,7 +114,7 @@ function read(s, message) {
   } else if (message?.kind === 'mapped' && s.stage === 'selecting' && message.column === s.column &&
       Object.hasOwn(labels, message.field)) {
     if (s.pickRole==='input') s.mapped.set(message.column,message.field);
-    if (['key','receipt','state'].includes(s.pickRole)) s.evidence.set(s.pickRole,message.column);
+    if (['key','receipt','state','nonce','echo'].includes(s.pickRole)) s.evidence.set(s.pickRole,message.column);
     else s.entries.push({id:s.pickingId,kind:s.pickRole,map:message.column,field:message.field});
     s.lastTarget={id:s.pickingId,label:labels[message.field]};
     s.pickingId=null;
@@ -195,13 +195,13 @@ $('webPrepare').onclick = () => {
     const registers=s.entries.filter(x=>x.kind==='register');
     const registration=registers.length?{
       mode:$('webRegisterMode').value,keyColumn:Number($('webKeyColumn').value),
-      keyTarget:s.evidence.get('key'),receiptTarget:s.evidence.get('receipt'),stateTarget:s.evidence.get('state'),
+      keyTarget:s.evidence.get('key'),receiptTarget:s.evidence.get('receipt'),stateTarget:s.evidence.get('state'),nonceTarget:s.evidence.get('nonce'),echoTarget:s.evidence.get('echo'),
       finalText:$('webFinalText').value
     }:null;
     if (registers.length && (registers.length!==1||s.entries.at(-1)!==registers[0]||
-        !registration.keyTarget||!registration.receiptTarget||!registration.stateTarget||
+        !registration.keyTarget||!registration.receiptTarget||!registration.stateTarget||!registration.nonceTarget||!registration.echoTarget||
         !registration.finalText.trim()||!inputs.some(x=>x.map===registration.keyColumn))) {
-      say('登録は最後に1件。行キー列と、受付の行キー・受付番号・確定状態・確定表示文字を指定してください。'); return;
+      say('登録は最後に1件。行キー列と、受付の行キー・受付番号・確定状態・正式な試行キーの入力/応答欄・確定表示文字を指定してください。'); return;
     }
     $('webRegisterConsent').checked=false;
     s.registration=registration;
