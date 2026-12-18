@@ -43,6 +43,7 @@ export async function buildCombinedCheck(root) {
   assert.deepEqual(fixed.optional_host_permissions, ['http://*/*', 'https://*/*']);
   manifest.permissions = fixed.permissions;
   manifest.optional_host_permissions = fixed.optional_host_permissions;
+  manifest.version = '0.1.1'; // Distinguishes this kit in exported diagnostics.
   manifest.name = 'csvbroin | Web転記と架空受付の私的検証';
   manifest.description = '通常Webの転記・操作と同梱架空受付を、練習画面と架空データで試す非配布キット。';
   await write('manifest.json', JSON.stringify(manifest, null, 2) + '\n');
@@ -72,6 +73,15 @@ export async function buildCombinedCheck(root) {
     "importScripts('record-contract.js', 'run-worker.js', 'combo-panel-scope.js', 'combo-web-router.js');");
   worker = swap(worker, "  chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });",
     "  chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false }).catch(() => {});");
+  // The default pane only drives this extension's own demo page. Its live Port
+  // already identifies the document, and activeTab plus the demo URL check
+  // identify the target, so other windows or panes need not stop it.
+  worker = swap(worker, "  if (sender.tab && !sender.documentId) return fail('PANEL_DOCUMENT_MISSING');",
+    "  if (!sender.tab) {\n" +
+    "    const host = await chrome.windows.get(id).catch(() => null);\n" +
+    "    return host?.type === 'normal' ? { id: sender.documentId || 'side-panel-port' } : fail('PANEL_WINDOW_INVALID');\n" +
+    "  }\n" +
+    "  if (!sender.documentId) return fail('PANEL_DOCUMENT_MISSING');");
   worker = swap(worker, 'const diagnostic =',
     'const panelScope = createComboPanelScope({ browser: chrome, demoUrl: DEMO });\n' +
     'panelScope.install();\n' +

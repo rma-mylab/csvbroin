@@ -134,6 +134,7 @@ try {
     return {
       spellcheck: side.document.body.getAttribute('spellcheck'), translate: side.document.body.getAttribute('translate'),
       externalLinks: side.document.querySelectorAll('a[href^="http"]').length,
+      runStatus: $('runStatus').textContent, runStart: !$('runStart').disabled,
       status: $('batchStatus').textContent, data: $('dataStatus').textContent, workspaceShown: !$('workspace').hidden,
       planReady: $('planLoad').open, start: !$('batchStart').disabled,
       next: !$('demoContinue').disabled, retry: !$('batchRetry').disabled, resume: !$('batchResume').disabled,
@@ -184,6 +185,34 @@ try {
   await loadTableAndPlan();
   assert.equal(await page.locator('body').getAttribute('spellcheck'), 'false');
   assert.equal(await page.locator('body').getAttribute('translate'), 'no');
+
+  if (combined) {
+    // Ordinary use often has several windows, each possibly with its own pane.
+    const other = await viewer.evaluate(async () => {
+      const { id } = await chrome.windows.create({ url: 'about:blank', focused: false });
+      return id;
+    });
+    // Records whether the ordinary build's single-window rule would stop here.
+    const seen = await viewer.evaluate(async () => ({
+      unknown: (await chrome.runtime.getContexts({ contextTypes: ['SIDE_PANEL'] })).some(view => !(view.windowId >= 0)),
+      windows: (await chrome.windows.getAll({ windowTypes: ['normal'] })).length,
+    }));
+    assert(seen.windows >= 2);
+    console.log('COMBO_DEMO_WINDOWS_INFO: pane window ' + (seen.unknown ? 'unknown' : 'reported') + ', normal windows ' + seen.windows);
+    await page.bringToFront();
+    await act('click', 'runPrepare');
+    try { await until(async () => (await act())?.runStart, 'single row did not prepare with two windows'); }
+    catch (error) { throw Error(error.message + ': ' + (await act())?.runStatus); }
+    assert.equal(await item(), '');
+    await act('click', 'runCancel');
+    await until(async () => !(await act())?.runStart, 'single row preparation did not cancel');
+    await prepare();
+    await act('click', 'batchStop');
+    await until(async () => !(await act())?.start, 'batch preparation did not stop');
+    assert.equal(await item(), '');
+    await viewer.evaluate(id => chrome.windows.remove(id), other);
+    console.log('COMBO_DEMO_WINDOWS_PASS: bundled demo prepares while another normal window is open');
+  }
 
   const unapproved = await context.newPage(); // about:blank, not the bundled extension document.
   await unapproved.bringToFront();
