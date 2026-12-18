@@ -1,5 +1,5 @@
 // Private kit; one bound top document, with the fictional receipt router separate.
-function createComboWebRouter({ panelUrl, isDemoBusy }) {
+function createComboWebRouter({ panelUrl, panelScope, isDemoBusy }) {
   const windowValid = id => Number.isInteger(id) && id >= 0;
   /* COMBO_PANEL_SCOPE */
   const live = new Set();
@@ -25,10 +25,13 @@ function createComboWebRouter({ panelUrl, isDemoBusy }) {
     clearTimeout(s.timer);
     s.timer = setTimeout(() => finish(s, 'context'), ms);
   }
+  function panelOwner(sender, hint) {
+    return panelScope.isScopedUrl(sender?.url) ? panelScope.verify(sender) : panelWindow(sender,hint);
+  }
   async function bound(s) {
     if (!live.has(s) || isDemoBusy()) throw Error('context');
-    const own = await panelWindow(s.port.sender, s.windowId);
-    if (!live.has(s) || own.windowId !== s.windowId || own.documentId !== s.panelDocument) throw Error('context');
+    const own = await panelOwner(s.port.sender, s.windowId);
+    if (!live.has(s) || own.windowId !== s.windowId || own.documentId !== s.panelDocument || (own.tabId !== undefined && own.tabId !== s.tabId)) throw Error('context');
     const now = await active(s.windowId);
     if (!live.has(s) || now.tabId !== s.tabId || now.url !== s.url || isDemoBusy()) throw Error('context');
   }
@@ -91,12 +94,13 @@ function createComboWebRouter({ panelUrl, isDemoBusy }) {
   }
   async function bind(s, hint, column, role) {
     if (isDemoBusy() || !pickValid(column,role)) throw Error('context');
-    const own = await panelWindow(s.port.sender, hint).catch(() => { throw Error('panel'); });
+    const own = await panelOwner(s.port.sender, hint).catch(() => { throw Error('panel'); });
     if (!live.has(s)) throw Error('context');
     s.windowId = own.windowId;
     s.panelDocument = own.documentId;
     const tab = await active(s.windowId).catch(err => { throw Error(err?.message === 'permission' ? 'permission' : 'tab'); });
-    if (!live.has(s) || [...live].some(other => other !== s && other.tabId === tab.tabId)) throw Error('context');
+    if (!live.has(s) || (own.tabId !== undefined && own.tabId !== tab.tabId) ||
+        [...live].some(other => other !== s && other.tabId === tab.tabId)) throw Error('context');
     Object.assign(s, tab);
     const probe = await chrome.scripting.executeScript({
       target: { tabId: s.tabId, frameIds: [0] }, func: () => location.href,
@@ -122,7 +126,7 @@ function createComboWebRouter({ panelUrl, isDemoBusy }) {
   }
   function connect(port) {
     if (port.name !== 'combo-web-panel') return false;
-    if (port.sender?.id !== chrome.runtime.id || port.sender.url !== panelUrl || isDemoBusy()) {
+    if (port.sender?.id !== chrome.runtime.id || (port.sender.url !== panelUrl && !panelScope.isScopedUrl(port.sender.url)) || isDemoBusy()) {
       port.disconnect();
       return true;
     }

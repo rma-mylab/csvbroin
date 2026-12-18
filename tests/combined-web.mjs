@@ -1,3 +1,4 @@
+import { verifyCombinedToolbarScope } from './combined-toolbar-scope.mjs';
 import assert from 'node:assert/strict';
 import { verifyCombinedWorkflowUi, prepareCombinedInvalidCell, verifyCombinedStaleCellReturn,
   verifyCombinedWorkflowCellReturn, verifyCombinedManualHandoff } from './combined-final-ui.mjs';
@@ -341,4 +342,5 @@ export async function verifyComboWeb({ context, ungranted, grantedOrigin, csv, u
   await verifyCombinedWorkflowCellReturn({viewer:view,until,rowNumber:2,columnNumber:3,
     readEffects:()=>effects(generic)});
   await generic.close();
+  await verifyCombinedToolbarScope({context, viewer:view, until, sites:comboSites});
 }

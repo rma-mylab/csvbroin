@@ -65,7 +65,8 @@ try {
   }
   context = await chromium.launchPersistentContext(join(tmp, 'profile'), {
     channel: 'chromium', headless: true, chromiumSandbox: true,
-    args: ['--disable-extensions-except=' + extensionArgs, '--load-extension=' + extensionArgs],
+    args: ['--disable-extensions-except=' + extensionArgs, '--load-extension=' + extensionArgs,
+      ...(combined ? ['--enable-unsafe-extension-debugging'] : [])],
   });
   context.setDefaultTimeout(15000);
   const outside = [], errors = [];

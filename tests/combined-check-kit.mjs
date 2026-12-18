@@ -64,10 +64,18 @@ export async function buildCombinedCheck(root) {
     assert.doesNotThrow(() => new Function(compiled), output + ' must parse');
     await write(output, compiled);
   }
+  const panelScope = (await readFile(new URL('panel-scope.js', local), 'utf8')).replace(/\r\n/g, '\n');
+  assert.doesNotThrow(() => new Function(panelScope), 'combo-panel-scope.js must parse');
+  await write('combo-panel-scope.js', panelScope);
   let worker = await read('worker.js');
   worker = swap(worker, "importScripts('record-contract.js', 'run-worker.js');",
-    "importScripts('record-contract.js', 'run-worker.js', 'combo-web-router.js');");
-  worker = swap(worker, 'const diagnostic =', 'const webRouter = createComboWebRouter({ panelUrl: PANEL,\n' +
+    "importScripts('record-contract.js', 'run-worker.js', 'combo-panel-scope.js', 'combo-web-router.js');");
+  worker = swap(worker, "  chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });",
+    "  chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false }).catch(() => {});");
+  worker = swap(worker, 'const diagnostic =',
+    'const panelScope = createComboPanelScope({ browser: chrome, demoUrl: DEMO });\n' +
+    'panelScope.install();\n' +
+    'const webRouter = createComboWebRouter({ panelUrl: PANEL, panelScope,\n' +
     '  isDemoBusy: () => runner.active() || sessions.size > 0 });\nconst diagnostic =');
   worker = swap(worker, '  if (runner.connect(port)) return;',
     '  if (webRouter.connect(port)) return;\n  if (webRouter.active()) { port.disconnect(); return; }\n  if (runner.connect(port)) return;');
@@ -80,6 +88,7 @@ export async function buildCombinedCheck(root) {
   html = swap(html, '</head>', '<link rel="stylesheet" href="workflow-ui.css"><script type="module" src="combo-workflow-entry.mjs"></script></head>');
   html = swap(html, '  <footer>', '  ' + web + '  <footer>');
   await write('panel.html', html);
+  await write('panel-tab.html', html);
 
   let data = await read('data.mjs');
   data = swap(data, "const panes = ['data', 'ops', 'plan', 'run'];", "const panes = ['data', 'ops', 'plan', 'run', 'web'];");

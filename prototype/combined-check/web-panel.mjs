@@ -206,8 +206,10 @@ async function pick(pickRole=role(),id='web-'+nextStep++,columnId=selected()) {
       if (live === s) finish(inFlight(s) ? 'unknown' : s.pickingId != null ? 'connection' : 'context');
     });
     s.port.onMessage.addListener(message => read(s, message));
-    const hint = await chrome.windows.getCurrent();
-    if (live === s) post(s, { action: 'bind', hint: hint?.id, column, role:pickRole });
+    // A scoped pane is tied to the toolbar tab by Chrome, not by getCurrent().
+    // Keep the original window hint only for the unchanged default panel route.
+    const hint = location.search ? null : (await chrome.windows.getCurrent())?.id;
+    if (live === s) post(s, { action: 'bind', hint, column, role:pickRole });
   } catch { if (live === s) finish('connection'); }
 }
 $('webPick').onclick=()=>void pick();

@@ -87,5 +87,5 @@ jobs:
         env:
           CSVBROIN_COMBINED: '1'
         run: |
-          node --test tests/combined-web-preflight.mjs tests/combined-workflow-ui.mjs
+          node --test tests/combined-web-preflight.mjs tests/combined-workflow-ui.mjs tests/combined-panel-scope.mjs
           node tests/offline-registration-zip.mjs
