@@ -1,3 +1,4 @@
+import { verifyCombinedToolbarEntry } from './combined-entry.mjs';
 import { openCombinedToolbar } from './combined-toolbar-scope.mjs';
 import assert from 'node:assert/strict';
 import { verifyCombinedWorkflowUi, verifyCombinedReselection, verifyCombinedPauseAndEscape, prepareCombinedInvalidCell, verifyCombinedStaleCellReturn,
@@ -98,6 +99,7 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   const ungranted = (op,value) => panelAct(ungrantedViewer,locked.url,op,value);
   await a.bringToFront();
   await until(async () => Boolean(await ungranted()), 'ungranted tab panel unavailable');
+  await verifyCombinedToolbarEntry({ viewer: ungrantedViewer, panelUrl: locked.url });
   await ungranted('click','webTab');
   await ungranted('workflow-pick');
   await until(async () => (await ungranted())?.pickStatus.includes('サイト許可'),
