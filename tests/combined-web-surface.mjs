@@ -45,7 +45,7 @@ const document = {
   querySelectorAll: selector => selector === '#deep' ? [target] : [],
   querySelector: selector => selector === '#deep' ? target : null,
   elementFromPoint: () => target,
-  addEventListener() {},
+  addEventListener: (type, fn, options) => { (listeners[type] ??= []).push({ fn, signal: options?.signal }); },
 };
 const fire = (type, event) => { for (const { fn, signal } of listeners[type] ?? []) if (!signal?.aborted) fn(event); };
 target.scrollIntoView = () => scrolled.push(marksOnPage().length);
@@ -53,7 +53,7 @@ const marksOnPage = () => html.children.filter(node => node.hasAttribute('data-c
 const sandbox = {
   document, location: { href: 'https://a.invalid/p', protocol: 'https:' }, innerWidth: 800, innerHeight: 600,
   HTMLElement: Node, getComputedStyle: () => ({ visibility: 'visible', display: 'block', opacity: '1' }),
-  CSS: { escape: x => x }, performance, crypto, setTimeout, Event, Error, AbortController, URL,
+  CSS: { escape: x => x }, performance, crypto, setTimeout, clearTimeout, Event, Error, AbortController, URL,
   requestAnimationFrame: fn => frames.push(fn), cancelAnimationFrame: id => { frames[id - 1] = null; },
   chrome: { runtime: { id: 'ext', onConnect: { addListener: fn => { onConnect = fn; } } } },
   addEventListener: (type, fn, options) => { (listeners[type] ??= []).push({ fn, signal: options?.signal }); },
@@ -75,6 +75,7 @@ function connect() {
   port.say = message => { for (const fn of port.handlers) fn(message); };
   return port;
 }
+const cover = () => html.children.find(node => ['crosshair', 'default'].includes(node.style.cursor));
 const click = () => {
   const shield = html.children.find(node => node.style.cursor === 'crosshair' || node.style.cursor === 'default');
   const event = { isTrusted: true, button: 0, target: shield, clientX: 5, clientY: 5, preventDefault() {}, stopImmediatePropagation() {} };
@@ -135,12 +136,15 @@ test('the mark is gone before the page is operated, and never comes back', () =>
   }, 20));
 });
 
-for (const how of ['cancel by Escape', 'disconnect', 'page navigation', 'invalid command']) test('no mark remains after ' + how, () => {
+for (const how of ['cancel by Escape after the check', 'disconnect', 'page navigation', 'invalid command']) test('no mark remains after ' + how, () => {
   const port = connect();
   port.say({ action: 'begin', url: 'https://a.invalid/p', column: '1', role: 'scroll', mark: 2 });
   click();
   assert.equal(marksOnPage().length, 1);
-  if (how === 'cancel by Escape') fire('keydown', { key: 'Escape', preventDefault() {}, stopImmediatePropagation() {} });
+  if (how === 'cancel by Escape after the check') {
+    port.say({ action: 'workflow', steps: [{ kind: 'scroll', target: '1' }], rows: [[]], registration: null });
+    fire('keydown', { key: 'Escape', preventDefault() {}, stopImmediatePropagation() {} });
+  }
   else if (how === 'disconnect') port.disconnects.forEach(fn => fn());
   else if (how === 'page navigation') fire('pagehide', {});
   else port.say({ action: 'nonsense' });
@@ -160,4 +164,170 @@ test('a mark number is required and belongs to one target', () => {
   assert.equal(port.sent.at(-1).kind, 'mapped');
   port.say({ action: 'select', column: '2', role: 'scroll', repick: false, mark: 3, keep: { inputs: [], actions: ['1'] } });
   assert.equal(port.sent.at(-1).kind, 'end', 'another target must not take mark 3');
+});
+
+// ---- Escape, cancel, and leaving the window ----
+const escape = () => fire('keydown', { key: 'Escape', preventDefault() {}, stopImmediatePropagation() {} });
+const begin = port => port.say({ action: 'begin', url: 'https://a.invalid/p', column: '1', role: 'scroll', mark: 1 });
+const repick = { action: 'select', column: '1', role: 'scroll', repick: true, mark: 1, keep: { inputs: [], actions: ['1'] } };
+const pickAgain = { ...repick, repick: false, keep: { inputs: [], actions: [] } };
+const check = { action: 'workflow', steps: [{ kind: 'scroll', target: '1' }], rows: [[]], registration: null };
+const close = port => port.disconnects.forEach(fn => fn());
+const kinds = port => port.sent.map(x => x.kind);
+const show = shown => { document.visibilityState = shown ? 'visible' : 'hidden'; fire('visibilitychange', {}); };
+// One whole mouse click. Returns how many of its events would have reached the page.
+function gesture({ at = performance.now(), detail = 1, between } = {}) {
+  let reached = 0;
+  for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+    if (type === 'pointerup') between?.();
+    let stopped = false;
+    fire(type, { isTrusted: true, button: 0, target: cover(), clientX: 5, clientY: 5, detail: type.startsWith('pointer') ? 0 : detail,
+      timeStamp: at, preventDefault() {}, stopImmediatePropagation() { stopped = true; } });
+    if (!stopped) reached++;
+  }
+  return reached;
+}
+
+test('Escape while choosing cancels only that selection; the former target stays', () => {
+  const port = connect();
+  begin(port);
+  escape();
+  assert.deepEqual(port.sent, [{ kind: 'pick-cancelled' }]);
+  assert.equal(cover(), undefined);
+  port.say(pickAgain);
+  gesture();
+  port.say(repick);
+  escape();
+  assert.deepEqual(port.sent.at(-1), { kind: 'pick-cancelled' });
+  assert.equal(marksOnPage().length, 1, 'the former target and its mark stay');
+  port.say(check);
+  assert.equal(port.sent.at(-1).kind, 'checked');
+  close(port);
+});
+
+test('Escape after a choice removes only the cover and tells nobody', () => {
+  const port = connect();
+  begin(port);
+  gesture();
+  assert(cover(), 'the page stays covered after a choice');
+  assert.equal(gesture(), 0);
+  const sent = port.sent.length;
+  escape();
+  assert.equal(cover(), undefined);
+  assert.equal(port.sent.length, sent);
+  assert.equal(marksOnPage().length, 1);
+  assert.equal(gesture(), 5, 'the page can be used again');
+  port.say(check);
+  assert.equal(port.sent.at(-1).kind, 'checked');
+  close(port);
+});
+
+test('a cancel that arrives after the choice puts the former state back', () => {
+  const port = connect();
+  begin(port);
+  gesture();
+  port.say({ action: 'cancel-pick', id: 7 });
+  assert.deepEqual(port.sent.at(-1), { kind: 'pick-cancelled', id: 7 });
+  assert.equal(marksOnPage().length, 0, 'a cancelled first choice must not remain');
+  assert.equal(cover(), undefined);
+  port.say(pickAgain);
+  gesture();
+  port.say(repick);
+  const other = new Node('DIV', { id: 'deep' }), { querySelector, querySelectorAll, elementFromPoint } = document;
+  other.isConnected = true;
+  Object.assign(document, { querySelector: () => other, querySelectorAll: () => [other], elementFromPoint: () => other });
+  gesture();
+  assert.equal(port.sent.at(-1).kind, 'mapped');
+  port.say({ action: 'cancel-pick', id: 8 });
+  Object.assign(document, { querySelector, querySelectorAll, elementFromPoint });
+  port.say(check);
+  assert.equal(port.sent.at(-1).kind, 'checked', 'the former element must be the target again');
+  close(port);
+});
+
+test('the click that brings the user back chooses nothing and never reaches the page', () => {
+  const port = connect();
+  begin(port);
+  port.say({ action: 'pause' });
+  assert.equal(cover().style.cursor, 'default');
+  assert.equal(gesture(), 0);
+  assert.deepEqual(port.sent, []);
+  // The confirmation arrives in the middle of the returning click.
+  assert.equal(gesture({ between: () => port.say({ action: 'resume', visit: 3 }) }), 0);
+  assert.deepEqual(port.sent, [{ kind: 'resumed', visit: 3 }]);
+  assert.equal(cover().style.cursor, 'crosshair');
+  gesture({ at: performance.now() - 50 }); // Pressed before, delivered after the confirmation.
+  gesture({ detail: 2 }); // The second half of a double click.
+  assert.deepEqual(kinds(port), ['resumed']);
+  gesture();
+  assert.deepEqual(kinds(port), ['resumed', 'mapped'], 'a new click chooses as usual');
+  close(port);
+});
+
+test('a page without a cover is covered from the pause until the returning gesture is over', async () => {
+  const port = connect();
+  begin(port);
+  gesture();
+  escape();
+  port.say({ action: 'pause' });
+  assert(cover());
+  assert.equal(gesture({ between: () => port.say({ action: 'resume', visit: 1 }) }), 0);
+  escape();
+  assert.equal(port.sent.at(-1).kind, 'resumed', 'Escape changes nothing here');
+  await new Promise(done => setTimeout(done, 450));
+  assert.equal(cover(), undefined);
+  assert.equal(gesture(), 5);
+  close(port);
+});
+
+test('hiding the page pauses while choosing or setting up, and stops once it was checked', () => {
+  const port = connect();
+  begin(port);
+  show(false);
+  show(true);
+  assert.deepEqual(port.sent, [{ kind: 'hidden' }, { kind: 'visible' }]);
+  gesture();
+  assert.equal(port.sent.length, 2, 'visible alone is not enough to go on');
+  show(false);
+  port.say({ action: 'resume', visit: 1 });
+  assert.equal(port.sent.at(-1).kind, 'hidden', 'a hidden page never goes on');
+  show(true);
+  port.say({ action: 'resume', visit: 2 });
+  gesture();
+  assert.equal(port.sent.at(-1).kind, 'mapped');
+  port.say(check);
+  assert.equal(port.sent.at(-1).kind, 'checked');
+  show(false);
+  assert.deepEqual(port.sent.at(-1), { kind: 'end', code: 'hidden' });
+  assert.equal(marksOnPage().length, 0);
+  show(true);
+});
+
+test('on return the page and every chosen element must be the same, and nothing is checked while paused', () => {
+  const port = connect();
+  begin(port);
+  gesture();
+  port.say({ action: 'pause' });
+  const { querySelector } = document;
+  document.querySelector = () => new Node('DIV', { id: 'deep' });
+  port.say({ action: 'resume', visit: 1 });
+  document.querySelector = querySelector;
+  assert.deepEqual(port.sent.at(-1), { kind: 'end', code: 'target' });
+  assert.equal(cover(), undefined);
+  assert.equal(marksOnPage().length, 0);
+
+  const moved = connect();
+  begin(moved);
+  moved.say({ action: 'pause' });
+  sandbox.location.href = 'https://a.invalid/other';
+  moved.say({ action: 'resume', visit: 1 });
+  sandbox.location.href = 'https://a.invalid/p';
+  assert.deepEqual(moved.sent.at(-1), { kind: 'end', code: 'navigated' });
+
+  const early = connect();
+  begin(early);
+  gesture();
+  early.say({ action: 'pause' });
+  early.say(check);
+  assert.deepEqual(early.sent.at(-1), { kind: 'end', code: 'context' });
 });

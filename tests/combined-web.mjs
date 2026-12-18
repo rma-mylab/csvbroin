@@ -1,6 +1,6 @@
 import { openCombinedToolbar } from './combined-toolbar-scope.mjs';
 import assert from 'node:assert/strict';
-import { verifyCombinedWorkflowUi, verifyCombinedReselection, prepareCombinedInvalidCell, verifyCombinedStaleCellReturn,
+import { verifyCombinedWorkflowUi, verifyCombinedReselection, verifyCombinedPauseAndEscape, prepareCombinedInvalidCell, verifyCombinedStaleCellReturn,
   verifyCombinedWorkflowCellReturn, verifyCombinedManualHandoff, readPageMarks } from './combined-final-ui.mjs';
 export const comboSites = ['http://combo-a.csvbroin.invalid', 'https://combo-b.csvbroin.invalid'];
 export const comboFixture = '<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,">' +
@@ -93,13 +93,13 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
     await page.goto(url);
     return scope(page,seed);
   }
-  async function contextStopped(page) {
+  async function contextStopped(page,reason) {
     // Chrome may close a tab-specific panel after the target changes. If it
     // leaves that exact native document alive, its existing start must stop.
     await until(async()=>{
       const state=await act();
       return !await overlay(page) &&
-        (state ? !state.start && state.status.includes('対象タブ・文書') : true);
+        (state ? !state.start && state.status.includes(reason) : true);
     },'old tab-scoped preparation remained live after context changed');
   }
   if (receiptFixture) {
@@ -134,6 +134,10 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
     await verifyCombinedReselection({viewer:view,panelUrl,page:again,until,act});
     assert.deepEqual(receiptFixture.counts(),{attempts:0,accepted:0,duplicates:0,blocked:0});
     await again.close();
+    const paused=await newScope(null,comboSites[0]+'/fictional-demo',null);
+    await verifyCombinedPauseAndEscape({viewer:view,panelUrl,page:paused,until});
+    assert.deepEqual(receiptFixture.counts(),{attempts:0,accepted:0,duplicates:0,blocked:0});
+    await paused.close();
   }
   await scope(a,csv);
 
@@ -205,14 +209,14 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   b=await newScope(b,comboSites[1]+'/practice');
   await mapThree(b);
   await a.bringToFront();
-  await contextStopped(b);
+  await contextStopped(b,'別のタブに切り替えた');
   assert.deepEqual(await effects(b), []);
   assert.deepEqual(await values(b), ['', '', '']);
 
   b=await newScope(b,comboSites[1]+'/practice');
   await mapThree(b);
   await b.goto(comboSites[1] + '/another-document');
-  await contextStopped(b);
+  await contextStopped(b,'ページが移動したか、読み込み直された');
   assert.deepEqual(await effects(b), []);
   assert.deepEqual(await values(b), ['', '', '']);
 

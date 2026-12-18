@@ -119,3 +119,269 @@ test('a cancel that crosses a finished selection undoes that selection', async (
   assert.deepEqual(kit.last(), { kind: 'pick-cancelled' });
   assert.deepEqual(kit.codes(), []);
 });
+
+test('whatever the page sent before it heard of the cancel stays void, and each cancel is answered once', async () => {
+  for (const crossing of [mapped('2'), { kind: 'rejected', column: '2' }, { kind: 'pick-cancelled' }]) {
+    const w = world(), kit = await mapping(w);
+    await kit.panel.say(second);
+    await kit.panel.say({ action: 'cancel-pick' });
+    const before = kit.panel.sent.length, { id } = kit.page.sent.at(-1);
+    await kit.page.say(crossing);
+    assert.equal(kit.panel.sent.length, before, 'passed on after the cancel: ' + crossing.kind);
+    await kit.page.say({ kind: 'pick-cancelled', id });
+    assert.deepEqual(kit.panel.sent.slice(before), [{ kind: 'pick-cancelled' }]);
+  }
+  // The other way round: the page's own end reached the router first. The panel has its answer already.
+  for (const ended of [{ kind: 'rejected', column: '2' }, { kind: 'pick-cancelled' }]) {
+    const w = world(), kit = await mapping(w);
+    await kit.panel.say(second);
+    await kit.page.say(ended);
+    const before = kit.panel.sent.length;
+    await kit.panel.say({ action: 'cancel-pick' });
+    assert.equal(kit.panel.sent.length, before);
+    await kit.panel.say(second);
+    assert.equal(kit.page.sent.at(-1).action, 'select');
+  }
+});
+
+const ready = async w => {
+  const kit = await mapping(w);
+  await kit.panel.say({ action: 'preflight', rows: [[[1, 'x']]] });
+  await kit.page.say({ kind: 'checked' });
+  assert.equal(kit.last().kind, 'checked');
+  return kit;
+};
+
+test('the four reasons for stopping are told apart', async () => {
+  const reasons = {
+    'tab-switched': w => w.fire('activated', { tabId: 9, windowId: 5 }),
+    'window-switched': w => w.fire('focus', NONE),
+    navigated: w => w.fire('updated', 1, { status: 'loading' }, { windowId: 5 }),
+    timeout: w => w.pass(300000),
+  };
+  for (const [reason, leave] of Object.entries(reasons)) {
+    const w = world(), kit = await ready(w);
+    await leave(w);
+    assert.deepEqual(kit.codes(), [reason]);
+    assert.equal(w.router.active(), false);
+  }
+  const w = world(), choosing = await w.open();
+  await w.pass(59999);
+  assert.deepEqual(choosing.codes(), []);
+  await w.pass(1);
+  assert.deepEqual(choosing.codes(), ['timeout']);
+});
+
+test('without a certain reason the general one is given', async () => {
+  const w = world(), kit = await mapping(w);
+  await kit.page.drop(); // The connection broke before any notice of a navigation.
+  await w.fire('updated', 1, { status: 'loading' }, { windowId: 5 });
+  assert.deepEqual(kit.codes(), ['context']);
+  const told = world(), other = await mapping(told);
+  await other.page.say({ kind: 'end', code: 'navigated' });
+  await other.page.drop();
+  assert.deepEqual(other.codes(), ['navigated']);
+  for (const args of [['detached', 1], ['removed', 1], ['updated', 1, { discarded: true }, {}]]) {
+    const x = world(), y = await mapping(x);
+    await x.fire(...args);
+    assert.deepEqual(y.codes(), ['context'], args[0]);
+  }
+  for (const reason of ['window-switched', 'tab-switched', 'timeout', 'tab']) { // The page may not claim these.
+    const x = world(), y = await mapping(x);
+    await y.page.say({ kind: 'end', code: reason });
+    assert.deepEqual(y.codes(), ['context']);
+  }
+});
+
+test('after the page was written to, every reason stays an unknown result', async () => {
+  for (const leave of [w => w.fire('activated', { tabId: 9, windowId: 5 }), w => w.fire('focus', NONE),
+    w => w.fire('updated', 1, { status: 'loading' }, {}), w => w.pass(120000), (w, kit) => kit.page.say({ kind: 'hidden' }),
+    (w, kit) => kit.page.say({ kind: 'end', code: 'hidden' }), (w, kit) => kit.page.say({ kind: 'end', code: 'navigated' })]) {
+    for (const pending of [false, true]) {
+      const w = world(), kit = await ready(w);
+      await kit.panel.say({ action: 'fill', position: 1 });
+      if (pending) await kit.page.say({ kind: 'pending-receipt', position: 1 });
+      await leave(w, kit);
+      assert.deepEqual(kit.codes(), ['unknown']);
+    }
+  }
+});
+
+const comeBack = async (kit, w) => {
+  await w.fire('focus', 5);
+  const asked = kit.page.sent.at(-1);
+  assert.equal(asked.action, 'resume', JSON.stringify(kit.panel.sent));
+  await kit.page.say({ kind: 'resumed', visit: asked.visit });
+};
+
+test('leaving the window while choosing or setting up pauses; the same page goes on', async () => {
+  for (const start of [w => w.open(), w => mapping(w)]) for (const away of [NONE, 6, 77]) {
+    const w = world(), kit = await start(w);
+    await w.fire('focus', away);
+    assert.deepEqual(kit.last(), { kind: 'paused' });
+    assert.deepEqual(kit.page.sent.at(-1), { action: 'pause' });
+    await w.fire('focus', 5);
+    assert.deepEqual(kit.last(), { kind: 'paused' }, 'not before the page confirmed its targets');
+    const { visit } = kit.page.sent.at(-1);
+    await kit.page.say({ kind: 'resumed', visit: visit - 1 });
+    assert.deepEqual(kit.last(), { kind: 'paused' }, 'an outdated confirmation counts for nothing');
+    await kit.page.say({ kind: 'resumed', visit });
+    assert.deepEqual(kit.last(), { kind: 'resumed' });
+    assert.deepEqual(kit.codes(), []);
+  }
+});
+
+test('a hidden page pauses only if its tab is still the active one', async () => {
+  const w = world(), kit = await mapping(w);
+  await kit.page.say({ kind: 'hidden' });
+  assert.deepEqual(kit.last(), { kind: 'paused' });
+  await w.fire('focus', 6);
+  await kit.page.say({ kind: 'visible' });
+  assert.equal(kit.page.sent.at(-1).action, 'pause', 'visible again but still another window: no return yet');
+  await comeBack(kit, w);
+  assert.deepEqual(kit.last(), { kind: 'resumed' });
+
+  const unfocused = world(), other = await mapping(unfocused);
+  await unfocused.fire('focus', NONE);
+  await other.page.say({ kind: 'hidden' });
+  await unfocused.fire('focus', 5);
+  assert.equal(other.page.sent.at(-1).action, 'pause', 'focused but still hidden: no return yet');
+  await other.page.say({ kind: 'visible' });
+  assert.equal(other.page.sent.at(-1).action, 'resume');
+
+  const switched = world(), third = await mapping(switched);
+  switched.tabs.set(5, { id: 9, status: 'complete', url: 'https://a.invalid/p' });
+  await third.page.say({ kind: 'hidden' }); // Arrives before Chrome's own tab event.
+  await switched.fire('activated', { tabId: 9, windowId: 5 });
+  assert.deepEqual(third.codes(), ['tab-switched']);
+});
+
+test('a page hidden after the check stops with the reason Chrome confirms, even against a start in the same moment', async () => {
+  for (const [change, reason] of [[() => {}, 'window-switched'], [w => w.tabs.set(5, { id: 9 }), 'tab-switched']]) {
+    const w = world(), kit = await ready(w);
+    change(w);
+    await kit.page.say({ kind: 'end', code: 'hidden' });
+    assert.deepEqual(kit.codes(), [reason]);
+    const x = world(), y = await ready(x);
+    change(x);
+    y.page.post({ kind: 'end', code: 'hidden' });
+    y.panel.post({ action: 'fill', position: 1 });
+    await settle();
+    assert.equal(y.codes().length, 1);
+    assert(!y.page.sent.some(m => m.action === 'fill'));
+  }
+});
+
+test('anything different on return stops instead of going on', async () => {
+  const changes = {
+    tab: w => w.tabs.set(5, { id: 9, status: 'complete', url: 'https://a.invalid/p' }),
+    url: w => w.tabs.set(5, { id: 1, status: 'complete', url: 'https://a.invalid/other' }),
+    loading: w => w.tabs.set(5, { id: 1, status: 'loading', url: 'https://a.invalid/p' }),
+    document: w => w.docs.set(1, 'doc-new'),
+    'panel document': w => w.panels.set(1, { ...w.panels.get(1), documentId: 'panel-new' }),
+    'panel record': w => w.panels.set(1, { ...w.panels.get(1), binding: {} }),
+    window: w => w.panels.set(1, { ...w.panels.get(1), windowId: 6 }),
+    demo: w => { w.demo = true; },
+    permission: w => { w.allowed = false; },
+  };
+  for (const [name, change] of Object.entries(changes)) {
+    const w = world(), kit = await mapping(w);
+    await w.fire('focus', NONE);
+    change(w);
+    await w.fire('focus', 5);
+    assert.deepEqual(kit.codes(), [name === 'permission' ? 'permission' : 'context'], name);
+    assert(!kit.page.sent.some(x => x.action === 'resume'), name);
+  }
+  const w = world(), kit = await mapping(w); // The page found another element.
+  await w.fire('focus', NONE);
+  await w.fire('focus', 5);
+  await kit.page.say({ kind: 'end', code: 'target' });
+  assert.deepEqual(kit.codes(), ['target']);
+});
+
+test('tab switch, detaching, navigation and a revoked permission stop a paused session; time keeps running', async () => {
+  for (const [event, reason, ...args] of [['activated', 'tab-switched', { tabId: 9, windowId: 5 }], ['detached', 'context', 1],
+    ['updated', 'navigated', 1, { url: 'https://a.invalid/x' }, {}], ['permission', 'permission']]) {
+    const w = world(), kit = await mapping(w);
+    await w.fire('focus', NONE);
+    await w.fire(event, ...args);
+    assert.deepEqual(kit.codes(), [reason]);
+  }
+  for (const [start, limit] of [[w => w.open(), 60000], [w => mapping(w), 300000]]) {
+    const w = world(), kit = await start(w);
+    await w.pass(limit - 20);
+    await w.fire('focus', NONE);
+    await w.pass(10);
+    await comeBack(kit, w);
+    assert.deepEqual(kit.codes(), []);
+    await w.fire('focus', NONE);
+    await w.pass(10);
+    assert.deepEqual(kit.codes(), ['timeout'], 'pausing must not extend the limit');
+  }
+});
+
+test('while paused nothing can be chosen, checked or run; a refused choice loses no setting and gains no time', async () => {
+  const w = world(), kit = await mapping(w);
+  await w.fire('focus', NONE);
+  await w.pass(299000);
+  await kit.panel.say(second);
+  assert.deepEqual(kit.last(), { kind: 'pick-cancelled' });
+  assert(!kit.page.sent.some(x => x.action === 'select'));
+  await w.pass(1000);
+  assert.deepEqual(kit.codes(), ['timeout']);
+  for (const command of [{ action: 'preflight', rows: [[[1, 'x']]] }, { action: 'workflow', steps: [{ kind: 'click', target: '1' }], rows: [[]] },
+    { action: 'fill', position: 1 }]) for (const returning of [false, true]) {
+    const x = world(), y = await mapping(x);
+    await x.fire('focus', NONE);
+    if (returning) await x.fire('focus', 5); // Back, but not confirmed by the page yet.
+    await y.panel.say(command);
+    assert.equal(y.codes().length, 1);
+    assert(!y.page.sent.some(m => ['preflight', 'workflow', 'fill'].includes(m.action)));
+  }
+});
+
+test('from the check onwards, and while the tab is being checked, leaving stops as before', async () => {
+  const first = world();
+  first.gate = new Promise(() => {});
+  await assert.rejects(first.open()); // Never bound.
+  await first.fire('focus', NONE);
+  assert.equal(first.router.active(), false);
+  for (const stage of ['checking', 'preflight', 'ready']) {
+    const w = world(), kit = stage === 'ready' ? await ready(w) : await mapping(w);
+    if (stage === 'checking') { w.gate = new Promise(() => {}); await kit.panel.say(second); }
+    if (stage === 'preflight') await kit.panel.say({ action: 'preflight', rows: [[[1, 'x']]] });
+    await w.fire('focus', 6);
+    assert.deepEqual(kit.codes(), ['window-switched'], stage);
+    assert.equal(w.router.active(), false);
+  }
+});
+
+test('two windows: only the one in front goes on, and a paused one still keeps the demo out', async () => {
+  const w = world(), one = await mapping(w, 1);
+  await w.fire('focus', 6);
+  const two = await w.open(2);
+  assert.equal(one.last().kind, 'paused');
+  await two.page.say(mapped());
+  assert.deepEqual(two.last(), mapped());
+  assert.equal(one.last().kind, 'paused', 'a choice in the other window must not reach this one');
+  assert.equal(one.page.sent.at(-1).action, 'pause');
+  await comeBack(one, w);
+  assert.equal(one.last().kind, 'resumed');
+  assert.equal(two.last().kind, 'paused');
+  assert.equal(two.page.sent.at(-1).action, 'pause');
+  await w.fire('focus', NONE);
+  assert.equal(w.router.active(), true); // worker.js refuses every demo connection while this is true.
+});
+
+test('leaving again before the page confirmed needs a new confirmation', async () => {
+  const w = world(), kit = await mapping(w);
+  await w.fire('focus', NONE);
+  await w.fire('focus', 5);
+  const first = kit.page.sent.at(-1);
+  await w.fire('focus', NONE);
+  await kit.page.say({ kind: 'resumed', visit: first.visit });
+  assert.deepEqual(kit.last(), { kind: 'paused' });
+  assert.equal(kit.page.sent.at(-1).action, 'pause', 'the page is paused again as well');
+  await comeBack(kit, w);
+  assert.deepEqual(kit.last(), { kind: 'resumed' });
+});

@@ -9,6 +9,10 @@ const tabs = ['dataTab', 'planTab', 'runTab'].map($);
 const notices = Object.freeze({
   permission: '対象のHTTP(S)練習画面とChromeのサイト許可を確認してください。操作は停止しました。',
   context: '対象タブ・文書・接続が変わったため停止しました。この行には入力していません。',
+  'tab-switched': '別のタブに切り替えたため停止しました。この行には入力していません。対象のタブに戻り、対象を選び直してください。',
+  'window-switched': '別のウィンドウやアプリに移ったか、対象のウィンドウが隠れたため停止しました。この行には入力していません。対象のウィンドウに戻り、対象を選び直してください。照合を始めたら、終わるまで離れないでください。',
+  navigated: 'ページが移動したか、読み込み直されたため停止しました。この行には入力していません。正しいページを開き、対象を選び直してください。',
+  timeout: '制限時間を過ぎたため停止しました。この行には入力していません。対象を選び直し、設定・確認・開始はそれぞれ5分以内に進めてください。',
   target: '対象欄が重複・置換・対象外または内容が変化したため、この行には入力していません。',
   value: '入力の文字数・改行・選択肢などを確認してください。この行には入力していません。',
   blank: '欄が空でないため、この行には入力していません。前の行を利用者が処理し、空欄を確認してください。',
@@ -37,12 +41,19 @@ const pickNotices = Object.freeze({
   tab: '対象のタブ・ページを確認できません。対象ページを前面にして、読み込み後に選び直してください。',
   connection: 'Webページへ接続できませんでした。対象ページを確認して選び直してください。',
   context: 'タブ・ページ・接続が変わったため中止しました。対象ページを前面にして選び直してください。',
+  'tab-switched': '別のタブに切り替えたため中止しました。対象のタブに戻り、選び直してください。',
+  'window-switched': '別のウィンドウやアプリに移ったか、対象のウィンドウが隠れたため中止しました。対象のウィンドウに戻り、選び直してください。',
+  navigated: 'ページが移動したか、読み込み直されたため中止しました。正しいページを開き、選び直してください。',
+  timeout: '制限時間を過ぎたため中止しました。選び直して、60秒以内に対象をクリックしてください。',
+  target: '設定した対象が、ページ上で置き換わったか変化したため中止しました。ページを確認して選び直してください。',
+  paused: '一時停止中は対象を選べません。対象のウィンドウに戻り、再開の表示を待ってください。',
   assigned: 'このCSV列はすでに対応付けられています。他の列を選ぶか、「中止」して対応付けをやり直してください。',
   column: '先にCSVの転記元の列を選んでください。',
   limit: '対象をこれ以上設定できません。「中止」して設定し直してください。',
   halted: '一部入力または結果不明で停止したため、対象を選べません。対象ページの状態を確認してください。',
   busy: '別の操作中は対象を選べません。現在の処理を終了してから選び直してください。',
 });
+const pausedText = '一時停止中：対象のウィンドウから離れています。戻ると、同じページと対象かを確かめてから続けられます。戻るためのクリックでは何も選ばれません。制限時間は進んでいます。';
 const evidenceRoles = ['key','receipt','state','nonce','echo'];
 // How a chosen element is named on screen: mark number, kind, and a short name
 // only for controls. The name came from the page and is shown as text only.
@@ -75,7 +86,7 @@ const listeners=new Set(), emitted=()=> {
     { ...preflightProblem, message: notices[preflightProblem.code] } : null;
   const snapshot={mappings:s?.entries?.map(x=>({id:x.id,kind:x.kind==='input'?'fill':x.kind,
     columnId:x.kind==='input'?x.map:undefined,label:targetText(x)}))??[],
-    halted:needsReview,reviewed:Boolean(s?.reviewed),reviewNotice,
+    paused:s?.paused?pausedText:'',halted:needsReview,reviewed:Boolean(s?.reviewed),reviewNotice,
     stage:s?.stage??null,pickingStepId:s?.pickingId??null,allowRegister:true,problem,pickFeedback};
   for (const fn of listeners) { try { fn(snapshot); } catch {} }
 };
@@ -106,11 +117,11 @@ function refreshColumns() {
 }
 function state() {
   refreshColumns();
-  const s = live, stage = s?.stage;
-  $('webPick').disabled = needsReview || (s !== null && stage !== 'mapping') ||
+  const s = live, stage = s?.stage, paused = Boolean(s?.paused);
+  $('webPick').disabled = needsReview || paused || (s !== null && stage !== 'mapping') ||
     (role()==='input' && (!Number.isSafeInteger(selected()) || selected()<=0 || columnUsed(selected())));
   $('webColumn').hidden=role()!=='input';
-  $('webPrepare').disabled=needsReview || stage!=='mapping' || !s?.entries.length;
+  $('webPrepare').disabled=needsReview || paused || stage!=='mapping' || !s?.entries.length;
   for (const id of bindingControls) $(id).disabled=Boolean(s && stage!=='mapping');
   $('webVerifyReceipt').disabled=stage!=='pending-receipt';
   $('webRegisterConsent').disabled=stage!=='ready';
@@ -143,7 +154,8 @@ function finish(code, message) {
   $('webRegisterConsent').checked=false;
   $('webRegisterMode').value='manual';
   if (s?.active && code === 'partial') s.machine.workerPartial(s.active.token, 'invalid-result');
-  else if (s?.active && ['target', 'blank', 'value', 'permission', 'context'].includes(code))
+  else if (s?.active && ['target', 'blank', 'value', 'permission', 'context',
+    'tab-switched', 'window-switched', 'navigated', 'timeout'].includes(code))
     s.machine.workerNotRun(s.active.token, 'scope');
   s?.machine?.stop(code === 'cancel' ? 'stopped' : 'scope');
   if (code === 'unknown' || code === 'partial') needsReview = true;
@@ -167,17 +179,28 @@ function read(s, message) {
         columns: row.cells.map(([id]) => id) })), s.generation);
     return finish(message.code);
   }
+  // Leaving the window only pauses choosing and setting up. The router confirms
+  // the same window, tab, page and targets before it reports "resumed".
+  if (['paused', 'resumed'].includes(message?.kind) && ['selecting', 'mapping', 'preflight'].includes(s.stage)) {
+    s.paused = message.kind === 'paused';
+    if (reviewNotice === pausedText) reviewNotice = '';
+    if (pickFeedback?.text === pickNotices.paused) pickFeedback = null;
+    say(s.paused ? pausedText : s.stage === 'selecting' ? pickNotices.selecting : '再開しました。設定した対象はそのまま使えます。続けてください。');
+    return state();
+  }
+  // Cancelled, but the page had already answered: only the confirmed cancel counts.
+  if (s.cancelling && s.stage === 'selecting' && message?.kind === 'mapped') return;
   if (message?.kind === 'bound' && s.stage === 'binding' && typeof message.origin === 'string') {
     s.stage = 'selecting';
     s.origin = message.origin;
     say(pickNotice(s.pickingId, 'selecting'));
   } else if (message?.kind==='pick-cancelled' && s.stage==='selecting') {
     say(pickNotice(s.pickingId, s.repick ? 'cancel-kept' : 'cancel'));
-    s.stage='mapping'; s.pickingId=null;
+    s.stage='mapping'; s.pickingId=null; s.cancelling=false;
   } else if (message?.kind === 'rejected' && s.stage === 'selecting' && message.column === s.column) {
     pickNotice(s.pickingId, s.repick ? 'rejected-kept' : 'rejected');
     s.stage = 'mapping';
-    s.pickingId=null;
+    s.pickingId=null; s.cancelling=false;
     say('この欄は対象外または重複です。選び直すか中止してください。');
   } else if (message?.kind === 'mapped' && s.stage === 'selecting' && message.column === s.column &&
       Object.hasOwn(labels, message.field)) {
@@ -226,6 +249,7 @@ async function pick(pickRole=role(),id='web-'+nextStep++,columnId=selected()) {
   if ($('webPane').hidden || !Object.hasOwn(labels,pickRole)&&pickRole!=='input') return false;
   if (needsReview) return refusePick(id, 'halted');
   if (live && live.stage !== 'mapping') return refusePick(id, 'busy');
+  if (live?.paused) return refusePick(id, 'paused');
   if (pickRole==='input' && (!Number.isSafeInteger(columnId)||columnId<1)) return refusePick(id, 'column');
   if (pickRole==='input' && columnUsed(columnId, id)) return refusePick(id, 'assigned');
   // Selecting again for the same step (or receipt role) takes over its key, so
@@ -272,6 +296,7 @@ function review(steps){
   const refuse=text=>{ reviewNotice=text; say(text); state(); return false; };
   if (needsReview) return refuse(pickNotices.halted);
   if (!s) return refuse('対象の対応付けがありません。各手順で「画面の対象を選ぶ」を押して選び直してください。');
+  if (s.paused) return refuse(pausedText);
   if (s.stage!=='mapping') return refuse(['binding','selecting'].includes(s.stage) ?
     '対象の選択を終えてから、もう一度押してください。' : '照合または実行の途中です。変更する場合は「中止」を押してください。');
   if (!Array.isArray(steps)||!steps.length||steps.length>24||new Set(steps.map(x=>x?.id)).size!==steps.length)
@@ -311,7 +336,10 @@ window.csvbroinComboWorkflow=Object.freeze({
     if (!live && preflightProblem) { preflightProblem = null; state(); }
   },cancelPick(){
     if (live?.stage==='binding') finish('cancel');
-    else if (live?.stage==='selecting') post(live,{action:'cancel-pick'});
+    else if (live?.stage==='selecting' && !live.cancelling) {
+      live.cancelling=true; // First: the answer may come at once.
+      post(live,{action:'cancel-pick'});
+    }
   },subscribe(fn) { listeners.add(fn); emitted(); return ()=>listeners.delete(fn); }
 });
 function stopEarly() { if (live?.stage === 'binding') finish('context'); }
@@ -321,7 +349,7 @@ chrome.tabs.onUpdated.addListener((_tab, info) => {
 });
 $('webPrepare').onclick = () => {
   const s = live;
-  if (s?.stage!=='mapping'||!s.entries.length) return;
+  if (s?.stage!=='mapping'||s.paused||!s.entries.length) return;
   if (listedSteps.length && !s.reviewed) {
     say('手順をまだ確認していません。「操作設定」の「実行前確認へ」を押してから照合してください。'); return;
   }

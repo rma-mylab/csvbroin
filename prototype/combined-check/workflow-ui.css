@@ -9,8 +9,8 @@
 .workflow-list li{margin:3px 0;min-width:0}
 .workflow-list button{width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:start}
 .workflow-list button[aria-pressed=true]{background:#edf4ff;border:2px solid #274e7b;font-weight:bold;color:#15273b}
-.workflow-detail,.workflow-problem{border:1px solid #8699ad;border-radius:8px;padding:8px;margin-block:8px}
+.workflow-detail,.workflow-problem,.workflow-paused{border:1px solid #8699ad;border-radius:8px;padding:8px;margin-block:8px}
 .workflow-detail h3{margin:0;font-size:1rem}
 .workflow-detail button{margin:2px 4px 2px 0}
 .workflow-detail select{display:block;width:100%}
-.workflow-problem{border-color:#933819;background:#fff3ef;color:#713018}
+.workflow-problem,.workflow-paused{border-color:#933819;background:#fff3ef;color:#713018}

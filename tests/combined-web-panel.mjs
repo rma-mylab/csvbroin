@@ -471,3 +471,87 @@ test('the former controls show the mark and kind of what they chose', async () =
   ui.point('field', 'text', { shape: 'input', name: '品名' });
   assert.deepEqual(ui.$('webMappings').children.map(x => x.textContent), ['1列目 → 印1：入力欄「品名」']);
 });
+
+// ---- Why it stopped, pausing, and a cancel that crosses the choice ----
+test('each reason for stopping is explained with the next step, while choosing and after the check', async () => {
+  const words = { 'tab-switched': /別のタブに切り替えた.*対象のタブに戻り/, 'window-switched': /別のウィンドウやアプリに移った.*対象のウィンドウに戻り/,
+    navigated: /ページが移動したか、読み込み直された.*選び直して/, timeout: /制限時間を過ぎた.*選び直し/, context: /接続が変わったため/ };
+  for (const [code, text] of Object.entries(words)) {
+    const ui = await open();
+    ui.add('click');
+    ui.press('画面の対象を選ぶ');
+    ui.reply({ kind: 'end', code });
+    assert.match(ui.$('webStatus').textContent, text);
+    ui.choose('button');
+    review(ui);
+    prepare(ui);
+    ui.reply({ kind: 'checked' });
+    ui.$('webStart').onclick();
+    ui.reply({ kind: 'end', code }); // Refused before anything was sent to the page.
+    assert.match(ui.$('webStatus').textContent, text);
+    assert.deepEqual(ui.list(), ['クリック｜選び直しが必要']);
+    ui.press('画面の対象を選ぶ'); // Nothing was run, so it may be set up again.
+  }
+});
+
+test('a pause is shown, blocks choosing and checking, keeps every target, and ends with the confirmation', async () => {
+  const ui = await open();
+  ui.add('click');
+  ui.choose('button');
+  ui.reply({ kind: 'paused' });
+  assert.match(ui.text(), /一時停止中：.*戻ると.*続けられます/);
+  assert.match(ui.$('webStatus').textContent, /一時停止中/);
+  assert.deepEqual(ui.list(), ['クリック｜印1：ボタン']);
+  for (const name of ['画面の対象を選ぶ', '実行前確認へ']) assert.equal(Boolean(ui.button(name).disabled), true, name);
+  assert.equal(ui.$('webPrepare').disabled, true);
+  assert.equal(ui.$('webPick').disabled, true);
+  assert.equal(ui.$('webCancel').disabled, false);
+  const sent = ui.page.sent.length;
+  prepare(ui);
+  assert.equal(await window.csvbroinComboWorkflow.pick('click', 'workflow-1'), false);
+  assert.equal(window.csvbroinComboWorkflow.review([{ id: 'workflow-1', kind: 'click' }]), false);
+  assert.equal(ui.page.sent.length, sent);
+  ui.reply({ kind: 'resumed' });
+  assert.doesNotMatch(ui.text(), /一時停止中：/);
+  review(ui);
+  prepare(ui);
+  assert.deepEqual(ui.prepared(), ['click:button']);
+
+  const choosing = await open();
+  choosing.add('click');
+  choosing.press('画面の対象を選ぶ');
+  choosing.reply({ kind: 'paused' });
+  assert.match(choosing.text(), /一時停止中：/);
+  choosing.reply({ kind: 'resumed' });
+  choosing.point('button');
+  assert.deepEqual(choosing.list(), ['クリック｜印1：ボタン']);
+});
+
+test('a choice that was already cancelled in the panel never takes effect', async () => {
+  const ui = await open();
+  ui.add('click');
+  ui.choose('old', undefined, { shape: 'button', name: '旧' });
+  ui.press('画面の対象を選ぶ');
+  const receive = ui.page.receive, held = [];
+  ui.page.receive = message => held.push(message); // Both answers are still under way.
+  ui.press('対象選択を取り消す');
+  ui.press('対象選択を取り消す');
+  ui.page.receive = receive;
+  assert.equal(held.length, 1, 'one cancel is sent once');
+  ui.reply({ kind: 'mapped', column: '1', field: 'click', shape: 'button', name: '新' });
+  assert.deepEqual(ui.list(), ['クリック｜印1：ボタン「旧」']);
+  assert(ui.button('対象選択を取り消す'), 'still waiting for the confirmed cancel');
+  ui.reply(held[0]);
+  assert.deepEqual(ui.list(), ['クリック｜印1：ボタン「旧」']);
+  assert.match(ui.text(), /以前に選んだ対象のまま/);
+  ui.choose('next', undefined, { shape: 'button', name: '次' });
+  assert.deepEqual(ui.list(), ['クリック｜印1：ボタン「次」']);
+});
+
+test('the panel says that the cover takes clicks and how to remove it', async () => {
+  const ui = await open();
+  ui.add('click');
+  ui.choose('button');
+  assert.match(ui.text(), /透明な覆いがページへのクリックを受け止めます。外すには、ページをクリックして Esc を押します/);
+  assert.doesNotMatch(ui.text(), /邪魔になりません/);
+});
