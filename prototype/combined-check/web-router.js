@@ -1,9 +1,13 @@
-// Source for the combined private kit. Its only write protocol is a value
-// in an explicitly requested row. The fictional receipt router is separate.
+// Private kit; one bound top document, with the fictional receipt router separate.
 function createComboWebRouter({ panelUrl, isDemoBusy }) {
   const windowValid = id => Number.isInteger(id) && id >= 0;
   /* COMBO_PANEL_SCOPE */
   const live = new Set();
+  const roles = ['input','click','scroll','register','key','receipt','state'];
+  function pickValid(column,role) {
+    return roles.includes(role) && (role === 'input' ?
+      Number.isSafeInteger(column) && column > 0 : typeof column === 'string' && /^[1-9][0-9]?$/.test(column));
+  }
   function tell(s, message) {
     if (!live.has(s)) return;
     try { s.port.postMessage(message); } catch { finish(s, 'context', false); }
@@ -13,7 +17,7 @@ function createComboWebRouter({ panelUrl, isDemoBusy }) {
     clearTimeout(s.timer);
     try { s.page?.disconnect(); } catch {}
     if (notify) {
-      try { s.port.postMessage({ kind: 'end', code: s.sent && !['partial', 'target', 'blank', 'value'].includes(code) ? 'unknown' : code }); }
+      try { s.port.postMessage({ kind: 'end', code: s.sent && !['partial', 'target', 'blank', 'value','receipt'].includes(code) ? 'unknown' : code }); }
       catch {}
     }
   }
@@ -38,8 +42,11 @@ function createComboWebRouter({ panelUrl, isDemoBusy }) {
   function receive(s, m) {
     if (!live.has(s)) return;
     if (m?.kind === 'end') {
-      const code = ['cancel', 'context', 'target', 'value', 'blank', 'partial', 'unknown'].includes(m.code) ? m.code : 'context';
+      const code = ['cancel', 'context', 'target', 'value', 'blank', 'partial', 'unknown','receipt'].includes(m.code) ? m.code : 'context';
       return finish(s, code);
+    }
+    if (s.stage === 'selecting' && m?.kind === 'pick-cancelled') {
+      s.stage = 'mapping'; expire(s,300000); return tell(s,{kind:'pick-cancelled'});
     }
     if (s.stage === 'selecting' && m?.kind === 'rejected' && m.column === s.column) {
       s.stage = 'mapping';
@@ -47,7 +54,7 @@ function createComboWebRouter({ panelUrl, isDemoBusy }) {
       return tell(s, { kind: 'rejected', column: m.column });
     }
     if (s.stage === 'selecting' && m?.kind === 'mapped' && m.column === s.column &&
-        ['text', 'textarea', 'select'].includes(m.field)) {
+        (s.role === 'input' ? ['text', 'textarea', 'select'].includes(m.field) : m.field === s.role)) {
       s.stage = 'mapping';
       expire(s, 300000);
       return tell(s, { kind: 'mapped', column: m.column, field: m.field });
@@ -58,6 +65,14 @@ function createComboWebRouter({ panelUrl, isDemoBusy }) {
       expire(s, 300000);
       return tell(s, { kind: 'checked' });
     }
+    if (s.stage === 'applying' && m?.kind === 'pending-receipt' && m.position === s.position) {
+      s.stage = 'pending-receipt'; expire(s,120000);
+      return tell(s,{kind:'pending-receipt',position:m.position});
+    }
+    if (s.stage === 'applying' && m?.kind === 'registered' && m.position === s.position) {
+      s.sent = false; s.stage = 'ready'; ++s.position; expire(s,300000);
+      return tell(s,{kind:'registered',position:m.position});
+    }
     if (s.stage === 'applying' && m?.kind === 'filled' && m.position === s.position) {
       s.sent = false;
       s.stage = 'ready';
@@ -67,8 +82,8 @@ function createComboWebRouter({ panelUrl, isDemoBusy }) {
     }
     finish(s, 'context');
   }
-  async function bind(s, hint, column) {
-    if (isDemoBusy() || !Number.isSafeInteger(column) || column < 1) throw Error('context');
+  async function bind(s, hint, column, role) {
+    if (isDemoBusy() || !pickValid(column,role)) throw Error('context');
     const own = await panelWindow(s.port.sender, hint);
     if (!live.has(s)) throw Error('context');
     s.windowId = own.windowId;
@@ -93,9 +108,10 @@ function createComboWebRouter({ panelUrl, isDemoBusy }) {
     page.onMessage.addListener(m => receive(s, m));
     s.stage = 'selecting';
     s.column = column;
+    s.role = role;
     expire(s, 60000);
     tell(s, { kind: 'bound', origin: s.origin });
-    page.postMessage({ action: 'begin', url: s.url, column });
+    page.postMessage({ action: 'begin', url: s.url, column, role });
   }
   function connect(port) {
     if (port.name !== 'combo-web-panel') return false;
@@ -112,12 +128,22 @@ function createComboWebRouter({ panelUrl, isDemoBusy }) {
       try {
         if (m?.action === 'bind' && s.stage === 'initial') {
           s.stage = 'binding';
-          await bind(s, m.hint, m.column);
+          await bind(s, m.hint, m.column, m.role ?? 'input');
         } else if (m?.action === 'select' && s.stage === 'mapping' &&
-            Number.isSafeInteger(m.column) && m.column > 0) {
+            pickValid(m.column,m.role ?? 'input')) {
           s.column = m.column;
+          s.role = m.role ?? 'input';
           s.stage = 'checking';
-          await dispatch(s, { action: 'select', column: m.column }, 'selecting', 60000);
+          await dispatch(s, { action: 'select', column: m.column, role: s.role }, 'selecting', 60000);
+        } else if (m?.action === 'cancel-pick' && s.stage === 'selecting') {
+          s.page.postMessage({action:'cancel-pick'});
+        } else if (m?.action === 'workflow' && s.stage === 'mapping' && Array.isArray(m.steps) &&
+            m.steps.length > 0 && m.steps.length <= 24 && Array.isArray(m.rows) && m.rows.length <= 20) {
+          s.stage = 'checking';
+          await dispatch(s,{action:'workflow',steps:m.steps,rows:m.rows,registration:m.registration},'preflight',10000);
+        } else if (m?.action === 'receipt' && s.stage === 'pending-receipt' && m.position === s.position) {
+          s.stage = 'checking';
+          await dispatch(s,{action:'receipt',position:m.position},'applying',8000);
         } else if (m?.action === 'preflight' && s.stage === 'mapping' && Array.isArray(m.rows) &&
             m.rows.length > 0 && m.rows.length <= 20) {
           s.stage = 'checking';
@@ -140,6 +166,7 @@ function createComboWebRouter({ panelUrl, isDemoBusy }) {
     for (const s of live) if (s.tabId === id || (s.tabId === undefined &&
         (s.windowId === undefined || tab?.windowId === s.windowId))) finish(s, 'context');
   });
+  chrome.tabs.onDetached.addListener(id => { for (const s of live) if (s.tabId === id) finish(s,'context'); });
   chrome.tabs.onRemoved.addListener(id => { for (const s of live) if (s.tabId === id) finish(s, 'context'); });
   chrome.windows.onFocusChanged.addListener(id => { for (const s of live) if (s.windowId !== id) finish(s, 'context'); });
   chrome.permissions.onRemoved.addListener(() => { for (const s of live) finish(s, 'permission'); });

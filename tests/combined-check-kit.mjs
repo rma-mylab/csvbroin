@@ -15,15 +15,21 @@ function slice(text, start, end) {
   assert(a >= 0 && b > a);
   return text.slice(a, b);
 }
-const web = '<section id="webPane" hidden aria-label="通常Web転記"><h2>通常Web転記（登録なし）</h2>' +
-  '<p>許可されている練習画面と架空値だけ。入力イベントにページが反応することがあります。欄が空でない場合は停止します。</p>' +
+const web = '<section id="webPane" hidden aria-label="通常Web転記"><h2>通常Webの転記・操作</h2>' +
+  '<p>許可された練習画面と架空値だけ。クリックや入力でページが処理を行うことがあります。欄が空でない場合は停止します。</p>' +
   '<p><button id="webGrant">ChromeでHTTP(S)を許可</button> <button id="webRevoke">HTTP(S)の許可を取り消す</button></p>' +
   '<p id="webPermission" role="status"></p>' +
+  '<section data-workflow-root aria-label="手順の編集"></section>' +
+  '<label>操作 <select id="webKind"><option value="input">入力</option><option value="click">クリック</option><option value="scroll">スクロール</option><option value="register">登録</option><option value="key">受付の行キーを指定</option><option value="receipt">受付番号を指定</option><option value="state">確定状態の表示欄を指定</option></select></label>' +
+  '<details><summary>登録を含む場合の照合設定</summary><p>業務上の確定を示す3項目を選び、表示文字と対応する行キー列を指定します。同じ画面内の確定表示のみ対応します。</p>' +
+  '<label>照合に使う列 <select id="webKeyColumn"></select></label><label>確定時の表示文字 <input id="webFinalText" maxlength="120"></label>' +
+  '<label>登録方法 <select id="webRegisterMode"><option value="manual">手動</option><option value="auto">自動</option></select></label></details>' +
   '<label>データの列 <select id="webColumn"></select></label> <button id="webPick" disabled>対応する欄を指定</button>' +
   '<ul id="webMappings"></ul><label>範囲 <select id="webRange"><option value="selected">選択行</option><option value="all">全行（20行まで）</option></select></label>' +
   '<p><button id="webPrepare" disabled>転記前に照合</button> <button id="webCancel" disabled>中止</button></p>' +
   '<p id="webStatus" role="status">データを読み込み、対象欄を割り当ててください。</p><pre id="webPreview" hidden></pre>' +
-  '<p><button id="webStart" disabled>この行の転記を開始</button> <button id="webNext" disabled>空欄を確認して次行を転記</button></p></section>\n';
+  '<p><label><input type="checkbox" id="webRegisterConsent" disabled>対象・件数を確認し、登録を含む実行を承認する</label></p>' +
+  '<p><button id="webStart" disabled>この手順を開始</button> <button id="webNext" disabled>空欄を確認して次行へ</button> <button id="webVerifyReceipt" disabled>受付を確認</button></p></section>\n';
 
 export async function buildCombinedCheck(root) {
   const { extension } = await buildOfflineRegistrationCheck(root);
@@ -38,7 +44,7 @@ export async function buildCombinedCheck(root) {
   manifest.permissions = fixed.permissions;
   manifest.optional_host_permissions = fixed.optional_host_permissions;
   manifest.name = 'csvbroin | Web転記と架空受付の私的検証';
-  manifest.description = '通常Webへの明示転記と、同梱画面の架空受付を試す非配布キット。実業務の登録はできません。';
+  manifest.description = '通常Webの転記・操作と同梱架空受付を、練習画面と架空データで試す非配布キット。';
   await write('manifest.json', JSON.stringify(manifest, null, 2) + '\n');
 
   const workerSource = (await readFile(new URL('worker.js', ordinaryWeb), 'utf8')).replace(/\r\n/g, '\n');
@@ -50,7 +56,9 @@ export async function buildCombinedCheck(root) {
     ['web-surface.js', 'combo-web-surface.js', '/* COMBO_FIELD_SCOPE */', fields],
   ]) {
     const source = (await readFile(new URL(input, local), 'utf8')).replace(/\r\n/g, '\n');
-    const compiled = swap(source, token, value);
+    const pure = input==='web-surface.js' ? (await Promise.all(['web-receipt.mjs','web-workflow.mjs'].map(async name =>
+      (await readFile(new URL(name,local),'utf8')).replace(/^export (?=function )/gm,'')))).join('\n') : '';
+    const compiled = swap(source, token, value+'\n'+pure);
     // Validate the generated classic script, not just the source template.
     assert.doesNotThrow(() => new Function(compiled), output + ' must parse');
     await write(output, compiled);
@@ -68,7 +76,7 @@ export async function buildCombinedCheck(root) {
   html = swap(html, '<button id="runTab" aria-controls="runPane" aria-pressed="false">試験実行</button>',
     '<button id="runTab" aria-controls="runPane" aria-pressed="false">同梱架空受付</button>' +
     '<button id="webTab" aria-controls="webPane" aria-pressed="false">通常Web転記</button>');
-  html = swap(html, '</head>', '<script type="module" src="combo-web-panel.mjs"></script></head>');
+  html = swap(html, '</head>', '<link rel="stylesheet" href="workflow-ui.css"><script type="module" src="combo-workflow-entry.mjs"></script></head>');
   html = swap(html, '  <footer>', '  ' + web + '  <footer>');
   await write('panel.html', html);
 
@@ -87,6 +95,9 @@ export async function buildCombinedCheck(root) {
       "['dataTab', 'opsTab', 'planTab', 'runTab', 'webTab'].map($)"));
   }
   await write('combo-web-panel.mjs', (await readFile(new URL('web-panel.mjs', local), 'utf8')).replace(/\r\n/g, '\n'));
+  for (const name of ['workflow-ui.css', 'workflow-ui.mjs', 'workflow-adapter.mjs', 'combo-workflow-entry.mjs']) {
+    await write(name, (await readFile(new URL(name, local), 'utf8')).replace(/\r\n/g, '\n'));
+  }
   await writeFile(join(root, 'README.txt'), (await readFile(new URL('README.txt', local), 'utf8')).replace(/\r\n/g, '\n'));
   return { root, extension };
 }
