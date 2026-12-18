@@ -325,6 +325,12 @@ export async function verifyComboWeb({ context, ungranted, grantedOrigin, csv, u
       await act('csv','品名,メモ,地区\nREPLACEMENT,,N\nSAMPLE-002,,S\n');
       await until(()=>view.evaluate(()=>{
         const side=chrome.extension.getViews().find(w=>w!==window&&w.location.href===location.href);
+        return Boolean(side?.document.getElementById('confirm')?.open &&
+          side.document.getElementById('accept')?.textContent==='入れ替える');
+      }), 'replacement CSV confirmation was not shown');
+      await act('click','accept');
+      await until(()=>view.evaluate(()=>{
+        const side=chrome.extension.getViews().find(w=>w!==window&&w.location.href===location.href);
         return Boolean(side?.document.getElementById('grid')?.textContent.includes('REPLACEMENT'));
       }), 'replacement CSV generation did not appear');
     },
