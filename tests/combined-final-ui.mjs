@@ -1,0 +1,208 @@
+import assert from 'node:assert/strict';
+
+// Called by the final ZIP's existing Windows browser session. It drives
+// the real native side-panel document, never the viewer tab itself.
+async function ui(viewer, command, value) {
+  return viewer.evaluate(({ command, value }) => {
+    const side = chrome.extension.getViews().filter(entry => entry !== window && entry.location.href === location.href);
+    if (side.length !== 1 || side[0].document.readyState !== 'complete') return null;
+    const root = side[0].document.querySelector('[data-workflow-root]');
+    if (!root || root.hidden || !root.getClientRects().length) return null;
+    function onlyButton(selector, exact) {
+      const matches = [...root.querySelectorAll(selector)].filter(
+        button => button.getClientRects().length && (exact === undefined || button.textContent.trim() === exact));
+      if (matches.length !== 1 || matches[0].disabled) throw Error('Not one enabled workflow control: ' + selector);
+      return matches[0];
+    }
+    switch (command) {
+      case 'button': onlyButton('button', value).click(); break;
+      case 'kind': onlyButton('[data-workflow-kind="' + value + '"]').click(); break;
+      case 'pick': onlyButton('[data-workflow-pick]').click(); break;
+      case 'column': {
+        const select = root.querySelector('section[aria-label="選択中の手順の設定"] select');
+        const options = [...(select?.options ?? [])].filter(option => option.textContent.startsWith(value + '列'));
+        if (options.length !== 1 || select.disabled) throw Error('Native workflow column is unavailable');
+        select.value = options[0].value;
+        select.dispatchEvent(new side[0].Event('change'));
+        break;
+      }
+    }
+    const details = root.querySelectorAll('section[aria-label="選択中の手順の設定"]');
+    return {
+      active: root.querySelector('[aria-current="step"]')?.textContent.trim(),
+      dataAbsent: side[0].document.getElementById('workspace')?.hidden === true,
+      details: details.length,
+      columnSelectors: [...details].flatMap(detail => [...detail.querySelectorAll('select')]).filter(
+        select => select.getClientRects().length).length,
+      list: [...root.querySelectorAll('button[data-workflow-selected]')].map(button => button.textContent),
+      detail: (details[0]?.textContent ?? ''),
+      problem: root.querySelector('.workflow-problem')?.textContent ?? '',
+    };
+  }, { command, value });
+}
+
+export async function verifyCombinedWorkflowUi({ viewer, page, until, buttonSelector, scrollSelector, readEffects }) {
+  const get = () => ui(viewer);
+  const click = name => ui(viewer, 'button', name);
+  const add = async kind => {
+    await click('＋手順を追加');
+    await ui(viewer, 'kind', kind);
+    const state = await get();
+    assert.equal(state.details, 1);
+    assert.equal(state.columnSelectors, 0);
+  };
+  const startPicker = async () => {
+    await ui(viewer, 'pick');
+    await until(() => page.evaluate(() => [...document.documentElement.children].some(
+      node => node.style?.cursor === 'crosshair')), 'native workflow selection did not enter picker');
+  };
+  const choose = async selector => {
+    await page.locator(selector).scrollIntoViewIfNeeded();
+    await startPicker();
+    const target = await page.locator(selector).boundingBox();
+    assert(target, 'the synthetic workflow target is not visible');
+    await page.mouse.click(target.x + target.width / 2, target.y + target.height / 2);
+    await until(async () => (await get())?.detail.includes('Webの対象：') &&
+      !(await get()).detail.includes('Webの対象：未選択'), 'workflow did not display the chosen target');
+  };
+  await until(async () => (await get())?.active === '操作設定', 'final ZIP did not mount native workflow setup');
+  assert.deepEqual((await get()).list, []);
+  assert((await get()).dataAbsent, 'the click-only/scroll-only smoke must start without CSV');
+  await add('click');
+  await choose(buttonSelector);
+  const first = (await get()).list[0];
+  assert.match(first, /クリック/);
+  assert.doesNotMatch(first, /対象の欄を選択/);
+
+  await add('scroll');
+  await startPicker();
+  await click('対象選択を取り消す');
+  await until(async () => !(await get())?.detail.includes('ページに枠が出た対象を選んでください。') &&
+    !await page.evaluate(() => [...document.documentElement.children].some(node => node.style?.cursor === 'crosshair')),
+  'workflow picker did not cancel');
+  assert.equal((await get()).list[0], first, 'cancellation changed an unrelated configured step');
+
+  await choose(scrollSelector);
+  assert.deepEqual(await readEffects(), [], 'choosing click and scroll targets must have no page effects');
+  await click('実行前確認へ');
+  await until(async () => (await get())?.active === '実行前確認', 'configured steps did not reach explicit review');
+  assert.deepEqual(await readEffects(), [], 'review without an explicit start must not operate the page');
+  console.log('COMBO_FINAL_WORKFLOW_PASS: native ZIP panel, click and scroll require no CSV column, cancel keeps another step, review applies no effects');
+}
+
+export async function verifyCombinedWorkflowCellReturn({ viewer, until, rowNumber, columnNumber, readEffects }) {
+  await until(async () => (await ui(viewer))?.active === '実行前確認', 'workflow did not show a row/column issue');
+  await ui(viewer, 'button', '該当セルへ戻る');
+  await until(async () => {
+    return await viewer.evaluate(({ rowNumber, columnNumber }) => {
+      const side = chrome.extension.getViews().filter(entry => entry !== window && entry.location.href === location.href);
+      if (side.length !== 1 || side[0].document.getElementById('dataPane')?.hidden) return false;
+      const panel = side[0].document;
+      const selected = panel.querySelector('#grid td.current button');
+      return selected != null && selected === panel.activeElement &&
+        selected.getAttribute('aria-label')?.startsWith(rowNumber + '行・' + columnNumber + '列 ');
+    }, { rowNumber, columnNumber });
+  }, 'workflow did not return to the exact input cell');
+  assert.deepEqual(await readEffects(), [], 'returning to an input cell must not touch the website');
+  console.log('COMBO_FINAL_CELL_RETURN_PASS: preflight report returns to exact data cell with no page effects');
+}
+
+// Confirm a human handoff without receipt support, distinct from verified
+// manual/automatic receipt on the separate correlated fixture.
+export async function verifyCombinedManualHandoff({ viewer, page, registrationSelector, until,
+  preparedValue, inputSelector, readRegistrationCount }) {
+  const act = (start = false) => viewer.evaluate(start => {
+    const side = chrome.extension.getViews().filter(entry => entry !== window && entry.location.href === location.href);
+    if (side.length !== 1) return null;
+    const panel = side[0].document;
+    const begin = panel.getElementById('webStart');
+    if (start) {
+      if (!begin || !begin.getClientRects().length || begin.disabled) throw Error('No eligible human-handoff start control');
+      begin.click();
+    }
+    return {
+      mode: panel.getElementById('webRegisterMode').value,
+      status: panel.getElementById('webStatus').textContent,
+      start: !begin.disabled,
+      next: !panel.getElementById('webNext').disabled,
+      canVerify: !panel.getElementById('webVerifyReceipt').disabled,
+    };
+  }, start);
+  const before = await act();
+  assert.equal(before.mode, 'handoff');
+  assert(before.start);
+  assert.equal(await readRegistrationCount(), 0);
+  assert.equal(await page.locator(inputSelector).inputValue(), '');
+  await act(true);
+  await until(async () => (await act())?.status.includes('受付は未確認です'), 'unverified registration did not hand off to the user');
+  assert.equal(await page.locator(inputSelector).inputValue(), preparedValue);
+  assert.equal(await readRegistrationCount(), 0, 'the extension registered despite human handoff');
+  const verifyStop = async () => {
+    const done = await act();
+    assert.match(done.status, /受付は未確認です/);
+    assert.doesNotMatch(done.status, /受付を照合|登録に成功/);
+    assert(!done.next && !done.canVerify && !done.start);
+  };
+  await verifyStop();
+  await page.locator(registrationSelector).click(); // The user, not the extension.
+  await until(async () => (await readRegistrationCount()) === 1, 'synthetic manual button did not respond');
+  await verifyStop();
+  console.log('COMBO_FINAL_HANDOFF_PASS: only the user registers without receipt support, no success, next row or retry');
+}
+
+// In a stale-generation case the previously rendered control must also fail
+// closed even if its event handler is invoked after the table is replaced.
+export async function verifyCombinedStaleCellReturn({ viewer, replaceTable, reopenSetup, until, readEffects }) {
+  const captured = await viewer.evaluate(() => {
+    const side = chrome.extension.getViews().find(entry => entry !== window && entry.location.href === location.href);
+    const buttons = [...(side?.document.querySelectorAll('[data-workflow-root] button') ?? [])].filter(button =>
+      button.textContent.trim() === '該当セルへ戻る' && button.getClientRects().length && !button.disabled);
+    if (!side || buttons.length !== 1) return false;
+    side.csvbroinTestOldReturn = () => buttons[0].click();
+    return true;
+  });
+  assert(captured, 'the first table did not offer a live return control');
+  try {
+    await replaceTable();
+    await reopenSetup();
+    await until(async () => (await ui(viewer))?.active === '操作設定', 'old preflight issue survived replacing the table');
+    const result = await viewer.evaluate(() => {
+      const side = chrome.extension.getViews().find(entry => entry !== window && entry.location.href === location.href);
+      if (!side?.csvbroinTestOldReturn) return null;
+      const view = side.document;
+      const current = () => {
+        const cell = view.querySelector('#grid td.current');
+        return { web: !view.getElementById('webPane').hidden, row: cell?.dataset.row, column: cell?.dataset.column };
+      };
+      const before = current();
+      side.csvbroinTestOldReturn();
+      return { before, after: current() };
+    });
+    assert(result?.before.web);
+    assert.deepEqual(result.after, result.before, 'stale preflight control routed to the replacement table');
+    assert.deepEqual(await readEffects(), []);
+    console.log('COMBO_FINAL_STALE_CELL_PASS: replacing the table invalidates both the old issue and its return handler');
+  } finally {
+    await viewer.evaluate(() => {
+      const side = chrome.extension.getViews().find(entry => entry !== window && entry.location.href === location.href);
+      if (side) delete side.csvbroinTestOldReturn;
+    });
+  }
+}
+
+export async function prepareCombinedInvalidCell({ viewer, page, until, startChecks }) {
+  const click = name => ui(viewer, 'button', name);
+  await click('＋手順を追加');
+  await ui(viewer, 'kind', 'fill');
+  await ui(viewer, 'column', 'C');
+  await ui(viewer, 'pick');
+  await until(() => page.evaluate(() => [...document.documentElement.children].some(
+    node => node.style?.cursor === 'crosshair')), 'column C mapping did not begin');
+  const box = await page.locator('#region').boundingBox();
+  assert(box);
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await until(async () => (await ui(viewer))?.list.some(step => /選択肢/.test(step)), 'column C did not map');
+  await click('実行前確認へ');
+  await startChecks();
+  await until(async () => (await ui(viewer))?.problem.includes('2行目・3列目：'), 'Web preflight did not report row 2, column 3');
+}

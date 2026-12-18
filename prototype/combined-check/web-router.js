@@ -12,12 +12,12 @@ function createComboWebRouter({ panelUrl, isDemoBusy }) {
     if (!live.has(s)) return;
     try { s.port.postMessage(message); } catch { finish(s, 'context', false); }
   }
-  function finish(s, code, notify = true) {
+  function finish(s, code, notify = true, issue = null) {
     if (!live.delete(s)) return;
     clearTimeout(s.timer);
     try { s.page?.disconnect(); } catch {}
     if (notify) {
-      try { s.port.postMessage({ kind: 'end', code: s.sent && !['partial', 'target', 'blank', 'value','receipt'].includes(code) ? 'unknown' : code }); }
+      try { s.port.postMessage({ kind: 'end', code: s.sent && !['partial', 'target', 'blank', 'value','receipt'].includes(code) ? 'unknown' : code, ...(issue ? { issue } : {}) }); }
       catch {}
     }
   }
@@ -35,6 +35,9 @@ function createComboWebRouter({ panelUrl, isDemoBusy }) {
   async function dispatch(s, command, stage, timeout) {
     await bound(s);
     s.stage = stage;
+    if (stage === 'preflight') {
+      s.coordinates = command.rows.map(row => Array.isArray(row) ? row.map(pair => pair?.[0]) : []);
+    }
     if (stage === 'applying') s.sent = true;
     expire(s, timeout);
     s.page.postMessage(command);
@@ -43,7 +46,11 @@ function createComboWebRouter({ panelUrl, isDemoBusy }) {
     if (!live.has(s)) return;
     if (m?.kind === 'end') {
       const code = ['cancel', 'context', 'target', 'value', 'blank', 'partial', 'unknown','receipt'].includes(m.code) ? m.code : 'context';
-      return finish(s, code);
+      const { position, columnId } = m.issue ?? {};
+      const issue = s.stage === 'preflight' && !s.sent && ['target', 'value', 'blank'].includes(code) &&
+        Number.isSafeInteger(position) && position > 0 && Number.isSafeInteger(columnId) && columnId > 0 &&
+        s.coordinates?.[position - 1]?.includes(columnId) ? { position, columnId } : null;
+      return finish(s, code, true, issue);
     }
     if (s.stage === 'selecting' && m?.kind === 'pick-cancelled') {
       s.stage = 'mapping'; expire(s,300000); return tell(s,{kind:'pick-cancelled'});

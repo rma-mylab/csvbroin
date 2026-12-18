@@ -1,4 +1,5 @@
-import { batchDataRows, scenarioTableView } from './data.mjs';
+import { batchDataRows, focusWebDataCell, scenarioTableView } from './data.mjs';
+import { locateWebPreflightIssue, webCellReturnPosition } from './web-preflight.mjs';
 import { createBatch } from './batch-state.mjs';
 
 const $ = id => document.getElementById(id);
@@ -16,12 +17,14 @@ const notices = Object.freeze({
   receipt: '現在行のキーまたは今回分を識別できる確定表示がありません。登録せず停止しました。',
 });
 const labels = { text: '入力欄', textarea: '複数行入力欄', select: '選択肢', click:'クリック', scroll:'スクロール', register:'登録', key:'受付の行キー', receipt:'受付番号', state:'確定状態',nonce:'試行キー入力欄',echo:'確定応答の試行キー' };
-let live=null, needsReview=false, nextSlot=1, nextStep=1;
+let live=null, needsReview=false, nextSlot=1, nextStep=1, preflightProblem=null;
 const listeners=new Set(), emitted=()=> {
-  const s=live;
+  const s=live, table=scenarioTableView();
+  const problem = webCellReturnPosition(preflightProblem, table?.generation, table?.columns) ?
+    { ...preflightProblem, message: notices[preflightProblem.code] } : null;
   const snapshot={steps:s?.entries?.map(x=>({id:x.id,kind:x.kind==='input'?'fill':x.kind,
     columnId:x.kind==='input'?x.map:undefined,targetLabel:labels[x.field]}))??[],
-    stage:s?.stage??null,pickingStepId:s?.pickingId??null,target:s?.lastTarget??null,allowRegister:true};
+    stage:s?.stage??null,pickingStepId:s?.pickingId??null,target:s?.lastTarget??null,allowRegister:true,problem};
   for (const fn of listeners) { try { fn(snapshot); } catch {} }
 };
 const role = () => $('webKind').value;
@@ -101,7 +104,12 @@ function post(s, command) {
 }
 function read(s, message) {
   if (s !== live) return;
-  if (message?.kind === 'end') return finish(message.code);
+  if (message?.kind === 'end') {
+    if (s.stage === 'preflight') preflightProblem = locateWebPreflightIssue(
+      { ...message.issue, code: message.code }, s.rows.map(row => ({ number: row.number,
+        columns: row.cells.map(([id]) => id) })), s.generation);
+    return finish(message.code);
+  }
   if (message?.kind === 'bound' && s.stage === 'binding' && typeof message.origin === 'string') {
     s.stage = 'selecting';
     s.origin = message.origin;
@@ -177,7 +185,16 @@ function review(steps){
   s.entries=updated; say('手順を確認しました。実行前に照合してください。'); state(); return true;
 }
 window.csvbroinComboWorkflow=Object.freeze({
-  pick,review,cancelPick(){
+  pick,review,returnToCell(rowNumber,columnId) {
+    const table = scenarioTableView(), issue = preflightProblem;
+    if (live || issue?.rowNumber !== rowNumber || issue?.columnId !== columnId) return false;
+    const pos = webCellReturnPosition(issue, table?.generation, table?.columns);
+    if (!pos || !focusWebDataCell(issue.generation, pos.rowNumber, pos.columnNumber)) return false;
+    preflightProblem = null; state();
+    return true;
+  },dismissProblem() {
+    if (!live && preflightProblem) { preflightProblem = null; state(); }
+  },cancelPick(){
     if (live?.stage==='selecting') post(live,{action:'cancel-pick'});
   },subscribe(fn) { listeners.add(fn); emitted(); return ()=>listeners.delete(fn); }
 });
@@ -210,6 +227,8 @@ $('webPrepare').onclick = () => {
     $('webRegisterConsent').checked=false;
     s.registration=registration;
     const rows=inputs.length?batchDataRows($('webRange').value==='all'):[{number:1,id:1,values:[],columns:[]}];
+    preflightProblem = null;
+    s.generation = scenarioTableView()?.generation;
     s.rows=rows.map(r=>({number:r.number,cells:inputs.map(x=>[x.map,r.values[r.columns.indexOf(x.map)]])}));
     s.machine = createBatch(rows.map(r => r.id));
     s.machine.start();

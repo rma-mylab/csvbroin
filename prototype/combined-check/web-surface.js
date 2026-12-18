@@ -20,10 +20,10 @@
     s.fields.clear();
     s.rows = null;
   }
-  function finish(s, code) {
+  function finish(s, code, issue = null) {
     if (s !== live) return;
     dispose(s);
-    try { s.port.postMessage({ kind: 'end', code }); } catch {}
+    try { s.port.postMessage({ kind: 'end', code, ...(issue ? { issue } : {}) }); } catch {}
   }
   function effectiveTarget(el) {
     return (el.getAttribute('formtarget') || el.form?.getAttribute('target') ||
@@ -130,13 +130,16 @@
     return type !== 'select' || Array.from(el.options).filter(option =>
       option.value === value && !option.matches(':disabled')).length === 1;
   }
-  function checkRow(s, row, sent) {
+  function checkRow(s, row, sent, issue = null) {
     if (!valid(s)) return 'context';
     for (const [column, value] of row) {
       const field = s.fields.get(column);
-      if (!field || !matches(field)) return 'target';
-      if (!valueAllowed(field, value)) return 'value';
-      if (sent.has(column) ? field.el.value !== value : field.el.value !== '') return 'blank';
+      const code = !field || !matches(field) ? 'target' : !valueAllowed(field, value) ? 'value' :
+        (sent.has(column) ? field.el.value !== value : field.el.value !== '') ? 'blank' : null;
+      if (code) {
+        if (issue) issue.columnId = column;
+        return code;
+      }
     }
     return null;
   }
@@ -154,6 +157,17 @@
     if (!form || !name || !sameAction(target) || !sameAction(nonce) || nonce.el.form!==form) return false;
     if (Array.from(form.elements).filter(el=>el.name===name).length!==1) return false;
     return wf.steps.filter(op=>op.kind==='input').every(op=>s.fields.get(op.column)?.el.form===form);
+  }
+  function preflightRows(s, rows) {
+    for (const [index, row] of rows.entries()) {
+      const issue = { position: index + 1 };
+      const code = checkRow(s, row, new Set(), issue);
+      if (code) {
+        finish(s, code, Number.isSafeInteger(issue.columnId) ? issue : null);
+        return false;
+      }
+    }
+    return true;
   }
   function prepareWorkflow(s,m) {
     const wf=normalizeWebWorkflow(m.steps,m.rows,m.registration);
@@ -181,10 +195,7 @@
         return finish(s,'receipt');
       s.receiptGate=createReceiptGate();
     }
-    for (const row of wf.rows) {
-      const code=checkRow(s,row,new Set());
-      if (code) return finish(s,code);
-    }
+    if (!preflightRows(s, wf.rows)) return;
     s.rows=wf.rows; s.port.postMessage({kind:'checked'});
   }
   function prepare(s, rows) {
@@ -193,10 +204,7 @@
     if (!rows.every(row => Array.isArray(row) && row.length === s.fields.size &&
       row.every(pair => Array.isArray(pair) && pair.length === 2 && s.fields.has(pair[0])) &&
       new Set(row.map(pair => pair[0])).size === s.fields.size)) return finish(s, 'target');
-    for (const row of rows) {
-      const error = checkRow(s, row, new Set());
-      if (error) return finish(s, error);
-    }
+    if (!preflightRows(s, rows)) return;
     s.rows = rows;
     s.port.postMessage({ kind: 'checked' });
   }

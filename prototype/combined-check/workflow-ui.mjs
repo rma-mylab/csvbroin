@@ -101,9 +101,12 @@ export function mountWorkflowUI(root, actions = {}) {
           detail.append(el('p', 'ページに枠が出た対象を選んでください。'),
             button('対象選択を取り消す', () => actions.onCancel?.()));
         } else {
-          const pick = button('画面の対象を選ぶ', () => actions.onPick?.(step.kind, step.id), picking);
+          const needsColumn = requiresColumn(step.kind) && !columns.some(column => column.id === step.columnId);
+          const pick = button('画面の対象を選ぶ', () => actions.onPick?.(step.kind, step.id, step.columnId),
+            picking || needsColumn);
           pick.dataset.workflowPick = '';
           detail.append(pick);
+          if (needsColumn) detail.append(el('p', '先にCSVの転記元の列を選んでください。'));
         }
         if (requiresColumn(step.kind)) {
           const sel = el('select');
@@ -144,7 +147,9 @@ export function mountWorkflowUI(root, actions = {}) {
     if (active === 'run') {
       if (model.displayRow != null) body.append(el('p', '対象：' + model.displayRow + '行目のみ'));
       if (model.problem) {
-        const alert = el('p', model.problem.message, 'workflow-problem');
+        const column = model.problem.columnId == null ? 0 : columns.findIndex(entry => entry.id === model.problem.columnId) + 1;
+        const coord = model.problem.rowNumber != null && column ? model.problem.rowNumber + '行目・' + column + '列目：' : '';
+        const alert = el('p', coord + model.problem.message, 'workflow-problem');
         alert.setAttribute('role', 'status');
         body.append(alert);
         if (model.problem.rowNumber != null && model.problem.columnId != null) {
@@ -152,6 +157,7 @@ export function mountWorkflowUI(root, actions = {}) {
             actions.onReturnToCell?.(model.problem.rowNumber, model.problem.columnId)));
         }
       } else body.append(el('p', '対象と手順を確認してください。この画面表示だけでは実行しません。'));
+      if (actions.onEdit) body.append(button('操作設定に戻る', () => actions.onEdit()));
     }
     root.replaceChildren(path, body);
   }
