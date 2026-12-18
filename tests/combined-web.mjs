@@ -20,7 +20,7 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   assert.deepEqual(original, []);
   const view = await context.newPage();
   await view.goto(grantedOrigin + 'panel.html');
-  const locked = await openCombinedToolbar({ context, viewer: ungrantedViewer, page: a, until });
+  const locked = await openCombinedToolbar({ context, viewer: ungrantedViewer, locator: view, page: a, until });
   let panelUrl;
   const panelAct = (viewer, url, op='state', value) => viewer.evaluate(({ url, op, value }) => {
     const list = chrome.extension.getViews().filter(v => v !== window && v.location.href === url);

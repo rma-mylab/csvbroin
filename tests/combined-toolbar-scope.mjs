@@ -98,12 +98,14 @@ async function toolbarTab(viewer,page) {
   },page.url());
 }
 
-export async function openCombinedToolbar({context,viewer,page,until}) {
+// An extension without site access cannot query tabs by URL. Tab IDs are shared
+// across extensions, so a granted test viewer may locate the tab instead.
+export async function openCombinedToolbar({context,viewer,page,until,locator=viewer}) {
   const browser=context.browser();
   const cdp=browser ? await browser.newBrowserCDPSession() : await context.newCDPSession(viewer);
   try {
     await page.bringToFront();
-    const tab=await toolbarTab(viewer,page);
+    const tab=await toolbarTab(locator,page);
     assert(tab.active, 'toolbar fixture must select the actual foreground tab');
     const extensionId=await viewer.evaluate(()=>chrome.runtime.id);
     const path='panel-tab.html?webTab='+tab.id+'&webWindow='+tab.windowId;
