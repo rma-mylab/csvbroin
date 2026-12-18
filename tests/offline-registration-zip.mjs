@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cp, mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { copyFile, cp, mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -50,7 +51,8 @@ try {
   if (combined) assert.deepEqual(manifest.optional_host_permissions, ['http://*/*', 'https://*/*']);
   else assert(!Object.hasOwn(manifest, 'optional_host_permissions'));
   const archive = await readFile(zip);
-  console.log('OFFLINE_REG_ZIP_PASS: ' + createHash('sha256').update(archive).digest('hex') +
+  const sha256 = data => createHash('sha256').update(data).digest('hex');
+  console.log('OFFLINE_REG_ZIP_PASS: ' + sha256(archive) +
     ' bytes=' + archive.length + ' production permissions and CSP unchanged');
   const csv = await readFile(join(root, 'demo-data.csv'), 'utf8');
   const plan = await readFile(join(root, 'trial-plan.json'), 'utf8');
@@ -327,6 +329,15 @@ try {
     assert.deepEqual(outside, []);
     assert.deepEqual(errors, []);
     console.log('COMBO_ZIP_PASS: unpacked kit, shared CSV, both modes, no outside requests or non-fixture submission');
+    // Keep the very file that was unpacked and passed above, never a rebuilt one.
+    if (process.env.CSVBROIN_KEEP_ZIP) {
+      const kept = join(process.env.CSVBROIN_KEEP_ZIP, 'csvbroin-combined-check-' + manifest.version + '.zip');
+      await mkdir(process.env.CSVBROIN_KEEP_ZIP, { recursive: true });
+      await copyFile(zip, kept, constants.COPYFILE_EXCL);
+      const hash = sha256(await readFile(kept));
+      assert.equal(hash, sha256(archive));
+      console.log('COMBO_ZIP_KEPT: sha256=' + hash + ' bytes=' + archive.length);
+    }
   }
 } finally {
   await context?.close();

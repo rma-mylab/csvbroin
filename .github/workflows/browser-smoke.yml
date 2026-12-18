@@ -8,6 +8,8 @@ on:
       - 'package-lock.json'
       - 'tests/**'
       - 'src/**'
+      - 'prototype/**'
+      - 'scripts/**'
       - 'manifest.json'
   workflow_dispatch:
 
@@ -50,6 +52,12 @@ jobs:
         run: npx --no-install playwright install --with-deps --no-shell chromium
       - name: Run local browser smoke test
         run: npm run test:browser
+      - name: Run combined verification unit tests
+        run: npm run test:combined
+      - name: Test unpacked combined private verification ZIP
+        env:
+          CSVBROIN_COMBINED: '1'
+        run: node tests/offline-registration-zip.mjs
 
   fixed-file-demo:
     runs-on: windows-latest
@@ -86,6 +94,15 @@ jobs:
       - name: Test unpacked combined private verification ZIP
         env:
           CSVBROIN_COMBINED: '1'
+          CSVBROIN_KEEP_ZIP: ${{ runner.temp }}/combined-zip
         run: |
-          node --test tests/combined-web-preflight.mjs tests/combined-workflow-ui.mjs tests/combined-panel-scope.mjs
+          npm run test:combined
           node tests/offline-registration-zip.mjs
+      # Runs only when every step above passed. Uploads the tested file itself, not a rebuilt one.
+      - name: Keep the tested combined ZIP for three days
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ runner.temp }}/combined-zip/*.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 3

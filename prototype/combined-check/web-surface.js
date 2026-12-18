@@ -59,11 +59,20 @@
     return Boolean(now && ['selector','type','form','label','formAction','formMethod','formTarget'].every(k=>now[k]===saved[k]) &&
       document.querySelector(saved.selector)===saved.el);
   }
-  function pointing(s,column,role='input') {
+  function retain(s,keep) {
+    for (const [mappings,used] of [[s.fields,keep.inputs],[s.actions,keep.actions]]) {
+      if (!used.every(key=>mappings.has(key))) return false;
+      for (const key of [...mappings.keys()]) if (!used.includes(key)) mappings.delete(key);
+    }
+    return true;
+  }
+  // A repick keeps the former element until the new one is accepted.
+  function pointing(s,column,role='input',repick=false) {
     const input=role==='input', mappings=input?s.fields:s.actions;
     if (!valid(s) || s.pendingPick || !['input','click','scroll','register','key','receipt','state','nonce','echo'].includes(role) ||
         !(input?Number.isSafeInteger(column)&&column>0:typeof column==='string'&&/^[1-9][0-9]?$/.test(column)) ||
-        mappings.has(column) || s.fields.size+s.actions.size>=30) return finish(s,'target');
+        mappings.has(column)!==repick || (!repick && s.fields.size+s.actions.size>=30)) return finish(s,'target');
+    const former=mappings.get(column);
     const identify=node=>input?identity(node):actionElement(node,role);
     releasePick(s);
     s.pendingPick = true;
@@ -95,7 +104,7 @@
         if (!s.pendingPick || name !== 'click' || !event.isTrusted || event.button !== 0) return;
         if (!valid(s) || event.target !== shield) return finish(s, 'context');
         const field = identify(under(event));
-        if (!field || [...s.fields.values(),...s.actions.values()].some(other => other.el === field.el && role !== "scroll" && other.role !== "scroll")) {
+        if (!field || [...s.fields.values(),...s.actions.values()].some(other => other !== former && other.el === field.el && role !== "scroll" && other.role !== "scroll")) {
           // A rejected target (including a submit control) is still inside
           // the same pointer gesture. Keep its remaining events covered.
           s.pendingPick = false;
@@ -350,7 +359,10 @@
         if (m?.action === 'begin' && !s.url && typeof m.url === 'string') {
           s.url = m.url;
           pointing(s,m.column,m.role);
-        } else if (m?.action === 'select' && s.url && !s.pendingPick && !s.rows) pointing(s,m.column,m.role);
+        } else if (m?.action === 'select' && s.url && !s.pendingPick && !s.rows) {
+          if (!retain(s,m.keep)) return finish(s,'target');
+          pointing(s,m.column,m.role,m.repick);
+        }
         else if (m?.action === 'cancel-pick' && !s.rows) {
           s.pendingPick=false; releasePick(s); s.port.postMessage({kind:'pick-cancelled'});
         } else if (m?.action === 'workflow') prepareWorkflow(s,m);

@@ -268,8 +268,11 @@ test('after a stop the steps remain, ask for re-selection, and work again', asyn
 
 test('a refused review always gives a reason', async () => {
   const ui = await open();
+  ui.add('click');
+  ui.choose('button');
+  ui.$('webCancel').onclick();
   assert.equal(window.csvbroinComboWorkflow.review([{ id: 'workflow-1', kind: 'click' }]), false);
-  assert.match(ui.text(), /選び直してください/);
+  assert.match(ui.text(), /選び直しが必要な手順：1。/);
   assert.match(ui.$('webStatus').textContent, /選び直してください/);
 });
 
@@ -288,9 +291,7 @@ test('no settings can be edited once checking started; a normal end asks for re-
   ui.reply({ kind: 'filled', position: 1 });
   assert.match(ui.$('webStatus').textContent, /終了しました/);
   assert.deepEqual(ui.list(), ['クリック｜選び直しが必要']);
-  assert.equal(ui.button('画面の対象を選ぶ') ?? null, null, 'no step is open after the run');
-  ui.select(0);
-  ui.press('画面の対象を選ぶ');
+  ui.press('画面の対象を選ぶ'); // A normal end allows a new selection.
 });
 
 for (const code of ['partial', 'unknown']) test('after ' + code + ' nothing can be selected or run again', async () => {
