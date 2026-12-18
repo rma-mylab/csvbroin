@@ -283,14 +283,13 @@ export async function verifyCombinedReselection({ act, ...scope }) {
   await selectTarget(scope, '#removed');
   await expectPageMarks(page, until, { '#case': '1', '#other': '2', '#removed': '3' }, 'marks after the third target');
   await click('実行前確認へ');
-  await until(async () => (await get())?.active === '実行前確認', 'selected again but could not review');
+  await until(async () => (await get())?.active === '実行前確認' && (await act()).start, 'selected again but could not review');
   await click('操作設定に戻る');
+  assert.equal((await act()).start, false);
+  assert((await get()).canReview, 'going back to the settings lost a target');
+  await expectPageMarks(page, until, { '#case': '1', '#other': '2', '#removed': '3' }, 'going back to the settings changed the marks');
   await select(2);
   await click('この手順を削除');
-  await act('click', 'webPrepare');
-  state = await act();
-  assert(!state.start);
-  assert.match(state.status, /実行前確認へ/);
   // The page must have released the deleted step's element.
   await add('click');
   await selectTarget(scope, '#removed');
@@ -302,7 +301,6 @@ export async function verifyCombinedReselection({ act, ...scope }) {
   // The page still shows the deleted step's mark until the review reports the list.
   await click('実行前確認へ');
   await expectPageMarks(page, until, { '#case': '1', '#other': '2' }, 'the review did not remove the deleted step\'s mark');
-  await act('click', 'webPrepare');
   await until(async () => (await act())?.start, 'reviewed steps were not ready');
   assert.deepEqual(await effects(), untouched, 'nothing may run before the explicit start');
   // Marks are gone before the first operation. Note what is on screen at each operation.
@@ -325,8 +323,8 @@ export async function verifyCombinedReselection({ act, ...scope }) {
   console.log('COMBO_RESELECT_PASS: stop, select again, replaced field and button, deleted step; only listed final targets ran');
 }
 
-// Escape on the real page, leaving for another window and coming back.
-export async function verifyCombinedPauseAndEscape(scope) {
+// Escape on the real page.
+export async function verifyCombinedEscape(scope) {
   const { viewer, panelUrl, page, until } = scope;
   const get = () => ui(viewer, panelUrl);
   const click = name => ui(viewer, panelUrl, 'button', name);
@@ -338,10 +336,10 @@ export async function verifyCombinedPauseAndEscape(scope) {
     return [box.x + box.width / 2, box.y + box.height / 2];
   };
   await page.evaluate(() => {
-    window.pauseClicks = [];
-    document.addEventListener('click', event => window.pauseClicks.push(event.target.id), true);
+    window.escapeClicks = [];
+    document.addEventListener('click', event => window.escapeClicks.push(event.target.id), true);
   });
-  const clicks = () => page.evaluate(() => window.pauseClicks);
+  const clicks = () => page.evaluate(() => window.escapeClicks);
 
   await click('＋手順を追加');
   await ui(viewer, panelUrl, 'kind', 'click');
@@ -367,89 +365,96 @@ export async function verifyCombinedPauseAndEscape(scope) {
   await until(async () => (await get())?.pickStatus.includes('以前に選んだ対象のまま'), 'Escape did not keep the former target');
   assert.deepEqual((await get()).list, [chosen]);
   console.log('COMBO_ESCAPE_PASS: Escape cancels one selection or only the cover; chosen targets stay');
+}
 
-  // Chrome's own window focus events, never simulated ones. Playwright keeps every page
-  // "visible", so the hidden-page path is covered by the unit tests only. The headless
-  // browser reports leaving when a window is created; coming back it reports only on
-  // Windows, and only when the window is minimized and restored.
-  const canReturn = process.platform === 'win32';
-  const home = await viewer.evaluate(async url => {
-    window.focusLog = [];
-    chrome.windows.onFocusChanged.addListener(id => window.focusLog.push(id));
-    return (await chrome.tabs.query({ url }))[0].windowId;
-  }, page.url());
-  const paused = async () => (await get())?.text.includes('一時停止中：');
-  const when = async (check, message) => {
-    try { await until(check, message); } catch {
-      throw Error(message + ': home ' + home + ', focus events ' + JSON.stringify(await viewer.evaluate(() => window.focusLog)) +
-        ', panel ' + JSON.stringify(await get()));
-    }
-  };
-  const others = [];
-  const leave = async () => others.push(await viewer.evaluate(async () =>
-    (await chrome.windows.create({ url: 'about:blank', focused: true })).id));
-  const comeBack = () => viewer.evaluate(async id => {
-    await chrome.windows.update(id, { state: 'minimized' });
-    await chrome.windows.update(id, { state: 'normal', focused: true });
-  }, home);
-  const crosshair = () => page.evaluate(() => [...document.documentElement.children].some(node => node.style?.cursor === 'crosshair'));
-  const status = press => viewer.evaluate(({ panelUrl, press }) => {
-    const panel = chrome.extension.getViews().find(entry => entry !== window && entry.location.href === panelUrl).document;
-    if (press) panel.getElementById(press).click();
-    return { text: panel.getElementById('webStatus').textContent, start: !panel.getElementById('webStart').disabled };
-  }, { panelUrl, press });
-  try {
-    if (canReturn) {
-      await leave();
-      await when(paused, 'leaving while setting up did not pause');
-      assert.deepEqual((await get()).list, [chosen]);
-      assert(!(await get()).canReview && !(await get()).canPick);
-      await comeBack();
-      await when(async () => !await paused(), 'coming back did not go on');
-      assert((await get()).canReview && (await get()).canPick);
-      await until(async () => !await covered(), 'the cover of the pause remained');
-    }
-    await click('＋手順を追加');
-    await ui(viewer, panelUrl, 'kind', 'scroll');
-    await page.locator('#deep').scrollIntoViewIfNeeded();
-    await startSelection(scope);
-    await leave();
-    await when(paused, 'leaving while choosing did not pause');
-    await until(async () => await covered() && !await crosshair(), 'the page did not pause');
-    await page.mouse.click(...await centre('#deep'));
-    assert.deepEqual(await clicks(), ['case'], 'a click during the pause reached the page');
-    assert.equal((await get()).list[1], 'スクロール｜移動先の要素を選択', 'a click during the pause chose a target');
-    assert.equal((await get()).list[0], chosen);
-    if (canReturn) {
-      await comeBack();
-      await when(async () => !await paused() && await crosshair(), 'coming back to the selection did not go on');
-      await page.mouse.click(...await centre('#deep'));
-    } else {
-      await status('webCancel'); // A new session in the same page; it has not been left yet.
-      await until(async () => !await paused() && !await covered(), 'a paused selection could not be stopped');
-      await ui(viewer, panelUrl, 'select', 0);
-      await selectTarget(scope, '#next');
-      await ui(viewer, panelUrl, 'select', 1);
-      await selectTarget(scope, '#deep');
-    }
-    await until(async () => (await get())?.list[1] === 'スクロール｜印2：区画', 'the second target was not chosen');
-    assert.equal((await get()).list[0], chosen);
-    assert.deepEqual(await clicks(), ['case']);
-    // From the check onwards leaving stops, with its own reason.
-    await click('実行前確認へ');
-    await status('webPrepare');
-    await until(async () => (await status()).start, 'the steps were not ready');
-    await leave();
-    await when(async () => /別のウィンドウやアプリに移った/.test((await status()).text), 'leaving after the check did not stop with its reason');
-    assert.equal((await status()).start, false);
-    assert((await get()).list.every(step => step.includes('選び直しが必要')));
-    assert.deepEqual(await clicks(), ['case']);
-  } finally {
-    await viewer.evaluate(ids => Promise.all(ids.map(id => chrome.windows.remove(id))), others);
+// A form longer than the screen, with fields that already hold something.
+export async function verifyCombinedLongForm({ until, act, choose, values, page, longNote }) {
+  await page.evaluate(() => {
+    for (const id of ['note', 'region']) Object.assign(document.getElementById(id).parentElement.style, { display: 'block', marginTop: '3000px' });
+    for (const [id, value] of [['item', 'OLD-ITEM'], ['note', 'OLD-NOTE'], ['region', 'S']]) document.getElementById(id).value = value;
+    window.seenAtInput = [];
+    document.addEventListener('input', event => {
+      const r = event.target.getBoundingClientRect();
+      window.seenAtInput.push([event.target.id, r.top >= 0 && r.bottom <= innerHeight]);
+    }, true);
+  });
+  for (const [index, column, selector] of [[0, 'A', '#item'], [1, 'B', '#note'], [2, 'C', '#region']]) {
+    await page.locator(selector).scrollIntoViewIfNeeded();
+    await choose(page, { index, kind: 'fill', column }, selector, index + 1);
   }
-  console.log('COMBO_PAUSE_PASS: another window pauses choosing without any click taking effect; after the check it stops with its reason');
-  console.log(canReturn ? 'COMBO_RESUME_PASS: back in the window, the same page and targets go on' :
-    'COMBO_RESUME_NOT_TESTED: this headless browser reports no return to a window');
+  await page.evaluate(() => scrollTo(0, 0));
+  // Two presses for the row: the check, then the start.
+  await act('workflow', '実行前確認へ');
+  await until(async () => (await act()).start, 'a form longer than the screen did not pass the check');
+  const { preview } = await act();
+  assert.match(preview, /SAMPLE-001/);
+  assert.match(preview, /3列目: （空欄）/);
+  assert.match(preview, /すでに値が入っている欄が3件あります。上書きします。/);
+  assert.doesNotMatch(preview, /OLD-/, 'a value of the page reached the panel');
+  assert.deepEqual(await values(page), ['OLD-ITEM', 'OLD-NOTE', 'S'], 'the check must not write');
+  await act('click', 'webStart');
+  await until(async () => (await act()).status.includes('指定した各行を転記'), 'the long form was not filled');
+  assert.deepEqual(await values(page), ['SAMPLE-001', longNote, '']);
+  assert.deepEqual(await page.evaluate(() => window.seenAtInput), [['item', true], ['note', true], ['region', true]]);
+  console.log('COMBO_LONG_FORM_PASS: two presses fill fields off screen, replace old values, empty a field, 300 characters');
+}
+
+// Set up and run while another tab or window is in front. Only the first tab is written to.
+export async function verifyCombinedStay({ view, until, act, choose, values, effects, panelUrl, page, beside, place }) {
+  const panel = () => view.evaluate(async url => {
+    const [found] = await chrome.runtime.getContexts({ contextTypes: ['SIDE_PANEL'], documentUrls: [url] });
+    const side = chrome.extension.getViews().find(entry => entry !== window && entry.location.href === url);
+    return { document: found?.documentId ?? null, visibility: side?.document.visibilityState ?? null };
+  }, panelUrl);
+  const front = id => view.evaluate(async id => {
+    const tab = await chrome.tabs.get(id);
+    return { active: tab.active, focused: (await chrome.windows.get(tab.windowId)).focused };
+  }, id);
+  const id = await view.evaluate(async url => (await chrome.tabs.query({ url }))[0].id, page.url());
+  const covered = target => target.evaluate(() => [...document.documentElement.children].some(node => node.style?.cursor === 'crosshair'));
+  let other = null;
+  const leave = async () => {
+    if (place === 'tab') { await beside.bringToFront(); await until(async () => !(await front(id)).active, 'the other tab did not come to the front'); }
+    else other ??= await view.evaluate(async () => (await chrome.windows.create({ url: 'about:blank', focused: true })).id);
+  };
+  const start = await panel();
+  assert(start.document);
+  const before = [await values(beside), await effects(beside)];
+  try {
+    await choose(page, { index: 0, kind: 'fill', column: 'A' }, '#item', 1);
+    await act('step', { index: 1, kind: 'fill', column: 'B' });
+    await act('pick');
+    await until(() => covered(page), 'the second selection did not start');
+    await leave(); // While choosing.
+    const away = await panel();
+    console.log('COMBO_PANEL_AWAY_INFO: ' + place + ', tab ' + JSON.stringify(await front(id)) + ', panel document ' +
+      (away.document === start.document ? 'kept' : away.document ? 'replaced' : 'closed') + ', visibility ' + away.visibility);
+    assert.equal(away.document, start.document, 'Chrome closed the panel of the tab that was left');
+    assert.equal(await covered(beside), false);
+    if (place === 'tab') {
+      const box = await beside.locator('#note').boundingBox();
+      await beside.mouse.click(box.x + 5, box.y + 5);
+    }
+    assert.equal((await act()).count, 1, 'a click in another tab chose a target');
+    assert(await covered(page), 'the selection must go on');
+    const box = await page.locator('#note').boundingBox();
+    await page.bringToFront();
+    await page.mouse.click(box.x + 5, box.y + 5);
+    await until(async () => (await act()).count === 2, 'the selection did not go on after coming back');
+    await leave(); // While setting up, then through the check and the run.
+    await act('workflow', '実行前確認へ');
+    await until(async () => (await act()).start, 'the check did not pass with another ' + place + ' in front: ' + (await act()).status);
+    await act('click', 'webStart');
+    await until(async () => (await act()).status.includes('指定した各行を転記'), 'the run did not finish with another ' + place + ' in front');
+    if (place === 'tab') assert.equal((await front(id)).active, false, 'the run must not bring its tab to the front');
+    assert.equal((await panel()).document, start.document);
+    assert.deepEqual(await values(page), ['SAMPLE-001', '架空', '']);
+    assert.deepEqual(await values(beside), before[0], 'another tab was written to');
+    assert((await effects(beside)).every(([type]) => type === 'click' || type === 'dblclick'));
+  } finally {
+    if (other !== null) await view.evaluate(id => chrome.windows.remove(id), other);
+  }
+  console.log('COMBO_STAY_PASS: another ' + place + ' in front; choosing, setup, check and run go on, only in the first tab');
 }
 
 export async function verifyCombinedWorkflowCellReturn({ viewer, panelUrl, until, rowNumber, columnNumber, readEffects }) {
@@ -578,7 +583,7 @@ export async function prepareCombinedInvalidCell({ viewer, panelUrl, page, until
   assert(assigned.list.some(step => /選択肢/.test(step)), 'retrying an assigned column lost the existing mapping');
   await click('この手順を削除');
   console.log('COMBO_WEB_PICK_ASSIGNED_PASS: one step can replace its field; a column assigned to another step explains why and keeps its mapping');
-  await click('実行前確認へ');
   await startChecks();
+  await click('実行前確認へ');
   await until(async () => (await ui(viewer, panelUrl))?.problem.includes('2行目・3列目：'), 'Web preflight did not report row 2, column 3');
 }
