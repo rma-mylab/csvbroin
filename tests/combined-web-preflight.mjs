@@ -10,7 +10,7 @@ test('Web preflight stores only fixed reason, display row and local table identi
   assert.deepEqual(webCellReturnPosition(issue, 9, columns), { rowNumber: 5, columnNumber: 3 });
 });
 test('replacement, stale generation and ambiguous column never supply a fallback cell', () => {
-  const issue = locateWebPreflightIssue({ code: 'blank', position: 2, columnId: 78 },
+  const issue = locateWebPreflightIssue({ code: 'value', position: 2, columnId: 78 },
     [{ number: 1, columns }, { number: 2, columns }], 9);
   assert.deepEqual(webCellReturnPosition(issue, 9, columns), { rowNumber: 2, columnNumber: 3 });
   assert.equal(webCellReturnPosition(issue, 10, columns), null); // Table changed; even matching numeric IDs are stale.

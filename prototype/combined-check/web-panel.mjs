@@ -15,7 +15,6 @@ const notices = Object.freeze({
   timeout: '制限時間を過ぎたため停止しました。この行には入力していません。対象を選び直し、設定・確認・開始はそれぞれ5分以内に進めてください。',
   target: '対象欄が重複・置換・対象外または内容が変化したため、この行には入力していません。',
   value: '入力の文字数・改行・選択肢などを確認してください。この行には入力していません。',
-  blank: '欄が空でないため、この行には入力していません。前の行を利用者が処理し、空欄を確認してください。',
   partial: '一部入力の後に停止しました。後続の欄や行には進みません。画面を確認し、この行は再入力しないでください。',
   unknown: '入力結果を確認できないため停止しました。後続の欄や行には進みません。同じ行は再入力しないでください。',
   cancel: '対応付けを中止しました。続ける場合は対象を選び直してください。',
@@ -179,7 +178,8 @@ function state() {
   $('webPreview').textContent = $('webPreview').hidden ? '' : '対象: '+s.origin+'／'+s.rows.length+'件'+
     (s.registration ? '／登録: '+(s.registration.mode==='auto'?'自動':'手動') : '')+'\n'+
     s.entries.map(targetText).join(' → ')+'\n'+
-    plan.cells.map(([col,value])=>(cols.indexOf(col)+1)+'列目: '+(value||'（空欄）')).join('\n');
+    plan.cells.map(([col,value])=>(cols.indexOf(col)+1)+'列目: '+(value||'（空欄）')).join('\n')+
+    (stage === 'ready' && s.overwrite ? '\nすでに値が入っている欄が'+s.overwrite+'件あります。上書きします。' : '');
   emitted();
 }
 function finish(code, message) {
@@ -189,7 +189,7 @@ function finish(code, message) {
   $('webRegisterConsent').checked=false;
   defaultMode();
   if (s?.active && code === 'partial') s.machine.workerPartial(s.active.token, 'invalid-result');
-  else if (s?.active && ['target', 'blank', 'value', 'permission', 'context',
+  else if (s?.active && ['target', 'value', 'permission', 'context',
     'tab-switched', 'window-switched', 'navigated', 'timeout'].includes(code))
     s.machine.workerNotRun(s.active.token, 'scope');
   s?.machine?.stop(code === 'cancel' ? 'stopped' : 'scope');
@@ -261,6 +261,7 @@ function read(s, message) {
     say('対象を指定しました。ほかの対象も指定するか、「実行前確認へ」を押してください。');
   } else if (message?.kind === 'checked' && s.stage === 'preflight') {
     s.stage = 'ready';
+    s.overwrite = Number.isSafeInteger(message.overwrite) ? message.overwrite : 0;
     say('全欄・全行を事前に照合しました。対象・操作・件数を確認して開始してください。');
   } else if (message?.kind==='pending-receipt' && s.stage==='applying' && message.position===s.position) {
     s.stage='pending-receipt';

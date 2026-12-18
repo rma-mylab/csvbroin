@@ -1,7 +1,43 @@
 (() => {
   if (window !== top || globalThis.csvbroinComboWebSurface) return;
   globalThis.csvbroinComboWebSurface = true;
-  /* COMBO_FIELD_SCOPE */
+  /* COMBO_PURE_MODULES */
+  // A field the user can see on the page, wherever the page is scrolled to.
+  function kind(el) {
+    if (!el?.isConnected || el.getRootNode() !== document || el.matches(':disabled, [readonly]') ||
+        el.closest('[hidden], [inert], [aria-hidden="true"]') || !el.getClientRects().length) return null;
+    for (let parent = el; parent; parent = parent.parentElement) {
+      const style = getComputedStyle(parent);
+      if (style.display === 'none' || style.visibility !== 'visible' || Number(style.opacity) === 0) return null;
+    }
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    if (el instanceof HTMLInputElement && el.type === 'text') return 'text';
+    if (el instanceof HTMLTextAreaElement) return 'textarea';
+    if (el instanceof HTMLSelectElement && !el.multiple && el.type === 'select-one') return 'select';
+    return null;
+  }
+  function identity(el) {
+    const field = kind(el), id = el?.id, name = el?.getAttribute('name');
+    if (!field || (!id && !name)) return null;
+    const found = id ? document.querySelectorAll('#' + CSS.escape(id)) : document.getElementsByName(name);
+    if (found.length !== 1 || found[0] !== el) return null;
+    return { el, field, id, name, form: el.form };
+  }
+  function matches(p) {
+    const now = identity(p.el);
+    return now?.field === p.field && now.id === p.id && now.name === p.name && now.form === p.form;
+  }
+  // Brings a field into view before it is written. False if it cannot be shown at all.
+  function reveal(el) {
+    const inside = whole => {
+      const r = el.getBoundingClientRect();
+      return whole ? r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight :
+        r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight;
+    };
+    if (!inside(true)) el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+    return inside(false);
+  }
   let live = null;
   function valid(s) {
     return s === live && location.href === s.url && document.visibilityState === 'visible' &&
@@ -98,10 +134,10 @@
     if (!(el instanceof HTMLElement) || !el.id || el.getRootNode() !== document ||
         el.closest('[hidden],[inert],[contenteditable=true],dialog') || !el.getClientRects().length ||
         getComputedStyle(el).visibility !== 'visible' || el.matches(':disabled,[aria-disabled=true]')) return null;
-    if (role==='nonce' && (!identity(el) || el.type!=='text' || el.readOnly || !el.name || sensitive(el))) return null;
+    if (role==='nonce' && (!identity(el) || el.type!=='text' || !el.name)) return null;
     if (role==='click' && !el.matches('button[type=button],input[type=button]')) return null;
     if (role==='register') {
-      if (!el.matches('button,input[type=submit]') || el.type!=='submit' || !el.form || sensitive(el)) return null;
+      if (!el.matches('button,input[type=submit]') || el.type!=='submit' || !el.form) return null;
       const action=new URL(el.hasAttribute('formaction')?el.formAction:el.form.action,location.href);
       const target=effectiveTarget(el);
       const method=(el.getAttribute('formmethod')??el.form.method).toLowerCase();
@@ -243,7 +279,7 @@
       el instanceof HTMLSelectElement && !el.multiple ? 'select' : '';
     const found = id ? document.querySelectorAll('#' + CSS.escape(id)) : document.getElementsByName(name);
     return el.isConnected && el.getRootNode() === document && type === field && el.id === id && el.getAttribute('name') === name &&
-      el.form === form && found.length === 1 && found[0] === el && !el.matches(':disabled, [readonly]') && !sensitive(el);
+      el.form === form && found.length === 1 && found[0] === el && !el.matches(':disabled, [readonly]');
   }
   function resumePage(s, visit) {
     // Hidden again: the notice of that is on its way and ends this return.
@@ -265,7 +301,7 @@
   }
   function valueAllowed(field, value) {
     const { el, field: type } = field;
-    if (typeof value !== 'string' || value.length > 120 || value.includes('\r') ||
+    if (typeof value !== 'string' || value.includes('\r') ||
         /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\ud800-\udfff]/u.test(value) ||
         (type !== 'textarea' && value.includes('\n')) ||
         (type !== 'select' && el.maxLength >= 0 && value.length > el.maxLength)) return false;
@@ -276,8 +312,8 @@
     if (!valid(s)) return 'context';
     for (const [column, value] of row) {
       const field = s.fields.get(column);
-      const code = !field || !matches(field) ? 'target' : !valueAllowed(field, value) ? 'value' :
-        (sent.has(column) ? field.el.value !== value : field.el.value !== '') ? 'blank' : null;
+      const code = !field || !matches(field) ? 'target' : !valueAllowed(field, value) ||
+        (sent.has(column) && field.el.value !== value) ? 'value' : null;
       if (code) {
         if (issue) issue.columnId = column;
         return code;
@@ -311,6 +347,8 @@
     }
     return true;
   }
+  // How many fields already hold something. Only the number leaves the page.
+  const overwritten = s => [...s.fields.values()].filter(({ el }) => el.value !== '').length;
   function prepareWorkflow(s,m) {
     const wf=normalizeWebWorkflow(m.steps,m.rows,m.registration);
     if (!valid(s) || s.pendingPick || s.rows || !wf.ok) return finish(s,wf.code??'target');
@@ -338,7 +376,7 @@
       s.receiptGate=createReceiptGate();
     }
     if (!preflightRows(s, wf.rows)) return;
-    s.rows=wf.rows; s.port.postMessage({kind:'checked'});
+    s.rows=wf.rows; s.port.postMessage({kind:'checked',overwrite:overwritten(s)});
   }
   function prepare(s, rows) {
     if (!valid(s) || s.pendingPick || s.rows || !s.fields.size ||
@@ -348,7 +386,7 @@
       new Set(row.map(pair => pair[0])).size === s.fields.size)) return finish(s, 'target');
     if (!preflightRows(s, rows)) return;
     s.rows = rows;
-    s.port.postMessage({ kind: 'checked' });
+    s.port.postMessage({ kind: 'checked', overwrite: overwritten(s) });
   }
   async function fill(s, position) {
     if (!s.rows || s.filling || position !== s.position || !s.rows[position - 1]) return finish(s, 'context');
@@ -442,6 +480,8 @@
         const { el, field } = s.fields.get(column);
         const prototype = field === 'text' ? HTMLInputElement.prototype :
           field === 'textarea' ? HTMLTextAreaElement.prototype : HTMLSelectElement.prototype;
+        if (!reveal(el)) return finish(s, affected ? 'partial' : 'target');
+        if (!inspect()) return; // Scrolling may have changed the page.
         affected = true;
         Object.getOwnPropertyDescriptor(prototype, 'value').set.call(el, value);
         sent.add(column);

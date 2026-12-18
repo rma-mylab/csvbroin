@@ -1,6 +1,6 @@
 // The Web adapter tracks only safe local table coordinates in this object.
 // No field value, column header, selector, DOM identity or URL belongs here.
-const codes = new Set(['target','value','blank']);
+const codes = new Set(['target','value']);
 const positive = n => Number.isSafeInteger(n) && n > 0;
 const revision = n => Number.isSafeInteger(n) && n >= 0;
 

@@ -16,7 +16,7 @@ function slice(text, start, end) {
   return text.slice(a, b);
 }
 const web = '<section id="webPane" hidden aria-label="通常Web転記"><h2>通常Webの転記・操作</h2>' +
-  '<p>許可された練習画面と架空値だけ。クリックや入力でページが処理を行うことがあります。欄が空でない場合は停止します。</p>' +
+  '<p>許可された練習画面と架空値だけ。クリックや入力でページが処理を行うことがあります。入力欄にすでに値が入っているときは上書きします。</p>' +
   '<p><button id="webGrant">ChromeでHTTP(S)を許可</button> <button id="webRevoke">HTTP(S)の許可を取り消す</button></p>' +
   '<p id="webPermission" role="status"></p>' +
   '<section data-workflow-root aria-label="手順の編集"></section>' +
@@ -53,12 +53,10 @@ export async function buildCombinedCheck(root) {
   await write('manifest.json', JSON.stringify(manifest, null, 2) + '\n');
 
   const workerSource = (await readFile(new URL('worker.js', ordinaryWeb), 'utf8')).replace(/\r\n/g, '\n');
-  const fieldSource = (await readFile(new URL('surface.js', ordinaryWeb), 'utf8')).replace(/\r\n/g, '\n');
   const scope = slice(workerSource, 'async function active', 'async function same');
-  const fields = slice(fieldSource, '  const secret = ', '  function valid(s)');
   for (const [input, output, token, value] of [
     ['web-router.js', 'combo-web-router.js', '/* COMBO_PANEL_SCOPE */', scope],
-    ['web-surface.js', 'combo-web-surface.js', '/* COMBO_FIELD_SCOPE */', fields],
+    ['web-surface.js', 'combo-web-surface.js', '/* COMBO_PURE_MODULES */', ''],
   ]) {
     const source = (await readFile(new URL(input, local), 'utf8')).replace(/\r\n/g, '\n');
     // The router and the page script check and describe targets with the same pure module as the panel.

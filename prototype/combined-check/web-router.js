@@ -23,7 +23,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     clearTimeout(s.timer);
     try { s.page?.disconnect(); } catch {}
     if (notify) {
-      try { s.port.postMessage({ kind: 'end', code: s.sent && !['partial', 'target', 'blank', 'value','receipt'].includes(code) ? 'unknown' : code, ...(issue ? { issue } : {}) }); }
+      try { s.port.postMessage({ kind: 'end', code: s.sent && !['partial', 'target', 'value','receipt'].includes(code) ? 'unknown' : code, ...(issue ? { issue } : {}) }); }
       catch {}
     }
   }
@@ -129,9 +129,9 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
       return tell(s, { kind: 'resumed' });
     }
     if (m?.kind === 'end') {
-      const code = ['cancel', 'context', 'navigated', 'target', 'value', 'blank', 'partial', 'unknown','receipt'].includes(m.code) ? m.code : 'context';
+      const code = ['cancel', 'context', 'navigated', 'target', 'value', 'partial', 'unknown','receipt'].includes(m.code) ? m.code : 'context';
       const { position, columnId } = m.issue ?? {};
-      const issue = s.stage === 'preflight' && !s.sent && ['target', 'value', 'blank'].includes(code) &&
+      const issue = s.stage === 'preflight' && !s.sent && ['target', 'value'].includes(code) &&
         Number.isSafeInteger(position) && position > 0 && Number.isSafeInteger(columnId) && columnId > 0 &&
         s.coordinates?.[position - 1]?.includes(columnId) ? { position, columnId } : null;
       return finish(s, code, true, issue);
@@ -163,7 +163,8 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
       s.stage = 'ready';
       s.position = 1;
       expire(s, 300000);
-      return tell(s, { kind: 'checked' });
+      const overwrite = Number.isSafeInteger(m.overwrite) && m.overwrite > 0 && m.overwrite <= 30 ? m.overwrite : 0;
+      return tell(s, { kind: 'checked', overwrite });
     }
     if (s.stage === 'applying' && m?.kind === 'pending-receipt' && m.position === s.position) {
       s.stage = 'pending-receipt'; expire(s,120000);

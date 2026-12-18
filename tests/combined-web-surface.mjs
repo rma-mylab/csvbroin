@@ -413,3 +413,90 @@ test('a long form is filled although its fields are never all on screen; each on
   assert.deepEqual([first.value, last.value, first.scrolls, last.scrolls], ['a', 'b', 0, 1]);
   close(port);
 });
+
+test('a field that is not shown on the page is still no target', async () => {
+  for (const change of [x => { x.hiddenBy = 'hidden'; }, x => { x.hiddenBy = 'inert'; }, x => { x.computed = { display: 'none' }; },
+    x => { x.computed = { visibility: 'hidden' }; }, x => { x.computed = { opacity: '0' }; }, x => { x.rect = { ...below, width: 0 }; },
+    x => { x.getClientRects = () => []; }, x => { x.matches = () => true; }, x => { x.type = 'password'; }]) {
+    const first = new HTMLInputElement({ id: 'first' }), other = new HTMLInputElement({ id: 'other' }, { ...below });
+    const port = await fields(first, other);
+    change(other);
+    assert.deepEqual([(await run(port, row('a', 'b'))).code, first.value, other.value], ['target', '', ''], String(change));
+  }
+  // It can no longer be brought on screen: nothing is written there either.
+  const stuck = new HTMLInputElement({ id: 'stuck' });
+  const port = await fields(stuck);
+  stuck.rect = { left: -5000, top: 40, width: 100, height: 20 };
+  assert.deepEqual([(await run(port, row('a'))).code, stuck.value], ['target', '']);
+});
+
+test('a replaced, duplicated or added second match stops before anything is written', async () => {
+  for (const change of [x => { x.isConnected = false; }, () => { onPage = [...onPage, new HTMLInputElement({ id: 'second' })]; },
+    () => { onPage = [onPage[0], new HTMLInputElement({ id: 'second' })]; }, x => { x.form = {}; }]) for (const late of [false, true]) {
+    const first = new HTMLInputElement({ id: 'first' }), second = new HTMLInputElement({ id: 'second' });
+    const port = await fields(first, second);
+    if (late) port.say({ action: 'preflight', rows: [row('a', 'b')] });
+    change(second);
+    port.say(late ? { action: 'fill', position: 1 } : { action: 'preflight', rows: [row('a', 'b')] });
+    assert.equal((await answer(port, 'end')).code, 'target');
+    assert.deepEqual([first.value, second.value], ['', '']);
+  }
+  // The same, caused by the first write: later fields stay as they were.
+  const first = new HTMLInputElement({ id: 'first' }), second = new HTMLInputElement({ id: 'second' });
+  const port = await fields(first, second);
+  first.effect = () => { second.isConnected = false; };
+  assert.equal((await run(port, row('a', 'b'))).code, 'partial');
+  assert.deepEqual([first.value, second.value], ['a', '']);
+});
+
+test('fields that hold something are overwritten, an empty cell empties the field, and only their number is told', async () => {
+  const text = new HTMLInputElement({ id: 'text' }), area = new HTMLTextAreaElement({ id: 'area' }),
+    choice = new HTMLSelectElement(['', 'N', 'S'], { id: 'choice' }), empty = new HTMLInputElement({ id: 'empty' });
+  Object.assign(text, { current: 'SECRET-OLD' });
+  Object.assign(area, { current: 'former row' });
+  Object.assign(choice, { current: 'S' });
+  const port = await fields(text, area, choice, empty);
+  port.say({ action: 'preflight', rows: [row('new', '', '', 'x'), row('next', 'y', 'N', '')] });
+  assert.deepEqual(port.sent.at(-1), { kind: 'checked', overwrite: 3 });
+  port.say({ action: 'fill', position: 1 });
+  assert.deepEqual(await answer(port, 'filled'), { kind: 'filled', position: 1 });
+  assert.deepEqual([text, area, choice, empty].map(x => x.value), ['new', '', '', 'x']);
+  port.sent = [];
+  port.say({ action: 'fill', position: 2 }); // No emptying in between: the next row simply replaces it.
+  assert.deepEqual(await answer(port, 'filled'), { kind: 'filled', position: 2 });
+  assert.deepEqual([text, area, choice, empty].map(x => x.value), ['next', 'y', 'N', '']);
+  close(port);
+  // A list without an empty choice cannot take an empty cell.
+  const strict = new HTMLSelectElement(['N'], { id: 'strict' });
+  strict.current = 'N';
+  assert.equal((await run(await fields(strict), row(''))).code, 'value');
+  assert.equal(strict.value, 'N');
+});
+
+test('only the field itself limits the length, and no word in its name refuses it', async () => {
+  const long = 'あ'.repeat(5000), words = new HTMLInputElement({ id: 'card-token', name: 'auth_code', 'aria-label': '認証カード番号' });
+  words.labels = [{ textContent: 'パスワード', childNodes: [] }];
+  const port = await fields(words);
+  assert.equal((await run(port, row(long))).kind, 'filled');
+  assert.equal(words.value, long);
+  close(port);
+  for (const [text, code] of [['x'.repeat(200), undefined], ['x'.repeat(201), 'value']]) {
+    const field = new HTMLTextAreaElement({ id: 'limited' });
+    field.maxLength = 200;
+    const limited = await fields(field);
+    assert.equal((await run(limited, row(text))).code, code);
+    close(limited);
+  }
+  // The same through the path that clicks or scrolls as well.
+  const field = new HTMLInputElement({ id: 'first' }), both = await fields(field), { elementFromPoint } = document;
+  document.elementFromPoint = () => target;
+  both.say({ action: 'select', column: '2', role: 'scroll', repick: false, mark: 2, keep: { inputs: [1], actions: [] } });
+  gesture();
+  document.elementFromPoint = elementFromPoint;
+  both.say({ action: 'workflow', steps: [{ kind: 'input', column: 1 }, { kind: 'scroll', target: '2' }], rows: [row(long)], registration: null });
+  assert.equal(both.sent.at(-1).kind, 'checked');
+  both.say({ action: 'fill', position: 1 });
+  assert.equal((await answer(both, 'filled')).kind, 'filled');
+  assert.equal(field.value, long);
+  close(both);
+});
