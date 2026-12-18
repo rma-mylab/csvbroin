@@ -20,6 +20,6 @@ test('replacement, stale generation and ambiguous column never supply a fallback
   assert.equal(at({ code: 'context', position: 1, columnId: 78 }), null);
   // Only a value is corrected in a cell; a target is corrected in its step.
   for (const [message, step, row] of [[{ code: 'value', position: 2, columnId: 78 }, 3, null], [{ code: 'target', position: 1, columnId: 78 }, 3, null],
-    [{ code: 'target', step: 2 }, 2, null], [{ code: 'target', step: 4 }, null, null], [{ code: 'receipt' }, null, null]])
+    [{ code: 'target', step: 2 }, 2, null], [{ code: 'target', step: 4 }, null, null]])
     assert.deepEqual([at(message).stepNumber, at(message).rowNumber], [step, row], JSON.stringify(message));
 });

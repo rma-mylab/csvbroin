@@ -13,7 +13,7 @@ import { buildCombinedCheck } from './combined-check-kit.mjs';
 import { comboSites, comboFixture, verifyComboWeb } from './combined-web.mjs';
 import { verifyCombinedEntry } from './combined-entry.mjs';
 import { verifyCombinedToolbarScope } from './combined-toolbar-scope.mjs';
-import {createReceiptFixture,receiptPath} from './combined-web-receipt-fixture.mjs';
+import {createSendFixture,sendPaths} from './combined-web-send-fixture.mjs';
 const combined = process.env.CSVBROIN_COMBINED === '1';
 
 const tmp = await mkdtemp(join(tmpdir(), 'csvbroin-offline-registration-'));
@@ -74,12 +74,12 @@ try {
   });
   context.setDefaultTimeout(15000);
   const outside = [], errors = [];
-  const receiptFixture = combined ? createReceiptFixture() : null;
+  const sendFixture = combined ? createSendFixture() : null;
   await context.route(/^https?:/, route => {
     const request = route.request();
     const url = new URL(request.url());
-    if (receiptFixture && comboSites.includes(url.origin) && [receiptPath,'/mock-accept'].includes(url.pathname))
-      return receiptFixture.routeRequest(route);
+    if (sendFixture && comboSites.includes(url.origin) && sendPaths.includes(url.pathname))
+      return sendFixture.routeRequest(route);
     if (combined && request.method() === 'GET' && comboSites.includes(url.origin))
       return route.fulfill({ contentType: 'text/html; charset=utf-8', body: comboFixture });
     outside.push(request.url());
@@ -321,7 +321,7 @@ try {
     await grantedViewer.goto(grantedOrigin+'panel.html');
     await verifyCombinedToolbarScope({context,viewer:grantedViewer,until,sites:comboSites});
     await grantedViewer.close();
-    await verifyComboWeb({ context, ungrantedViewer:viewer, grantedOrigin, csv, until, receiptFixture });
+    await verifyComboWeb({ context, ungrantedViewer:viewer, grantedOrigin, csv, until, sendFixture });
     assert.deepEqual(outside, []);
     assert.deepEqual(errors, []);
     console.log('COMBO_ZIP_PASS: unpacked kit, shared CSV, both modes, no outside requests or non-fixture submission');

@@ -79,8 +79,7 @@ test('the router passes on a short clean name and drops anything else', async ()
 });
 
 test('the router never passes on a name for page text, and only for known kinds', async () => {
-  for (const [role, shape] of [['scroll', 'heading'], ['scroll', 'section'], ['scroll', 'link'], ['scroll', 'other'], ['scroll', 'unknown'],
-    ['receipt', 'other'], ['key', 'button'], ['state', 'input'], ['echo', 'input']]) {
+  for (const [role, shape] of [['scroll', 'heading'], ['scroll', 'section'], ['scroll', 'link'], ['scroll', 'other'], ['scroll', 'unknown']]) {
     const kit = await selecting(role);
     await kit.page.say({ kind: 'mapped', column: '1', field: role, shape, name: '本文' });
     assert.equal(kit.panel.sent[1].name, undefined, role + '/' + shape);

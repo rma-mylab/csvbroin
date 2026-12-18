@@ -1,7 +1,7 @@
 // Presentation only: no site commands, storage, or Chrome API calls.
 // One screen: the list of steps, with every control of a step in its own row, and a
 // bar of buttons at the bottom.
-const kinds = Object.freeze({ fill: '入力', click: 'クリック', scroll: 'スクロール', register: '登録（別確認）' });
+const kinds = Object.freeze({ fill: '入力', click: 'クリック', scroll: 'スクロール' });
 const maxSteps = 20;
 export const requiresColumn = kind => kind === 'fill';
 export function stepSummary(step, columns = []) {
@@ -62,7 +62,6 @@ export function mountWorkflowUI(root, actions = {}, bar = null) {
       '確認後に別の行を扱う場合は、パネルを閉じて、対象ページのツールバーから開き直してください。';
     if (picking()) return '対象の選択を終えると、実行できます。';
     if (!steps.length) return '手順がありません。「連続で選ぶ」か「追加」で作ります。';
-    if (steps.some(step => step.kind === 'register' && !model.allowRegister)) return 'この画面では登録の手順を使えません。';
     const column = numbers(step => requiresColumn(step.kind) && !columns().some(item => item.id === step.columnId));
     if (column) return 'CSVの列が未選択の手順：' + column + '。';
     const lost = numbers(step => !step.targetLabel && step.lost);
@@ -72,14 +71,11 @@ export function mountWorkflowUI(root, actions = {}, bar = null) {
   }
   const unusedColumn = skipped => columns().find(column => !skipped?.has(column.id) &&
     !steps.some(step => requiresColumn(step.kind) && step.columnId === column.id));
-  // A new step goes before a registration, which has to stay last.
   function createStep(kind, columnId) {
     let id;
     do { id = 'workflow-' + ++serial; } while (steps.some(step => step.id === id));
     const step = { id, kind, ...(columnId === undefined ? {} : { columnId }) };
-    const last = steps.findIndex(item => item.kind === 'register');
-    if (last < 0 || kind === 'register') steps.push(step);
-    else steps.splice(last, 0, step);
+    steps.push(step);
     changed();
     return step;
   }
@@ -89,7 +85,7 @@ export function mountWorkflowUI(root, actions = {}, bar = null) {
     if (focus) root.querySelector(focus)?.focus();
   }
   function add(kind) {
-    if (!idle() || picking() || !Object.hasOwn(kinds, kind) || (kind === 'register' && !model.allowRegister) ||
+    if (!idle() || picking() || !Object.hasOwn(kinds, kind) ||
         steps.length >= maxSteps) return;
     adding = false;
     notice = '';
@@ -293,7 +289,6 @@ export function mountWorkflowUI(root, actions = {}, bar = null) {
     if (step.kind === 'scroll')
       item.append(el('p', '移動先：選んだ要素が画面の中央に来るまで移動します。' +
         (step.targetLabel ? '' : '移動先にしたい要素を選んでください。'), 'workflow-note'));
-    if (step.kind === 'register') item.append(el('p', '通常のクリックと別扱いです。開始前に別の承認が必要です。', 'workflow-note'));
     if (open === step.id) {
       const tools = el('div', undefined, 'workflow-buttons');
       tools.append(button('↑ 上へ', () => move(index, -1), locked || index === 0),
@@ -347,7 +342,6 @@ export function mountWorkflowUI(root, actions = {}, bar = null) {
       box.append(el('p', '足す操作を選んでください。'));
       const buttons = el('div', undefined, 'workflow-buttons');
       for (const [kind, label] of Object.entries(kinds)) {
-        if (kind === 'register' && !model.allowRegister) continue;
         const option = button(label, () => add(kind));
         option.dataset.workflowKind = kind;
         buttons.append(option);
@@ -360,6 +354,13 @@ export function mountWorkflowUI(root, actions = {}, bar = null) {
     list.setAttribute('aria-label', '操作手順');
     for (const [index, step] of steps.entries()) list.append(row(step, index));
     body.append(list);
+    // Columns no step writes, by name. Only information: it never stops a run.
+    const unused = columns().filter(column => !steps.some(step => requiresColumn(step.kind) && step.columnId === column.id));
+    if (steps.length && unused.length) {
+      const rest = el('p', 'まだ割り当てていない列：' + unused.map(column => column.label).join('、'), 'workflow-note');
+      rest.dataset.workflowUnassigned = '';
+      body.append(rest);
+    }
     if (!model.halted && idle() && steps.some(step => step.targetLabel))
       body.append(el('p', 'ページ上の同じ番号の印が、選んだ要素です。選んだ直後は、透明な覆いがページへのクリックを受け止めます。' +
         '外すには、ページをクリックして Esc を押します（対象は残ります）。', 'workflow-note'));

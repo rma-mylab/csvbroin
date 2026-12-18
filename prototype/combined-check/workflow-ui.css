@@ -19,7 +19,7 @@ body.web-screen #webStatus{margin:0 0 4px;font-size:13px;max-height:4.8em;overfl
 body.web-screen .web-run{display:flex;gap:6px}
 body.web-screen .web-run button{flex:1 1 0;min-width:0}
 body.web-screen .web-run button[hidden]{display:none}
-body.web-screen #webStart,body.web-screen #webNext,body.web-screen #webVerifyReceipt,body.web-screen .workflow-ui button.primary{color:#fff;background:var(--accent);border-color:var(--accent);font-weight:bold}
+body.web-screen #webStart,body.web-screen #webNext,body.web-screen .workflow-ui button.primary{color:#fff;background:var(--accent);border-color:var(--accent);font-weight:bold}
 body.web-screen #webCancel{color:#8a3b12;border-color:#8a3b12;font-weight:bold}
 .workflow-ui{min-width:0;overflow-wrap:anywhere}
 .workflow-ui button,.workflow-ui select{max-width:100%;min-width:0}

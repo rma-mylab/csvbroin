@@ -33,7 +33,7 @@ test('every row has its own controls; only an input row has a column', () => {
   assert.equal(find(bar, '連続で選ぶ').disabled, true, 'there is no column without a table');
   assert.equal(descendants(root).some(x => x.textContent === '実行'), false, 'the run button is in the bar');
   assert.equal(requiresColumn('click'), false);
-  assert.equal(requiresColumn('register'), false);
+  assert.equal(requiresColumn('click'), false);
   assert.equal(stepSummary({ kind: 'click', targetLabel: '確認' }), 'クリック｜確認');
 });
 

@@ -69,7 +69,7 @@ export async function verifyCombinedEntry({ context, origin }) {
     await page.locator('#sourceFile').setInputFiles({ name: 'long.csv', mimeType: 'text/csv',
       buffer: Buffer.from('依頼番号という長い見出しの列,備考\n' + 'SAMPLE-'.repeat(12) + ',架空\n') });
     await until(async () => (await page.locator('#webRowLabel').textContent()).includes('1行目'), 'the row did not show');
-    for (const kind of ['fill', 'fill', 'click', 'scroll', 'register']) {
+    for (const kind of ['fill', 'fill', 'click', 'scroll']) {
       await button('＋追加').click();
       await page.locator('[data-workflow-kind="' + kind + '"]').click();
       // This page is not a panel Chrome opened, so no selection can start.

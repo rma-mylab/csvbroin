@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "test:browser": "node --test tests/batch-state.mjs && node --test tests/record-plan.mjs && node --test tests/diagnostics.mjs && node tests/table.mjs && node --test tests/scenario.mjs && node tests/browser-smoke.mjs && node tests/extension.mjs",
-    "test:combined": "node --test tests/combined-web-preflight.mjs tests/combined-workflow-ui.mjs tests/combined-panel-scope.mjs tests/combined-web-receipt.mjs tests/combined-web-panel.mjs tests/combined-target-name.mjs tests/combined-web-router.mjs tests/combined-web-session.mjs tests/combined-web-surface.mjs"
+    "test:combined": "node --test tests/combined-web-preflight.mjs tests/combined-workflow-ui.mjs tests/combined-panel-scope.mjs tests/combined-web-panel.mjs tests/combined-target-name.mjs tests/combined-web-router.mjs tests/combined-web-session.mjs tests/combined-web-surface.mjs"
   },
   "devDependencies": {
     "playwright": "1.62.1"

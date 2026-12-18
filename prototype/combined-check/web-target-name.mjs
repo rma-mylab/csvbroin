@@ -30,8 +30,8 @@ export function acceptTargetShape(value) {
 }
 // A name is shown only for controls. Never for a heading, a section, a link,
 // or any other element whose text is page content.
-export function targetNameAllowed(role, shape) {
-  return !['key', 'receipt', 'state', 'echo'].includes(role) && namedShapes.includes(shape);
+export function targetNameAllowed(shape) {
+  return namedShapes.includes(shape);
 }
 
 const nameUpper = value => String(value ?? '').toUpperCase();
@@ -85,6 +85,6 @@ export function targetNameOf(el) {
 export function describeTarget(el, role) {
   try {
     const shape = targetShapeOf(el);
-    return { shape, name: targetNameAllowed(role, shape) ? targetNameOf(el) : '' };
+    return { shape, name: targetNameAllowed(shape) ? targetNameOf(el) : '' };
   } catch { return { shape: 'other', name: '' }; }
 }

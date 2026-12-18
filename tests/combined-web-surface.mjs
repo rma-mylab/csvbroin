@@ -309,7 +309,7 @@ test('a long form is filled although its fields are never all on screen; each on
   const first = new HTMLInputElement({ id: 'first' }), last = new HTMLTextAreaElement({ id: 'last' }, { ...below });
   const port = await fields(first, last);
   last.effect = type => { if (type === 'input') assert(last.rect.top < 600 && last.rect.top >= 0, 'written while off screen'); };
-  assert.deepEqual(await run(port, row('a', 'b')), { kind: 'filled', position: 1 });
+  assert.deepEqual(await run(port, row('a', 'b')), { kind: 'filled', position: 1, changed: 0 });
   assert.deepEqual([first.value, last.value, first.scrolls, last.scrolls], ['a', 'b', 0, 1]);
   close(port);
 });
@@ -359,11 +359,11 @@ test('fields that hold something are overwritten, an empty cell empties the fiel
   port.say({ action: 'preflight', rows: [row('new', '', '', 'x'), row('next', 'y', 'N', '')] });
   assert.deepEqual(port.sent.at(-1), { kind: 'checked', overwrite: 3 });
   port.say({ action: 'fill', position: 1 });
-  assert.deepEqual(await answer(port, 'filled'), { kind: 'filled', position: 1 });
+  assert.deepEqual(await answer(port, 'filled'), { kind: 'filled', position: 1, changed: 0 });
   assert.deepEqual([text, area, choice, empty].map(x => x.value), ['new', '', '', 'x']);
   port.sent = [];
   port.say({ action: 'fill', position: 2 }); // No emptying in between: the next row simply replaces it.
-  assert.deepEqual(await answer(port, 'filled'), { kind: 'filled', position: 2 });
+  assert.deepEqual(await answer(port, 'filled'), { kind: 'filled', position: 2, changed: 0 });
   assert.deepEqual([text, area, choice, empty].map(x => x.value), ['next', 'y', 'N', '']);
   close(port);
   // A list without an empty choice cannot take an empty cell.
@@ -509,4 +509,25 @@ test('which column goes into a chosen field can be changed without choosing it a
   port.disconnects.forEach(fn => fn());
   document.elementFromPoint = previous;
   onPage = [];
+});
+
+test('a value the page reshapes is accepted and counted; an emptied or restored field still stops', async () => {
+  for (const [name, reshape, former, expected] of [
+    ['reshaped', () => '1,000', '', { kind: 'filled', position: 1, changed: 1 }],
+    ['reshaped over an old value', () => '1,000', '5', { kind: 'filled', position: 1, changed: 1 }],
+    ['emptied', () => '', '', 'partial'],
+    ['back to the old value', () => '5', '5', 'partial']]) {
+    const first = new HTMLInputElement({ id: 'first' }), second = new HTMLInputElement({ id: 'second' });
+    first.current = former;
+    const port = await fields(first, second);
+    let done = false;
+    first.effect = type => { if (type === 'input' && !done) { done = true; first.current = reshape(); } };
+    const answered = await run(port, row('1000', 'b'));
+    if (typeof expected === 'string') {
+      assert.deepEqual([answered.code, second.value], [expected, ''], name);
+    } else {
+      assert.deepEqual([answered, first.value, second.value], [expected, '1,000', 'b'], name);
+      close(port);
+    }
+  }
 });

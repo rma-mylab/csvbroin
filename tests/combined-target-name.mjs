@@ -82,18 +82,17 @@ test('a field is named by its one label; what is typed or chosen never enters th
   assert.equal(targetNameOf(field('INPUT', { type: 'text', value: 'LEAK-VALUE' }, label(node('INPUT', { value: 'LEAK-INNER' })))), '');
 });
 
-test('page text is never a name: headings, sections, links, and receipt displays have none', () => {
+test('page text is never a name: headings, sections and links have none', () => {
   const body = '受付番号 R-12345 と本文';
   for (const [tag, role, shape] of [['H1', 'scroll', 'heading'], ['DIV', 'scroll', 'section'], ['A', 'scroll', 'link'],
-    ['SPAN', 'scroll', 'other'], ['SPAN', 'key', 'other'], ['SPAN', 'receipt', 'other'], ['SPAN', 'state', 'other'], ['SPAN', 'echo', 'other']]) {
+    ['SPAN', 'scroll', 'other']]) {
     const described = describeTarget(node(tag, { 'aria-label': '見出しの案内' }, body), role);
     assert.deepEqual(described, { shape, name: '' }, tag + '/' + role);
   }
   assert.deepEqual(describeTarget(node('BUTTON', {}, '次へ'), 'scroll'), { shape: 'button', name: '次へ' });
   assert.deepEqual(describeTarget(node('BUTTON', {}, '次へ'), 'click'), { shape: 'button', name: '次へ' });
-  assert.deepEqual(describeTarget(field('INPUT', { type: 'text' }, label('試行キー')), 'nonce'), { shape: 'input', name: '試行キー' });
-  assert.equal(targetNameAllowed('echo', 'input'), false);
-  assert.equal(targetNameAllowed('scroll', 'heading'), false);
+  assert.equal(targetNameAllowed('input'), true);
+  assert.equal(targetNameAllowed('heading'), false);
 });
 
 test('a throwing page element yields no name instead of an error', () => {

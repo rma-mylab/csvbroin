@@ -18,18 +18,8 @@ const web = '<section id="webPane" hidden aria-label="通常Web転記">' +
   '<p class="note">架空値と練習画面だけ。入力欄の値は上書きします。</p>' +
   '<p><button id="webGrant">ChromeでHTTP(S)を許可</button></p>' +
   // What is about to be written, shown after the check.
-  '<div id="webSheet" hidden><pre id="webPreview" hidden></pre>' +
-  '<p id="webConsentRow" hidden><label><input type="checkbox" id="webRegisterConsent" disabled>対象・件数を確認し、登録を含む実行を承認する</label></p></div>' +
+  '<div id="webSheet" hidden><pre id="webPreview" hidden></pre></div>' +
   '<section data-workflow-root aria-label="手順の編集"></section>' +
-  // Only for a list with a registration step; web-panel.mjs shows and fills it.
-  '<section id="webRegisterPane" hidden aria-label="登録の受付照合の設定"><h3>登録の受付照合</h3>' +
-  '<p>登録は、登録先が正式に受け付ける試行キーを確定応答へ返す、同一画面内の試験フォームが対象です。次の5つの対象をページで選んでください。</p>' +
-  '<p id="webReceiptSummary" role="status"></p><ul id="webReceiptTargets"></ul>' +
-  '<label>照合に使う列 <select id="webKeyColumn"></select></label><label>確定時の表示文字 <input id="webFinalText" maxlength="120"></label>' +
-  '</section>' +
-  // The choices depend on the listed steps; web-panel.mjs fills them.
-  '<p id="webModeRow" hidden><label>登録方法 <select id="webRegisterMode"></select></label></p>' +
-  '<p id="webModeNote" hidden>「自分で登録」は、受付照合に対応しないサイトで、選択行を入力した後に画面でご自身が登録する場合に選びます。拡張は登録も受付の確認もしません。</p>' +
   '<p id="webRangeRow" hidden><label>範囲 <select id="webRange"><option value="selected">選択行</option><option value="all">全行（20行まで）</option></select></label></p>' +
   '<details><summary>許可と注意</summary><p>許可された練習画面だけで使ってください。クリックや入力でページが処理を行うことがあります。</p>' +
   '<p id="webPermission" role="status"></p><p><button id="webRevoke">HTTP(S)の許可を取り消す</button> ' +
@@ -37,7 +27,7 @@ const web = '<section id="webPane" hidden aria-label="通常Web転記">' +
   '<div id="webBar"><p id="webStatus" role="status">CSVを読み込み、「連続で選ぶ」でページの欄を順にクリックします。</p>' +
   '<div data-workflow-bar></div>' +
   '<div class="web-run"><button id="webStart" hidden disabled>開始</button> <button id="webNext" hidden disabled>次の行へ</button> ' +
-  '<button id="webVerifyReceipt" hidden disabled>受付を確認</button> <button id="webCancel" hidden disabled>中止</button></div></div></section>\n';
+  '<button id="webCancel" hidden disabled>中止</button></div></div></section>\n';
 
 export async function buildCombinedCheck(root) {
   const { extension } = await buildOfflineRegistrationCheck(root);
@@ -59,7 +49,7 @@ export async function buildCombinedCheck(root) {
   for (const [input, output] of [['web-router.js', 'combo-web-router.js'], ['web-surface.js', 'combo-web-surface.js']]) {
     const source = (await readFile(new URL(input, local), 'utf8')).replace(/\r\n/g, '\n');
     // The router and the page script check and describe targets with the same pure module as the panel.
-    const pure = (await Promise.all((input==='web-surface.js' ? ['web-receipt.mjs','web-workflow.mjs','web-target-name.mjs'] :
+    const pure = (await Promise.all((input==='web-surface.js' ? ['web-workflow.mjs','web-target-name.mjs'] :
       ['web-target-name.mjs']).map(async name =>
       (await readFile(new URL(name,local),'utf8')).replace(/\r\n/g,'\n').replace(/^export (?=function )/gm,'')))).join('\n');
     // Source checkouts may use CRLF on Windows. Normalize the inlined pure modules too.

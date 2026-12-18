@@ -334,7 +334,7 @@ export async function verifyCombinedReselection({ act, ...scope }) {
     document.addEventListener('input', () => window.marksAtOperation.push(['input', count()]), true);
   });
   await act('click', 'webStart');
-  await until(async () => (await act())?.status.includes('指定した操作が終了'), 'reselected workflow did not finish');
+  await until(async () => (await act())?.status.includes('クリックまで実行しました'), 'reselected workflow did not finish');
   const atOperation = await page.evaluate(() => window.marksAtOperation);
   assert(atOperation.length >= 2 && atOperation.every(([, marks]) => marks === 0), 'a mark was still on the page during an operation: ' + JSON.stringify(atOperation));
   assert.deepEqual(await effects(), { clicks: ['other'], case: 'SAMPLE-003', attempt: '' },
@@ -506,49 +506,6 @@ export async function verifyCombinedWorkflowCellReturn({ viewer, panelUrl, until
   }, 'workflow did not return to the exact input cell');
   assert.deepEqual(await readEffects(), [], 'returning to an input cell must not touch the website');
   console.log('COMBO_FINAL_CELL_RETURN_PASS: preflight report returns to exact data cell with no page effects');
-}
-
-// Confirm a human handoff without receipt support, distinct from verified
-// manual/automatic receipt on the separate correlated fixture.
-export async function verifyCombinedManualHandoff({ viewer, panelUrl, page, registrationSelector, until,
-  preparedValue, inputSelector, readRegistrationCount }) {
-  const act = (start = false) => viewer.evaluate(({ panelUrl, start }) => {
-    const side = chrome.extension.getViews().filter(entry => entry !== window && entry.location.href === panelUrl);
-    if (side.length !== 1) return null;
-    const panel = side[0].document;
-    const begin = panel.getElementById('webStart');
-    if (start) {
-      if (!begin || !begin.getClientRects().length || begin.disabled) throw Error('No eligible human-handoff start control');
-      begin.click();
-    }
-    return {
-      mode: panel.getElementById('webRegisterMode').value,
-      status: panel.getElementById('webStatus').textContent,
-      start: !begin.disabled,
-      next: !panel.getElementById('webNext').disabled,
-      canVerify: !panel.getElementById('webVerifyReceipt').disabled,
-    };
-  }, { panelUrl, start });
-  const before = await act();
-  assert.equal(before.mode, 'handoff');
-  assert(before.start);
-  assert.equal(await readRegistrationCount(), 0);
-  assert.equal(await page.locator(inputSelector).inputValue(), '');
-  await act(true);
-  await until(async () => (await act())?.status.includes('受付は未確認です'), 'unverified registration did not hand off to the user');
-  assert.equal(await page.locator(inputSelector).inputValue(), preparedValue);
-  assert.equal(await readRegistrationCount(), 0, 'the extension registered despite human handoff');
-  const verifyStop = async () => {
-    const done = await act();
-    assert.match(done.status, /受付は未確認です/);
-    assert.doesNotMatch(done.status, /受付を照合|登録に成功/);
-    assert(!done.next && !done.canVerify && !done.start);
-  };
-  await verifyStop();
-  await page.locator(registrationSelector).click(); // The user, not the extension.
-  await until(async () => (await readRegistrationCount()) === 1, 'synthetic manual button did not respond');
-  await verifyStop();
-  console.log('COMBO_FINAL_HANDOFF_PASS: only the user registers without receipt support, no success, next row or retry');
 }
 
 // In a stale-generation case the previously rendered control must also fail
