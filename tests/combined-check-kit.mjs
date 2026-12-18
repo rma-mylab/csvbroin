@@ -25,7 +25,10 @@ const web = '<section id="webPane" hidden aria-label="通常Web転記"><h2>通�
   '<p>登録は、登録先が正式に受け付ける試行キーを確定応答へ返す、同一画面内の試験フォームが対象です。次の5つの対象をページで選んでください。</p>' +
   '<p id="webReceiptSummary" role="status"></p><ul id="webReceiptTargets"></ul>' +
   '<label>照合に使う列 <select id="webKeyColumn"></select></label><label>確定時の表示文字 <input id="webFinalText" maxlength="120"></label>' +
-  '<label>登録方法 <select id="webRegisterMode"><option value="manual">手動・受付照合あり</option><option value="auto">自動・受付照合あり</option><option value="handoff">自分で登録（結果は未確認）</option></select></label></section>' +
+  '</section>' +
+  // The choices depend on the listed steps; web-panel.mjs fills them.
+  '<p id="webModeRow" hidden><label>登録方法 <select id="webRegisterMode"></select></label></p>' +
+  '<p id="webModeNote" hidden>「自分で登録」は、受付照合に対応しないサイトで、選択行を入力した後に画面でご自身が登録する場合に選びます。拡張は登録も受付の確認もしません。</p>' +
   '<p id="webRangeRow" hidden><label>範囲 <select id="webRange"><option value="selected">選択行</option><option value="all">全行（20行まで）</option></select></label></p>' +
   '<p><button id="webPrepare" disabled>転記前に照合</button> <button id="webCancel" disabled>中止</button></p>' +
   '<p id="webStatus" role="status">手順を追加し、画面の対象を選んでください。入力の手順には「データ」で開いた表を使います。</p><pre id="webPreview" hidden></pre>' +

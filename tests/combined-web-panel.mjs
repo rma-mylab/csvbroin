@@ -47,7 +47,6 @@ async function open() {
   };
   const $ = id => document.getElementById(id);
   $('webRange').value = 'selected';
-  $('webRegisterMode').value = 'manual';
   // The page keeps what it was told to keep, like web-surface.js.
   const page = { inputs: new Map(), actions: new Map(), marks: new Map(), pending: null, sent: [], receive: null };
   const reply = message => page.receive(message);
@@ -106,6 +105,7 @@ async function open() {
     chooseReceipt(role, element = role, info) { press(receiptRow(role).pick); ui.point(element, role, info); },
     // Which settings are on screen: the CSV column belongs to the step, the rest to the panel.
     settings: () => ({ column: all().some(x => x.tagName === 'select'), range: !$('webRangeRow').hidden,
+      mode: $('webModeRow').hidden ? null : $('webRegisterMode').children.map(x => x.value),
       register: !$('webRegisterPane').hidden, consent: !$('webConsentRow').hidden, verify: !$('webVerifyReceipt').hidden }),
     $, page, press, button, reply, beats,
     list: () => listed().map(x => x.textContent),
@@ -574,7 +574,7 @@ test('the panel keeps the worker awake only while choosing or setting up, paused
 
 // ---- One place for the settings: the step list; registration settings belong to its step ----
 const roles = ['key', 'receipt', 'state', 'nonce', 'echo'];
-const none = { column: false, range: false, register: false, consent: false, verify: false };
+const none = { column: false, range: false, mode: null, register: false, consent: false, verify: false };
 // Input, then registration with all five receipt targets and the settings it needs.
 async function registration() {
   const ui = await open();
@@ -596,11 +596,11 @@ test('only the settings that the listed steps need are shown', async () => {
   ui.add('scroll');
   assert.deepEqual(ui.settings(), none);
   ui.add('fill');
-  assert.deepEqual(ui.settings(), { ...none, column: true, range: true });
+  assert.deepEqual(ui.settings(), { ...none, column: true, range: true, mode: ['none', 'handoff'] });
   ui.press('この手順を削除');
   assert.deepEqual(ui.settings(), none);
   ui.add('register');
-  assert.deepEqual(ui.settings(), { ...none, register: true, consent: true, verify: true });
+  assert.deepEqual(ui.settings(), { ...none, mode: ['manual', 'auto'], register: true, consent: true, verify: true });
   ui.press('この手順を削除');
   assert.deepEqual(ui.settings(), none);
 });
@@ -753,4 +753,58 @@ test('values left in hidden settings have no effect', async () => {
   ui.$('webStart').onclick();
   ui.reply({ kind: 'filled', position: 1 });
   assert.match(ui.$('webStatus').textContent, /指定した操作が終了しました/);
+});
+
+test('the way to register follows the steps and always returns to its default when the choices change', async () => {
+  const ui = await open(), mode = ui.$('webRegisterMode');
+  ui.add('fill', 0);
+  ui.choose('field');
+  assert.equal(mode.value, 'none');
+  mode.value = 'handoff';
+  ui.add('click'); // The same choices: what the user chose stays.
+  assert.equal(mode.value, 'handoff');
+  ui.press('この手順を削除');
+  ui.add('register');
+  assert.deepEqual([mode.value, ui.settings().mode], ['manual', ['manual', 'auto']]);
+  mode.value = 'auto';
+  ui.press('この手順を削除');
+  assert.deepEqual([mode.value, ui.settings().mode], ['none', ['none', 'handoff']]);
+  ui.add('register');
+  assert.equal(mode.value, 'manual', 'the former automatic mode must not come back');
+  ui.press('この手順を削除');
+  mode.value = 'handoff';
+  ui.select(0);
+  ui.press('この手順を削除');
+  assert.equal(ui.settings().mode, null);
+  ui.add('fill', 0);
+  assert.equal(mode.value, 'none', 'the former handover must not come back');
+});
+
+test('registering by oneself still refuses other steps and several rows, and ends unconfirmed', async () => {
+  const ui = await open(), status = () => ui.$('webStatus').textContent;
+  ui.add('fill', 0);
+  ui.choose('field');
+  ui.add('click');
+  ui.choose('button');
+  ui.$('webRegisterMode').value = 'handoff';
+  review(ui);
+  prepare(ui);
+  assert.equal(ui.prepares(), 0);
+  assert.match(status(), /クリック、スクロール、登録の手順を外してください/);
+  ui.press('操作設定に戻る');
+  ui.select(1);
+  ui.press('この手順を削除');
+  ui.$('webRange').value = 'all';
+  review(ui);
+  prepare(ui);
+  assert.equal(ui.prepares(), 0);
+  assert.match(status(), /選択行の入力だけ/);
+  ui.$('webRange').value = 'selected';
+  prepare(ui);
+  assert.deepEqual(ui.prepared(), ['field=SAMPLE-A']);
+  ui.reply({ kind: 'checked' });
+  ui.$('webStart').onclick();
+  ui.reply({ kind: 'filled', position: 1 });
+  assert.match(status(), /受付は未確認です/);
+  assert.equal(ui.$('webRegisterMode').value, 'none', 'the end returns to the default');
 });

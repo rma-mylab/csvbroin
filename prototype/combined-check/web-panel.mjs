@@ -125,6 +125,24 @@ const receiptRows = evidenceRoles.map(role => {
   return { role, item, text, pickButton, cancelButton, status };
 });
 $('webReceiptTargets').replaceChildren(...receiptRows.map(x => x.item));
+// How it is registered depends on the steps: with a registration step the receipt is
+// checked; with input only the extension never registers, and the user may take over.
+// The two sets share no value, and changing between them always starts from the default.
+const modes = {
+  receipt: [['manual','手動・受付照合あり'],['auto','自動・受付照合あり']],
+  entry: [['none','拡張は登録しない'],['handoff','自分で登録（結果は未確認）']],
+};
+let modeSet = '';
+function showModes() {
+  const next = listed('register') ? 'receipt' : listed('fill') ? 'entry' : '';
+  $('webModeRow').hidden = !next;
+  $('webModeNote').hidden = next !== 'entry';
+  if (next === modeSet) return;
+  modeSet = next;
+  $('webRegisterMode').replaceChildren(...(modes[next] ?? []).map(([value, text]) => new Option(text, value)));
+  defaultMode();
+}
+function defaultMode() { $('webRegisterMode').value = modes[modeSet]?.[0][0] ?? ''; }
 function showReceiptTargets(s) {
   const missing=[];
   for (const { role, text, pickButton, cancelButton, status } of receiptRows) {
@@ -146,6 +164,7 @@ function state() {
   // Only what the listed steps need is shown. Hidden controls are never read.
   $('webRegisterPane').hidden=$('webConsentRow').hidden=$('webVerifyReceipt').hidden=!listed('register');
   $('webRangeRow').hidden=!listed('fill');
+  showModes();
   showReceiptTargets(s);
   $('webPrepare').disabled=needsReview || paused || stage!=='mapping' || !s?.entries.length;
   for (const id of bindingControls) $(id).disabled=Boolean(s && stage!=='mapping');
@@ -168,7 +187,7 @@ function finish(code, message) {
   live = null; nextSlot = 1; reviewNotice = '';
   for (const role of s?.evidence.keys() ?? []) lostEvidence.add(role);
   $('webRegisterConsent').checked=false;
-  $('webRegisterMode').value='manual';
+  defaultMode();
   if (s?.active && code === 'partial') s.machine.workerPartial(s.active.token, 'invalid-result');
   else if (s?.active && ['target', 'blank', 'value', 'permission', 'context',
     'tab-switched', 'window-switched', 'navigated', 'timeout'].includes(code))
@@ -388,7 +407,7 @@ $('webPrepare').onclick = () => {
     const inputs=s.entries.filter(x=>x.kind==='input');
     s.advanced=s.entries.some(x=>x.kind!=='input');
     const registers=s.entries.filter(x=>x.kind==='register');
-    s.handoff=$('webRegisterMode').value==='handoff';
+    s.handoff=modeSet==='entry' && $('webRegisterMode').value==='handoff';
     if (s.handoff && (!inputs.length || inputs.length!==s.entries.length || $('webRange').value==='all')) {
       say('手動への引渡しは選択行の入力だけに使えます。クリック、スクロール、登録の手順を外してください。'); return;
     }

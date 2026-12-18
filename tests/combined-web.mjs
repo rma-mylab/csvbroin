@@ -83,6 +83,7 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
       count: [...el('webPane').querySelectorAll('button[data-workflow-selected]'), ...el('webReceiptTargets').children]
         .filter(node => /印[0-9]/.test(node.textContent)).length,
       receipt: [...el('webReceiptTargets').children].map(node => node.firstChild.textContent),
+      mode: el('webRegisterMode').value, modes: [...el('webRegisterMode').options].map(option => option.value),
       // Settings that are really on screen.
       settings: ['webKeyColumn','webFinalText','webRegisterMode','webReceiptTargets','webRegisterConsent','webVerifyReceipt','webRange']
         .filter(id => el(id).getClientRects().length)
@@ -288,6 +289,7 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
     for (const [i,role,selector] of [[3,'key','#key'],[4,'receipt','#receipt'],[5,'state','#final'],[6,'nonce','#attempt'],[7,'echo','#echo']])
       await choose(c,role,selector,i);
     const shown=await act();
+    assert.deepEqual([shown.mode,shown.modes],['manual',['manual','auto']]);
     assert.deepEqual(shown.receipt.map(text=>text.split('：')[1]),[3,4,5,6,7].map(mark=>'指定済み（印'+mark+'）'));
     assert.deepEqual(shown.settings,['webKeyColumn','webFinalText','webRegisterMode','webReceiptTargets','webRegisterConsent','webVerifyReceipt','webRange']);
     await act('configure',{webRegisterMode:mode,webFinalText:'受付確定'});
@@ -357,10 +359,13 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   await choose(c,{index:0,kind:'fill',column:'A'},'#case',1);
   await choose(c,{index:1,kind:'register'},'#submit',2);
   for (const [i,role,selector] of [[3,'key','#key'],[4,'nonce','#attempt'],[5,'echo','#echo']]) await choose(c,role,selector,i);
+  await act('configure',{webRegisterMode:'auto'});
   await act('step',{index:1});
   await act('workflow','この手順を削除');
   await expectPageMarks(c,until,{'#case':'1'},'the deleted registration left marks on the page');
-  assert((await act()).settings.every(id=>['webRange','webRegisterMode'].includes(id)),'registration settings stayed on screen');
+  const left=await act();
+  assert.deepEqual(left.settings,['webRegisterMode','webRange'],'registration settings stayed on screen');
+  assert.deepEqual([left.mode,left.modes],['none',['none','handoff']],'the former automatic mode must not survive');
   await act('workflow','実行前確認へ');
   await act('click','webPrepare');
   await until(async()=>(await act()).start,'input after deleting the registration was not ready');
