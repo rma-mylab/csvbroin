@@ -1,4 +1,4 @@
-import { verifyCombinedToolbarScope } from './combined-toolbar-scope.mjs';
+import { openCombinedToolbar } from './combined-toolbar-scope.mjs';
 import assert from 'node:assert/strict';
 import { verifyCombinedWorkflowUi, prepareCombinedInvalidCell, verifyCombinedStaleCellReturn,
   verifyCombinedWorkflowCellReturn, verifyCombinedManualHandoff } from './combined-final-ui.mjs';
@@ -11,25 +11,19 @@ export const comboFixture = '<!doctype html><meta charset="utf-8"><link rel="ico
   'for(const t of ["input","change","submit","click","dblclick"]) f.addEventListener(t,e=>{' +
   'window.comboEvents.push([t,e.target.id]);if(t==="submit") e.preventDefault();});</script>';
 
-export async function verifyComboWeb({ context, ungranted, grantedOrigin, csv, until, receiptFixture }) {
-  const a = await context.newPage(), b = await context.newPage();
+export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, csv, until, receiptFixture }) {
+  const a = await context.newPage();
+  let b = await context.newPage();
   await a.goto(comboSites[0] + '/practice');
   await b.goto(comboSites[1] + '/practice');
   const original = await a.evaluate(() => window.comboEvents);
   assert.deepEqual(original, []);
-  await a.bringToFront();
-  await ungranted('click', 'webTab');
-  await ungranted('workflow-pick');
-  await until(async () => (await ungranted()).pickStatus.includes('サイト許可'), 'original ZIP did not explain missing site permission beside the picker');
-  assert.deepEqual(await a.evaluate(() => window.comboEvents), []);
-  console.log('COMBO_WEB_PERMISSION_PASS: original unpacked ZIP is ungranted; no site effects');
-
   const view = await context.newPage();
   await view.goto(grantedOrigin + 'panel.html');
-  await view.bringToFront();
-  await view.evaluate(async () => chrome.sidePanel.open({ windowId: (await chrome.windows.getCurrent()).id }));
-  const act = (op = 'state', value) => view.evaluate(({ op, value }) => {
-    const list = chrome.extension.getViews().filter(v => v !== window && v.location.href === location.href);
+  const locked = await openCombinedToolbar({ context, viewer: ungrantedViewer, page: a, until });
+  let panelUrl;
+  const panelAct = (viewer, url, op='state', value) => viewer.evaluate(({ url, op, value }) => {
+    const list = chrome.extension.getViews().filter(v => v !== window && v.location.href === url);
     if (list.length !== 1 || list[0].document.readyState !== 'complete') return null;
     const panel = list[0], el = id => panel.document.getElementById(id);
     const click = id => {
@@ -44,8 +38,16 @@ export async function verifyComboWeb({ context, ungranted, grantedOrigin, csv, u
         else el(id).value=v;
         el(id).dispatchEvent(new panel.Event('change'));
       }
-    } else if (op==='reload') { panel.location.reload(); return null; }
-    else if (op === 'csv') {
+    } else if (op==='workflow-pick') {
+      const root=el('webPane').querySelector('[data-workflow-root]');
+      const add=[...root.querySelectorAll('button')].find(button=>button.textContent.trim()==='＋手順を追加');
+      for (const button of [() => add, () => root.querySelector('[data-workflow-kind="scroll"]'),
+        () => root.querySelector('[data-workflow-pick]')]) {
+        const control=button();
+        if (!control || control.disabled || !control.getClientRects().length) throw Error('Scoped workflow picker unavailable');
+        control.click();
+      }
+    } else if (op === 'csv') {
       click('dataTab');
       el('importBox').open = true;
       const dt = new panel.DataTransfer();
@@ -53,23 +55,56 @@ export async function verifyComboWeb({ context, ungranted, grantedOrigin, csv, u
       el('sourceFile').files = dt.files;
       el('sourceFile').dispatchEvent(new panel.Event('change', { bubbles: true }));
     }
-    return { epoch: panel.performance.timeOrigin, data: el('dataStatus').textContent, status: el('webStatus').textContent,
+    return { data: el('dataStatus').textContent, status: el('webStatus').textContent,
+      pickStatus: el('webPane').querySelector('[data-workflow-pick-status]')?.textContent ?? '',
       count: el('webMappings').children.length, start: !el('webStart').disabled,
       next: !el('webNext').disabled, pick: !el('webPick').disabled };
-  }, { op, value });
-  await until(async () => Boolean(await act()), 'native Web panel unavailable');
-  async function reloadPanel() {
-    const previous=(await act())?.epoch;
-    assert.notEqual(previous,undefined,'native Web panel unavailable before reload');
-    await act('reload');
-    await until(async()=>{ const state=await act(); return Boolean(state && state.epoch!==previous); },'native Web panel did not reload');
+  }, { url, op, value });
+  const act = (op, value) => panelAct(view, panelUrl, op, value);
+  const overlay = page => page.evaluate(() => [...document.documentElement.children].some(
+    el => el.style?.cursor === 'crosshair'));
+  const ungranted = (op,value) => panelAct(ungrantedViewer,locked.url,op,value);
+  await a.bringToFront();
+  await until(async () => Boolean(await ungranted()), 'ungranted tab panel unavailable');
+  await ungranted('click','webTab');
+  await ungranted('workflow-pick');
+  await until(async () => (await ungranted())?.pickStatus.includes('サイト許可'),
+    'original ZIP did not explain missing site permission in its tab-scoped picker');
+  assert.deepEqual(await a.evaluate(() => window.comboEvents), []);
+  assert.equal(await overlay(a),false);
+  console.log('COMBO_WEB_PERMISSION_PASS: unpacked ZIP toolbar panel is ungranted; no site effects');
+
+  // Each new scenario receives a native panel only through Chrome's actual
+  // toolbar event on its own synthetic tab, never the global panel or a fake
+  // navigation into an extension document. It cannot reuse a different tab's data.
+  async function scope(page, seed=null) {
+    ({url:panelUrl}=await openCombinedToolbar({context,viewer:view,page,until}));
+    await until(async()=>Boolean(await act()), 'exact tab-scoped native panel unavailable');
+    if (seed!==null) {
+      await act('csv',seed);
+      await until(async()=>(await act())?.data.includes('表を作成'),'tab-scoped table did not load');
+    }
+    await act('click','webTab');
+    return page;
+  }
+  async function newScope(previous,url,seed=csv) {
+    if(previous && !previous.isClosed()) await previous.close();
+    const page=await context.newPage();
+    await page.goto(url);
+    return scope(page,seed);
+  }
+  async function contextStopped(page) {
+    // Chrome may close a tab-specific panel after the target changes. If it
+    // leaves that exact native document alive, its existing start must stop.
+    await until(async()=>{
+      const state=await act();
+      return !await overlay(page) &&
+        (state ? !state.start && state.status.includes('対象タブ・文書') : true);
+    },'old tab-scoped preparation remained live after context changed');
   }
   if (receiptFixture) {
-    const first=await context.newPage();
-    await first.goto(comboSites[0]+'/fictional-demo');
-    await first.bringToFront();
-    await act('click','webTab');
-    await verifyCombinedWorkflowUi({ viewer:view, page:first, until, buttonSelector:'#next',
+    const first=await newScope(null,comboSites[0]+'/fictional-demo',null);
+    await verifyCombinedWorkflowUi({ viewer:view, panelUrl, page:first, until, buttonSelector:'#next',
       rejectedSelector:'#submit', scrollSelector:'#deep', readEffects:async() => [
         ...((await first.locator('#details').textContent()) ? ['click'] : []),
         ...(receiptFixture.counts().attempts || receiptFixture.counts().blocked ? ['register'] : []),
@@ -84,12 +119,9 @@ export async function verifyComboWeb({ context, ungranted, grantedOrigin, csv, u
     assert(await first.evaluate(()=>scrollY>0));
     assert.deepEqual(receiptFixture.counts(),{attempts:0,accepted:0,duplicates:0,blocked:0});
     await first.close();
-    await act('configure',{webKind:'input'});
     console.log('COMBO_WEB_ACTIONS_PASS: choose, click and scroll once with no CSV; no registration');
   }
-  await act('csv', csv);
-  await until(async () => (await act())?.data.includes('表を作成'), 'bundled table not loaded in Web mode');
-  await act('click', 'webTab');
+  await scope(a,csv);
 
   const waitStatus = text => until(async () => (await act())?.status.includes(text), 'Web state: ' + text);
   async function choose(page, selector, count, double = false) {
@@ -145,6 +177,7 @@ export async function verifyComboWeb({ context, ungranted, grantedOrigin, csv, u
   assert((await effects(a)).every(([event]) => event !== 'submit' && event !== 'click'));
   console.log('COMBO_WEB_MULTI_PASS: HTTP, three fields, two confirmed rows, old data cleared, no automatic next or submit');
 
+  await scope(b,csv);
   await mapThree(b);
   assert.deepEqual(await effects(b), []);
   await act('click', 'webStart');
@@ -155,19 +188,21 @@ export async function verifyComboWeb({ context, ungranted, grantedOrigin, csv, u
   assert.equal((await effects(b)).length, 6);
   console.log('COMBO_WEB_BLANK_PASS: HTTPS refuses to overwrite the preceding row, no further effects');
 
-  await b.reload();
+  b=await newScope(b,comboSites[1]+'/practice');
   await mapThree(b);
   await a.bringToFront();
-  await waitStatus('対象タブ・文書');
+  await contextStopped(b);
   assert.deepEqual(await effects(b), []);
-  assert.equal((await act()).start, false);
+  assert.deepEqual(await values(b), ['', '', '']);
 
+  b=await newScope(b,comboSites[1]+'/practice');
   await mapThree(b);
   await b.goto(comboSites[1] + '/another-document');
-  await waitStatus('対象タブ・文書');
+  await contextStopped(b);
   assert.deepEqual(await effects(b), []);
-  assert.equal((await act()).start, false);
+  assert.deepEqual(await values(b), ['', '', '']);
 
+  b=await newScope(b,comboSites[1]+'/another-document');
   await mapThree(b);
   await b.evaluate(() => { const note = document.getElementById('note'); note.replaceWith(note.cloneNode()); });
   await act('click', 'webStart');
@@ -186,13 +221,9 @@ export async function verifyComboWeb({ context, ungranted, grantedOrigin, csv, u
   assert.equal((await act()).pick, false);
   console.log('COMBO_WEB_UNKNOWN_PASS: navigation during the first field stops later fields and rows, no retry');
   if (!receiptFixture) return;
-  const c=await context.newPage();
+  let c;
   async function setupReceipt(host,key,mode) {
-    await c.goto(host+'/fictional-demo');
-    await reloadPanel();
-    await act('csv','依頼番号\n'+key+'\n');
-    await until(async()=>(await act())?.data.includes('表を作成'),'receipt CSV did not load');
-    await act('click','webTab');
+    c=await newScope(c,host+'/fictional-demo','依頼番号\n'+key+'\n');
     for (const [i,kind,selector] of [[1,'input','#case'],[2,'register','#submit'],
         [3,'key','#key'],[4,'receipt','#receipt'],[5,'state','#final'],[6,'nonce','#attempt'],[7,'echo','#echo']]) {
       await act('configure',{webKind:kind}); await choose(c,selector,i);
@@ -257,11 +288,7 @@ export async function verifyComboWeb({ context, ungranted, grantedOrigin, csv, u
   assert.equal((await act()).next,false); assert.equal((await act()).start,false);
   assert.equal(await c.locator('#receipt').textContent(),'OLD-1');
   console.log('COMBO_WEB_RECEIPTS_PASS: two hosts, manual/explicit auto, unsafe form changes and wrong receipt stop without resend');
-  await c.goto(comboSites[0]+'/fictional-demo');
-  await reloadPanel();
-  await act('csv','依頼番号\nSAMPLE-003\n');
-  await until(async()=>(await act())?.data.includes('表を作成'),'manual-handoff CSV not loaded');
-  await act('click','webTab');
+  c=await newScope(c,comboSites[0]+'/fictional-demo','依頼番号\nSAMPLE-003\n');
   await act('configure',{webKind:'input'}); await choose(c,'#case',1);
   await act('configure',{webKind:'click'}); await choose(c,'#next',2);
   await act('configure',{webRegisterMode:'handoff'});
@@ -274,38 +301,23 @@ export async function verifyComboWeb({ context, ungranted, grantedOrigin, csv, u
 
   // Reuse the same isolated Windows browser and take the no-receipt path
   // through a real (mocked) site's button as the human, not the extension.
-  const generic = await context.newPage();
+  let generic;
   const demoInput = '品名\nSAMPLE-003\n';
-  await generic.goto(comboSites[0] + '/without-receipt');
   async function freshCsv(text) {
-    await generic.bringToFront();
-    const readEpoch=()=>view.evaluate(()=>{
-      const side=chrome.extension.getViews().find(w=>w!==window&&w.location.href===location.href);
-      return side?.document.readyState==='complete' && side.document.getElementById('workspace') ?
-        {value:side.performance.timeOrigin, noTable:side.document.getElementById('workspace').hidden} : null;
-    });
-    const before=await readEpoch();
-    assert(before?.value);
-    await act('reload');
-    await until(async()=>{ const after=await readEpoch(); return after?.noTable && after.value!==before.value; },
-      'packaged native panel did not finish reloading a new document');
-    await act('csv', text);
-    await until(async()=>(await act())?.data.includes('表を作成'), 'fixture table did not load');
-    await act('click','webTab');
+    generic=await newScope(generic,comboSites[0]+'/without-receipt',text);
   }
   await freshCsv(demoInput);
   await act('configure',{webKind:'input',webRegisterMode:'handoff'});
   await choose(generic,'#item',1);
   await act('click','webPrepare');
   await until(async()=>(await act())?.start, 'handoff without evidence not ready');
-  await verifyCombinedManualHandoff({ viewer:view, page:generic, until,
+  await verifyCombinedManualHandoff({ viewer:view, panelUrl, page:generic, until,
     registrationSelector:'#manual-submit',inputSelector:'#item',preparedValue:'SAMPLE-003',
     readRegistrationCount:async()=>(await effects(generic)).filter(([type])=>type==='submit').length });
   assert.equal((await effects(generic)).filter(([type])=>type==='submit').length,1);
 
   // No correlated acknowledgment configured: automatic mode refuses
   // before writing or submitting on the same ordinary form.
-  await generic.reload();
   await freshCsv(demoInput);
   await act('configure',{webKind:'input'}); await choose(generic,'#item',1);
   await act('configure',{webKind:'register',webRegisterMode:'auto'}); await choose(generic,'#manual-submit',2);
@@ -318,29 +330,27 @@ export async function verifyComboWeb({ context, ungranted, grantedOrigin, csv, u
 
   const badCsv='品名,メモ,地区\nSAMPLE-001,,N\nSAMPLE-002,,OUTSIDE_OPTIONS\n';
   const startChecks=async()=>{ await act('range','all'); await act('click','webPrepare'); };
-  await generic.reload();
   await freshCsv(badCsv);
-  await prepareCombinedInvalidCell({viewer:view,page:generic,until,startChecks});
-  await verifyCombinedStaleCellReturn({viewer:view,until,readEffects:()=>effects(generic),
+  await prepareCombinedInvalidCell({viewer:view,panelUrl,page:generic,until,startChecks});
+  await verifyCombinedStaleCellReturn({viewer:view,panelUrl,until,readEffects:()=>effects(generic),
     replaceTable:async()=>{
       await act('csv','品名,メモ,地区\nREPLACEMENT,,N\nSAMPLE-002,,S\n');
-      await until(()=>view.evaluate(()=>{
-        const side=chrome.extension.getViews().find(w=>w!==window&&w.location.href===location.href);
+      await until(()=>view.evaluate(panelUrl=>{
+        const side=chrome.extension.getViews().find(w=>w!==window&&w.location.href===panelUrl);
         return Boolean(side?.document.getElementById('confirm')?.open &&
           side.document.getElementById('accept')?.textContent==='入れ替える');
-      }), 'replacement CSV confirmation was not shown');
+      },panelUrl), 'replacement CSV confirmation was not shown');
       await act('click','accept');
-      await until(()=>view.evaluate(()=>{
-        const side=chrome.extension.getViews().find(w=>w!==window&&w.location.href===location.href);
+      await until(()=>view.evaluate(panelUrl=>{
+        const side=chrome.extension.getViews().find(w=>w!==window&&w.location.href===panelUrl);
         return Boolean(side?.document.getElementById('grid')?.textContent.includes('REPLACEMENT'));
-      }), 'replacement CSV generation did not appear');
+      },panelUrl), 'replacement CSV generation did not appear');
     },
     reopenSetup:()=>act('click','webTab') });
 
   await freshCsv(badCsv);
-  await prepareCombinedInvalidCell({viewer:view,page:generic,until,startChecks});
-  await verifyCombinedWorkflowCellReturn({viewer:view,until,rowNumber:2,columnNumber:3,
+  await prepareCombinedInvalidCell({viewer:view,panelUrl,page:generic,until,startChecks});
+  await verifyCombinedWorkflowCellReturn({viewer:view,panelUrl,until,rowNumber:2,columnNumber:3,
     readEffects:()=>effects(generic)});
-  await generic.close();
-  await verifyCombinedToolbarScope({context, viewer:view, until, sites:comboSites});
+  await Promise.all([generic.close(), c.close(), b.close(), a.close(), view.close()]);
 }
