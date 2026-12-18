@@ -58,7 +58,8 @@ export async function buildCombinedCheck(root) {
     const source = (await readFile(new URL(input, local), 'utf8')).replace(/\r\n/g, '\n');
     const pure = input==='web-surface.js' ? (await Promise.all(['web-receipt.mjs','web-workflow.mjs'].map(async name =>
       (await readFile(new URL(name,local),'utf8')).replace(/^export (?=function )/gm,'')))).join('\n') : '';
-    const compiled = swap(source, token, value+'\n'+pure);
+    // Source checkouts may use CRLF on Windows. Normalize the inlined pure modules too.
+    const compiled = swap(source, token, value+'\n'+pure).replace(/\r\n/g, '\n');
     // Validate the generated classic script, not just the source template.
     assert.doesNotThrow(() => new Function(compiled), output + ' must parse');
     await write(output, compiled);
