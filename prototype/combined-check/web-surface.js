@@ -26,11 +26,12 @@
     try { s.port.postMessage({ kind: 'end', code }); } catch {}
   }
   function actionElement(node,role) {
-    const evidence = ['key','receipt','state'].includes(role);
+    const evidence = ['key','receipt','state','echo'].includes(role);
     const el = ['click','register'].includes(role) ? node?.closest('button,input[type=button],input[type=submit]') : node;
     if (!(el instanceof HTMLElement) || !el.id || el.getRootNode() !== document ||
         el.closest('[hidden],[inert],[contenteditable=true],dialog') || !el.getClientRects().length ||
         getComputedStyle(el).visibility !== 'visible' || el.matches(':disabled,[aria-disabled=true]')) return null;
+    if (role==='nonce' && (!identity(el) || el.type!=='text' || el.readOnly || !el.name || sensitive(el))) return null;
     if (role==='click' && !el.matches('button[type=button],input[type=button]')) return null;
     if (role==='register') {
       if (!el.matches('button,input[type=submit]') || el.type!=='submit' || !el.form || sensitive(el)) return null;
@@ -44,7 +45,7 @@
     const selector='#'+CSS.escape(el.id);
     if (document.querySelectorAll(selector).length!==1) return null;
     return {el,selector,role,type:el.type??'',form:el.form??null,
-      label:evidence||role==='scroll'?'':(el.value||el.textContent||'').slice(0,256),
+      label:evidence||role==='scroll'||role==='nonce'?'':(el.value||el.textContent||'').slice(0,256),
       formAction:el.hasAttribute('formaction')?el.formAction:el.form?.action??'',
       formMethod:el.getAttribute('formmethod')??el.form?.method??'',
       formTarget:el.getAttribute('formtarget')??el.form?.target??''};
@@ -56,7 +57,7 @@
   }
   function pointing(s,column,role='input') {
     const input=role==='input', mappings=input?s.fields:s.actions;
-    if (!valid(s) || s.pendingPick || !['input','click','scroll','register','key','receipt','state'].includes(role) ||
+    if (!valid(s) || s.pendingPick || !['input','click','scroll','register','key','receipt','state','nonce','echo'].includes(role) ||
         !(input?Number.isSafeInteger(column)&&column>0:typeof column==='string'&&/^[1-9][0-9]?$/.test(column)) ||
         mappings.has(column) || s.fields.size+s.actions.size>=30) return finish(s,'target');
     const identify=node=>input?identity(node):actionElement(node,role);
@@ -138,11 +139,11 @@
   function snapshot(s) {
     const cfg=s.workflow?.registration;
     if (!cfg || !valid(s)) return null;
-    const [key,receipt,state]=[cfg.keyTarget,cfg.receiptTarget,cfg.stateTarget].map(id=>s.actions.get(id));
-    if (![key,receipt,state].every(sameAction)) return null;
+    const [key,receipt,state,echo]=[cfg.keyTarget,cfg.receiptTarget,cfg.stateTarget,cfg.echoTarget].map(id=>s.actions.get(id));
+    if (![key,receipt,state,echo].every(sameAction)) return null;
     const rowKey=key.el.textContent, receiptId=receipt.el.textContent;
     return rowKey.length<=120 && receiptId.length<=512 ?
-      {rowKey,receiptId,confirmed:state.el.textContent===cfg.finalText} : null;
+      {rowKey,receiptId,attempt:echo.el.textContent.slice(0,128),confirmed:state.el.textContent===cfg.finalText} : null;
   }
   function prepareWorkflow(s,m) {
     const wf=normalizeWebWorkflow(m.steps,m.rows,m.registration);
@@ -157,10 +158,13 @@
     }
     s.workflow=wf;
     if (wf.registration) {
-      const refs=[['keyTarget','key'],['receiptTarget','receipt'],['stateTarget','state']];
+      const refs=[['keyTarget','key'],['receiptTarget','receipt'],['stateTarget','state'],['nonceTarget','nonce'],['echoTarget','echo']];
       if (refs.some(([k,role])=>s.actions.get(wf.registration[k])?.role!==role)) return finish(s,'receipt');
       const submit=wf.steps.find(x=>x.kind==='register');
       if (s.fields.get(wf.registration.keyColumn)?.el.form!==s.actions.get(submit?.target)?.el.form) return finish(s,'receipt');
+      const nonce=s.actions.get(wf.registration.nonceTarget);
+      if (!sameAction(nonce) || nonce.el.value!=='' || nonce.el.form!==s.actions.get(submit?.target)?.el.form ||
+          (nonce.el.maxLength>=0 && nonce.el.maxLength<32)) return finish(s,'receipt');
       const baseline=snapshot(s);
       if (!baseline || !((baseline.rowKey===''&&baseline.receiptId==='') ||
           (baseline.rowKey.trim()&&baseline.receiptId.trim())) ||
@@ -214,12 +218,25 @@
             // The configured key field must be inside the exact native submit form.
             if (s.fields.get(wf.registration.keyColumn)?.el.form!==target.el.form)
               return finish(s,affected?'partial':'receipt');
+            const attemptField=s.actions.get(wf.registration.nonceTarget);
+            if (!sameAction(attemptField) || attemptField.el.form!==target.el.form ||
+                attemptField.el.value!=='') return finish(s,affected?'partial':'receipt');
+            const attempt=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');
+            affected=true;
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(attemptField.el,attempt);
+            for (const type of ['input','change']) {
+              if (!inspect() || !sameAction(target) || !sameAction(attemptField) || attemptField.el.value!==attempt)
+                return finish(s,'partial');
+              attemptField.el.dispatchEvent(new Event(type,{bubbles:true}));
+            }
+            if (!inspect() || !sameAction(target) || !sameAction(attemptField) || attemptField.el.value!==attempt)
+              return finish(s,'partial');
             const baseline=snapshot(s);
             if (!baseline || baseline.confirmed) return finish(s,affected?'partial':'receipt');
             if (s.receiptGate.arm(key,baseline)!=='ARMED') return finish(s,affected?'partial':'receipt');
-            s.toSubmit={target,position,baseline,clicked:false};
+            s.toSubmit={target,position,baseline,attempt,clicked:false};
             function observeFromDispatch() {
-              const cfg=wf.registration, evidence=[cfg.keyTarget,cfg.receiptTarget,cfg.stateTarget]
+              const cfg=wf.registration, evidence=[cfg.keyTarget,cfg.receiptTarget,cfg.stateTarget,cfg.echoTarget]
                 .map(id=>s.actions.get(id).el);
               const updated=new Set();
               s.toSubmit.updated=updated;
@@ -233,7 +250,7 @@
               s.manual=new AbortController();
               window.addEventListener('click',event=>{
                 if (!event.composedPath().includes(target.el)) return;
-                if (!event.isTrusted || !valid(s) || !sameAction(target) || checkRow(s,row,sent) ||
+                if (!event.isTrusted || !valid(s) || !sameAction(target) || checkRow(s,row,sent) || !sameAction(attemptField) || attemptField.el.value!==attempt ||
                     s.receiptGate.dispatch()!=='DISPATCH_ONCE') {
                   event.preventDefault(); event.stopImmediatePropagation(); finish(s,'unknown'); return;
                 }
@@ -285,11 +302,11 @@
       if (!valid(s) || !sameAction(s.toSubmit.target)) return finish(s,'unknown');
       observed=snapshot(s);
       if (!observed) return finish(s,'unknown');
-      if (s.toSubmit.updated.size===3 && observed.confirmed && observed.receiptId &&
+      if (s.toSubmit.updated.size===4 && observed.confirmed && observed.attempt===s.toSubmit.attempt && observed.receiptId &&
           (observed.rowKey!==s.toSubmit.baseline.rowKey || observed.receiptId!==s.toSubmit.baseline.receiptId)) break;
       await new Promise(resolve=>setTimeout(resolve,100));
     }
-    if (performance.now()>=deadline || s.toSubmit.updated.size!==3 || s.receiptGate.observe(observed)!=='RECEIPT_CONFIRMED') return finish(s,'unknown');
+    if (performance.now()>=deadline || s.toSubmit.updated.size!==4 || observed?.attempt!==s.toSubmit.attempt || s.receiptGate.observe(observed)!=='RECEIPT_CONFIRMED') return finish(s,'unknown');
     s.observer?.disconnect(); s.observer=null; s.manual?.abort(); s.manual=null; s.toSubmit=null; s.receiving=false; s.filling=false; ++s.position;
     s.port.postMessage({kind:'registered',position});
   }
