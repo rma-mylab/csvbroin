@@ -159,7 +159,7 @@ test('the mark is gone before the page is operated, and never comes back', async
   port.disconnects.forEach(fn => fn());
 });
 
-for (const how of ['cancel by Escape after the check', 'disconnect', 'page navigation', 'invalid command']) test('no mark remains after ' + how, () => {
+for (const how of ['cancel by Escape after the check', 'disconnect', 'page navigation', 'invalid command']) test((how === 'cancel by Escape after the check' ? 'what happens to the mark after ' : 'no mark remains after ') + how, () => {
   const port = connect();
   port.say({ action: 'begin', url: 'https://a.invalid/p', column: '1', role: 'scroll', mark: 2 });
   click();
@@ -171,6 +171,12 @@ for (const how of ['cancel by Escape after the check', 'disconnect', 'page navig
   else if (how === 'disconnect') port.disconnects.forEach(fn => fn());
   else if (how === 'page navigation') fire('pagehide', {});
   else port.say({ action: 'nonsense' });
+  // Escape after the check only drops what was checked; the target and its mark stay.
+  if (how === 'cancel by Escape after the check') {
+    assert.equal(port.sent.at(-1).kind, 'reset');
+    assert.equal(marksOnPage().length, 1);
+    return port.disconnects.forEach(fn => fn());
+  }
   assert.equal(marksOnPage().length, 0);
   if (how !== 'disconnect') assert.equal(port.sent.at(-1).kind, 'end');
 });
@@ -460,4 +466,47 @@ test('a changed click or scroll target is refused with the number of its step', 
   port.say(check);
   assert.equal(port.sent.at(-1).kind, 'checked');
   close(port);
+});
+
+// ---- The targets stay on the same page ----
+test('after a run the page goes back to the settings: the mark returns and the same target runs again', async () => {
+  const port = connect();
+  port.say({ action: 'begin', url: 'https://a.invalid/p', column: '1', role: 'scroll', mark: 1 });
+  click();
+  for (const round of [1, 2]) {
+    port.say({ action: 'workflow', steps: [{ kind: 'scroll', target: '1' }], rows: [[]], registration: null });
+    assert.equal(port.sent.at(-1).kind, 'checked', 'round ' + round + ' ' + JSON.stringify(port.sent.at(-1)));
+    port.say({ action: 'fill', position: 1 });
+    assert.equal((await answer(port, 'filled')).kind, 'filled');
+    port.sent.length = 0;
+    port.say({ action: 'reset' });
+    assert.deepEqual(port.sent, [{ kind: 'reset' }]);
+    assert.equal(marksOnPage().length, 1, 'the chosen target is marked again');
+    assert.equal(cover(), undefined, 'the page is not covered after a run');
+  }
+  port.disconnects.forEach(fn => fn());
+});
+
+test('which column goes into a chosen field can be changed without choosing it again', async () => {
+  onPage = [new HTMLInputElement({ id: 'x' }), new HTMLInputElement({ id: 'y' })];
+  const port = connect(), previous = document.elementFromPoint;
+  document.elementFromPoint = () => onPage[0];
+  port.say({ action: 'begin', url: 'https://a.invalid/p', column: 1, role: 'input', mark: 1 });
+  click();
+  document.elementFromPoint = () => onPage[1];
+  port.say({ action: 'select', column: 2, role: 'input', repick: false, mark: 2, keep: { inputs: [1], actions: [] } });
+  click();
+  port.say({ action: 'move', from: 1, to: 2 }); // Both chosen: they swap.
+  port.say({ action: 'preflight', rows: [[[1, 'one'], [2, 'two']]] });
+  assert.equal(port.sent.at(-1).kind, 'checked', JSON.stringify(port.sent.at(-1)));
+  port.say({ action: 'fill', position: 1 });
+  assert.equal((await answer(port, 'filled')).kind, 'filled');
+  assert.deepEqual(onPage.map(field => field.current), ['two', 'one']);
+  port.say({ action: 'reset' });
+  port.say({ action: 'move', from: 1, to: 3 }); // To a column without a field.
+  port.say({ action: 'keep', keep: { inputs: [2, 3], actions: [] } });
+  assert.notEqual(port.sent.at(-1).kind, 'end');
+  port.disconnects.forEach(fn => fn());
+  document.elementFromPoint = previous;
+  onPage = [];
 });

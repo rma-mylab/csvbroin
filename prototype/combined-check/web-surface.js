@@ -77,9 +77,9 @@
     const items = [...groups].map(([el, numbers]) => {
       const box = document.createElement('div'), badge = document.createElement('span');
       Object.assign(box.style, { position: 'fixed', display: 'none', pointerEvents: 'none', boxSizing: 'border-box',
-        border: '2px dashed #923809', margin: '0', padding: '0' });
+        border: '2px dashed #0b6777', margin: '0', padding: '0' });
       Object.assign(badge.style, { position: 'absolute', left: '-2px', top: '-22px', pointerEvents: 'none', font: 'bold 13px/18px sans-serif',
-        color: '#fff', background: '#923809', padding: '0 6px', borderRadius: '4px', whiteSpace: 'nowrap' });
+        color: '#fff', background: '#0b6777', padding: '0 6px', borderRadius: '4px', whiteSpace: 'nowrap' });
       badge.textContent = '印' + numbers.join('・');
       box.dataset.mark = numbers.join(',');
       box.append(badge);
@@ -192,7 +192,7 @@
     s.shield = shield;
     s.pick = new AbortController();
     Object.assign(shield.style, { position: 'fixed', inset: '0', zIndex: '2147483647' });
-    Object.assign(outline.style, { position: 'fixed', pointerEvents: 'none', border: '3px solid #07567b', boxSizing: 'border-box', display: 'none' });
+    Object.assign(outline.style, { position: 'fixed', pointerEvents: 'none', border: '3px solid #0b6777', boxSizing: 'border-box', display: 'none' });
     shield.append(outline);
     s.quiet = () => {
       shield.style.cursor = s.pendingPick ? 'crosshair' : 'default';
@@ -244,7 +244,9 @@
       if (event.key !== 'Escape') return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      if (s.rows) return finish(s, 'cancel'); // From the check onwards it stops everything.
+      // While writing, a stop leaves the result unknown. Between the check and the
+      // start it only drops what was checked.
+      if (s.rows) return s.filling ? finish(s, 'cancel') : reset(s);
       const choosing = s.pendingPick;
       uncover(s);
       // Removing only the cover changes no setting, so nobody needs to hear of it.
@@ -255,6 +257,25 @@
   function uncover(s) {
     s.pendingPick = false;
     releasePick(s);
+  }
+  // Back to the settings on the same page: after a run, or a stop with nothing half
+  // done. The chosen targets stay; every run checks them again.
+  function reset(s) {
+    if (s.filling) return finish(s, 'unknown');
+    s.rows = s.workflow = s.receiptGate = s.toSubmit = null;
+    s.observer?.disconnect(); s.manual?.abort(); s.observer = s.manual = null;
+    s.receiving = false; s.position = 1; s.marksOff = false; s.undo = null;
+    uncover(s);
+    renderMarks(s);
+    s.port.postMessage({ kind: 'reset' });
+  }
+  // Which column goes into a chosen field. The two columns swap their fields.
+  function moveColumn(s, from, to) {
+    const a = s.fields.get(from), b = s.fields.get(to);
+    s.fields.delete(from); s.fields.delete(to);
+    if (a) s.fields.set(to, a);
+    if (b) s.fields.set(from, b);
+    s.undo = null;
   }
   function valueAllowed(field, value) {
     const { el, field: type } = field;
@@ -504,6 +525,8 @@
           if (!retain(s,m.keep)) return finish(s,'target');
           renderMarks(s);
         }
+        else if (m?.action === 'move' && s.url && !s.pendingPick && !s.rows) moveColumn(s, m.from, m.to);
+        else if (m?.action === 'reset' && s.url && !s.pendingPick) reset(s);
         else if (m?.action === 'cancel-pick' && !s.rows) {
           // The selection may have finished just before: put the former target back.
           if (s.undo) {

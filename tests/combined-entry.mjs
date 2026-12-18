@@ -2,13 +2,15 @@
 import assert from 'node:assert/strict';
 
 const demoOnly = '#opsTab, #planTab, #runTab, #opsPane, #planPane, #runPane, #diagnostics, #runDiagnostics';
-const mainButtons = ['データ', '通常Web転記'];
+// The ordinary Web panel is one screen: no tabs; these are the buttons it starts with.
+const mainButtons = ['CSVを読み込む', '表を開く', '＋追加', '連続で選ぶ', '実行'];
 const narrow = { width: 280, height: 700 };
+const widths = [280, 360, 400];
 
 async function fits(page, where) {
   const over = await page.evaluate(() => {
     const width = document.documentElement.clientWidth;
-    const out = [...document.querySelectorAll('h1, p, a, button, summary')]
+    const out = [...document.querySelectorAll('h1, p, a, button, summary, select, li, ol, input')]
       .filter(el => !el.closest('.grid') && el.getClientRects().length)
       .filter(el => { const r = el.getBoundingClientRect(); return r.left < 0 || r.right > width + 0.5; })
       .map(el => el.id || el.textContent.slice(0, 20));
@@ -35,6 +37,13 @@ async function tabStops(page, forbidden) {
 }
 
 // Layout, keyboard and accessibility of both documents, rendered at a narrow panel width.
+async function until(check, message) {
+  for (let i = 0; i < 100; i++) {
+    if (await check()) return;
+    await new Promise(done => setTimeout(done, 50));
+  }
+  throw Error(message);
+}
 export async function verifyCombinedEntry({ context, origin }) {
   const page = await context.newPage();
   const errors = [];
@@ -44,24 +53,40 @@ export async function verifyCombinedEntry({ context, origin }) {
     const button = name => page.getByRole('button', { name, exact: true });
 
     await page.goto(origin + 'panel-tab.html');
-    assert.deepEqual(await page.locator('nav button:visible').allTextContents(), mainButtons,
-      'the ordinary Web panel must offer only the data and Web entries');
-    for (const name of mainButtons) assert(await button(name).isEnabled());
+    assert.equal(await page.locator('nav button:visible').count(), 0, 'the ordinary Web panel has no tabs to switch');
+    for (const name of mainButtons) assert(await button(name).isVisible(), name + ' is missing');
+    assert(await button('CSVを読み込む').isEnabled() && await button('＋追加').isEnabled());
+    assert(await button('実行').isDisabled() && await button('連続で選ぶ').isDisabled(), 'nothing to run or to assign yet');
+    assert(await page.locator('#dataPane').isHidden());
     for (const name of ['操作確認', '操作設定', '同梱架空受付', 'デモの操作設定', 'デモの受付'])
       assert.equal(await button(name).count(), 0, name + ' is still reachable from the ordinary Web panel');
     const link = page.getByRole('link', { name: 'チュートリアル（架空デモ）を開く', exact: true });
     assert.equal(await link.count(), 1);
-    assert(await page.evaluate(() => Boolean(document.querySelector('nav').compareDocumentPosition(
-      document.getElementById('openOfflineDemo')) & Node.DOCUMENT_POSITION_FOLLOWING)),
-    'the tutorial link must stay below the main entries');
     assert((await page.locator('#tutorialEntry').textContent()).includes('アイコンを押'));
-    for (const name of mainButtons) {
-      await button(name).click();
-      const stops = await tabStops(page, demoOnly);
-      for (const id of ['dataTab', 'webTab', 'openOfflineDemo']) assert(stops.has(id), 'keyboard must reach ' + id);
-      assert.equal(await page.locator(demoOnly).filter({ visible: true }).count(), 0);
-      await fits(page, 'ordinary Web panel, ' + name);
+    const stops = await tabStops(page, demoOnly);
+    for (const id of ['webLoad', 'webTable', 'openOfflineDemo']) assert(stops.has(id), 'keyboard must reach ' + id);
+    // A table with long names, then steps of every kind, at the narrowest and widest panel.
+    await page.locator('#sourceFile').setInputFiles({ name: 'long.csv', mimeType: 'text/csv',
+      buffer: Buffer.from('依頼番号という長い見出しの列,備考\n' + 'SAMPLE-'.repeat(12) + ',架空\n') });
+    await until(async () => (await page.locator('#webRowLabel').textContent()).includes('1行目'), 'the row did not show');
+    for (const kind of ['fill', 'fill', 'click', 'scroll', 'register']) {
+      await button('＋追加').click();
+      await page.locator('[data-workflow-kind="' + kind + '"]').click();
+      // This page is not a panel Chrome opened, so no selection can start.
+      await until(async () => button('＋追加').isEnabled(), 'the refused selection did not end');
     }
+    await page.locator('[data-workflow-selected]').first().click();
+    for (const width of widths) {
+      await page.setViewportSize({ width, height: 700 });
+      await fits(page, 'ordinary Web panel at ' + width);
+    }
+    await page.setViewportSize(narrow);
+    await button('表を開く').click();
+    assert(await page.locator('#webPane').isHidden());
+    assert((await tabStops(page, demoOnly)).has('webBack'));
+    await fits(page, 'table screen');
+    await button('手順に戻る').click();
+    assert(await page.locator('#dataPane').isHidden() && await button('実行').isVisible());
 
     await page.goto(origin + 'panel.html');
     const banner = page.getByRole('region', { name: 'チュートリアル（架空デモ）' });
@@ -80,7 +105,7 @@ export async function verifyCombinedEntry({ context, origin }) {
       await fits(page, 'tutorial panel, ' + name);
     }
     assert.deepEqual(errors, []);
-    console.log('COMBO_ENTRY_PASS: two Web entries only, demo screens unreachable, tutorial labelled, narrow layout');
+    console.log('COMBO_ENTRY_PASS: one Web screen, demo screens unreachable, tutorial labelled, narrow layout');
   } finally { await page.close(); }
 }
 
@@ -90,11 +115,11 @@ export async function verifyCombinedToolbarEntry({ viewer, panelUrl }) {
     const [panel] = chrome.extension.getViews().filter(v => v !== window && v.location.href === url);
     const d = panel.document;
     return {
-      buttons: [...d.querySelectorAll('nav button')].filter(el => el.getClientRects().length && !el.disabled)
-        .map(el => el.textContent),
+      buttons: [...d.querySelectorAll('nav button, #webPane button')].filter(el => el.getClientRects().length &&
+        !['webGrant', 'webRevoke', 'webRelease'].includes(el.id)).map(el => el.textContent),
       demo: [...d.querySelectorAll(demoOnly)].filter(el => el.getClientRects().length).map(el => el.id),
     };
   }, { url: panelUrl, demoOnly });
   assert.deepEqual(seen, { buttons: mainButtons, demo: [] });
-  console.log('COMBO_TOOLBAR_ENTRY_PASS: toolbar panel on an ordinary page offers only the two Web entries');
+  console.log('COMBO_TOOLBAR_ENTRY_PASS: toolbar panel on an ordinary page offers only the one Web screen');
 }

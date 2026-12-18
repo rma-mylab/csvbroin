@@ -1,6 +1,7 @@
 import { mountWorkflowUI } from './workflow-ui.mjs';
 
-export function workflowColumns(table) {
+// record: the values of the data row in view, in column order.
+export function workflowColumns(table, record) {
   const headers = table?.header ? table.rows?.[0]?.values : null;
   return (table?.columns ?? []).map((id, i) => {
     let index = i + 1, letter = '';
@@ -10,43 +11,44 @@ export function workflowColumns(table) {
       index = Math.floor(index / 26);
     }
     const title = headers?.[i];
-    return { id, label: letter + '列' + (typeof title === 'string' && title.trim() ? '：' + title : '') };
+    const value = record?.values?.[i];
+    return { id, label: letter + '列' + (typeof title === 'string' && title.trim() ? '：' + title : ''),
+      ...(typeof value === 'string' ? { value } : {}) };
   });
 }
 
 // The panel supplies the functions and local state. There is no execution or permission API here.
-export function connectWorkflowUI(root, bridge, { readContext, onPlan, onReturnToCell } = {}) {
+export function connectWorkflowUI(root, bridge, { readContext, onReturnToCell, bar } = {}) {
   let current = {}, initialized = false;
   const view = mountWorkflowUI(root, {
     onPick(kind, id, columnId) {
       return bridge.pick(kind === 'fill' ? 'input' : kind, id, kind === 'fill' ? columnId : undefined);
     },
     onChange(steps) { bridge.syncSteps?.(steps); },
+    onColumn(id, from, to) { bridge.moveColumn?.(id, from, to); },
     onConfirm(steps) { bridge.review(steps); },
     onEdit() { bridge.edit(); },
     onCancel() { return bridge.cancelPick(); },
-    onPlan,
     onReturnToCell(rowNumber,columnId) {
       if (!bridge.returnToCell?.(rowNumber,columnId)) return;
       onReturnToCell?.(rowNumber,columnId); refresh();
     },
-  });
+  }, bar);
 
   function refresh() {
     const context = readContext?.() ?? {};
     const problem = context.table?.generation === current.problem?.generation ? current.problem : null;
-    // From checking to the end of the run, what was checked cannot be edited.
-    const locked = ['preflight', 'ready', 'applying', 'next', 'pending-receipt'].includes(current.stage);
-    const active = problem || locked ? 'run' : context.active;
-    view.render({ ...context, active, problem, locked: locked && current.stage !== 'ready', halted: current.halted, mappings: current.mappings,
+    const first = !initialized || current.replaceSteps === true;
+    initialized = true;
+    const steps = current.steps ?? [];
+    current = { ...current, replaceSteps: false };
+    // Last: the view may start the next selection, which calls back into this function.
+    view.render({ problem, stage: current.stage, halted: current.halted, mappings: current.mappings,
       reviewNotice: current.reviewNotice, pickingStepId: current.pickingStepId, allowRegister: current.allowRegister,
       pickFeedback: current.pickFeedback,
-      columns: workflowColumns(context.table),
-      ...(current.target ? { target: current.target } : {}),
-      ...(!initialized || current.replaceSteps === true ? { steps: current.steps ?? [] } : {}),
+      columns: workflowColumns(context.table, context.record),
+      ...(first ? { steps } : {}),
     });
-    initialized = true;
-    if (current.replaceSteps === true || current.target) current = { ...current, replaceSteps: false, target: null };
   }
 
   const unsubscribe = bridge.subscribe(next => {

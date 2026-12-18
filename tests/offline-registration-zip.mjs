@@ -116,17 +116,7 @@ try {
       $(id).dispatchEvent(new side.Event('change', { bubbles: true }));
     };
     if (action === 'click') click(payload);
-    else if (action === 'workflow-pick') {
-      const ui = side.document.querySelector('[data-workflow-root]');
-      const add = [...ui.querySelectorAll('button')].find(button => button.textContent.trim()==='＋手順を追加');
-      assertReady(add);
-      ui.querySelector('[data-workflow-kind="scroll"]').click();
-      ui.querySelector('[data-workflow-pick]').click();
-      function assertReady(button) {
-        if (!button || button.disabled || !button.getClientRects().length) throw Error('Workflow picker is unavailable');
-        button.click();
-      }
-    } else if (action === 'csv') {
+    else if (action === 'csv') {
       click('dataTab');
       $('importBox').open = true;
       upload('sourceFile', 'demo-data.csv', payload, 'text/csv');

@@ -80,6 +80,16 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
       const code = ['cancel', 'context', 'navigated', 'target', 'value', 'partial', 'unknown','receipt'].includes(m.code) ? m.code : 'context';
       return finish(s, code);
     }
+    // While going back to the settings, only the page's answer to that counts. The
+    // page also does it on its own for Escape after the check.
+    if (s.stage === 'resetting' || m?.kind === 'reset') {
+      if (m?.kind !== 'reset') return;
+      if (!['resetting', 'preflight', 'ready'].includes(s.stage)) return finish(s, 'context');
+      ++s.turn;
+      s.stage = 'mapping';
+      clearTimeout(s.timer);
+      return tell(s, { kind: 'reset' });
+    }
     // After a cancel only the page's answer to that cancel counts. What it had
     // already sent (a target, a refusal, an Escape) is undone or void.
     if (s.stage === 'selecting' && s.cancelling && ['mapped', 'rejected', 'pick-cancelled'].includes(m?.kind) &&
@@ -229,6 +239,14 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
         } else if (m?.action === 'edit' && s.stage === 'ready' && s.position === 1) {
           s.stage = 'mapping'; // Back to the settings; no row has been started.
           s.page.postMessage({ action: 'edit' });
+        } else if (m?.action === 'move' && s.stage === 'mapping' && pickValid(m.from,'input') && pickValid(m.to,'input')) {
+          s.page.postMessage({ action: 'move', from: m.from, to: m.to });
+        } else if (m?.action === 'reset' && !s.sent &&
+            (['ready', 'preflight'].includes(s.stage) || (s.stage === 'checking' && !s.choosing))) {
+          ++s.turn; // A check not sent to the page yet is dropped.
+          s.stage = 'resetting';
+          expire(s, 10000);
+          s.page.postMessage({ action: 'reset' });
         } else if (m?.action === 'receipt' && s.stage === 'pending-receipt' && m.position === s.position) {
           s.stage = 'checking';
           await dispatch(s,{action:'receipt',position:m.position},'applying',8000);

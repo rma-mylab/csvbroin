@@ -1,4 +1,4 @@
-import { batchDataRows, focusWebDataCell, scenarioTableView } from './data.mjs';
+import { batchDataRows, focusWebDataCell, scenarioTableView, webMoveRow, webRowInfo } from './data.mjs';
 import { locateWebPreflightIssue, webCellReturnPosition } from './web-preflight.mjs';
 import { createBatch } from './batch-state.mjs';
 import { acceptTargetName, acceptTargetShape, targetNameAllowed } from './web-target-name.mjs';
@@ -15,14 +15,20 @@ const notices = Object.freeze({
   value: '入力の文字数・改行・選択肢などを確認してください。この行には入力していません。',
   partial: '一部入力の後に停止しました。後続の欄や行には進みません。画面を確認し、この行は再入力しないでください。',
   unknown: '入力結果を確認できないため停止しました。後続の欄や行には進みません。同じ行は再入力しないでください。',
-  cancel: '対応付けを中止しました。続ける場合は対象を選び直してください。',
+  cancel: '中止して、選んだ対象をすべて外しました。',
   receipt: '現在行のキーまたは今回分を識別できる確定表示がありません。登録せず停止しました。',
+});
+// Why the targets were given up while nothing was running.
+const idleNotices = Object.freeze({
+  context: '対象タブ・文書・接続が変わったため、選んだ対象を外しました。対象を選び直してください。',
+  navigated: 'ページが移動したか、読み込み直されたため、選んだ対象を外しました。正しいページを開き、対象を選び直してください。',
+  timeout: 'ページからの応答がないため、選んだ対象を外しました。ページの状態を確認し、対象を選び直してください。',
 });
 // Found by the check before the run. Nothing was written and every target is still set.
 const problems = Object.freeze({
-  target: '対象が見つからないか、置き換わったか、複数あります。「操作設定に戻る」を押し、この手順の対象を選び直してください。',
+  target: '対象が見つからないか、置き換わったか、複数あります。この手順の「選び直す」を押してください。',
   value: '文字数・改行・選択肢が対象の欄に合いません。値を直すか、対象を選び直してください。',
-  receipt: '受付照合の対象か行キーを確認できません。「操作設定に戻る」を押し、登録の設定と、試行キーの入力欄が空であることを確認してください。',
+  receipt: '受付照合の対象か行キーを確認できません。登録の設定と、試行キーの入力欄が空であることを確認してください。',
 });
 const labels = { text: '入力欄', textarea: '複数行入力欄', select: '選択肢', click:'クリック', scroll:'スクロール', register:'登録', key:'受付の行キー', receipt:'受付番号', state:'確定状態',nonce:'試行キー入力欄',echo:'確定応答の試行キー' };
 const pickNotices = Object.freeze({
@@ -30,7 +36,7 @@ const pickNotices = Object.freeze({
   selecting: 'このパネルを開いたタブのページで、青い枠が出る要素をクリックしてください。',
   selected: '対象を選びました。',
   rejected: 'この要素は対象外または選択済みです。別の要素を選び直してください。',
-  cancel: '対象の選択を取り消しました。',
+  cancel: '対象の選択を取り消しました。選んだ対象は残っています。',
   'rejected-kept': 'この要素は対象外または選択済みです。以前に選んだ対象のままです。変える場合は別の要素を選び直してください。',
   'cancel-kept': '対象の選び直しを取り消しました。以前に選んだ対象のままです。',
   permission: '対象はHTTP(S)のWebページです。Chromeのサイト許可を確認してください。',
@@ -47,9 +53,9 @@ const pickNotices = Object.freeze({
   navigated: 'ページが移動したか、読み込み直されたため中止しました。正しいページを開き、選び直してください。',
   timeout: 'ページからの応答がないため中止しました。ページの状態を確認し、対象を選び直してください。',
   target: '設定した対象が、ページ上で置き換わったか変化したため中止しました。ページを確認して選び直してください。',
-  assigned: 'このCSV列はすでに対応付けられています。他の列を選ぶか、「中止」して対応付けをやり直してください。',
+  assigned: 'このCSV列はすでに対応付けられています。他の列を選んでください。',
   column: '先にCSVの転記元の列を選んでください。',
-  limit: '対象をこれ以上設定できません。「中止」して設定し直してください。',
+  limit: '対象をこれ以上設定できません。「選んだ対象をすべて外す」を押して設定し直してください。',
   halted: '一部入力または結果不明で停止したため、対象を選べません。対象ページの状態を確認してください。',
   busy: '別の操作中は対象を選べません。現在の処理を終了してから選び直してください。',
 });
@@ -75,8 +81,9 @@ let listedSteps=[], reviewNotice='';
 const listed = kind => listedSteps.some(x => x.kind===kind);
 const lostEvidence = new Set(); // Chosen before a stop; to be chosen again.
 function pickNotice(id, code) {
-  const text = Object.hasOwn(pickNotices, code) ? pickNotices[code] : pickNotices.context;
-  pickFeedback = { id, text };
+  const known = Object.hasOwn(pickNotices, code) ? code : 'context';
+  const text = pickNotices[known];
+  pickFeedback = { id, code: known, text };
   return text;
 }
 function refusePick(id, code) {
@@ -162,10 +169,23 @@ function showReceiptTargets(s) {
     '受付照合の対象：'+(evidenceRoles.length-missing.length)+'／'+evidenceRoles.length+' 指定済み。足りない対象：'+missing.join('、') :
     '受付照合の対象は5つとも指定済みです。';
 }
+// The top of the screen: which data row is used.
+function showRow(busy) {
+  const info = webRowInfo();
+  $('webRowNav').hidden = !info;
+  $('webRowValues').textContent = info ? info.values.join('／') : '';
+  $('webRowLabel').textContent = !info ? '' : info.row < 1 ? '見出し行' : info.row + '行目／' + info.rows + '行';
+  $('webRowPrev').disabled = busy || !info || info.row <= 1;
+  $('webRowNext').disabled = busy || !info || info.row >= info.rows;
+  $('webLoad').disabled = $('webTable').disabled = busy;
+  $('webCsvStatus').textContent = $('dataStatus').textContent;
+}
+let shownStage = null;
 function state() {
   refreshColumns();
   const s = live, stage = s?.stage;
   lock(Boolean(s && stage !== 'mapping'));
+  showRow(Boolean(s && stage !== 'mapping'));
   // Only what the listed steps need is shown. Hidden controls are never read.
   $('webRegisterPane').hidden=$('webConsentRow').hidden=$('webVerifyReceipt').hidden=!listed('register');
   $('webRangeRow').hidden=!listed('fill');
@@ -174,17 +194,28 @@ function state() {
   for (const id of bindingControls) $(id).disabled=Boolean(s && stage!=='mapping');
   $('webVerifyReceipt').disabled=stage!=='pending-receipt';
   $('webRegisterConsent').disabled=stage!=='ready';
-  $('webCancel').disabled = !s;
+  // Stop is offered while something is under way. Buttons that cannot be used are not shown.
+  $('webCancel').disabled = !s || stage === 'mapping' || stage === 'resetting';
   $('webStart').disabled = needsReview || stage !== 'ready';
   $('webNext').disabled = needsReview || stage !== 'next';
+  for (const id of ['webCancel', 'webStart', 'webNext']) $(id).hidden = $(id).disabled;
+  $('webVerifyReceipt').hidden ||= stage !== 'pending-receipt';
+  $('webRelease').disabled = !s || stage !== 'mapping';
   const cols = scenarioTableView()?.columns ?? [];
   const plan = s?.rows?.[s?.position - 1];
   $('webPreview').hidden = !plan || (stage !== 'ready' && stage !== 'next');
+  $('webSheet').hidden = $('webPreview').hidden;
+  const registered = plan && s.registration &&
+    s.registeredKeys.has(plan.cells.find(([col])=>col===s.registration.keyColumn)?.[1]);
   $('webPreview').textContent = $('webPreview').hidden ? '' : '対象: '+s.origin+'／'+s.rows.length+'件'+
     (s.registration ? '／登録: '+(s.registration.mode==='auto'?'自動':'手動') : '')+'\n'+
     s.entries.map(targetText).join(' → ')+'\n'+
     plan.cells.map(([col,value])=>(cols.indexOf(col)+1)+'列目: '+(value||'（空欄）')).join('\n')+
-    (stage === 'ready' && s.overwrite ? '\nすでに値が入っている欄が'+s.overwrite+'件あります。上書きします。' : '');
+    (stage === 'ready' && s.overwrite ? '\nすでに値が入っている欄が'+s.overwrite+'件あります。上書きします。' : '')+
+    (registered ? '\n注意：この行は、このページで登録を確認済みです。' : '');
+  // What is to be confirmed, or what was found wrong, is brought into view.
+  if (stage === 'ready' && shownStage !== 'ready') $('webSheet').scrollIntoView?.({ block: 'nearest' });
+  shownStage = stage;
   emitted();
 }
 function finish(code, message) {
@@ -203,7 +234,8 @@ function finish(code, message) {
   if (!selecting) pickFeedback = null;
   const pickText = selecting ? pickNotice(s.pickingId, code) : null;
   state();
-  if (s) say(message ?? pickText ?? (Object.hasOwn(notices, code) ? notices[code] : notices.unknown));
+  const idle = s?.stage === 'mapping' && !needsReview && Object.hasOwn(idleNotices, code) ? idleNotices[code] : null;
+  if (s) say(message ?? pickText ?? idle ?? (Object.hasOwn(notices, code) ? notices[code] : notices.unknown));
 }
 function post(s, command) {
   try { s.port.postMessage(command); }
@@ -221,6 +253,15 @@ function read(s, message) {
     say('実行前の確認で不備が見つかりました。入力はしていません。設定した対象は残っています。');
     return state();
   }
+  // Back to the settings on the same page, with every target still chosen.
+  if (message?.kind === 'reset' && ['resetting', 'preflight', 'ready'].includes(s.stage)) {
+    const text = s.after ?? '中止しました。何も入力していません。選んだ対象は残っています。';
+    s.after = null;
+    toSettings(s);
+    say(text);
+    return state();
+  }
+  if (s.stage === 'resetting') return;
   // Cancelled, but the page had already answered: only the confirmed cancel counts.
   if (s.cancelling && s.stage === 'selecting' && message?.kind === 'mapped') return;
   if (message?.kind === 'bound' && s.stage === 'binding' && typeof message.origin === 'string') {
@@ -234,7 +275,7 @@ function read(s, message) {
     pickNotice(s.pickingId, s.repick ? 'rejected-kept' : 'rejected');
     s.stage = 'mapping';
     s.pickingId=null; s.cancelling=false;
-    say('この要素は対象外または重複です。選び直すか中止してください。');
+    say('この要素は対象外または重複です。選び直すか取り消してください。');
   } else if (message?.kind === 'mapped' && s.stage === 'selecting' && message.column === s.column &&
       Object.hasOwn(labels, message.field)) {
     // Page text is checked again here; a name that is not exactly a short clean one is dropped.
@@ -251,19 +292,25 @@ function read(s, message) {
     pickNotice(s.pickingId, 'selected');
     s.pickingId=null;
     s.stage = 'mapping';
-    say('対象を指定しました。ほかの対象も指定するか、「実行前確認へ」を押してください。');
+    say('対象を指定しました。ほかの対象も指定するか、「実行」を押してください。');
   } else if (message?.kind === 'checked' && s.stage === 'preflight') {
     s.stage = 'ready';
     s.overwrite = Number.isSafeInteger(message.overwrite) ? message.overwrite : 0;
-    say('対象・行・値を確認し、よければ「この手順を開始」を押してください。');
+    say('対象・行・値を確認し、よければ「開始」を押してください。');
   } else if (message?.kind==='pending-receipt' && s.stage==='applying' && message.position===s.position) {
     s.stage='pending-receipt';
     say('ページで指定の登録ボタンを1回押し、その後「受付を確認」を押してください。');
   } else if (['filled','registered'].includes(message?.kind) && s.stage === 'applying' && s.active?.position === message.position &&
       s.machine.checkedInput(s.active.token)) {
     s.active = null;
-    if (message.position===s.rows.length) return finish('done',s.handoff?'入力・操作を終えました。登録は画面でご自身で行ってください。受付は未確認です。次行へは進みません。':message.kind==='registered'?'今回の確定受付を確認しました。':
-      s.advanced?'指定した操作が終了しました。':'指定した各行を転記しました。送信や登録はしていません。');
+    if (message.kind==='registered') {
+      const key=s.rows[message.position-1].cells.find(([col])=>col===s.registration.keyColumn)?.[1];
+      s.registeredKeys.add(key);
+    }
+    if (message.position===s.rows.length) {
+      return backToSettings(s,(s.handoff?'入力・操作を終えました。登録は画面でご自身で行ってください。受付は未確認です。次行へは進みません。':message.kind==='registered'?'今回の確定受付を確認しました。':
+        s.advanced?'指定した操作が終了しました。':'指定した各行を転記しました。送信や登録はしていません。')+' 選んだ対象は残っています。');
+    }
     s.position += 1;
     s.stage = 'next';
     say('この行を入力しました。続ける場合は「次の行へ」を押してください。欄は次の行の値で上書きします。');
@@ -304,7 +351,7 @@ async function pick(pickRole,id,columnId) {
     // The page releases every mapping that is no longer used here.
     return post(live, { action: 'select', column, role:pickRole, repick, mark, keep:keepSet(live) });
   }
-  const s={stage:'binding',column,pickRole,pickingId:id,repick:false,mark,position:1,entries:[],evidence:new Map(),evidenceInfo:new Map(),port:null};
+  const s={stage:'binding',column,pickRole,pickingId:id,repick:false,mark,position:1,entries:[],evidence:new Map(),evidenceInfo:new Map(),registeredKeys:new Set(),port:null};
   live = s;
   say(pickNotice(id, 'checking'));
   state();
@@ -324,7 +371,7 @@ function review(steps){
   const s=live;
   const refuse=text=>{ reviewNotice=text; say(text); state(); };
   if (needsReview) return refuse(pickNotices.halted);
-  if (!s) return refuse('対象の対応付けがありません。各手順で「画面の対象を選ぶ」を押して選び直してください。');
+  if (!s) return refuse('対象の対応付けがありません。各手順の「選ぶ」を押して選び直してください。');
   if (s.stage!=='mapping') return refuse(['binding','selecting'].includes(s.stage) ?
     '対象の選択を終えてから、もう一度押してください。' : '確認または実行の途中です。やめる場合は「中止」を押してください。');
   if (!Array.isArray(steps)||!steps.length||steps.length>24||new Set(steps.map(x=>x?.id)).size!==steps.length)
@@ -365,8 +412,40 @@ function review(steps){
 }
 // Drops what was checked, not what was chosen.
 function toSettings(s) {
-  Object.assign(s,{stage:'mapping',rows:null,machine:null,registration:null});
+  Object.assign(s,{stage:'mapping',rows:null,machine:null,registration:null,active:null,position:1});
   $('webRegisterConsent').checked=false;
+}
+// The page drops what was checked too, and answers; until then nothing can be changed.
+function backToSettings(s, text) {
+  s.stage='resetting';
+  s.after=text;
+  s.machine?.stop('stopped');
+  $('webRegisterConsent').checked=false;
+  say(text);
+  state();
+  post(s,{action:'reset'});
+}
+// Which column goes into an already chosen field. No field is chosen again.
+function moveColumn(id, from, to) {
+  const s=live;
+  if (!s || s.stage!=='mapping' || !Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from===to) return;
+  const own=s.entries.find(x=>x.kind==='input' && x.id===id), other=s.entries.find(x=>x.kind==='input' && x.map===to);
+  if (!own && !other) return;
+  if (own) own.map=to;
+  if (other && other!==own) other.map=from;
+  preflightProblem=null;
+  post(s,{action:'move',from,to});
+}
+// Stop: what was written last is unknown if a row was under way; otherwise the
+// chosen targets stay.
+function stop() {
+  const s=live;
+  if (!s) return;
+  if (inFlight(s)) return finish('unknown');
+  if (s.stage==='binding') return finish('cancel');
+  if (s.stage==='selecting') return cancelPick();
+  if (s.stage==='preflight' || s.stage==='ready') return backToSettings(s,'中止しました。何も入力していません。選んだ対象は残っています。');
+  if (s.stage==='next') return backToSettings(s,'中止しました。残りの行は入力していません。選んだ対象は残っています。');
 }
 function edit() {
   const s=live;
@@ -410,7 +489,7 @@ function cancelPick() {
   }
 }
 window.csvbroinComboWorkflow=Object.freeze({
-  pick,review,syncSteps,returnToCell(rowNumber,columnId) {
+  pick,review,syncSteps,moveColumn,returnToCell(rowNumber,columnId) {
     const table = scenarioTableView(), issue = preflightProblem;
     if ((live && live.stage !== 'mapping') || issue?.rowNumber !== rowNumber || issue?.columnId !== columnId) return false;
     const pos = webCellReturnPosition(issue, table?.generation, table?.columns);
@@ -439,11 +518,18 @@ $('webVerifyReceipt').onclick=()=>{
   const s=live; if (s?.stage!=='pending-receipt') return;
   s.stage='applying';state();post(s,{action:'receipt',position:s.position});
 };
-$('webCancel').onclick=()=>finish(inFlight(live)?'unknown':'cancel');
+$('webCancel').onclick=stop;
+$('webRelease').onclick=()=>{ if (live?.stage==='mapping') finish('cancel'); };
+$('webLoad').onclick=()=>$('sourceFile').click();
+$('webTable').onclick=()=>$('dataTab').onclick?.();
+$('webRowPrev').onclick=()=>{ if (!live || live.stage==='mapping') webMoveRow(-1); };
+$('webRowNext').onclick=()=>{ if (!live || live.stage==='mapping') webMoveRow(1); };
+document.addEventListener('csv-changed', state);
 async function permissionText() {
   try {
-    $('webPermission').textContent = await chrome.permissions.contains(scheme)
-      ? 'ChromeのHTTP(S)許可が有効です。' : '初回のみChromeのHTTP(S)許可が必要です。';
+    const granted = await chrome.permissions.contains(scheme);
+    $('webGrant').hidden = granted;
+    $('webPermission').textContent = granted ? 'ChromeのHTTP(S)許可が有効です。' : '初回のみChromeのHTTP(S)許可が必要です。';
   } catch { $('webPermission').textContent = 'Chromeのサイト設定を確認してください。'; }
 }
 $('webGrant').onclick = async () => {

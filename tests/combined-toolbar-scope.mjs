@@ -20,10 +20,8 @@ export async function verifyCombinedToolbarScope({context,viewer,until,sites}) {
     const root=d.querySelector('[data-workflow-root]');
     const click = el=>{if(!el||el.disabled)throw Error('scoped UI unavailable');el.click();};
     if(command==='start') {
-      click(d.getElementById('webTab'));
-      click([...root.querySelectorAll('button')].find(el=>el.textContent==='＋手順を追加'));
+      click([...d.querySelectorAll('[data-workflow-bar] button')].find(el=>el.textContent==='＋追加'));
       click(root.querySelector('[data-workflow-kind="scroll"]'));
-      click(root.querySelector('[data-workflow-pick]'));
     } else if(command==='stop') click(d.getElementById('webCancel'));
     return root.querySelector('[data-workflow-pick-status]')?.textContent??d.getElementById('webStatus').textContent;
   },{url,command});

@@ -40,39 +40,56 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
         el(id).dispatchEvent(new panel.Event('change'));
       }
     } else if (op==='workflow-pick') {
-      const root=el('webPane').querySelector('[data-workflow-root]');
-      const add=[...root.querySelectorAll('button')].find(button=>button.textContent.trim()==='＋手順を追加');
-      for (const button of [() => add, () => root.querySelector('[data-workflow-kind="scroll"]'),
-        () => root.querySelector('[data-workflow-pick]')]) {
+      // Adding a step starts its selection at once.
+      const add=[...el('webPane').querySelectorAll('[data-workflow-bar] button')].find(button=>button.textContent==='＋追加');
+      for (const button of [() => add, () => el('webPane').querySelector('[data-workflow-kind="scroll"]')]) {
         const control=button();
         if (!control || control.disabled || !control.getClientRects().length) throw Error('Scoped workflow picker unavailable');
         control.click();
       }
     } else if (op==='step') {
-      // Selects the step at this place in the list, or adds it there.
-      const root=el('webPane').querySelector('[data-workflow-root]'), steps=root.querySelectorAll('button[data-workflow-selected]');
+      // Takes the step at this place in the list, or adds it there.
+      const root=el('webPane'), rows=()=>root.querySelectorAll('.workflow-step');
       const press=button=>{ if (!button || button.disabled) throw Error('workflow step control unavailable'); button.click(); };
-      if (steps[value.index]) press(steps[value.index]);
-      else {
-        press([...root.querySelectorAll('button')].find(button=>button.textContent.trim()==='＋手順を追加'));
+      panel.csvbroinRow=value.index;
+      if (!rows()[value.index]) {
+        press([...root.querySelectorAll('[data-workflow-bar] button')].find(button=>button.textContent==='＋追加'));
         press(root.querySelector('[data-workflow-kind="'+value.kind+'"]'));
         if (value.column) {
-          const select=root.querySelector('section[aria-label="選択中の手順の設定"] select');
-          select.value=[...select.options].find(option=>option.textContent.startsWith(value.column+'列')).value;
-          select.dispatchEvent(new panel.Event('change'));
+          // Columns are assigned from the left, in the order these tests add them.
+          const select=rows()[value.index].querySelector('select');
+          if (!select.selectedOptions[0]?.textContent.startsWith(value.column+'列')) throw Error('unexpected column');
         }
       }
     } else if (op==='pick') {
+      const row=el('webPane').querySelectorAll('.workflow-step')[panel.csvbroinRow];
       const button=value ? el('webReceiptTargets').querySelector('[data-receipt-target="'+value+'"] button') :
-        el('webPane').querySelector('[data-workflow-root] [data-workflow-pick]');
-      if (!button || button.disabled || !button.getClientRects().length) throw Error('target picker unavailable: ' + value);
-      button.click();
+        row?.querySelector('[data-workflow-pick]');
+      // A row that was just added is already waiting for its click.
+      const waiting=!value && row && [...row.querySelectorAll('button')].some(x=>x.textContent==='対象選択を取り消す');
+      if (!waiting) {
+        if (!button || button.disabled || !button.getClientRects().length) throw Error('target picker unavailable: ' + value);
+        button.click();
+      }
     } else if (op==='workflow') {
-      const button=[...el('webPane').querySelectorAll('[data-workflow-root] button')].find(node=>node.textContent===value);
+      const row=el('webPane').querySelectorAll('.workflow-step')[panel.csvbroinRow];
+      const button=value==='この手順を削除' ? row?.querySelector('[data-workflow-delete]') :
+        [...el('webPane').querySelectorAll('.workflow-ui button')].find(node=>node.textContent===value);
       if (!button || button.disabled) throw Error('workflow control unavailable: ' + value);
       button.click();
+    } else if (op==='column') {
+      const select=el('webPane').querySelectorAll('.workflow-step')[value.index]?.querySelector('select');
+      const option=[...(select?.options ?? [])].find(x=>x.textContent.startsWith(value.column+'列'));
+      if (!option || select.disabled) throw Error('workflow column unavailable');
+      select.value=option.value;
+      select.dispatchEvent(new panel.Event('change'));
+    } else if (op==='back') {
+      if (el('webPane').hidden) click('webBack');
+    } else if (op==='release') {
+      el('webRelease').closest('details').open=true;
+      click('webRelease');
     } else if (op === 'csv') {
-      click('dataTab');
+      if (!el('webPane').hidden) click('webTable');
       el('importBox').open = true;
       const dt = new panel.DataTransfer();
       dt.items.add(new panel.File([value], 'combo-fixture.csv', { type: 'text/csv' }));
@@ -88,7 +105,7 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
       // Settings that are really on screen.
       settings: ['webKeyColumn','webFinalText','webRegisterMode','webReceiptTargets','webRegisterConsent','webVerifyReceipt','webRange']
         .filter(id => el(id).getClientRects().length)
-        .concat(el('webPane').querySelector('section[aria-label="選択中の手順の設定"] select') ? ['column'] : []),
+        .concat(el('webPane').querySelector('[data-workflow-column]') ? ['column'] : []),
       preview: el('webPreview').hidden ? '' : el('webPreview').textContent,
       start: !el('webStart').disabled, next: !el('webNext').disabled,
       pick: [...el('webPane').querySelectorAll('[data-workflow-pick],[data-receipt-target] button')].some(
@@ -101,7 +118,6 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   await a.bringToFront();
   await until(async () => Boolean(await ungranted()), 'ungranted tab panel unavailable');
   await verifyCombinedToolbarEntry({ viewer: ungrantedViewer, panelUrl: locked.url });
-  await ungranted('click','webTab');
   await ungranted('workflow-pick');
   await until(async () => (await ungranted())?.pickStatus.includes('サイト許可'),
     'original ZIP did not explain missing site permission in its tab-scoped picker');
@@ -119,7 +135,7 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
       await act('csv',seed);
       await until(async()=>(await act())?.data.includes('表を作成'),'tab-scoped table did not load');
     }
-    await act('click','webTab');
+    await act('back');
     return page;
   }
   async function newScope(previous,url,seed=csv) {
@@ -159,9 +175,10 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
     await until(async()=>(await act())?.status.includes('指定した操作が終了'),'CSV-free workflow did not finish');
     assert.equal(await first.locator('#details').textContent(),'詳細');
     assert(await first.evaluate(()=>scrollY>0));
-    const operated=await first.evaluate(()=>window.marksAtOperation);
-    assert(operated.some(([type])=>type==='click') && operated.every(([,marks])=>marks===0),'a mark was on the page during an operation: '+JSON.stringify(operated));
-    assert.deepEqual(await readPageMarks(first),[],'marks remain after the run');
+    // A scroll event can arrive after the marks are back, so only the click is judged here.
+    const operated=(await first.evaluate(()=>window.marksAtOperation)).filter(([type])=>type==='click');
+    assert(operated.length && operated.every(([,marks])=>marks===0),'a mark was on the page during an operation: '+JSON.stringify(operated));
+    await expectPageMarks(first,until,{'#next':'1','#deep':'2'},'the chosen targets are not marked again after the run');
     assert.deepEqual(receiptFixture.counts(),{attempts:0,accepted:0,duplicates:0,blocked:0});
     assert.deepEqual((await act()).settings,[]);
     await first.close();
@@ -201,7 +218,7 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
     await choose(page, { index: 1, kind: 'fill', column: 'B' }, '#note', 2);
     await choose(page, { index: 2, kind: 'fill', column: 'C' }, '#region', 3);
     await act('configure', { webRange: 'all' });
-    await act('workflow', '実行前確認へ');
+    await act('workflow', '実行');
     await until(async () => (await act()).start, 'all-field preflight did not pass');
   }
   const values = page => page.evaluate(() => ['item', 'note', 'region'].map(id => document.getElementById(id).value));
@@ -239,6 +256,7 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   await until(async () => (await act()).next, 'HTTPS first row did not complete');
   await act('click', 'webCancel');
   await waitStatus('中止しました');
+  assert.equal((await act()).count, 3, 'stopping between rows must keep the targets');
   assert.deepEqual(await values(b), ['架空品A', '確認用', 'N']);
   assert.equal((await effects(b)).length, 6);
   console.log('COMBO_WEB_CANCEL_PASS: HTTPS, stopped between two rows, no further effects');
@@ -280,9 +298,9 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
     const shown=await act();
     assert.deepEqual([shown.mode,shown.modes],['manual',['manual','auto']]);
     assert.deepEqual(shown.receipt.map(text=>text.split('：')[1]),[3,4,5,6,7].map(mark=>'指定済み（印'+mark+'）'));
-    assert.deepEqual(shown.settings,['webKeyColumn','webFinalText','webRegisterMode','webReceiptTargets','webRegisterConsent','webVerifyReceipt','webRange']);
+    assert.deepEqual(shown.settings,['webKeyColumn','webFinalText','webRegisterMode','webReceiptTargets','webRange']);
     await act('configure',{webRegisterMode:mode,webFinalText:'受付確定'});
-    await act('workflow','実行前確認へ');
+    await act('workflow','実行');
     await until(async()=>(await act()).start,'receipt setup not ready');
     const before=receiptFixture.counts().attempts;
     await act('click','webStart'); // No consent: click/input must not run.
@@ -354,7 +372,7 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   const left=await act();
   assert.deepEqual(left.settings,['webRegisterMode','webRange'],'registration settings stayed on screen');
   assert.deepEqual([left.mode,left.modes],['none',['none','handoff']],'the former automatic mode must not survive');
-  await act('workflow','実行前確認へ');
+  await act('workflow','実行');
   await until(async()=>(await act()).start,'input after deleting the registration was not ready');
   await act('click','webStart');
   await waitStatus('指定した各行を転記');
@@ -367,7 +385,7 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   await choose(c,{index:0,kind:'fill',column:'A'},'#case',1);
   await choose(c,{index:1,kind:'click'},'#next',2);
   await act('configure',{webRegisterMode:'handoff'});
-  await act('workflow','実行前確認へ');
+  await act('workflow','実行');
   await waitStatus('クリック、スクロール、登録の手順を外してください');
   assert.equal(await c.locator('#case').inputValue(),'');
   assert.equal(await c.locator('#details').textContent(),'');
@@ -384,7 +402,7 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   await freshCsv(demoInput);
   await choose(generic,{index:0,kind:'fill',column:'A'},'#item',1);
   await act('configure',{webRegisterMode:'handoff'});
-  await act('workflow','実行前確認へ');
+  await act('workflow','実行');
   await until(async()=>(await act())?.start, 'handoff without evidence not ready');
   await verifyCombinedManualHandoff({ viewer:view, panelUrl, page:generic, until,
     registrationSelector:'#manual-submit',inputSelector:'#item',preparedValue:'SAMPLE-003',
@@ -397,7 +415,7 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   await choose(generic,{index:0,kind:'fill',column:'A'},'#item',1);
   await choose(generic,{index:1,kind:'register'},'#manual-submit',2);
   await act('configure',{webRegisterMode:'auto'});
-  await act('workflow','実行前確認へ');
+  await act('workflow','実行');
   await until(async()=>(await act())?.status.includes('正式な試行キーの入力/応答欄') && !(await act())?.start,
     'automatic registration without evidence was not refused');
   assert.deepEqual(await effects(generic), []);
@@ -422,13 +440,13 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
         return Boolean(side?.document.getElementById('grid')?.textContent.includes('REPLACEMENT'));
       },panelUrl), 'replacement CSV generation did not appear');
     },
-    reopenSetup:()=>act('click','webTab') });
+    reopenSetup:()=>act('back') });
 
   await freshCsv(badCsv);
   await prepareCombinedInvalidCell({viewer:view,panelUrl,page:generic,until,startChecks});
   await verifyCombinedWorkflowCellReturn({viewer:view,panelUrl,until,rowNumber:2,columnNumber:3,
     readEffects:()=>effects(generic)});
-  await act('click','webTab');
+  await act('back');
   assert.equal((await act()).count,1,'correcting a cell must keep the chosen target');
   const tools={view,until,act,choose,values,effects};
   const longNote='あ'.repeat(300);
