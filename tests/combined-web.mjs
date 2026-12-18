@@ -293,7 +293,7 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   await waitStatus('ページで結果を確認してください');
   await sent(1);
   assert.equal((await act()).count,2,'the targets must stay after a send');
-  await act('click','webRowNext');
+  await waitStatus('次の行へ進みました');
   await act('workflow','実行');
   await until(async()=>(await act()).start,'the next row did not pass the check');
   await act('click','webCancel');
@@ -302,13 +302,13 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   assert.equal(sendFixture.counts().attempts,1);
   await runRow();
   await sent(2);
-  await waitStatus('クリックまで実行しました');
+  await waitStatus('最後の行まで終わりました');
   assert.equal(await c.locator('#case').inputValue(),'SAMPLE-002');
   await c.waitForTimeout(1000);
   assert.deepEqual(sendFixture.counts(),{attempts:2,sends:0,blocked:0});
   console.log('COMBO_WEB_SEND_PASS: the send button is pressed once per started row; targets stay for the next row');
 
-  c=await newScope(c,comboSites[1]+'/fictional-send','依頼番号\nSAMPLE-003\n');
+  c=await newScope(c,comboSites[1]+'/fictional-send','依頼番号\nSAMPLE-003\nSAMPLE-004\n');
   await choose(c,{index:0,kind:'fill',column:'A'},'#case',1);
   await choose(c,{index:1,kind:'click'},'#submit',2);
   await runRow();
@@ -317,6 +317,10 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
     const state=await act();
     return !state || state.status.includes('ページで結果を確認してください') && !state.start && !state.next;
   },'a moved page was not reported');
+  const rowShown=()=>view.evaluate(url=>chrome.extension.getViews().find(v=>v!==window&&v.location.href===url)
+    ?.document.getElementById('webRowLabel').textContent??null,panelUrl);
+  const label=await rowShown(); // Chrome may have closed the panel of the moved page.
+  if (label!==null) assert.match(label,/^2行目/,'the row did not move on after the send that moved the page');
   await c.waitForTimeout(1000);
   assert.deepEqual(sendFixture.counts(),{attempts:2,sends:1,blocked:0});
   console.log('COMBO_WEB_SEND_MOVE_PASS: the page moved on after the send; the row is not sent again');

@@ -226,8 +226,15 @@ function read(s, message) {
     const reshaped = Number.isSafeInteger(message.changed) && message.changed > 0 ?
       message.changed+'件の欄は、ページ側で値の表示が変わりました。内容を確認してください。' : '';
     if (message.position===s.rows.length) {
+      // The row in view is done: show the next one, so that it is not sent twice.
+      let next='';
+      if (s.oneRow) {
+        const info=webRowInfo();
+        if (info && info.row>=info.rows) next='最後の行まで終わりました。';
+        else if (webMoveRow(1)) next='次の行へ進みました。';
+      }
       return backToSettings(s,(clicked?'クリックまで実行しました。ページで結果を確認してください。同じ行は自動で再送しません。':
-        s.advanced?'指定した操作が終了しました。':'指定した各行を転記しました。送信や登録はしていません。')+reshaped+' 選んだ対象は残っています。');
+        s.advanced?'指定した操作が終了しました。':'指定した各行を転記しました。送信や登録はしていません。')+reshaped+next+' 選んだ対象は残っています。');
     }
     s.position += 1;
     s.stage = 'next';
@@ -300,7 +307,7 @@ function review(steps){
   try { rows=inputs.length?batchDataRows($('webRange').value==='all'):[{number:1,id:1,values:[],columns:[]}]; }
   catch { return refuse('データ行と列を確認してください。全行は20行までです。'); }
   reviewNotice=''; pickFeedback=null; preflightProblem=null;
-  Object.assign(s,{clicked:false,entries:updated,advanced:inputs.length!==updated.length,generation:scenarioTableView()?.generation,
+  Object.assign(s,{clicked:false,oneRow:inputs.length>0 && $('webRange').value==='selected',entries:updated,advanced:inputs.length!==updated.length,generation:scenarioTableView()?.generation,
     rows:rows.map(r=>({number:r.number,cells:inputs.map(x=>[x.map,r.values[r.columns.indexOf(x.map)]])})),
     machine:createBatch(rows.map(r=>r.id)),stage:'preflight'});
   s.machine.start();

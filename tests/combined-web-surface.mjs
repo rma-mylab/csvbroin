@@ -531,3 +531,22 @@ test('a value the page reshapes is accepted and counted; an emptied or restored 
     }
   }
 });
+
+test('a site that writes back the old formatting of the same value continues; a real revert or another number stops', async () => {
+  for (const [former, data, shown] of [['1,000', '1000', '1,000'], ['2026/01/05', '2026-1-5', '2026/01/05'], ['03-1234-5678', '0312345678', '03-1234-5678'],
+    ['１２３', '123', '１２３']]) {
+    const first = new HTMLInputElement({ id: 'first' }), second = new HTMLInputElement({ id: 'second' });
+    first.current = former;
+    const port = await fields(first, second);
+    first.effect = type => { if (type === 'input') first.current = shown; };
+    assert.deepEqual([await run(port, row(data, 'b')), second.value], [{ kind: 'filled', position: 1, changed: 1 }, 'b'], former);
+    close(port);
+  }
+  for (const [former, data] of [['山田', '佐藤'], ['1.5', '15'], ['-5', '5'], ['15', '1.5'], ['5', '-5'], ['1-000', '-1000']]) {
+    const first = new HTMLInputElement({ id: 'first' }), second = new HTMLInputElement({ id: 'second' });
+    first.current = former;
+    const port = await fields(first, second);
+    first.effect = type => { if (type === 'input') first.current = former; };
+    assert.deepEqual([(await run(port, row(data, 'b'))).code, second.value], ['partial', ''], former + ' / ' + data);
+  }
+});

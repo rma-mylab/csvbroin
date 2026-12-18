@@ -18,8 +18,8 @@ const columns = [17, 21], values = ['SAMPLE-A', 'SAMPLE-B'];
 export const scenarioTableView = () => ({ generation: 1, header: true, columns: columns.slice(), rows: [{ values: ['品名', '地区'] }] });
 export const batchDataRows = () => [{ number: 2, id: 2, columns: columns.slice(), values: values.slice() }];
 export const focusWebDataCell = () => true;
-export const webRowInfo = () => ({ row: 1, rows: 1, values: values.slice() });
-export const webMoveRow = () => true;
+export const webRowInfo = () => ({ row: globalThis.csvbroinTestRow?.row ?? 1, rows: globalThis.csvbroinTestRow?.rows ?? 1, values: values.slice() });
+export const webMoveRow = by => { if (globalThis.csvbroinTestRow) globalThis.csvbroinTestRow.row += by; return true; };
 `);
 
 class Element {
@@ -663,8 +663,7 @@ test('after a click the page is what tells the result; a page that then moves on
   review(ui);
   ui.$('webStart').onclick();
   ui.reply({ kind: 'filled', position: 1, changed: 0 });
-  assert.match(status(), /ページで結果を確認してください。同じ行は自動で再送しません。 選んだ対象は残っています/);
-  ui.reply({ kind: 'reset' });
+  assert.match(status(), /ページで結果を確認してください。同じ行は自動で再送しません。.*選んだ対象は残っています/);
   const fills = () => ui.page.sent.filter(x => x.action === 'fill').length;
   ui.reply({ kind: 'end', code: 'navigated' });
   assert.match(status(), /クリックの後にページが変わったため.*ページで結果を確認してください/);
@@ -692,6 +691,28 @@ test('columns that no step writes are named, and never stop a run', async () => 
   ui.add('fill', 1);
   ui.choose('second');
   assert.doesNotMatch(ui.text(), /まだ割り当てていない列/);
+});
+
+test('a finished run of the selected row moves on to the next row; a stop or the last row does not', async () => {
+  const table = globalThis.csvbroinTestRow = { row: 1, rows: 2 };
+  try {
+    const ui = await inputAndSend(), status = () => ui.$('webStatus').textContent;
+    const run = () => { review(ui); ui.$('webStart').onclick(); ui.reply({ kind: 'filled', position: 1, changed: 0 }); };
+    review(ui);
+    ui.$('webCancel').onclick();
+    assert.equal(table.row, 1, 'a stopped row stays');
+    run();
+    assert.equal(table.row, 2);
+    assert.match(status(), /次の行へ進みました/);
+    run();
+    assert.equal(table.row, 2);
+    assert.match(status(), /最後の行まで終わりました/);
+    table.row = 1;
+    review(ui);
+    ui.$('webStart').onclick();
+    ui.reply({ kind: 'end', code: 'partial' });
+    assert.equal(table.row, 1, 'a row stopped on the way stays');
+  } finally { delete globalThis.csvbroinTestRow; }
 });
 
 // ---- Choosing one field after another, columns from the left ----

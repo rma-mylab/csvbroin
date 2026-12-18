@@ -275,15 +275,24 @@
     return type !== 'select' || Array.from(el.options).filter(option =>
       option.value === value && !option.matches(':disabled')).length === 1;
   }
+  // A value without the marks a site adds or removes when it formats: width, spaces,
+  // digit grouping and date separators. A decimal point and a minus sign stay.
+  function unformatted(text) {
+    const plain = text.normalize('NFKC').replace(/\u2212/g, '-').replace(/\s+/g, '');
+    const date = /^(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?$/.exec(plain);
+    return date ? date[1] + date[2].padStart(2, '0') + date[3].padStart(2, '0') : plain.replace(/(?<=\d)[,\-/](?=\d)/g, '');
+  }
   function checkRow(s, row, sent, issue = null) {
     if (!valid(s)) return 'context';
     for (const [column, value] of row) {
       const field = s.fields.get(column);
-      // A written field may be reformatted by the page. It must not be empty or back
-      // to what it held before (sent maps the column to that).
+      // A written field may be reformatted by the page. It must not be empty, or back
+      // to what it held before (sent maps the column to that) unless that is only
+      // another way of writing the data.
       const code = !field || !matches(field) ? 'target' : !valueAllowed(field, value) ||
         (sent.has(column) && field.el.value !== value &&
-          (field.el.value === '' || field.el.value === sent.get(column))) ? 'value' : null;
+          (field.el.value === '' || (field.el.value === sent.get(column) &&
+            unformatted(field.el.value) !== unformatted(value)))) ? 'value' : null;
       if (code) {
         if (issue) issue.columnId = column;
         return code;
