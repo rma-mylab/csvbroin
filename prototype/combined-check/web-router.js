@@ -3,7 +3,7 @@ function createComboWebRouter({ panelUrl, isDemoBusy }) {
   const windowValid = id => Number.isInteger(id) && id >= 0;
   /* COMBO_PANEL_SCOPE */
   const live = new Set();
-  const roles = ['input','click','scroll','register','key','receipt','state'];
+  const roles = ['input','click','scroll','register','key','receipt','state','nonce','echo'];
   function pickValid(column,role) {
     return roles.includes(role) && (role === 'input' ?
       Number.isSafeInteger(column) && column > 0 : typeof column === 'string' && /^[1-9][0-9]?$/.test(column));
