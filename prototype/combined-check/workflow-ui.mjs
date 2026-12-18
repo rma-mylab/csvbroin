@@ -97,9 +97,9 @@ export function mountWorkflowUI(root, actions = {}) {
         const detail = el('section', undefined, 'workflow-detail');
         detail.setAttribute('aria-label', '選択中の手順の設定');
         detail.append(el('h3', kinds[step.kind]), el('p', 'Webの対象：' + (step.targetLabel || '未選択')));
+        const feedback = model.pickFeedback?.id === step.id ? model.pickFeedback.text : '';
         if (model.pickingStepId === step.id) {
-          detail.append(el('p', 'ページに枠が出た対象を選んでください。'),
-            button('対象選択を取り消す', () => actions.onCancel?.()));
+          detail.append(button('対象選択を取り消す', () => actions.onCancel?.()));
         } else {
           const needsColumn = requiresColumn(step.kind) && !columns.some(column => column.id === step.columnId);
           const pick = button('画面の対象を選ぶ', () => actions.onPick?.(step.kind, step.id, step.columnId),
@@ -108,6 +108,10 @@ export function mountWorkflowUI(root, actions = {}) {
           detail.append(pick);
           if (needsColumn) detail.append(el('p', '先にCSVの転記元の列を選んでください。'));
         }
+        const status = el('p', feedback, 'workflow-pick-status');
+        status.setAttribute('role', 'status');
+        status.dataset.workflowPickStatus = '';
+        detail.append(status);
         if (requiresColumn(step.kind)) {
           const sel = el('select');
           const blank = el('option', '転記元の列を選択');

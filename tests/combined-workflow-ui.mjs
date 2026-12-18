@@ -99,3 +99,20 @@ test('adapter hides a preflight issue when the spreadsheet generation changes', 
   assert(!descendants(root).some(x=>x.textContent==='該当セルへ戻る'));
   assert(descendants(root).some(x=>x.attrs['aria-current']==='step'&&x.textContent==='操作設定'));
 });
+
+test('pick feedback is adjacent to the button and scoped to the selected step', () => {
+  const root = document.createElement('div');
+  const ui = mountWorkflowUI(root);
+  const steps = [{id:'a',kind:'click'},{id:'b',kind:'scroll'}];
+  const returned = () => descendants(root).find(x => x.dataset.workflowPickStatus !== undefined);
+  ui.render({active:'plan',steps});
+  descendants(root).find(x => x.dataset.workflowSelected === 'false').onclick();
+  ui.render({active:'plan',pickingStepId:'a',pickFeedback:{id:'a',text:'Checking…'}});
+  assert.equal(returned().textContent, 'Checking…');
+  assert.equal(returned().attrs.role, 'status');
+  ui.render({active:'plan',pickingStepId:null,pickFeedback:{id:'a',text:'Not supported'}});
+  assert.equal(returned().textContent, 'Not supported');
+  assert.equal(descendants(root).find(x => x.dataset.workflowPick !== undefined).disabled,false);
+  descendants(root).filter(x => x.dataset.workflowSelected !== undefined)[1].onclick();
+  assert.equal(returned().textContent, '');
+});

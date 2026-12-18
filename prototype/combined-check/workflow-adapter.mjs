@@ -40,6 +40,7 @@ export function connectWorkflowUI(root, bridge, { readContext, onPlan, onReturnT
     const problem = context.table?.generation === current.problem?.generation ? current.problem : null;
     const active = problem || reviewing || current.stage === 'ready' || current.stage === 'preflight' ? 'run' : context.active;
     view.render({ ...context, active, problem, pickingStepId: current.pickingStepId, allowRegister: current.allowRegister,
+      pickFeedback: current.pickFeedback,
       columns: workflowColumns(context.table),
       ...(current.target ? { target: current.target } : {}),
       ...(!initialized || current.replaceSteps === true ? { steps: current.steps ?? [] } : {}),
