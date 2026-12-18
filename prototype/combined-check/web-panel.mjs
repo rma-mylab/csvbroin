@@ -194,8 +194,8 @@ $('webPrepare').onclick = () => {
     s.advanced=s.entries.some(x=>x.kind!=='input')||s.mapped.size!==inputs.length;
     const registers=s.entries.filter(x=>x.kind==='register');
     s.handoff=$('webRegisterMode').value==='handoff';
-    if (s.handoff && (registers.length || !inputs.length || $('webRange').value==='all')) {
-      say('手動への引渡しは、登録ステップを含まない選択行の入力だけに使えます。'); return;
+    if (s.handoff && (!inputs.length || inputs.length!==s.entries.length || $('webRange').value==='all')) {
+      say('手動への引渡しは選択行の入力だけに使えます。クリック、スクロール、登録の手順を外してください。'); return;
     }
     const registration=registers.length?{
       mode:$('webRegisterMode').value,keyColumn:Number($('webKeyColumn').value),

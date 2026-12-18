@@ -25,6 +25,10 @@
     dispose(s);
     try { s.port.postMessage({ kind: 'end', code }); } catch {}
   }
+  function effectiveTarget(el) {
+    return (el.getAttribute('formtarget') || el.form?.getAttribute('target') ||
+      document.querySelector('base[target]')?.getAttribute('target') || '').toLowerCase();
+  }
   function actionElement(node,role) {
     const evidence = ['key','receipt','state','echo'].includes(role);
     const el = ['click','register'].includes(role) ? node?.closest('button,input[type=button],input[type=submit]') : node;
@@ -36,7 +40,7 @@
     if (role==='register') {
       if (!el.matches('button,input[type=submit]') || el.type!=='submit' || !el.form || sensitive(el)) return null;
       const action=new URL(el.hasAttribute('formaction')?el.formAction:el.form.action,location.href);
-      const target=(el.getAttribute('formtarget')??el.form.getAttribute('target')??document.querySelector('base[target]')?.getAttribute('target')??'').toLowerCase();
+      const target=effectiveTarget(el);
       const method=(el.getAttribute('formmethod')??el.form.method).toLowerCase();
       if (action.origin!==location.origin || action.username || action.password ||
           (target!==''&&target!=='_self') || method!=='post') return null;
@@ -48,7 +52,7 @@
       label:evidence||role==='scroll'||role==='nonce'?'':(el.value||el.textContent||'').slice(0,256),
       formAction:el.hasAttribute('formaction')?el.formAction:el.form?.action??'',
       formMethod:el.getAttribute('formmethod')??el.form?.method??'',
-      formTarget:el.getAttribute('formtarget')??el.form?.getAttribute('target')??document.querySelector('base[target]')?.getAttribute('target')??''};
+      formTarget:effectiveTarget(el)};
   }
   function sameAction(saved) {
     const now=saved && actionElement(saved.el,saved.role);
@@ -145,6 +149,12 @@
     return rowKey.length<=120 && receiptId.length<=512 ?
       {rowKey,receiptId,attempt:echo.el.textContent.slice(0,128),confirmed:state.el.textContent===cfg.finalText} : null;
   }
+  function sameSubmitForm(s,wf,target,nonce) {
+    const form=target?.el?.form, name=nonce?.el?.name;
+    if (!form || !name || !sameAction(target) || !sameAction(nonce) || nonce.el.form!==form) return false;
+    if (Array.from(form.elements).filter(el=>el.name===name).length!==1) return false;
+    return wf.steps.filter(op=>op.kind==='input').every(op=>s.fields.get(op.column)?.el.form===form);
+  }
   function prepareWorkflow(s,m) {
     const wf=normalizeWebWorkflow(m.steps,m.rows,m.registration);
     if (!valid(s) || s.pendingPick || s.rows || !wf.ok) return finish(s,wf.code??'target');
@@ -161,9 +171,8 @@
       const refs=[['keyTarget','key'],['receiptTarget','receipt'],['stateTarget','state'],['nonceTarget','nonce'],['echoTarget','echo']];
       if (refs.some(([k,role])=>s.actions.get(wf.registration[k])?.role!==role)) return finish(s,'receipt');
       const submit=wf.steps.find(x=>x.kind==='register');
-      if (s.fields.get(wf.registration.keyColumn)?.el.form!==s.actions.get(submit?.target)?.el.form) return finish(s,'receipt');
       const nonce=s.actions.get(wf.registration.nonceTarget);
-      if (!sameAction(nonce) || nonce.el.value!=='' || nonce.el.form!==s.actions.get(submit?.target)?.el.form ||
+      if (!sameSubmitForm(s,wf,s.actions.get(submit?.target),nonce) || nonce.el.value!=='' ||
           (nonce.el.maxLength>=0 && nonce.el.maxLength<32)) return finish(s,'receipt');
       const baseline=snapshot(s);
       if (!baseline || !((baseline.rowKey===''&&baseline.receiptId==='') ||
@@ -215,21 +224,18 @@
           if (!sameAction(target)) return finish(s,affected?'partial':'target');
           if (op.kind==='register') {
             const key=row.find(([column])=>column===wf.registration.keyColumn)?.[1];
-            // The configured key field must be inside the exact native submit form.
-            if (s.fields.get(wf.registration.keyColumn)?.el.form!==target.el.form)
-              return finish(s,affected?'partial':'receipt');
             const attemptField=s.actions.get(wf.registration.nonceTarget);
-            if (!sameAction(attemptField) || attemptField.el.form!==target.el.form ||
+            if (!sameSubmitForm(s,wf,target,attemptField) ||
                 attemptField.el.value!=='') return finish(s,affected?'partial':'receipt');
             const attempt=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');
             affected=true;
             Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(attemptField.el,attempt);
             for (const type of ['input','change']) {
-              if (!inspect() || !sameAction(target) || !sameAction(attemptField) || attemptField.el.value!==attempt)
+              if (!inspect() || !sameSubmitForm(s,wf,target,attemptField) || attemptField.el.value!==attempt)
                 return finish(s,'partial');
               attemptField.el.dispatchEvent(new Event(type,{bubbles:true}));
             }
-            if (!inspect() || !sameAction(target) || !sameAction(attemptField) || attemptField.el.value!==attempt)
+            if (!inspect() || !sameSubmitForm(s,wf,target,attemptField) || attemptField.el.value!==attempt)
               return finish(s,'partial');
             const baseline=snapshot(s);
             if (!baseline || baseline.confirmed) return finish(s,affected?'partial':'receipt');
@@ -250,7 +256,7 @@
               s.manual=new AbortController();
               window.addEventListener('click',event=>{
                 if (!event.composedPath().includes(target.el)) return;
-                if (!event.isTrusted || !valid(s) || !sameAction(target) || checkRow(s,row,sent) || !sameAction(attemptField) || attemptField.el.value!==attempt ||
+                if (!event.isTrusted || !valid(s) || !sameSubmitForm(s,wf,target,attemptField) || checkRow(s,row,sent) || attemptField.el.value!==attempt ||
                     s.receiptGate.dispatch()!=='DISPATCH_ONCE') {
                   event.preventDefault(); event.stopImmediatePropagation(); finish(s,'unknown'); return;
                 }
