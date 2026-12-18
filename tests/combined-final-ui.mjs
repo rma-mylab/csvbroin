@@ -1,0 +1,90 @@
+import assert from 'node:assert/strict';
+
+// Called by the final ZIP's existing Windows browser session. The registered
+// grip is the real native side-panel document, never the viewer tab itself.
+async function ui(viewer, command, value) {
+  return viewer.evaluate(({ command, value }) => {
+    const side = chrome.extension.getViews().filter(entry => entry !== window && entry.location.href === location.href);
+    if (side.length !== 1 || side[0].document.readyState !== 'complete') return null;
+    const root = side[0].document.querySelector('[data-workflow-root]');
+    if (!root || root.hidden || !root.getClientRects().length) return null;
+    function onlyButton(selector, exact) {
+      const matches = [...root.querySelectorAll(selector)].filter(
+        button => button.getClientRects().length && (exact === undefined || button.textContent.trim() === exact));
+      if (matches.length !== 1 || matches[0].disabled) throw Error('Not one enabled workflow control: ' + selector);
+      return matches[0];
+    }
+    switch (command) {
+      case 'button': onlyButton('button', value).click(); break;
+      case 'kind': onlyButton('[data-workflow-kind="' + value + '"]').click(); break;
+      case 'pick': onlyButton('[data-workflow-pick]').click(); break;
+    }
+    const details = root.querySelectorAll('section[aria-label="選択中の手順の設定"]');
+    return {
+      active: root.querySelector('[aria-current="step"]')?.textContent.trim(),
+      details: details.length,
+      columnSelectors: [...details].flatMap(detail => [...detail.querySelectorAll('select')]).filter(
+        select => select.getClientRects().length).length,
+      list: [...root.querySelectorAll('button[data-workflow-selected]')].map(button => button.textContent),
+      detail: (details[0]?.textContent ?? ''),
+    };
+  }, { command, value });
+}
+
+export async function verifyCombinedWorkflowUi({ viewer, page, until, buttonSelector, scrollSelector, readEffects }) {
+  const get = () => ui(viewer);
+  const click = name => ui(viewer, 'button', name);
+  const add = async kind => {
+    await click('＋手順を追加');
+    await ui(viewer, 'kind', kind);
+    const state = await get();
+    assert.equal(state.details, 1);
+    assert.equal(state.columnSelectors, 0);
+  };
+  const startPicker = async () => {
+    await ui(viewer, 'pick');
+    await until(() => page.evaluate(() => [...document.documentElement.children].some(
+      node => node.style?.cursor === 'crosshair')), 'native workflow selection did not enter picker');
+  };
+  const choose = async selector => {
+    await startPicker();
+    const target = await page.locator(selector).boundingBox();
+    assert(target, 'the synthetic workflow target is not visible');
+    await page.mouse.click(target.x + target.width / 2, target.y + target.height / 2);
+    await until(async () => (await get())?.detail.includes('Webの対象：') &&
+      !(await get()).detail.includes('Webの対象：未選択'), 'workflow did not display the chosen target');
+  };
+  await until(async () => (await get())?.active === '操作設定', 'final ZIP did not mount native workflow setup');
+  assert.deepEqual((await get()).list, []);
+  await add('click');
+  await choose(buttonSelector);
+  const first = (await get()).list[0];
+  assert.match(first, /クリック/);
+  assert.doesNotMatch(first, /対象の欄を選択/);
+
+  await add('scroll');
+  await startPicker();
+  await click('対象選択を取り消す');
+  await until(async () => !(await get())?.detail.includes('ページに枠が出た対象を選んでください。') &&
+    !await page.evaluate(() => [...document.documentElement.children].some(node => node.style?.cursor === 'crosshair')),
+  'workflow picker did not cancel');
+  assert.equal((await get()).list[0], first, 'cancellation changed an unrelated configured step');
+
+  await choose(scrollSelector);
+  assert.deepEqual(await readEffects(), [], 'choosing click and scroll targets must have no page effects');
+  await click('実行前確認へ');
+  await until(async () => (await get())?.active === '実行前確認', 'configured steps did not reach explicit review');
+  assert.deepEqual(await readEffects(), [], 'review without an explicit start must not operate the page');
+  console.log('COMBO_FINAL_WORKFLOW_PASS: native ZIP panel, click and scroll require no CSV column, cancel keeps another step, review applies no effects');
+}
+
+export async function verifyCombinedWorkflowCellReturn({ viewer, until, readSelectedCell, rowNumber, columnNumber, readEffects }) {
+  await until(async () => (await ui(viewer))?.active === '実行前確認', 'workflow did not show a row/column issue');
+  await ui(viewer, 'button', '該当セルへ戻る');
+  await until(async () => {
+    const selected = await readSelectedCell();
+    return selected?.rowNumber === rowNumber && selected?.columnNumber === columnNumber;
+  }, 'workflow did not return to the exact input cell');
+  assert.deepEqual(await readEffects(), [], 'returning to an input cell must not touch the website');
+  console.log('COMBO_FINAL_CELL_RETURN_PASS: preflight report returns to exact data cell with no page effects');
+}
