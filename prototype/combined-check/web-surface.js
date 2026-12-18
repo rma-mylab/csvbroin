@@ -15,7 +15,7 @@
   function dispose(s) {
     if (s !== live) return;
     live = null;
-    s.life.abort();
+    s.life.abort(); s.manual?.abort(); s.actions.clear();
     releasePick(s);
     s.fields.clear();
     s.rows = null;
@@ -25,8 +25,32 @@
     dispose(s);
     try { s.port.postMessage({ kind: 'end', code }); } catch {}
   }
-  function pointing(s, column) {
-    if (!valid(s) || s.pendingPick || !Number.isSafeInteger(column) || column < 1 || s.fields.has(column) || s.fields.size >= 24) return finish(s, 'target');
+  function actionElement(node,role) {
+    const evidence = ['key','receipt','state'].includes(role);
+    const el = ['click','register'].includes(role) ? node?.closest('button,input[type=button],input[type=submit]') : node;
+    if (!(el instanceof HTMLElement) || !el.id || el.getRootNode() !== document ||
+        el.closest('[hidden],[inert],[contenteditable=true],dialog') || !el.getClientRects().length ||
+        getComputedStyle(el).visibility !== 'visible' || el.matches(':disabled,[aria-disabled=true]')) return null;
+    if (role==='click' && !el.matches('button[type=button],input[type=button]')) return null;
+    if (role==='register' && !el.matches('button,input[type=button],input[type=submit]')) return null;
+    if (evidence && (!el.matches('p,span,div,output,strong,em,td,dd') || el.childElementCount || el.closest('button,[role=button],a'))) return null;
+    const selector='#'+CSS.escape(el.id);
+    if (document.querySelectorAll(selector).length!==1) return null;
+    return {el,selector,role,type:el.type??'',form:el.form??null,
+      label:evidence||role==='scroll'?'':(el.value||el.textContent||'').slice(0,256),
+      formAction:el.formAction??'',formMethod:el.formMethod??'',formTarget:el.formTarget??''};
+  }
+  function sameAction(saved) {
+    const now=saved && actionElement(saved.el,saved.role);
+    return Boolean(now && ['selector','type','form','label','formAction','formMethod','formTarget'].every(k=>now[k]===saved[k]) &&
+      document.querySelector(saved.selector)===saved.el);
+  }
+  function pointing(s,column,role='input') {
+    const input=role==='input', mappings=input?s.fields:s.actions;
+    if (!valid(s) || s.pendingPick || !['input','click','scroll','register','key','receipt','state'].includes(role) ||
+        !(input?Number.isSafeInteger(column)&&column>0:typeof column==='string'&&/^[1-9][0-9]?$/.test(column)) ||
+        mappings.has(column) || s.fields.size+s.actions.size>=30) return finish(s,'target');
+    const identify=node=>input?identity(node):actionElement(node,role);
     releasePick(s);
     s.pendingPick = true;
     const shield = document.createElement('div'), outline = document.createElement('div');
@@ -44,7 +68,7 @@
     const options = { capture: true, signal: s.pick.signal };
     window.addEventListener('pointermove', event => {
       if (!valid(s)) return finish(s, 'context');
-      const selected = s.pendingPick ? identity(under(event)) : null;
+      const selected = s.pendingPick ? identify(under(event)) : null;
       if (!selected) { outline.style.display = 'none'; return; }
       const r = selected.el.getBoundingClientRect();
       Object.assign(outline.style, { display: 'block', left: r.left + 'px', top: r.top + 'px',
@@ -56,8 +80,8 @@
         event.stopImmediatePropagation();
         if (!s.pendingPick || name !== 'click' || !event.isTrusted || event.button !== 0) return;
         if (!valid(s) || event.target !== shield) return finish(s, 'context');
-        const field = identity(under(event));
-        if (!field || [...s.fields.values()].some(other => other.el === field.el)) {
+        const field = identify(under(event));
+        if (!field || [...s.fields.values(),...s.actions.values()].some(other => other.el === field.el && role !== "scroll" && other.role !== "scroll")) {
           // A rejected target (including a submit control) is still inside
           // the same pointer gesture. Keep its remaining events covered.
           s.pendingPick = false;
@@ -66,13 +90,13 @@
           s.port.postMessage({ kind: 'rejected', column });
           return;
         }
-        s.fields.set(column, field);
+        mappings.set(column, field);
         // Keep covering the page until the next mapping or an explicit
         // row write, including the rest of this click/double-click gesture.
         s.pendingPick = false;
         outline.style.display = 'none';
         shield.style.cursor = 'default';
-        s.port.postMessage({ kind: 'mapped', column, field: field.field });
+        s.port.postMessage({ kind: 'mapped', column, field: input ? field.field : role });
       }, options);
     }
     window.addEventListener('keydown', event => {
@@ -102,6 +126,43 @@
     }
     return null;
   }
+  function snapshot(s) {
+    const cfg=s.workflow?.registration;
+    if (!cfg || !valid(s)) return null;
+    const [key,receipt,state]=[cfg.keyTarget,cfg.receiptTarget,cfg.stateTarget].map(id=>s.actions.get(id));
+    if (![key,receipt,state].every(sameAction)) return null;
+    const rowKey=key.el.textContent, receiptId=receipt.el.textContent;
+    return rowKey.length<=120 && receiptId.length<=512 ?
+      {rowKey,receiptId,confirmed:state.el.textContent===cfg.finalText} : null;
+  }
+  function prepareWorkflow(s,m) {
+    const wf=normalizeWebWorkflow(m.steps,m.rows,m.registration);
+    if (!valid(s) || s.pendingPick || s.rows || !wf.ok) return finish(s,wf.code??'target');
+    for (const op of wf.steps) {
+      if (op.kind==='input') {
+        if (!s.fields.has(op.column)) return finish(s,'target');
+      } else {
+        const mapped=s.actions.get(op.target);
+        if (!sameAction(mapped) || mapped.role!==op.kind) return finish(s,'target');
+      }
+    }
+    s.workflow=wf;
+    if (wf.registration) {
+      const refs=[['keyTarget','key'],['receiptTarget','receipt'],['stateTarget','state']];
+      if (refs.some(([k,role])=>s.actions.get(wf.registration[k])?.role!==role)) return finish(s,'receipt');
+      const baseline=snapshot(s);
+      if (!baseline || !((baseline.rowKey===''&&baseline.receiptId==='') ||
+          (baseline.rowKey.trim()&&baseline.receiptId.trim())) ||
+          wf.rows.some(row=>row.find(([col])=>col===wf.registration.keyColumn)?.[1]===baseline.rowKey))
+        return finish(s,'receipt');
+      s.receiptGate=createReceiptGate();
+    }
+    for (const row of wf.rows) {
+      const code=checkRow(s,row,new Set());
+      if (code) return finish(s,code);
+    }
+    s.rows=wf.rows; s.port.postMessage({kind:'checked'});
+  }
   function prepare(s, rows) {
     if (!valid(s) || s.pendingPick || s.rows || !s.fields.size ||
         !Array.isArray(rows) || !rows.length || rows.length > 20) return finish(s, 'target');
@@ -120,6 +181,7 @@
     s.filling = true;
     releasePick(s);
     const row = s.rows[position - 1], sent = new Set();
+    const wf=s.workflow, plan=wf?wf.steps:row.map(([column])=>({kind:'input',column}));
     let affected = false;
     const deadline = performance.now() + 8000;
     function inspect() {
@@ -131,8 +193,39 @@
     }
     try {
       if (!inspect()) return;
-      for (const [column, value] of row) {
+      for (const op of plan) {
         if (!inspect()) return;
+        if (op.kind!=='input') {
+          const target=s.actions.get(op.target);
+          if (!sameAction(target)) return finish(s,affected?'partial':'target');
+          if (op.kind==='register') {
+            const key=row.find(([column])=>column===wf.registration.keyColumn)?.[1];
+            const baseline=snapshot(s);
+            if (s.receiptGate.arm(key,baseline)!=='ARMED') return finish(s,affected?'partial':'receipt');
+            s.toSubmit={target,position,baseline,clicked:false};
+            if (wf.registration.mode==='manual') {
+              s.manual=new AbortController();
+              window.addEventListener('click',event=>{
+                if (!event.composedPath().includes(target.el)) return;
+                if (!event.isTrusted || !valid(s) || !sameAction(target) || checkRow(s,row,sent) ||
+                    s.receiptGate.dispatch()!=='DISPATCH_ONCE') {
+                  event.preventDefault(); event.stopImmediatePropagation(); finish(s,'unknown'); return;
+                }
+                s.toSubmit.clicked=true;
+              },{capture:true,signal:s.manual.signal});
+              s.port.postMessage({kind:'pending-receipt',position}); return;
+            }
+            if (s.receiptGate.dispatch()!=='DISPATCH_ONCE') return finish(s,'unknown');
+            s.toSubmit.clicked=true; target.el.click(); return void waitReceipt(s,position);
+          }
+          affected=true;
+          if (op.kind==='click') target.el.click();
+          else target.el.scrollIntoView({block:'center',behavior:'instant'});
+          await new Promise(resolve=>setTimeout(resolve,0));
+          if (!inspect()) return;
+          continue;
+        }
+        const column=op.column, value=row.find(([id])=>id===column)[1];
         const { el, field } = s.fields.get(column);
         const prototype = field === 'text' ? HTMLInputElement.prototype :
           field === 'textarea' ? HTMLTextAreaElement.prototype : HTMLSelectElement.prototype;
@@ -153,12 +246,29 @@
       s.port.postMessage({ kind: 'filled', position });
     } catch { finish(s, affected ? 'unknown' : 'target'); }
   }
+  async function waitReceipt(s,position) {
+    if (!s.toSubmit?.clicked || s.toSubmit.position!==position || s.receiving) return finish(s,'unknown');
+    s.receiving=true;
+    const deadline=performance.now()+6000;
+    let observed=null;
+    while (performance.now()<deadline) {
+      if (!valid(s) || !sameAction(s.toSubmit.target)) return finish(s,'unknown');
+      observed=snapshot(s);
+      if (!observed) return finish(s,'unknown');
+      if (observed.confirmed && observed.receiptId &&
+          (observed.rowKey!==s.toSubmit.baseline.rowKey || observed.receiptId!==s.toSubmit.baseline.receiptId)) break;
+      await new Promise(resolve=>setTimeout(resolve,100));
+    }
+    if (performance.now()>=deadline || s.receiptGate.observe(observed)!=='RECEIPT_CONFIRMED') return finish(s,'unknown');
+    s.manual?.abort(); s.manual=null; s.toSubmit=null; s.receiving=false; s.filling=false; ++s.position;
+    s.port.postMessage({kind:'registered',position});
+  }
   chrome.runtime.onConnect.addListener(port => {
     if (port.name !== 'combo-web-top' || port.sender?.id !== chrome.runtime.id || port.sender.tab || live) {
       port.disconnect();
       return;
     }
-    const s = { port, life: new AbortController(), url: null, fields: new Map(), rows: null, position: 1, filling: false };
+    const s = { port, life: new AbortController(), url: null, fields: new Map(), actions: new Map(), rows: null, position: 1, filling: false };
     live = s;
     port.onDisconnect.addListener(() => { void chrome.runtime.lastError; dispose(s); });
     const scope = { signal: s.life.signal };
@@ -171,8 +281,12 @@
       try {
         if (m?.action === 'begin' && !s.url && typeof m.url === 'string') {
           s.url = m.url;
-          pointing(s, m.column);
-        } else if (m?.action === 'select' && s.url && !s.pendingPick && !s.rows) pointing(s, m.column);
+          pointing(s,m.column,m.role);
+        } else if (m?.action === 'select' && s.url && !s.pendingPick && !s.rows) pointing(s,m.column,m.role);
+        else if (m?.action === 'cancel-pick' && !s.rows) {
+          s.pendingPick=false; releasePick(s); s.port.postMessage({kind:'pick-cancelled'});
+        } else if (m?.action === 'workflow') prepareWorkflow(s,m);
+        else if (m?.action === 'receipt') void waitReceipt(s,m.position);
         else if (m?.action === 'preflight') prepare(s, m.rows);
         else if (m?.action === 'fill') void fill(s, m.position);
         else finish(s, 'context');
