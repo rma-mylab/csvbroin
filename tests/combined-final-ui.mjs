@@ -339,6 +339,9 @@ export async function verifyCombinedPauseAndEscape(scope) {
   };
   await page.evaluate(() => {
     window.pauseClicks = [];
+    window.diagEvents = []; // DIAG: registered before the cover's own listeners
+    for (const type of ['pointerdown', 'mousedown', 'pointerup', 'click', 'blur', 'focus']) window.addEventListener(type, e =>
+      window.diagEvents.push([type, Math.round(e.timeStamp), Math.round(performance.now()), e.detail, e.isTrusted, e.clientX, e.clientY, e.target?.style?.cursor]), true);
     document.addEventListener('click', event => window.pauseClicks.push(event.target.id), true);
   });
   const clicks = () => page.evaluate(() => window.pauseClicks);
@@ -425,7 +428,7 @@ export async function verifyCombinedPauseAndEscape(scope) {
       await when(async () => !await paused() && await crosshair(), 'coming back to the selection did not go on');
       // DIAG
       const state = () => page.evaluate(() => { const r = document.querySelector('#deep').getBoundingClientRect();
-        return { rect: [r.left, r.top, r.width, r.height], inner: [innerWidth, innerHeight], scrollY, now: performance.now(), seen: window.diag }; });
+        return { rect: [r.left, r.top, r.width, r.height], inner: [innerWidth, innerHeight], scrollY, now: performance.now(), seen: window.diag, events: window.diagEvents.slice(-14) }; });
       await page.evaluate(() => { window.diag = [];
         const shield = [...document.documentElement.children].find(node => node.style?.cursor === 'crosshair');
         window.diag.push(['shield', shield?.getBoundingClientRect().width]);
