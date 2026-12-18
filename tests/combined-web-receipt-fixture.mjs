@@ -1,13 +1,13 @@
 // CI only. Install on an isolated Playwright browser context with serviceWorkers:'block'.
 // All requests are fulfilled from memory or blocked. Never put this file in an extension ZIP.
-export const receiptSites = ['http://receipt-a.csvbroin.invalid', 'https://receipt-b.csvbroin.invalid'];
+export const receiptSites = ['http://combo-a.csvbroin.invalid', 'https://combo-b.csvbroin.invalid'];
 export const receiptCases = ['SAMPLE-001', 'SAMPLE-002', 'SAMPLE-003'];
 export const receiptPath = '/fictional-demo';
 const form = `<!doctype html><html lang="ja"><meta charset="utf-8"><link rel="icon" href="data:,">
-<title>架空受付</title><label>依頼番号<input id="case"></label>
+<title>架空受付</title><style>#key,#receipt,#final{display:inline-block;min-width:5em;min-height:1.5em} #deep{position:absolute;top:150vh}</style><label>依頼番号<input id="case"></label>
 <button id="next" type="button">詳細を表示</button><output id="details"></output>
 <button id="submit" type="button">架空登録</button>
-<section id="result"><span id="final"></span><span id="key"></span><span id="receipt"></span></section>
+<div id="deep">スクロール対象</div><section id="result"><span id="final"></span><span id="key"></span><span id="receipt"></span></section>
 <script>
   const el = id => document.getElementById(id);
   el('next').onclick = () => { el('details').textContent = '詳細'; };
@@ -16,14 +16,13 @@ const form = `<!doctype html><html lang="ja"><meta charset="utf-8"><link rel="ic
       body:JSON.stringify({rowKey:el('case').value})});
     if (!response.ok) return;
     const res = await response.json();
-    el('final').textContent = '受付確定'; el('key').textContent = res.rowKey; el('receipt').textContent = res.receiptId;
+    el('final').textContent = '受付確定'; el('key').textContent = res.rowKey; el('receipt').textContent = res.receiptId; el('case').value='';
   };
 </script></html>`;
 
-export async function installReceiptFixture(context) {
+export function createReceiptFixture() {
   const accepted = new Map(); let attempts = 0, duplicates = 0, blocked = 0;
-  await context.routeWebSocket('**/*', ws => { ++blocked; ws.close(); });
-  await context.route('**/*', async route => {
+  const routeRequest = async route => {
     const req = route.request(), url = new URL(req.url());
     const deny = () => { ++blocked; return route.abort('blockedbyclient'); };
     if (!receiptSites.includes(url.origin) || url.search || url.hash) return deny();
@@ -41,8 +40,14 @@ export async function installReceiptFixture(context) {
     const receiptId = 'R-' + (accepted.size + 1);
     accepted.set(key, receiptId);
     return route.fulfill({status:200, json:{rowKey:data.rowKey,receiptId}});
-  });
-  return Object.freeze({counts:() => ({attempts, accepted:accepted.size, duplicates, blocked})});
+  };
+  return Object.freeze({routeRequest,counts:() => ({attempts, accepted:accepted.size, duplicates, blocked})});
+}
+export async function installReceiptFixture(context) {
+  const f=createReceiptFixture();
+  await context.routeWebSocket('**/*', ws => ws.close());
+  await context.route('**/*', f.routeRequest);
+  return f;
 }
 
 // Smoke for the TEST fixture itself, not a substitute for the extension-through-panel test.
