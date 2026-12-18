@@ -1,7 +1,7 @@
 import { openCombinedToolbar } from './combined-toolbar-scope.mjs';
 import assert from 'node:assert/strict';
 import { verifyCombinedWorkflowUi, verifyCombinedReselection, prepareCombinedInvalidCell, verifyCombinedStaleCellReturn,
-  verifyCombinedWorkflowCellReturn, verifyCombinedManualHandoff } from './combined-final-ui.mjs';
+  verifyCombinedWorkflowCellReturn, verifyCombinedManualHandoff, readPageMarks } from './combined-final-ui.mjs';
 export const comboSites = ['http://combo-a.csvbroin.invalid', 'https://combo-b.csvbroin.invalid'];
 export const comboFixture = '<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,">' +
   '<form id="fictional" method="post" action="/never-submit"><label>品名 <input id="item"></label><label>メモ <textarea id="note"></textarea></label>' +
@@ -113,10 +113,20 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
     await first.evaluate(()=>scrollTo(0,0));
     await act('click','webPrepare');
     await until(async()=>(await act()).start,'CSV-free workflow not ready');
+    // No mark may be on the page when it is first operated (the click and the scroll).
+    await first.evaluate(()=>{
+      window.marksAtOperation=[];
+      const count=()=>[...document.documentElement.children].filter(node=>node.hasAttribute('data-csvbroin-marks')).length;
+      document.addEventListener('click',()=>window.marksAtOperation.push(['click',count()]),true);
+      window.addEventListener('scroll',()=>window.marksAtOperation.push(['scroll',count()]),true);
+    });
     await act('click','webStart');
     await until(async()=>(await act())?.status.includes('指定した操作が終了'),'CSV-free workflow did not finish');
     assert.equal(await first.locator('#details').textContent(),'詳細');
     assert(await first.evaluate(()=>scrollY>0));
+    const operated=await first.evaluate(()=>window.marksAtOperation);
+    assert(operated.some(([type])=>type==='click') && operated.every(([,marks])=>marks===0),'a mark was on the page during an operation: '+JSON.stringify(operated));
+    assert.deepEqual(await readPageMarks(first),[],'marks remain after the run');
     assert.deepEqual(receiptFixture.counts(),{attempts:0,accepted:0,duplicates:0,blocked:0});
     await first.close();
     console.log('COMBO_WEB_ACTIONS_PASS: choose, click and scroll once with no CSV; no registration');

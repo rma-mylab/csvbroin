@@ -313,7 +313,7 @@ try {
       const timer=setTimeout(()=>{port.disconnect();reject(Error('default pane did not disconnect'));},4000);
       port.onDisconnect.addListener(()=>{void panel.chrome.runtime.lastError;clearTimeout(timer);done('disconnected');});
       port.onMessage.addListener(msg=>{if(msg.kind==='bound'){clearTimeout(timer);port.disconnect();done('bound');}});
-      port.postMessage({action:'bind',column:'1',role:'scroll'});
+      port.postMessage({action:'bind',column:'1',role:'scroll',mark:1});
     }));
     assert.equal(legacyResult,'disconnected');
     assert.deepEqual(await legacy.evaluate(()=>window.comboEvents),[]);

@@ -5,7 +5,7 @@ const maxSteps = 20;
 export const requiresColumn = kind => kind === 'fill';
 export function stepSummary(step, columns = []) {
   const label = Object.hasOwn(kinds, step.kind) ? kinds[step.kind] : '未設定';
-  const target = step.targetLabel || (step.lost ? '選び直しが必要' : '対象の欄を選択');
+  const target = step.targetLabel || (step.lost ? '選び直しが必要' : step.kind === 'scroll' ? '移動先の要素を選択' : '対象の欄を選択');
   const column = columns.find(item => item.id === step.columnId)?.label || '列を選択';
   return label + '｜' + target + (requiresColumn(step.kind) ? ' ← ' + column : '');
 }
@@ -87,6 +87,7 @@ export function mountWorkflowUI(root, actions = {}) {
     }
     const body = el('div');
     const columns = model.columns ?? [];
+    const shown = step => model.halted ? { ...step, targetLabel: '結果の確認が必要' } : step;
     if (active === 'data') {
       const where = [model.displayRow == null ? '' : model.displayRow + '行目', model.displayColumn].filter(Boolean);
       body.append(el('p', where.length ? '選択中：' + where.join('／') : '表を開き、確認するセルを選んでください。'));
@@ -95,7 +96,6 @@ export function mountWorkflowUI(root, actions = {}) {
     }
     if (active === 'plan') {
       const picking = model.pickingStepId != null;
-      const shown = step => model.halted ? { ...step, targetLabel: '結果の確認が必要' } : step;
       const count = el('p', '手順 ' + steps.length + ' 件');
       const list = el('ol', undefined, 'workflow-list');
       list.setAttribute('aria-label', '操作手順');
@@ -128,6 +128,8 @@ export function mountWorkflowUI(root, actions = {}) {
         const detail = el('section', undefined, 'workflow-detail');
         detail.setAttribute('aria-label', '選択中の手順の設定');
         detail.append(el('h3', kinds[step.kind]), el('p', 'Webの対象：' + (shown(step).targetLabel || (step.lost ? '選び直しが必要' : '未選択'))));
+        if (step.targetLabel && !model.halted)
+          detail.append(el('p', 'ページ上の同じ番号の印が、選んだ要素です。印は見るだけで、操作の邪魔になりません。'));
         if (step.lost && !model.halted && !picking)
           detail.append(el('p', '前に選んだ対象は使えなくなりました。手順の種類と順序、CSVの列は残っています。'));
         const feedback = model.pickFeedback?.id === step.id ? model.pickFeedback.text : '';
@@ -166,7 +168,11 @@ export function mountWorkflowUI(root, actions = {}) {
           detail.append(field('CSVの転記元', sel));
           if (!columns.length) detail.append(el('p', '入力の手順を使うときは、データ画面で表を開いてください。'));
         }
-        if (step.kind === 'scroll') detail.append(el('p', '選んだ欄が見える位置まで移動します。'));
+        if (step.kind === 'scroll') {
+          // Choosing the element is the whole setting; there is no distance to enter.
+          detail.append(el('p', '移動先：選んだ要素が画面の中央に来るまで移動します。'));
+          if (!step.targetLabel && !step.lost) detail.append(el('p', '「画面の対象を選ぶ」を押し、移動先にしたい要素を選んでください。'));
+        }
         if (step.kind === 'register') detail.append(el('p', '通常のクリックと別扱いです。開始前に別の確認が必要です。'));
         detail.append(button('この手順を削除', () => {
           steps = steps.filter(item => item.id !== step.id);
@@ -196,6 +202,12 @@ export function mountWorkflowUI(root, actions = {}) {
             actions.onReturnToCell?.(model.problem.rowNumber, model.problem.columnId)));
         }
       } else body.append(el('p', '対象と手順を確認してください。この画面表示だけでは実行しません。'));
+      if (steps.length) {
+        const confirm = el('ol', undefined, 'workflow-list');
+        confirm.setAttribute('aria-label', '実行する手順');
+        for (const step of steps) confirm.append(el('li', stepSummary(shown(step), columns)));
+        body.append(el('p', '実行する手順：'), confirm);
+      }
       if (model.locked) body.append(el('p', '照合を始めた後は手順を変更できません。変更する場合は「中止」を押し、対象を選び直してください。'));
       else if (actions.onEdit) body.append(button('操作設定に戻る', () => actions.onEdit()));
     }

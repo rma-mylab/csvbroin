@@ -57,8 +57,10 @@ export async function buildCombinedCheck(root) {
     ['web-surface.js', 'combo-web-surface.js', '/* COMBO_FIELD_SCOPE */', fields],
   ]) {
     const source = (await readFile(new URL(input, local), 'utf8')).replace(/\r\n/g, '\n');
-    const pure = input==='web-surface.js' ? (await Promise.all(['web-receipt.mjs','web-workflow.mjs'].map(async name =>
-      (await readFile(new URL(name,local),'utf8')).replace(/^export (?=function )/gm,'')))).join('\n') : '';
+    // The router and the page script check and describe targets with the same pure module as the panel.
+    const pure = (await Promise.all((input==='web-surface.js' ? ['web-receipt.mjs','web-workflow.mjs','web-target-name.mjs'] :
+      ['web-target-name.mjs']).map(async name =>
+      (await readFile(new URL(name,local),'utf8')).replace(/\r\n/g,'\n').replace(/^export (?=function )/gm,'')))).join('\n');
     // Source checkouts may use CRLF on Windows. Normalize the inlined pure modules too.
     const compiled = swap(source, token, value+'\n'+pure).replace(/\r\n/g, '\n');
     // Validate the generated classic script, not just the source template.
@@ -126,7 +128,7 @@ export async function buildCombinedCheck(root) {
       "['dataTab', 'opsTab', 'planTab', 'runTab', 'webTab'].map($)"));
   }
   await write('combo-web-panel.mjs', (await readFile(new URL('web-panel.mjs', local), 'utf8')).replace(/\r\n/g, '\n'));
-  for (const name of ['workflow-ui.css', 'workflow-ui.mjs', 'workflow-adapter.mjs', 'combo-workflow-entry.mjs', 'web-preflight.mjs']) {
+  for (const name of ['workflow-ui.css', 'workflow-ui.mjs', 'workflow-adapter.mjs', 'combo-workflow-entry.mjs', 'web-preflight.mjs', 'web-target-name.mjs']) {
     await write(name, (await readFile(new URL(name, local), 'utf8')).replace(/\r\n/g, '\n'));
   }
   await writeFile(join(root, 'README.txt'), (await readFile(new URL('README.txt', local), 'utf8')).replace(/\r\n/g, '\n'));

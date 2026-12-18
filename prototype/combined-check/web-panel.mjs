@@ -1,6 +1,7 @@
 import { batchDataRows, focusWebDataCell, scenarioTableView } from './data.mjs';
 import { locateWebPreflightIssue, webCellReturnPosition } from './web-preflight.mjs';
 import { createBatch } from './batch-state.mjs';
+import { acceptTargetName, acceptTargetShape, targetNameAllowed } from './web-target-name.mjs';
 
 const $ = id => document.getElementById(id);
 const scheme = { origins: ['http://*/*', 'https://*/*'] };
@@ -43,6 +44,16 @@ const pickNotices = Object.freeze({
   busy: '別の操作中は対象を選べません。現在の処理を終了してから選び直してください。',
 });
 const evidenceRoles = ['key','receipt','state','nonce','echo'];
+// How a chosen element is named on screen: mark number, kind, and a short name
+// only for controls. The name came from the page and is shown as text only.
+const shapeWords = { button:'ボタン', heading:'見出し', section:'区画', link:'リンク', input:'入力欄', textarea:'複数行入力欄', select:'選択肢', other:'要素' };
+const targetKind = (field, shape) => field==='click' ? 'ボタン' : field==='register' ? '登録ボタン' :
+  field==='scroll' ? shapeWords[shape] ?? '要素' : labels[field];
+const targetText = ({ mark, field, shape, name }) => '印'+mark+'：'+targetKind(field, shape)+(name ? '「'+name+'」' : '');
+// A mark number belongs to one target (a step, or a receipt role) for as long as
+// the list keeps it, and is never given to another target meanwhile.
+const marks = new Map();
+let nextMark = 1;
 const maxTargets = 30; // Same limit as the page script.
 let live=null, needsReview=false, nextSlot=1, nextStep=1, preflightProblem=null, pickFeedback=null;
 // Steps shown in the workflow list. Their targets live only in live.entries.
@@ -63,7 +74,7 @@ const listeners=new Set(), emitted=()=> {
   const problem = webCellReturnPosition(preflightProblem, table?.generation, table?.columns) ?
     { ...preflightProblem, message: notices[preflightProblem.code] } : null;
   const snapshot={mappings:s?.entries?.map(x=>({id:x.id,kind:x.kind==='input'?'fill':x.kind,
-    columnId:x.kind==='input'?x.map:undefined,label:labels[x.field]}))??[],
+    columnId:x.kind==='input'?x.map:undefined,label:targetText(x)}))??[],
     halted:needsReview,reviewed:Boolean(s?.reviewed),reviewNotice,
     stage:s?.stage??null,pickingStepId:s?.pickingId??null,allowRegister:true,problem,pickFeedback};
   for (const fn of listeners) { try { fn(snapshot); } catch {} }
@@ -109,19 +120,20 @@ function state() {
   $('webNext').disabled = needsReview || stage !== 'next';
   $('webMappings').replaceChildren();
   const cols = scenarioTableView()?.columns ?? [];
-  for (const { map:id, field, kind } of s?.entries ?? []) {
+  for (const entry of s?.entries ?? []) {
     const item = document.createElement('li');
-    item.textContent = kind==='input' ? (cols.indexOf(id)+1)+'列目 → '+labels[field] : labels[field];
+    item.textContent = entry.kind==='input' ? (cols.indexOf(entry.map)+1)+'列目 → '+targetText(entry) : targetText(entry);
     $('webMappings').append(item);
   }
   for (const [kind] of s?.evidence??[]) {
-    const item=document.createElement('li'); item.textContent=labels[kind]+'：指定済み'; $('webMappings').append(item);
+    const mark = s.evidenceInfo?.get(kind)?.mark;
+    const item=document.createElement('li'); item.textContent=(mark ? '印'+mark+'：' : '')+labels[kind]+'：指定済み'; $('webMappings').append(item);
   }
   const plan = s?.rows?.[s?.position - 1];
   $('webPreview').hidden = !plan || (stage !== 'ready' && stage !== 'next');
   $('webPreview').textContent = $('webPreview').hidden ? '' : '対象: '+s.origin+'／'+s.rows.length+'件'+
     (s.registration ? '／登録: '+(s.registration.mode==='auto'?'自動':'手動') : '')+'\n'+
-    s.entries.map(x=>labels[x.field]).join(' → ')+'\n'+
+    s.entries.map(targetText).join(' → ')+'\n'+
     plan.cells.map(([col,value])=>(cols.indexOf(col)+1)+'列目: '+(value||'（空欄）')).join('\n');
   emitted();
 }
@@ -170,9 +182,14 @@ function read(s, message) {
   } else if (message?.kind === 'mapped' && s.stage === 'selecting' && message.column === s.column &&
       Object.hasOwn(labels, message.field)) {
     if (s.pickRole==='input') s.mapped.set(message.column,message.field);
-    if (evidenceRoles.includes(s.pickRole)) s.evidence.set(s.pickRole,message.column);
+    // Page text is checked again here; a name that is not exactly a short clean one is dropped.
+    const shape=acceptTargetShape(message.shape);
+    const info={mark:s.mark,field:message.field,shape,name:targetNameAllowed(s.pickRole,shape)?acceptTargetName(message.name):''};
+    marks.set(s.markKey,s.mark);
+    nextMark=Math.max(nextMark,s.mark+1);
+    if (evidenceRoles.includes(s.pickRole)) { s.evidence.set(s.pickRole,message.column); s.evidenceInfo.set(s.pickRole,info); }
     else {
-      const entry={id:s.pickingId,kind:s.pickRole,map:message.column,field:message.field,listed:s.listed};
+      const entry={id:s.pickingId,kind:s.pickRole,map:message.column,listed:s.listed,...info};
       const at=s.entries.findIndex(x=>x.id===entry.id);
       if (at<0) s.entries.push(entry); else s.entries[at]=entry;
       s.reviewed=false;
@@ -198,6 +215,13 @@ function read(s, message) {
   } else return finish(inFlight(s) ? 'unknown' : 'context');
   state();
 }
+// What the page must keep: the mappings that steps still use. It drops the rest, marks included.
+function keepSet(s) {
+  const inputs=s.entries.filter(x=>x.kind==='input').map(x=>x.map);
+  const actions=[...s.entries.filter(x=>x.kind!=='input').map(x=>x.map),...s.evidence.values()];
+  for (const mapped of [...s.mapped.keys()]) if (!inputs.includes(mapped)) s.mapped.delete(mapped);
+  return { inputs, actions };
+}
 async function pick(pickRole=role(),id='web-'+nextStep++,columnId=selected()) {
   if ($('webPane').hidden || !Object.hasOwn(labels,pickRole)&&pickRole!=='input') return false;
   if (needsReview) return refusePick(id, 'halted');
@@ -211,21 +235,22 @@ async function pick(pickRole=role(),id='web-'+nextStep++,columnId=selected()) {
   const repick=former!==undefined;
   if (!repick && ((pickRole!=='input' && nextSlot>99) ||
       (live && live.entries.length+live.evidence.size>=maxTargets))) return refusePick(id, 'limit');
+  const markKey=evidenceRoles.includes(pickRole) ? 'role:'+pickRole : id;
+  const mark=marks.get(markKey) ?? nextMark;
+  if (mark>99) return refusePick(id, 'limit');
   const column=repick?former:pickRole==='input'?columnId:String(nextSlot++);
   const listed=listedSteps.some(x=>x.id===id);
   reviewNotice='';
   if (live) {
     live.stage = 'selecting';
     live.column = column; live.pickRole=pickRole; live.pickingId=id; live.repick=repick; live.listed=listed;
+    live.mark=mark; live.markKey=markKey;
     say(pickNotice(id, 'selecting'));
     state();
     // The page releases every mapping that is no longer used here.
-    const inputs=live.entries.filter(x=>x.kind==='input').map(x=>x.map);
-    const actions=[...live.entries.filter(x=>x.kind!=='input').map(x=>x.map),...live.evidence.values()];
-    for (const mapped of [...live.mapped.keys()]) if (!inputs.includes(mapped)) live.mapped.delete(mapped);
-    return post(live, { action: 'select', column, role:pickRole, repick, keep:{inputs,actions} });
+    return post(live, { action: 'select', column, role:pickRole, repick, mark, keep:keepSet(live) });
   }
-  const s={stage:'binding',column,pickRole,pickingId:id,repick:false,listed,reviewed:false,position:1,mapped:new Map(),entries:[],evidence:new Map(),port:null};
+  const s={stage:'binding',column,pickRole,pickingId:id,repick:false,listed,mark,markKey,reviewed:false,position:1,mapped:new Map(),entries:[],evidence:new Map(),evidenceInfo:new Map(),port:null};
   live = s;
   lock(true);
   say(pickNotice(id, 'checking'));
@@ -237,7 +262,7 @@ async function pick(pickRole=role(),id='web-'+nextStep++,columnId=selected()) {
       if (live === s) finish(inFlight(s) ? 'unknown' : s.pickingId != null ? 'connection' : 'context');
     });
     s.port.onMessage.addListener(message => read(s, message));
-    post(s, { action: 'bind', column, role:pickRole });
+    post(s, { action: 'bind', column, role:pickRole, mark });
   } catch { if (live === s) finish('connection'); }
 }
 $('webPick').onclick=()=>void pick();
@@ -256,6 +281,9 @@ function review(steps){
   if (updated.some(x=>!x)) return refuse('すべての手順で対象を指定してください。');
   const dropped=s.entries.length>updated.length;
   s.entries=updated; s.reviewed=true; reviewNotice='';
+  // Targets of deleted steps leave the page now, marks included.
+  post(s, { action:'keep', keep:keepSet(s) });
+  if (live!==s) return refuse(pickNotices.context);
   say('手順を確認しました。実行前に照合してください。'+(dropped?'手順の一覧にない対応は外しました。':'')); state(); return true;
 }
 // The list reports every edit. A target whose step was deleted or changed to
@@ -267,6 +295,8 @@ function syncSteps(steps) {
       (x.kind!=='input' || y.columnId===x.map)));
     live.reviewed=false;
   }
+  // With nothing listed or selected, the numbers start again from 1.
+  if (!steps.length && !live?.entries.length && !live?.evidence.size) { marks.clear(); nextMark=1; }
   state();
 }
 window.csvbroinComboWorkflow=Object.freeze({

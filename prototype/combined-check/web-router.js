@@ -8,6 +8,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     return roles.includes(role) && (role === 'input' ?
       Number.isSafeInteger(column) && column > 0 : typeof column === 'string' && /^[1-9][0-9]?$/.test(column));
   }
+  const markValid = mark => Number.isSafeInteger(mark) && mark >= 1 && mark <= 99;
   // Mappings the panel still uses. The page releases all others.
   function keepValid(keep) {
     return Array.isArray(keep?.inputs) && Array.isArray(keep.actions) && keep.inputs.length + keep.actions.length <= 30 &&
@@ -70,7 +71,10 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
         (s.role === 'input' ? ['text', 'textarea', 'select'].includes(m.field) : m.field === s.role)) {
       s.stage = 'mapping';
       expire(s, 300000);
-      return tell(s, { kind: 'mapped', column: m.column, field: m.field });
+      // The name is page text. Pass it on only if it is exactly a short, clean
+      // name for a control; anything else is dropped, never repaired.
+      const shape = acceptTargetShape(m.shape), name = targetNameAllowed(s.role, shape) ? acceptTargetName(m.name) : '';
+      return tell(s, { kind: 'mapped', column: m.column, field: m.field, shape, ...(name ? { name } : {}) });
     }
     if (s.stage === 'preflight' && m?.kind === 'checked') {
       s.stage = 'ready';
@@ -128,7 +132,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     s.role = role;
     expire(s, 60000);
     tell(s, { kind: 'bound', origin: s.origin });
-    page.postMessage({ action: 'begin', url: s.url, column, role });
+    page.postMessage({ action: 'begin', url: s.url, column, role, mark: s.mark });
   }
   function connect(port) {
     if (port.name !== 'combo-web-panel') return false;
@@ -144,15 +148,20 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
       if (!live.has(s)) return;
       try {
         if (m?.action === 'bind' && s.stage === 'initial') {
+          if (!markValid(m.mark)) throw Error('context');
           s.stage = 'binding';
+          s.mark = m.mark;
           await bind(s, m.column, m.role ?? 'input');
         } else if (m?.action === 'select' && s.stage === 'mapping' &&
-            pickValid(m.column,m.role ?? 'input') && typeof m.repick === 'boolean' && keepValid(m.keep)) {
+            pickValid(m.column,m.role ?? 'input') && typeof m.repick === 'boolean' && keepValid(m.keep) && markValid(m.mark)) {
           s.column = m.column;
           s.role = m.role ?? 'input';
           s.stage = 'checking';
           await dispatch(s, { action: 'select', column: m.column, role: s.role,
-            repick: m.repick, keep: { inputs: m.keep.inputs, actions: m.keep.actions } }, 'selecting', 60000);
+            repick: m.repick, mark: m.mark, keep: { inputs: m.keep.inputs, actions: m.keep.actions } }, 'selecting', 60000);
+        } else if (m?.action === 'keep' && s.stage === 'mapping' && keepValid(m.keep)) {
+          // Only releases what the panel no longer lists; the stage does not change.
+          s.page.postMessage({ action: 'keep', keep: { inputs: m.keep.inputs, actions: m.keep.actions } });
         } else if (m?.action === 'cancel-pick' && s.stage === 'selecting') {
           s.page.postMessage({action:'cancel-pick'});
         } else if (m?.action === 'workflow' && s.stage === 'mapping' && Array.isArray(m.steps) &&
