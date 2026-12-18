@@ -13,9 +13,20 @@ const notices = Object.freeze({
   partial: '一部入力の後に停止しました。後続の欄や行には進みません。画面を確認し、この行は再入力しないでください。',
   unknown: '入力結果を確認できないため停止しました。後続の欄や行には進みません。同じ行は再入力しないでください。',
   cancel: '対応付けを中止しました。',
+  receipt: '現在行のキーまたは今回分を識別できる確定表示がありません。登録せず停止しました。',
 });
-const labels = { text: '入力欄', textarea: '複数行入力欄', select: '選択肢' };
-let live = null, needsReview = false;
+const labels = { text: '入力欄', textarea: '複数行入力欄', select: '選択肢', click:'クリック', scroll:'スクロール', register:'登録', key:'受付の行キー', receipt:'受付番号', state:'確定状態',nonce:'試行キー入力欄',echo:'確定応答の試行キー' };
+let live=null, needsReview=false, nextSlot=1, nextStep=1;
+const listeners=new Set(), emitted=()=> {
+  const s=live;
+  const snapshot={steps:s?.entries?.map(x=>({id:x.id,kind:x.kind==='input'?'fill':x.kind,
+    columnId:x.kind==='input'?x.map:undefined,targetLabel:labels[x.field]}))??[],
+    stage:s?.stage??null,pickingStepId:s?.pickingId??null,target:s?.lastTarget??null,allowRegister:true};
+  for (const fn of listeners) { try { fn(snapshot); } catch {} }
+};
+const role = () => $('webKind').value;
+const bindingControls = ['webKind','webKeyColumn','webFinalText','webRegisterMode'];
+const inFlight = s => ['applying','pending-receipt'].includes(s?.stage);
 const selected = () => Number($('webColumn').value);
 const say = message => { $('webStatus').textContent = message; };
 function lock(on) {
@@ -29,6 +40,10 @@ function refreshColumns() {
     opt.disabled = Boolean(live?.mapped.has(id));
     return opt;
   }));
+  const keyColumn=$('webKeyColumn'), oldKey=keyColumn.value;
+  keyColumn.replaceChildren(...cols.map((id,i)=>new Option((i+1)+'列目',String(id))));
+  if (cols.includes(Number(oldKey))) keyColumn.value=oldKey;
+  else if (cols.length) keyColumn.value=String(cols[0]);
   const available = cols.filter(id => !live?.mapped.has(id));
   if (available.includes(old)) $('webColumn').value = String(old);
   else if (available.length) $('webColumn').value = String(available[0]);
@@ -37,27 +52,39 @@ function state() {
   refreshColumns();
   const s = live, stage = s?.stage;
   $('webPick').disabled = needsReview || (s !== null && stage !== 'mapping') ||
-    !Number.isSafeInteger(selected()) || selected() <= 0 || Boolean(s?.mapped.has(selected()));
-  $('webPrepare').disabled = needsReview || stage !== 'mapping' || !s?.mapped.size;
+    (role()==='input' && (!Number.isSafeInteger(selected()) || selected()<=0 || Boolean(s?.mapped.has(selected()))));
+  $('webColumn').hidden=role()!=='input';
+  $('webPrepare').disabled=needsReview || stage!=='mapping' || !s?.entries.length;
+  for (const id of bindingControls) $(id).disabled=Boolean(s && stage!=='mapping');
+  $('webVerifyReceipt').disabled=stage!=='pending-receipt';
+  $('webRegisterConsent').disabled=stage!=='ready';
   $('webRange').disabled = Boolean(s && stage !== 'mapping');
   $('webCancel').disabled = !s || stage === 'applying';
   $('webStart').disabled = needsReview || stage !== 'ready';
   $('webNext').disabled = needsReview || stage !== 'next';
   $('webMappings').replaceChildren();
   const cols = scenarioTableView()?.columns ?? [];
-  for (const [id, field] of s?.mapped ?? []) {
+  for (const { map:id, field, kind } of s?.entries ?? []) {
     const item = document.createElement('li');
-    item.textContent = (cols.indexOf(id) + 1) + '列目 → ' + labels[field];
+    item.textContent = kind==='input' ? (cols.indexOf(id)+1)+'列目 → '+labels[field] : labels[field];
     $('webMappings').append(item);
+  }
+  for (const [kind] of s?.evidence??[]) {
+    const item=document.createElement('li'); item.textContent=labels[kind]+'：指定済み'; $('webMappings').append(item);
   }
   const plan = s?.rows?.[s?.position - 1];
   $('webPreview').hidden = !plan || (stage !== 'ready' && stage !== 'next');
-  $('webPreview').textContent = $('webPreview').hidden ? '' : plan.number + '行目の予定値\n' +
-    plan.cells.map(([col, value]) => (cols.indexOf(col) + 1) + '列目: ' + (value || '（空欄）')).join('\n');
+  $('webPreview').textContent = $('webPreview').hidden ? '' : '対象: '+s.origin+'／'+s.rows.length+'件'+
+    (s.registration ? '／登録: '+(s.registration.mode==='auto'?'自動':'手動') : '')+'\n'+
+    s.entries.map(x=>labels[x.field]).join(' → ')+'\n'+
+    plan.cells.map(([col,value])=>(cols.indexOf(col)+1)+'列目: '+(value||'（空欄）')).join('\n');
+  emitted();
 }
 function finish(code, message) {
   const s = live;
-  live = null;
+  live = null; nextSlot = 1;
+  $('webRegisterConsent').checked=false;
+  $('webRegisterMode').value='manual';
   if (s?.active && code === 'partial') s.machine.workerPartial(s.active.token, 'invalid-result');
   else if (s?.active && ['target', 'blank', 'value', 'permission', 'context'].includes(code))
     s.machine.workerNotRun(s.active.token, 'scope');
@@ -70,7 +97,7 @@ function finish(code, message) {
 }
 function post(s, command) {
   try { s.port.postMessage(command); }
-  catch { finish(s.stage === 'applying' ? 'unknown' : 'context'); }
+  catch { finish(inFlight(s) ? 'unknown' : 'context'); }
 }
 function read(s, message) {
   if (s !== live) return;
@@ -79,39 +106,51 @@ function read(s, message) {
     s.stage = 'selecting';
     s.origin = message.origin;
     say('対象: ' + s.origin + '。対応する欄をクリックで指定してください。');
+  } else if (message?.kind==='pick-cancelled' && s.stage==='selecting') {
+    s.stage='mapping'; s.pickingId=null; s.lastTarget=null; say('対象の選択を取り消しました。');
   } else if (message?.kind === 'rejected' && s.stage === 'selecting' && message.column === s.column) {
     s.stage = 'mapping';
     say('この欄は対象外または重複です。選び直すか中止してください。');
   } else if (message?.kind === 'mapped' && s.stage === 'selecting' && message.column === s.column &&
       Object.hasOwn(labels, message.field)) {
-    s.mapped.set(message.column, message.field);
+    if (s.pickRole==='input') s.mapped.set(message.column,message.field);
+    if (['key','receipt','state','nonce','echo'].includes(s.pickRole)) s.evidence.set(s.pickRole,message.column);
+    else s.entries.push({id:s.pickingId,kind:s.pickRole,map:message.column,field:message.field});
+    s.lastTarget={id:s.pickingId,label:labels[message.field]};
+    s.pickingId=null;
     s.stage = 'mapping';
     say('欄を指定しました。ほかの列も割り当てるか、転記前の確認へ進めます。');
   } else if (message?.kind === 'checked' && s.stage === 'preflight') {
     s.stage = 'ready';
-    say('全欄・全行を事前に照合しました。対象と予定値を確認して、1行目の転記を開始してください。');
-  } else if (message?.kind === 'filled' && s.stage === 'applying' && s.active?.position === message.position &&
+    say('全欄・全行を事前に照合しました。対象・操作・件数を確認して開始してください。');
+  } else if (message?.kind==='pending-receipt' && s.stage==='applying' && message.position===s.position) {
+    s.stage='pending-receipt';
+    say('ページで指定の登録ボタンを1回押し、その後「受付を確認」を押してください。');
+  } else if (['filled','registered'].includes(message?.kind) && s.stage === 'applying' && s.active?.position === message.position &&
       s.machine.checkedInput(s.active.token)) {
     s.active = null;
-    if (message.position === s.rows.length) return finish('done', '指定した各行を転記しました。送信や登録はしていません。');
+    if (message.position===s.rows.length) return finish('done',s.handoff?'入力・操作を終えました。登録は画面でご自身で行ってください。受付は未確認です。次行へは進みません。':message.kind==='registered'?'今回の確定受付を確認しました。':
+      s.advanced?'指定した操作が終了しました。':'指定した各行を転記しました。送信や登録はしていません。');
     s.position += 1;
     s.stage = 'next';
     say('この行は入力済みです。利用者が処理し、同じ欄が空になったことを確認してから、明示的に次の行を転記してください。');
-  } else return finish(s.stage === 'applying' ? 'unknown' : 'context');
+  } else return finish(inFlight(s) ? 'unknown' : 'context');
   state();
 }
-$('webPick').onclick = async () => {
-  if (needsReview || $('webPane').hidden || $('webPick').disabled) return;
-  const column = selected();
+async function pick(pickRole=role(),id='web-'+nextStep++,columnId=selected()) {
+  if (needsReview || $('webPane').hidden || !Object.hasOwn(labels,pickRole)&&pickRole!=='input') return false;
+  if (pickRole==='input' && (!Number.isSafeInteger(columnId)||columnId<1||live?.mapped.has(columnId))) return false;
+  if (pickRole!=='input' && nextSlot>99) return false;
+  const column=pickRole==='input'?columnId:String(nextSlot++);
   if (live) {
     if (live.stage !== 'mapping' || live.mapped.has(column)) return;
     live.stage = 'selecting';
-    live.column = column;
+    live.column = column; live.pickRole=pickRole; live.pickingId=id; live.lastTarget=null;
     state();
     say('対応する欄をクリックで指定してください。');
-    return post(live, { action: 'select', column });
+    return post(live, { action: 'select', column, role:pickRole });
   }
-  const s = { stage: 'binding', column, position: 1, mapped: new Map(), port: null };
+  const s={stage:'binding',column,pickRole,pickingId:id,position:1,mapped:new Map(),entries:[],evidence:new Map(),port:null};
   live = s;
   lock(true);
   state();
@@ -120,13 +159,28 @@ $('webPick').onclick = async () => {
     s.port = chrome.runtime.connect({ name: 'combo-web-panel' });
     s.port.onDisconnect.addListener(() => {
       void chrome.runtime.lastError;
-      if (live === s) finish(s.stage === 'applying' ? 'unknown' : 'context');
+      if (live === s) finish(inFlight(s) ? 'unknown' : 'context');
     });
     s.port.onMessage.addListener(message => read(s, message));
     const hint = await chrome.windows.getCurrent();
-    if (live === s) post(s, { action: 'bind', hint: hint?.id, column });
+    if (live === s) post(s, { action: 'bind', hint: hint?.id, column, role:pickRole });
   } catch { if (live === s) finish('context'); }
-};
+}
+$('webPick').onclick=()=>void pick();
+$('webKind').onchange=state;
+function review(steps){
+  const s=live;
+  if (s?.stage!=='mapping'||!Array.isArray(steps)||steps.length>24||new Set(steps.map(x=>x?.id)).size!==steps.length) return false;
+  const updated=steps.map(x=>s.entries.find(y=>y.id===x.id && y.kind===(x.kind==='fill'?'input':x.kind) &&
+      (y.kind!=='input'||y.map===x.columnId)));
+  if (updated.some(x=>!x)) { say('すべての手順で対象を指定してください。'); return false; }
+  s.entries=updated; say('手順を確認しました。実行前に照合してください。'); state(); return true;
+}
+window.csvbroinComboWorkflow=Object.freeze({
+  pick,review,cancelPick(){
+    if (live?.stage==='selecting') post(live,{action:'cancel-pick'});
+  },subscribe(fn) { listeners.add(fn); emitted(); return ()=>listeners.delete(fn); }
+});
 function stopEarly() { if (live?.stage === 'binding') finish('context'); }
 chrome.tabs.onActivated.addListener(stopEarly);
 chrome.tabs.onUpdated.addListener((_tab, info) => {
@@ -134,21 +188,44 @@ chrome.tabs.onUpdated.addListener((_tab, info) => {
 });
 $('webPrepare').onclick = () => {
   const s = live;
-  if (s?.stage !== 'mapping' || !s.mapped.size) return;
+  if (s?.stage!=='mapping'||!s.entries.length) return;
   try {
-    const rows = batchDataRows($('webRange').value === 'all');
-    s.rows = rows.map(r => ({ number: r.number,
-      cells: [...s.mapped.keys()].map(id => [id, r.values[r.columns.indexOf(id)]]) }));
+    const inputs=s.entries.filter(x=>x.kind==='input');
+    s.advanced=s.entries.some(x=>x.kind!=='input')||s.mapped.size!==inputs.length;
+    const registers=s.entries.filter(x=>x.kind==='register');
+    s.handoff=$('webRegisterMode').value==='handoff';
+    if (s.handoff && (registers.length || !inputs.length || $('webRange').value==='all')) {
+      say('手動への引渡しは、登録ステップを含まない選択行の入力だけに使えます。'); return;
+    }
+    const registration=registers.length?{
+      mode:$('webRegisterMode').value,keyColumn:Number($('webKeyColumn').value),
+      keyTarget:s.evidence.get('key'),receiptTarget:s.evidence.get('receipt'),stateTarget:s.evidence.get('state'),nonceTarget:s.evidence.get('nonce'),echoTarget:s.evidence.get('echo'),
+      finalText:$('webFinalText').value
+    }:null;
+    if (registers.length && (registers.length!==1||s.entries.at(-1)!==registers[0]||
+        !registration.keyTarget||!registration.receiptTarget||!registration.stateTarget||!registration.nonceTarget||!registration.echoTarget||
+        !registration.finalText.trim()||!inputs.some(x=>x.map===registration.keyColumn))) {
+      say('登録は最後に1件。行キー列と、受付の行キー・受付番号・確定状態・正式な試行キーの入力/応答欄・確定表示文字を指定してください。'); return;
+    }
+    $('webRegisterConsent').checked=false;
+    s.registration=registration;
+    const rows=inputs.length?batchDataRows($('webRange').value==='all'):[{number:1,id:1,values:[],columns:[]}];
+    s.rows=rows.map(r=>({number:r.number,cells:inputs.map(x=>[x.map,r.values[r.columns.indexOf(x.map)]])}));
     s.machine = createBatch(rows.map(r => r.id));
     s.machine.start();
     s.stage = 'preflight';
     state();
-    post(s, { action: 'preflight', rows: s.rows.map(row => row.cells) });
+    const cells=s.rows.map(row=>row.cells);
+    post(s,s.advanced?{action:'workflow',rows:cells,registration,steps:s.entries.map(x=>
+      x.kind==='input'?{kind:'input',column:x.map}:{kind:x.kind,target:x.map})}:{action:'preflight',rows:cells});
   } catch { say('データ行と列を確認してください。全行は20行までです。'); }
 };
 const applyRow = expected => {
   const s = live;
   if (!s || s.stage !== expected || needsReview) return;
+  if (expected==='ready' && s.registration && !$('webRegisterConsent').checked) {
+    say('表示している対象・方式・件数を確認し、「登録を含む実行を承認」にチェックしてください。'); return;
+  }
   const row = s.machine.next();
   if (!row || row.position !== s.position || !s.machine.beforeInput(row.token)) return finish('context');
   s.active = row;
@@ -159,7 +236,11 @@ const applyRow = expected => {
 };
 $('webStart').onclick = () => applyRow('ready');
 $('webNext').onclick = () => applyRow('next');
-$('webCancel').onclick = () => { if (live?.stage !== 'applying') finish('cancel'); };
+$('webVerifyReceipt').onclick=()=>{
+  const s=live; if (s?.stage!=='pending-receipt') return;
+  s.stage='applying';state();post(s,{action:'receipt',position:s.position});
+};
+$('webCancel').onclick=()=>{if(live?.stage!=='applying')finish(inFlight(live)?'unknown':'cancel');};
 async function permissionText() {
   try {
     $('webPermission').textContent = await chrome.permissions.contains(scheme)
@@ -172,12 +253,12 @@ $('webGrant').onclick = async () => {
   await permissionText();
 };
 $('webRevoke').onclick = async () => {
-  if (live) finish(live.stage === 'applying' ? 'unknown' : 'permission');
+  if (live) finish(inFlight(live) ? 'unknown' : 'permission');
   try { await chrome.permissions.remove(scheme); } catch {}
   await permissionText();
 };
 chrome.permissions.onRemoved.addListener(() => {
-  if (live) finish(live.stage === 'applying' ? 'unknown' : 'permission');
+  if (live) finish(inFlight(live) ? 'unknown' : 'permission');
   void permissionText();
 });
 document.addEventListener('combo-web-show', state);

@@ -8,7 +8,7 @@ export const comboFixture = '<!doctype html><meta charset="utf-8"><link rel="ico
   'for(const t of ["input","change","submit","click","dblclick"]) f.addEventListener(t,e=>{' +
   'window.comboEvents.push([t,e.target.id]);if(t==="submit") e.preventDefault();});</script>';
 
-export async function verifyComboWeb({ context, ungranted, grantedOrigin, csv, until }) {
+export async function verifyComboWeb({ context, ungranted, grantedOrigin, csv, until, receiptFixture }) {
   const a = await context.newPage(), b = await context.newPage();
   await a.goto(comboSites[0] + '/practice');
   await b.goto(comboSites[1] + '/practice');
@@ -35,6 +35,13 @@ export async function verifyComboWeb({ context, ungranted, grantedOrigin, csv, u
     };
     if (op === 'click') click(value);
     else if (op === 'range') el('webRange').value = value;
+    else if (op === 'configure') {
+      for (const [id,v] of Object.entries(value)) {
+        if (typeof v==='boolean') el(id).checked=v;
+        else el(id).value=v;
+        el(id).dispatchEvent(new panel.Event('change'));
+      }
+    } else if (op==='reload') panel.location.reload();
     else if (op === 'csv') {
       click('dataTab');
       el('importBox').open = true;
@@ -48,6 +55,33 @@ export async function verifyComboWeb({ context, ungranted, grantedOrigin, csv, u
       next: !el('webNext').disabled, pick: !el('webPick').disabled };
   }, { op, value });
   await until(async () => Boolean(await act()), 'native Web panel unavailable');
+  if (receiptFixture) {
+    const first=await context.newPage();
+    await first.goto(comboSites[0]+'/fictional-demo');
+    await first.bringToFront();
+    await act('click','webTab');
+    for (const [i,kind,selector] of [[1,'click','#next'],[2,'scroll','#deep']]) {
+      await act('configure',{webKind:kind});
+      await first.locator(selector).scrollIntoViewIfNeeded();
+      await act('click','webPick');
+      await until(()=>first.evaluate(()=>document.querySelector('div[style*="crosshair"]')!==null),'action picker not ready');
+      const box=await first.locator(selector).boundingBox();
+      assert(box); await first.mouse.click(box.x+box.width/2,box.y+box.height/2);
+      await until(async()=>(await act()).count===i,'action not mapped');
+    }
+    assert.equal(await first.locator('#details').textContent(),'');
+    await first.evaluate(()=>scrollTo(0,0));
+    await act('click','webPrepare');
+    await until(async()=>(await act()).start,'CSV-free workflow not ready');
+    await act('click','webStart');
+    await until(async()=>(await act()).status.includes('指定した操作が終了'),'CSV-free workflow did not finish');
+    assert.equal(await first.locator('#details').textContent(),'詳細');
+    assert(await first.evaluate(()=>scrollY>0));
+    assert.deepEqual(receiptFixture.counts(),{attempts:0,accepted:0,duplicates:0,blocked:0});
+    await first.close();
+    await act('configure',{webKind:'input'});
+    console.log('COMBO_WEB_ACTIONS_PASS: choose, click and scroll once with no CSV; no registration');
+  }
   await act('csv', csv);
   await until(async () => (await act()).data.includes('表を作成'), 'bundled table not loaded in Web mode');
   await act('click', 'webTab');
@@ -146,4 +180,59 @@ export async function verifyComboWeb({ context, ungranted, grantedOrigin, csv, u
   assert.equal((await act()).next, false);
   assert.equal((await act()).pick, false);
   console.log('COMBO_WEB_UNKNOWN_PASS: navigation during the first field stops later fields and rows, no retry');
+  if (!receiptFixture) return;
+  const c=await context.newPage();
+  async function setupReceipt(host,key,mode) {
+    await c.goto(host+'/fictional-demo');
+    await act('reload');
+    await until(async()=>Boolean(await act()),'native Web panel did not reload');
+    await act('csv','依頼番号\n'+key+'\n');
+    await until(async()=>(await act()).data.includes('表を作成'),'receipt CSV did not load');
+    await act('click','webTab');
+    for (const [i,kind,selector] of [[1,'input','#case'],[2,'register','#submit'],
+        [3,'key','#key'],[4,'receipt','#receipt'],[5,'state','#final'],[6,'nonce','#attempt'],[7,'echo','#echo']]) {
+      await act('configure',{webKind:kind}); await choose(c,selector,i);
+    }
+    await act('configure',{webRegisterMode:mode,webFinalText:'受付確定'});
+    await act('click','webPrepare');
+    await until(async()=>(await act()).start,'receipt setup not ready');
+    const before=receiptFixture.counts().attempts;
+    await act('click','webStart'); // No consent: click/input must not run.
+    await waitStatus('チェックしてください');
+    assert.equal(await c.locator('#case').inputValue(),'');
+    assert.equal(receiptFixture.counts().attempts,before);
+    await act('configure',{webRegisterConsent:true});
+    return before;
+  }
+  let before=await setupReceipt(comboSites[0],'SAMPLE-001','manual');
+  await act('click','webStart');
+  await waitStatus('登録ボタンを1回');
+  assert.equal(receiptFixture.counts().attempts,before);
+  await c.locator('#submit').click();
+  await c.waitForFunction(()=>document.querySelector('#final').textContent==='受付確定');
+  await act('click','webVerifyReceipt');
+  await waitStatus('今回の確定受付を確認');
+  assert.deepEqual(receiptFixture.counts(),{attempts:1,accepted:1,duplicates:0,blocked:0});
+  before=await setupReceipt(comboSites[1],'SAMPLE-002','auto');
+  await act('click','webStart');
+  await waitStatus('今回の確定受付を確認');
+  assert.equal(receiptFixture.counts().attempts,before+1);
+  assert.equal(await c.locator('#key').textContent(),'SAMPLE-002');
+  before=await setupReceipt(comboSites[1],'SAMPLE-002','auto');
+  // Fixtures simulate a duplicate (409). Then fabricate the correct row key on
+  // screen with a wrong attempt, mimicking a foreign response in the same document.
+  await c.evaluate(()=>{
+    document.querySelector('#practice').addEventListener('submit',()=>setTimeout(()=>{
+      document.querySelector('#key').textContent='SAMPLE-002';
+      document.querySelector('#receipt').textContent='OLD-1';
+      document.querySelector('#echo').textContent='wrong-attempt';
+      document.querySelector('#final').textContent='受付確定';
+    },0),{once:true});
+  });
+  await act('click','webStart');
+  await waitStatus('結果を確認できない');
+  assert.deepEqual(receiptFixture.counts(),{attempts:before+1,accepted:2,duplicates:1,blocked:0});
+  assert.equal((await act()).next,false); assert.equal((await act()).start,false);
+  assert.equal(await c.locator('#receipt').textContent(),'OLD-1');
+  console.log('COMBO_WEB_RECEIPTS_PASS: two hosts, manual and explicit auto, stale/duplicate receipt stops without resend');
 }
