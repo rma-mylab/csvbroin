@@ -139,3 +139,43 @@ export async function verifyCombinedManualHandoff({ viewer, page, registrationSe
   await verifyStop();
   console.log('COMBO_FINAL_HANDOFF_PASS: only the user registers without receipt support, no success, next row or retry');
 }
+
+// In a stale-generation case the previously rendered control must also fail
+// closed even if its event handler is invoked after the table is replaced.
+export async function verifyCombinedStaleCellReturn({ viewer, replaceTable, reopenSetup, until, readEffects }) {
+  const captured = await viewer.evaluate(() => {
+    const side = chrome.extension.getViews().find(entry => entry !== window && entry.location.href === location.href);
+    const buttons = [...(side?.document.querySelectorAll('[data-workflow-root] button') ?? [])].filter(button =>
+      button.textContent.trim() === '該当セルへ戻る' && button.getClientRects().length && !button.disabled);
+    if (!side || buttons.length !== 1) return false;
+    side.csvbroinTestOldReturn = () => buttons[0].click();
+    return true;
+  });
+  assert(captured, 'the first table did not offer a live return control');
+  try {
+    await replaceTable();
+    await reopenSetup();
+    await until(async () => (await ui(viewer))?.active === '操作設定', 'old preflight issue survived replacing the table');
+    const result = await viewer.evaluate(() => {
+      const side = chrome.extension.getViews().find(entry => entry !== window && entry.location.href === location.href);
+      if (!side?.csvbroinTestOldReturn) return null;
+      const view = side.document;
+      const current = () => {
+        const cell = view.querySelector('#grid td.current');
+        return { web: !view.getElementById('webPane').hidden, row: cell?.dataset.row, column: cell?.dataset.column };
+      };
+      const before = current();
+      side.csvbroinTestOldReturn();
+      return { before, after: current() };
+    });
+    assert(result?.before.web);
+    assert.deepEqual(result.after, result.before, 'stale preflight control routed to the replacement table');
+    assert.deepEqual(await readEffects(), []);
+    console.log('COMBO_FINAL_STALE_CELL_PASS: replacing the table invalidates both the old issue and its return handler');
+  } finally {
+    await viewer.evaluate(() => {
+      const side = chrome.extension.getViews().find(entry => entry !== window && entry.location.href === location.href);
+      if (side) delete side.csvbroinTestOldReturn;
+    });
+  }
+}
