@@ -15,7 +15,7 @@
   function dispose(s) {
     if (s !== live) return;
     live = null;
-    s.life.abort(); s.manual?.abort(); s.actions.clear();
+    s.life.abort(); s.manual?.abort(); s.observer?.disconnect(); s.actions.clear();
     releasePick(s);
     s.fields.clear();
     s.rows = null;
@@ -32,13 +32,22 @@
         el.closest('[hidden],[inert],[contenteditable=true],dialog') || !el.getClientRects().length ||
         getComputedStyle(el).visibility !== 'visible' || el.matches(':disabled,[aria-disabled=true]')) return null;
     if (role==='click' && !el.matches('button[type=button],input[type=button]')) return null;
-    if (role==='register' && !el.matches('button,input[type=button],input[type=submit]')) return null;
+    if (role==='register') {
+      if (!el.matches('button,input[type=submit]') || el.type!=='submit' || !el.form || sensitive(el)) return null;
+      const action=new URL(el.hasAttribute('formaction')?el.formAction:el.form.action,location.href);
+      const target=(el.getAttribute('formtarget')??el.form.getAttribute('target')??'').toLowerCase();
+      const method=(el.getAttribute('formmethod')??el.form.method).toLowerCase();
+      if (action.origin!==location.origin || action.username || action.password ||
+          (target!==''&&target!=='_self') || method!=='post') return null;
+    }
     if (evidence && (!el.matches('p,span,div,output,strong,em,td,dd') || el.childElementCount || el.closest('button,[role=button],a'))) return null;
     const selector='#'+CSS.escape(el.id);
     if (document.querySelectorAll(selector).length!==1) return null;
     return {el,selector,role,type:el.type??'',form:el.form??null,
       label:evidence||role==='scroll'?'':(el.value||el.textContent||'').slice(0,256),
-      formAction:el.formAction??'',formMethod:el.formMethod??'',formTarget:el.formTarget??''};
+      formAction:el.hasAttribute('formaction')?el.formAction:el.form?.action??'',
+      formMethod:el.getAttribute('formmethod')??el.form?.method??'',
+      formTarget:el.getAttribute('formtarget')??el.form?.target??''};
   }
   function sameAction(saved) {
     const now=saved && actionElement(saved.el,saved.role);
@@ -150,10 +159,12 @@
     if (wf.registration) {
       const refs=[['keyTarget','key'],['receiptTarget','receipt'],['stateTarget','state']];
       if (refs.some(([k,role])=>s.actions.get(wf.registration[k])?.role!==role)) return finish(s,'receipt');
+      const submit=wf.steps.find(x=>x.kind==='register');
+      if (s.fields.get(wf.registration.keyColumn)?.el.form!==s.actions.get(submit?.target)?.el.form) return finish(s,'receipt');
       const baseline=snapshot(s);
       if (!baseline || !((baseline.rowKey===''&&baseline.receiptId==='') ||
           (baseline.rowKey.trim()&&baseline.receiptId.trim())) ||
-          wf.rows.some(row=>row.find(([col])=>col===wf.registration.keyColumn)?.[1]===baseline.rowKey))
+          baseline.confirmed || wf.rows.some(row=>row.find(([col])=>col===wf.registration.keyColumn)?.[1]===baseline.rowKey))
         return finish(s,'receipt');
       s.receiptGate=createReceiptGate();
     }
@@ -200,9 +211,24 @@
           if (!sameAction(target)) return finish(s,affected?'partial':'target');
           if (op.kind==='register') {
             const key=row.find(([column])=>column===wf.registration.keyColumn)?.[1];
+            // The configured key field must be inside the exact native submit form.
+            if (s.fields.get(wf.registration.keyColumn)?.el.form!==target.el.form)
+              return finish(s,affected?'partial':'receipt');
             const baseline=snapshot(s);
+            if (!baseline || baseline.confirmed) return finish(s,affected?'partial':'receipt');
             if (s.receiptGate.arm(key,baseline)!=='ARMED') return finish(s,affected?'partial':'receipt');
             s.toSubmit={target,position,baseline,clicked:false};
+            function observeFromDispatch() {
+              const cfg=wf.registration, evidence=[cfg.keyTarget,cfg.receiptTarget,cfg.stateTarget]
+                .map(id=>s.actions.get(id).el);
+              const updated=new Set();
+              s.toSubmit.updated=updated;
+              s.observer=new MutationObserver(records=>{
+                for (const rec of records) for (const node of evidence)
+                  if (rec.target===node || node.contains(rec.target)) updated.add(node);
+              });
+              for (const node of evidence) s.observer.observe(node,{characterData:true,childList:true,subtree:true});
+            }
             if (wf.registration.mode==='manual') {
               s.manual=new AbortController();
               window.addEventListener('click',event=>{
@@ -211,12 +237,16 @@
                     s.receiptGate.dispatch()!=='DISPATCH_ONCE') {
                   event.preventDefault(); event.stopImmediatePropagation(); finish(s,'unknown'); return;
                 }
-                s.toSubmit.clicked=true;
+                const current=snapshot(s);
+                if (!current || current.confirmed || current.rowKey!==baseline.rowKey || current.receiptId!==baseline.receiptId) {
+                  event.preventDefault(); event.stopImmediatePropagation(); finish(s,'unknown'); return;
+                }
+                observeFromDispatch(); s.toSubmit.clicked=true;
               },{capture:true,signal:s.manual.signal});
               s.port.postMessage({kind:'pending-receipt',position}); return;
             }
             if (s.receiptGate.dispatch()!=='DISPATCH_ONCE') return finish(s,'unknown');
-            s.toSubmit.clicked=true; target.el.click(); return void waitReceipt(s,position);
+            observeFromDispatch(); s.toSubmit.clicked=true; target.el.click(); return void waitReceipt(s,position);
           }
           affected=true;
           if (op.kind==='click') target.el.click();
@@ -255,12 +285,12 @@
       if (!valid(s) || !sameAction(s.toSubmit.target)) return finish(s,'unknown');
       observed=snapshot(s);
       if (!observed) return finish(s,'unknown');
-      if (observed.confirmed && observed.receiptId &&
+      if (s.toSubmit.updated.size===3 && observed.confirmed && observed.receiptId &&
           (observed.rowKey!==s.toSubmit.baseline.rowKey || observed.receiptId!==s.toSubmit.baseline.receiptId)) break;
       await new Promise(resolve=>setTimeout(resolve,100));
     }
-    if (performance.now()>=deadline || s.receiptGate.observe(observed)!=='RECEIPT_CONFIRMED') return finish(s,'unknown');
-    s.manual?.abort(); s.manual=null; s.toSubmit=null; s.receiving=false; s.filling=false; ++s.position;
+    if (performance.now()>=deadline || s.toSubmit.updated.size!==3 || s.receiptGate.observe(observed)!=='RECEIPT_CONFIRMED') return finish(s,'unknown');
+    s.observer?.disconnect(); s.observer=null; s.manual?.abort(); s.manual=null; s.toSubmit=null; s.receiving=false; s.filling=false; ++s.position;
     s.port.postMessage({kind:'registered',position});
   }
   chrome.runtime.onConnect.addListener(port => {
