@@ -20,16 +20,20 @@ const web = '<section id="webPane" hidden aria-label="通常Web転記"><h2>通�
   '<p><button id="webGrant">ChromeでHTTP(S)を許可</button> <button id="webRevoke">HTTP(S)の許可を取り消す</button></p>' +
   '<p id="webPermission" role="status"></p>' +
   '<section data-workflow-root aria-label="手順の編集"></section>' +
-  '<label>操作 <select id="webKind"><option value="input">入力</option><option value="click">クリック</option><option value="scroll">スクロール</option><option value="register">登録</option><option value="key">受付の行キーを指定</option><option value="receipt">受付番号を指定</option><option value="state">確定状態の表示欄を指定</option><option value="nonce">正式な試行キーを書き込む入力欄</option><option value="echo">確定応答の試行キー表示欄</option></select></label>' +
-  '<details><summary>登録を含む場合の照合設定</summary><p>登録は、登録先が正式に受け付ける試行キーを確定応答へ返す、同一画面内の試験フォームが対象です。非対応サイトでは「自分で登録」を選び、入力だけの手順にしてください。拡張は登録成功を判定しません。</p>' +
+  // Only for a list with a registration step; web-panel.mjs shows and fills it.
+  '<section id="webRegisterPane" hidden aria-label="登録の受付照合の設定"><h3>登録の受付照合</h3>' +
+  '<p>登録は、登録先が正式に受け付ける試行キーを確定応答へ返す、同一画面内の試験フォームが対象です。次の5つの対象をページで選んでください。</p>' +
+  '<p id="webReceiptSummary" role="status"></p><ul id="webReceiptTargets"></ul>' +
   '<label>照合に使う列 <select id="webKeyColumn"></select></label><label>確定時の表示文字 <input id="webFinalText" maxlength="120"></label>' +
-  '<label>登録方法 <select id="webRegisterMode"><option value="manual">手動・受付照合あり</option><option value="auto">自動・受付照合あり</option><option value="handoff">自分で登録（結果は未確認）</option></select></label></details>' +
-  '<label>データの列 <select id="webColumn"></select></label> <button id="webPick" disabled>対応する欄を指定</button>' +
-  '<ul id="webMappings"></ul><label>範囲 <select id="webRange"><option value="selected">選択行</option><option value="all">全行（20行まで）</option></select></label>' +
+  '</section>' +
+  // The choices depend on the listed steps; web-panel.mjs fills them.
+  '<p id="webModeRow" hidden><label>登録方法 <select id="webRegisterMode"></select></label></p>' +
+  '<p id="webModeNote" hidden>「自分で登録」は、受付照合に対応しないサイトで、選択行を入力した後に画面でご自身が登録する場合に選びます。拡張は登録も受付の確認もしません。</p>' +
+  '<p id="webRangeRow" hidden><label>範囲 <select id="webRange"><option value="selected">選択行</option><option value="all">全行（20行まで）</option></select></label></p>' +
   '<p><button id="webPrepare" disabled>転記前に照合</button> <button id="webCancel" disabled>中止</button></p>' +
-  '<p id="webStatus" role="status">データを読み込み、対象欄を割り当ててください。</p><pre id="webPreview" hidden></pre>' +
-  '<p><label><input type="checkbox" id="webRegisterConsent" disabled>対象・件数を確認し、登録を含む実行を承認する</label></p>' +
-  '<p><button id="webStart" disabled>この手順を開始</button> <button id="webNext" disabled>空欄を確認して次行へ</button> <button id="webVerifyReceipt" disabled>受付を確認</button></p></section>\n';
+  '<p id="webStatus" role="status">手順を追加し、画面の対象を選んでください。入力の手順には「データ」で開いた表を使います。</p><pre id="webPreview" hidden></pre>' +
+  '<p id="webConsentRow" hidden><label><input type="checkbox" id="webRegisterConsent" disabled>対象・件数を確認し、登録を含む実行を承認する</label></p>' +
+  '<p><button id="webStart" disabled>この手順を開始</button> <button id="webNext" disabled>空欄を確認して次行へ</button> <button id="webVerifyReceipt" hidden disabled>受付を確認</button></p></section>\n';
 
 export async function buildCombinedCheck(root) {
   const { extension } = await buildOfflineRegistrationCheck(root);
@@ -43,7 +47,7 @@ export async function buildCombinedCheck(root) {
   assert.deepEqual(fixed.optional_host_permissions, ['http://*/*', 'https://*/*']);
   manifest.permissions = fixed.permissions;
   manifest.optional_host_permissions = fixed.optional_host_permissions;
-  manifest.version = '0.1.1'; // Distinguishes this kit in exported diagnostics.
+  manifest.version = '0.1.2'; // Distinguishes this kit in exported diagnostics.
   manifest.name = 'csvbroin | Web転記と架空受付の私的検証';
   manifest.description = '通常Webの転記・操作と同梱架空受付を、練習画面と架空データで試す非配布キット。';
   await write('manifest.json', JSON.stringify(manifest, null, 2) + '\n');

@@ -46,9 +46,7 @@ async function open() {
     addEventListener() {},
   };
   const $ = id => document.getElementById(id);
-  $('webKind').value = 'input';
   $('webRange').value = 'selected';
-  $('webRegisterMode').value = 'manual';
   // The page keeps what it was told to keep, like web-surface.js.
   const page = { inputs: new Map(), actions: new Map(), marks: new Map(), pending: null, sent: [], receive: null };
   const reply = message => page.receive(message);
@@ -97,7 +95,18 @@ async function open() {
     control.onclick();
   };
   const listed = () => all().filter(x => x.dataset.workflowSelected !== undefined);
+  const receiptRow = role => {
+    const [text, pick, cancel, status] = $('webReceiptTargets').children.find(x => x.dataset.receiptTarget === role).children;
+    return { text: text.textContent, pick, cancel, status: status.textContent };
+  };
   const ui = {
+    receiptRow,
+    receiptTexts: () => $('webReceiptTargets').children.map(x => x.children[0].textContent),
+    chooseReceipt(role, element = role, info) { press(receiptRow(role).pick); ui.point(element, role, info); },
+    // Which settings are on screen: the CSV column belongs to the step, the rest to the panel.
+    settings: () => ({ column: all().some(x => x.tagName === 'select'), range: !$('webRangeRow').hidden,
+      mode: $('webModeRow').hidden ? null : $('webRegisterMode').children.map(x => x.value),
+      register: !$('webRegisterPane').hidden, consent: !$('webConsentRow').hidden, verify: !$('webVerifyReceipt').hidden }),
     $, page, press, button, reply, beats,
     list: () => listed().map(x => x.textContent),
     select: index => press(listed()[index]),
@@ -325,17 +334,6 @@ for (const code of ['partial', 'unknown']) test('after ' + code + ' nothing can 
   assert.equal(ui.page.sent.length, sent);
 });
 
-test('the former controls still work without the step list', async () => {
-  const ui = await open();
-  ui.$('webPick').onclick();
-  ui.point('field');
-  ui.$('webKind').value = 'click';
-  ui.$('webPick').onclick();
-  ui.point('button');
-  prepare(ui);
-  assert.deepEqual(ui.prepared(), ['field=SAMPLE-A', 'click:button']);
-});
-
 // ---- Which element was chosen: mark number, kind and a short safe name ----
 const names = { name: '次へ', shape: 'button' };
 
@@ -355,8 +353,6 @@ test('each chosen target shows a fixed mark number, its kind and a short name ev
   assert.match(ui.text(), /クリック｜印1：ボタン「次へ」/);
   assert.match(ui.text(), /スクロール｜印2：見出し/);
   prepare(ui);
-  assert.match(ui.$('webMappings').children.map(x => x.textContent).join('\n'), /印1：ボタン「次へ」/);
-  assert.match(ui.$('webMappings').children.map(x => x.textContent).join('\n'), /1列目 → 印3：入力欄「品名」/);
   ui.reply({ kind: 'checked' });
   const preview = ui.$('webPreview').textContent;
   assert.match(preview, /印1：ボタン「次へ」 → 印2：見出し → 印3：入力欄「品名」/);
@@ -459,20 +455,10 @@ test('a name from the page is checked again: only a short clean name of a contro
   }
   // Receipt displays are body text: no name, only the role.
   const receipt = await open();
-  for (const role of ['key', 'receipt']) {
-    receipt.$('webKind').value = role;
-    receipt.$('webPick').onclick();
-    receipt.point('shown', role, { shape: 'other', name: 'R-12345' });
-  }
-  const legacy = receipt.$('webMappings').children.map(x => x.textContent);
-  assert.deepEqual(legacy, ['印1：受付の行キー：指定済み', '印2：受付番号：指定済み']);
-});
-
-test('the former controls show the mark and kind of what they chose', async () => {
-  const ui = await open();
-  ui.$('webPick').onclick();
-  ui.point('field', 'text', { shape: 'input', name: '品名' });
-  assert.deepEqual(ui.$('webMappings').children.map(x => x.textContent), ['1列目 → 印1：入力欄「品名」']);
+  receipt.add('register');
+  for (const role of ['key', 'receipt']) receipt.chooseReceipt(role, 'shown-' + role, { shape: 'other', name: 'R-12345' });
+  assert.deepEqual(receipt.receiptTexts().slice(0, 2), ['受付の行キーの表示欄：指定済み（印1）', '受付番号の表示欄：指定済み（印2）']);
+  assert.doesNotMatch(receipt.receiptTexts().join(), /R-12345/);
 });
 
 // ---- Why it stopped, pausing, and a cancel that crosses the choice ----
@@ -507,7 +493,6 @@ test('a pause is shown, blocks choosing and checking, keeps every target, and en
   assert.deepEqual(ui.list(), ['クリック｜印1：ボタン']);
   for (const name of ['画面の対象を選ぶ', '実行前確認へ']) assert.equal(Boolean(ui.button(name).disabled), true, name);
   assert.equal(ui.$('webPrepare').disabled, true);
-  assert.equal(ui.$('webPick').disabled, true);
   assert.equal(ui.$('webCancel').disabled, false);
   const sent = ui.page.sent.length;
   prepare(ui);
@@ -585,4 +570,241 @@ test('the panel keeps the worker awake only while choosing or setting up, paused
   assert.deepEqual(beat(), [], 'running');
   ui.reply({ kind: 'end', code: 'timeout' });
   assert.equal(ui.beats.size, 0, 'it ends with the session');
+});
+
+// ---- One place for the settings: the step list; registration settings belong to its step ----
+const roles = ['key', 'receipt', 'state', 'nonce', 'echo'];
+const none = { column: false, range: false, mode: null, register: false, consent: false, verify: false };
+// Input, then registration with all five receipt targets and the settings it needs.
+async function registration() {
+  const ui = await open();
+  ui.add('fill', 0);
+  ui.choose('field');
+  ui.add('register');
+  ui.choose('submit');
+  for (const role of roles) ui.chooseReceipt(role);
+  ui.$('webFinalText').value = '受付確定';
+  ui.$('webKeyColumn').value = '17';
+  return ui;
+}
+
+test('only the settings that the listed steps need are shown', async () => {
+  const ui = await open();
+  assert.deepEqual(ui.settings(), none);
+  ui.add('click');
+  assert.deepEqual(ui.settings(), none);
+  ui.add('scroll');
+  assert.deepEqual(ui.settings(), none);
+  ui.add('fill');
+  assert.deepEqual(ui.settings(), { ...none, column: true, range: true, mode: ['none', 'handoff'] });
+  ui.press('この手順を削除');
+  assert.deepEqual(ui.settings(), none);
+  ui.add('register');
+  assert.deepEqual(ui.settings(), { ...none, mode: ['manual', 'auto'], register: true, consent: true, verify: true });
+  ui.press('この手順を削除');
+  assert.deepEqual(ui.settings(), none);
+});
+
+test('a target can be chosen only for a listed step, or a receipt target of a listed registration', async () => {
+  const ui = await open(), { pick } = window.csvbroinComboWorkflow;
+  ui.add('click');
+  for (const args of [[], ['input'], ['input', 'web-1', 17], ['click', 'web-1'], ['scroll', 'workflow-1'], ['register', 'workflow-1'],
+    ['key', 'role:key'], ['key', 'workflow-1']]) assert.equal(await pick(...args), false, JSON.stringify(args));
+  ui.receiptRow('key').pick.onclick(); // Hidden, but even its handler does nothing.
+  assert.deepEqual(ui.page.sent, []);
+  ui.add('register');
+  assert.equal(await pick('key', 'role:echo'), false);
+  assert.deepEqual(ui.page.sent, []);
+});
+
+test('nothing is checked without 実行前確認へ, also after a receipt target changed', async () => {
+  const ui = await registration();
+  prepare(ui);
+  assert.equal(ui.prepares(), 0);
+  assert.match(ui.$('webStatus').textContent, /実行前確認へ/);
+  review(ui);
+  ui.chooseReceipt('key', 'other-key');
+  assert.equal(ui.active(), '操作設定', 'a changed receipt target needs another review');
+  prepare(ui);
+  assert.equal(ui.prepares(), 0);
+  review(ui);
+  prepare(ui);
+  assert.equal(ui.prepares(), 1);
+});
+
+test('the receipt targets show what is set and what is missing, and all five reach the check', async () => {
+  const ui = await open();
+  ui.add('fill', 0);
+  ui.choose('field');
+  ui.add('register');
+  ui.choose('submit');
+  assert.deepEqual(ui.receiptTexts().map(x => x.split('：')[1]), Array(5).fill('未指定'));
+  ui.chooseReceipt('key');
+  ui.chooseReceipt('nonce');
+  assert.equal(ui.$('webReceiptSummary').textContent,
+    '受付照合の対象：2／5 指定済み。足りない対象：受付番号の表示欄、確定状態の表示欄、確定応答の試行キーの表示欄');
+  ui.$('webFinalText').value = '受付確定';
+  ui.$('webKeyColumn').value = '17';
+  review(ui);
+  prepare(ui);
+  assert.equal(ui.prepares(), 0, 'missing receipt targets must refuse the check');
+  assert.match(ui.$('webStatus').textContent, /登録は最後に1件。.*指定してください/);
+  for (const role of ['receipt', 'state', 'echo']) ui.chooseReceipt(role);
+  assert.equal(ui.$('webReceiptSummary').textContent, '受付照合の対象は5つとも指定済みです。');
+  review(ui);
+  prepare(ui);
+  assert.deepEqual(ui.prepared(), ['field=SAMPLE-A', 'register:submit']);
+  const sent = ui.page.sent.at(-1).registration;
+  assert.deepEqual(roles.map(role => ui.page.actions.get(sent[role + 'Target'])), roles);
+  assert.deepEqual([sent.mode, sent.keyColumn, sent.finalText], ['manual', 17, '受付確定']);
+  ui.reply({ kind: 'checked' });
+  ui.$('webStart').onclick(); // Without the approval nothing is sent.
+  assert.match(ui.$('webStatus').textContent, /チェックしてください/);
+  assert.equal(ui.page.sent.filter(x => x.action === 'fill').length, 0);
+});
+
+test('a receipt target can be selected again; a cancel, a refusal and a pause behave as for a step', async () => {
+  const ui = await registration();
+  const key = () => ui.receiptRow('key');
+  assert.equal(key().cancel.hidden, true);
+  ui.chooseReceipt('key', 'new-key');
+  assert.equal(key().text, '受付の行キーの表示欄：指定済み（印3）', 'the same target keeps its number');
+  assert([...ui.page.actions.values()].includes('new-key') && ![...ui.page.actions.values()].includes('key'));
+  ui.press(key().pick);
+  assert.equal(key().cancel.hidden, false);
+  for (const role of roles) assert.equal(ui.receiptRow(role).pick.disabled, true);
+  ui.press(key().cancel);
+  assert.match(key().status, /取り消しました。以前に選んだ対象のまま/);
+  assert.equal(key().cancel.hidden, true);
+  ui.press(key().pick);
+  ui.reject();
+  assert.match(key().status, /対象外.*以前に選んだ対象のまま/);
+  assert([...ui.page.actions.values()].includes('new-key'));
+  ui.reply({ kind: 'paused' });
+  for (const role of roles) assert.equal(ui.receiptRow(role).pick.disabled, true);
+  ui.reply({ kind: 'resumed' });
+  assert.equal(key().pick.disabled, false);
+  assert.equal(key().text, '受付の行キーの表示欄：指定済み（印3）');
+  ui.$('webCancel').onclick();
+  assert.deepEqual(ui.receiptTexts().map(x => x.split('：')[1]), Array(5).fill('選び直しが必要'));
+  ui.page.actions.clear(); ui.page.inputs.clear(); ui.page.marks.clear();
+  ui.chooseReceipt('key');
+  assert.equal(key().text, '受付の行キーの表示欄：指定済み（印3）');
+});
+
+test('a cancelled first receipt target stays unset', async () => {
+  const ui = await open();
+  ui.add('register');
+  ui.press(ui.receiptRow('echo').pick);
+  ui.press(ui.receiptRow('echo').cancel);
+  assert.match(ui.receiptRow('echo').text, /未指定/);
+  assert.match(ui.receiptRow('echo').status, /対象の選択を取り消しました/);
+});
+
+test('deleting the registration step removes its receipt targets and settings, in the page too', async () => {
+  const ui = await registration();
+  ui.$('webRegisterMode').value = 'auto';
+  ui.$('webRegisterConsent').checked = true;
+  ui.select(1);
+  ui.press('この手順を削除');
+  assert.deepEqual(ui.page.sent.at(-1), { action: 'keep', keep: { inputs: [17], actions: [] } }, 'the page is told at once');
+  assert.equal(ui.page.actions.size, 0);
+  assert.deepEqual(ui.shown(), ['field=1']);
+  assert.equal(ui.settings().register, false);
+  assert.equal(ui.$('webFinalText').value, '');
+  assert.equal(ui.$('webRegisterConsent').checked, false);
+  review(ui);
+  prepare(ui);
+  assert.equal(ui.page.sent.at(-1).action, 'preflight');
+  assert.deepEqual(ui.prepared(), ['field=SAMPLE-A']);
+  // Added again it starts empty, and takes no number that another target had.
+  const again = await registration();
+  again.select(1);
+  again.press('この手順を削除');
+  again.add('register');
+  assert.deepEqual(again.receiptTexts().map(x => x.split('：')[1]), Array(5).fill('未指定'));
+  again.chooseReceipt('key');
+  assert.match(again.receiptRow('key').text, /印8/);
+});
+
+test('with two registration steps the receipt targets stay until the last one is deleted', async () => {
+  const ui = await registration();
+  ui.add('register');
+  ui.press('この手順を削除');
+  assert.match(ui.$('webReceiptSummary').textContent, /5つとも指定済み/);
+});
+
+test('values left in hidden settings have no effect', async () => {
+  const ui = await open();
+  ui.add('click');
+  ui.choose('button');
+  ui.$('webRange').value = 'all';
+  ui.$('webRegisterMode').value = 'handoff';
+  ui.$('webFinalText').value = '残った値';
+  ui.$('webKeyColumn').value = '21';
+  ui.$('webRegisterConsent').checked = true;
+  assert.deepEqual(ui.settings(), none);
+  review(ui);
+  prepare(ui);
+  const sent = ui.page.sent.at(-1);
+  assert.deepEqual(sent, { action: 'workflow', rows: [[]], registration: null, steps: [{ kind: 'click', target: '1' }] });
+  ui.reply({ kind: 'checked' });
+  assert.doesNotMatch(ui.$('webPreview').textContent, /登録|残った値/);
+  ui.$('webStart').onclick();
+  ui.reply({ kind: 'filled', position: 1 });
+  assert.match(ui.$('webStatus').textContent, /指定した操作が終了しました/);
+});
+
+test('the way to register follows the steps and always returns to its default when the choices change', async () => {
+  const ui = await open(), mode = ui.$('webRegisterMode');
+  ui.add('fill', 0);
+  ui.choose('field');
+  assert.equal(mode.value, 'none');
+  mode.value = 'handoff';
+  ui.add('click'); // The same choices: what the user chose stays.
+  assert.equal(mode.value, 'handoff');
+  ui.press('この手順を削除');
+  ui.add('register');
+  assert.deepEqual([mode.value, ui.settings().mode], ['manual', ['manual', 'auto']]);
+  mode.value = 'auto';
+  ui.press('この手順を削除');
+  assert.deepEqual([mode.value, ui.settings().mode], ['none', ['none', 'handoff']]);
+  ui.add('register');
+  assert.equal(mode.value, 'manual', 'the former automatic mode must not come back');
+  ui.press('この手順を削除');
+  mode.value = 'handoff';
+  ui.select(0);
+  ui.press('この手順を削除');
+  assert.equal(ui.settings().mode, null);
+  ui.add('fill', 0);
+  assert.equal(mode.value, 'none', 'the former handover must not come back');
+});
+
+test('registering by oneself still refuses other steps and several rows, and ends unconfirmed', async () => {
+  const ui = await open(), status = () => ui.$('webStatus').textContent;
+  ui.add('fill', 0);
+  ui.choose('field');
+  ui.add('click');
+  ui.choose('button');
+  ui.$('webRegisterMode').value = 'handoff';
+  review(ui);
+  prepare(ui);
+  assert.equal(ui.prepares(), 0);
+  assert.match(status(), /クリック、スクロール、登録の手順を外してください/);
+  ui.press('操作設定に戻る');
+  ui.select(1);
+  ui.press('この手順を削除');
+  ui.$('webRange').value = 'all';
+  review(ui);
+  prepare(ui);
+  assert.equal(ui.prepares(), 0);
+  assert.match(status(), /選択行の入力だけ/);
+  ui.$('webRange').value = 'selected';
+  prepare(ui);
+  assert.deepEqual(ui.prepared(), ['field=SAMPLE-A']);
+  ui.reply({ kind: 'checked' });
+  ui.$('webStart').onclick();
+  ui.reply({ kind: 'filled', position: 1 });
+  assert.match(status(), /受付は未確認です/);
+  assert.equal(ui.$('webRegisterMode').value, 'none', 'the end returns to the default');
 });

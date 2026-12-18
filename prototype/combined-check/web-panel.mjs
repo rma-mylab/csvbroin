@@ -54,7 +54,11 @@ const pickNotices = Object.freeze({
   busy: '別の操作中は対象を選べません。現在の処理を終了してから選び直してください。',
 });
 const pausedText = '一時停止中：対象のウィンドウから離れています。戻ると、同じページと対象かを確かめてから続けられます。戻るためのクリックでは何も選ばれません。制限時間は進んでいます。';
-const evidenceRoles = ['key','receipt','state','nonce','echo'];
+// What the receipt check of a registration needs on the page. They are settings of
+// the registration step: shown, kept and used only while the list has one.
+const evidenceNames = { key:'受付の行キーの表示欄', receipt:'受付番号の表示欄', state:'確定状態の表示欄', nonce:'正式な試行キーを書き込む入力欄', echo:'確定応答の試行キーの表示欄' };
+const evidenceRoles = Object.keys(evidenceNames);
+const evidenceId = role => 'role:'+role;
 // How a chosen element is named on screen: mark number, kind, and a short name
 // only for controls. The name came from the page and is shown as text only.
 const shapeWords = { button:'ボタン', heading:'見出し', section:'区画', link:'リンク', input:'入力欄', textarea:'複数行入力欄', select:'選択肢', other:'要素' };
@@ -66,9 +70,11 @@ const targetText = ({ mark, field, shape, name }) => '印'+mark+'：'+targetKind
 const marks = new Map();
 let nextMark = 1;
 const maxTargets = 30; // Same limit as the page script.
-let live=null, needsReview=false, nextSlot=1, nextStep=1, preflightProblem=null, pickFeedback=null;
+let live=null, needsReview=false, nextSlot=1, preflightProblem=null, pickFeedback=null;
 // Steps shown in the workflow list. Their targets live only in live.entries.
 let listedSteps=[], reviewNotice='';
+const listed = kind => listedSteps.some(x => x.kind===kind);
+const lostEvidence = new Set(); // Chosen before a stop; to be chosen again.
 function pickNotice(id, code) {
   const text = Object.hasOwn(pickNotices, code) ? pickNotices[code] : pickNotices.context;
   pickFeedback = { id, text };
@@ -90,10 +96,8 @@ const listeners=new Set(), emitted=()=> {
     stage:s?.stage??null,pickingStepId:s?.pickingId??null,allowRegister:true,problem,pickFeedback};
   for (const fn of listeners) { try { fn(snapshot); } catch {} }
 };
-const role = () => $('webKind').value;
-const bindingControls = ['webKind','webKeyColumn','webFinalText','webRegisterMode'];
+const bindingControls = ['webKeyColumn','webFinalText','webRegisterMode','webRange'];
 const inFlight = s => ['applying','pending-receipt'].includes(s?.stage);
-const selected = () => Number($('webColumn').value);
 const columnUsed = (id, stepId) => Boolean(live?.entries.some(x => x.kind==='input' && x.map===id && x.id!==stepId));
 const say = message => { $('webStatus').textContent = message; };
 function lock(on) {
@@ -101,45 +105,75 @@ function lock(on) {
 }
 function refreshColumns() {
   const cols = scenarioTableView()?.columns ?? [];
-  const old = selected();
-  $('webColumn').replaceChildren(...cols.map((id, i) => {
-    const opt = new Option((i + 1) + '列目', String(id));
-    opt.disabled = columnUsed(id);
-    return opt;
-  }));
   const keyColumn=$('webKeyColumn'), oldKey=keyColumn.value;
   keyColumn.replaceChildren(...cols.map((id,i)=>new Option((i+1)+'列目',String(id))));
   if (cols.includes(Number(oldKey))) keyColumn.value=oldKey;
   else if (cols.length) keyColumn.value=String(cols[0]);
-  const available = cols.filter(id => !columnUsed(id));
-  if (available.includes(old)) $('webColumn').value = String(old);
-  else if (available.length) $('webColumn').value = String(available[0]);
+}
+const receiptRows = evidenceRoles.map(role => {
+  const item=document.createElement('li'), text=document.createElement('span'), pickButton=document.createElement('button'),
+    cancelButton=document.createElement('button'), status=document.createElement('p');
+  for (const button of [pickButton, cancelButton]) button.type='button';
+  pickButton.textContent='画面の対象を選ぶ';
+  cancelButton.textContent='対象選択を取り消す';
+  for (const button of [pickButton, cancelButton]) button.setAttribute('aria-label', evidenceNames[role]+'：'+button.textContent);
+  item.dataset.receiptTarget=role;
+  status.setAttribute('role','status');
+  pickButton.onclick=()=>void pick(role,evidenceId(role));
+  cancelButton.onclick=()=>cancelPick();
+  item.append(text,pickButton,cancelButton,status);
+  return { role, item, text, pickButton, cancelButton, status };
+});
+$('webReceiptTargets').replaceChildren(...receiptRows.map(x => x.item));
+// How it is registered depends on the steps: with a registration step the receipt is
+// checked; with input only the extension never registers, and the user may take over.
+// The two sets share no value, and changing between them always starts from the default.
+const modes = {
+  receipt: [['manual','手動・受付照合あり'],['auto','自動・受付照合あり']],
+  entry: [['none','拡張は登録しない'],['handoff','自分で登録（結果は未確認）']],
+};
+let modeSet = '';
+function showModes() {
+  const next = listed('register') ? 'receipt' : listed('fill') ? 'entry' : '';
+  $('webModeRow').hidden = !next;
+  $('webModeNote').hidden = next !== 'entry';
+  if (next === modeSet) return;
+  modeSet = next;
+  $('webRegisterMode').replaceChildren(...(modes[next] ?? []).map(([value, text]) => new Option(text, value)));
+  defaultMode();
+}
+function defaultMode() { $('webRegisterMode').value = modes[modeSet]?.[0][0] ?? ''; }
+function showReceiptTargets(s) {
+  const missing=[];
+  for (const { role, text, pickButton, cancelButton, status } of receiptRows) {
+    const id=evidenceId(role), mark=s?.evidenceInfo.get(role)?.mark;
+    if (!mark) missing.push(evidenceNames[role]);
+    text.textContent=evidenceNames[role]+'：'+(needsReview ? '結果の確認が必要' : mark ? '指定済み（印'+mark+'）' :
+      lostEvidence.has(role) ? '選び直しが必要' : '未指定');
+    pickButton.disabled=needsReview || Boolean(s?.paused) || Boolean(s && s.stage!=='mapping');
+    cancelButton.hidden=s?.pickingId!==id;
+    status.textContent=pickFeedback?.id===id ? pickFeedback.text : '';
+  }
+  $('webReceiptSummary').textContent=needsReview ? '' : missing.length ?
+    '受付照合の対象：'+(evidenceRoles.length-missing.length)+'／'+evidenceRoles.length+' 指定済み。足りない対象：'+missing.join('、') :
+    '受付照合の対象は5つとも指定済みです。';
 }
 function state() {
   refreshColumns();
   const s = live, stage = s?.stage, paused = Boolean(s?.paused);
-  $('webPick').disabled = needsReview || paused || (s !== null && stage !== 'mapping') ||
-    (role()==='input' && (!Number.isSafeInteger(selected()) || selected()<=0 || columnUsed(selected())));
-  $('webColumn').hidden=role()!=='input';
+  // Only what the listed steps need is shown. Hidden controls are never read.
+  $('webRegisterPane').hidden=$('webConsentRow').hidden=$('webVerifyReceipt').hidden=!listed('register');
+  $('webRangeRow').hidden=!listed('fill');
+  showModes();
+  showReceiptTargets(s);
   $('webPrepare').disabled=needsReview || paused || stage!=='mapping' || !s?.entries.length;
   for (const id of bindingControls) $(id).disabled=Boolean(s && stage!=='mapping');
   $('webVerifyReceipt').disabled=stage!=='pending-receipt';
   $('webRegisterConsent').disabled=stage!=='ready';
-  $('webRange').disabled = Boolean(s && stage !== 'mapping');
   $('webCancel').disabled = !s || stage === 'applying';
   $('webStart').disabled = needsReview || stage !== 'ready';
   $('webNext').disabled = needsReview || stage !== 'next';
-  $('webMappings').replaceChildren();
   const cols = scenarioTableView()?.columns ?? [];
-  for (const entry of s?.entries ?? []) {
-    const item = document.createElement('li');
-    item.textContent = entry.kind==='input' ? (cols.indexOf(entry.map)+1)+'列目 → '+targetText(entry) : targetText(entry);
-    $('webMappings').append(item);
-  }
-  for (const [kind] of s?.evidence??[]) {
-    const mark = s.evidenceInfo?.get(kind)?.mark;
-    const item=document.createElement('li'); item.textContent=(mark ? '印'+mark+'：' : '')+labels[kind]+'：指定済み'; $('webMappings').append(item);
-  }
   const plan = s?.rows?.[s?.position - 1];
   $('webPreview').hidden = !plan || (stage !== 'ready' && stage !== 'next');
   $('webPreview').textContent = $('webPreview').hidden ? '' : '対象: '+s.origin+'／'+s.rows.length+'件'+
@@ -151,8 +185,9 @@ function state() {
 function finish(code, message) {
   const s = live;
   live = null; nextSlot = 1; reviewNotice = '';
+  for (const role of s?.evidence.keys() ?? []) lostEvidence.add(role);
   $('webRegisterConsent').checked=false;
-  $('webRegisterMode').value='manual';
+  defaultMode();
   if (s?.active && code === 'partial') s.machine.workerPartial(s.active.token, 'invalid-result');
   else if (s?.active && ['target', 'blank', 'value', 'permission', 'context',
     'tab-switched', 'window-switched', 'navigated', 'timeout'].includes(code))
@@ -205,26 +240,25 @@ function read(s, message) {
     pickNotice(s.pickingId, s.repick ? 'rejected-kept' : 'rejected');
     s.stage = 'mapping';
     s.pickingId=null; s.cancelling=false;
-    say('この欄は対象外または重複です。選び直すか中止してください。');
+    say('この要素は対象外または重複です。選び直すか中止してください。');
   } else if (message?.kind === 'mapped' && s.stage === 'selecting' && message.column === s.column &&
       Object.hasOwn(labels, message.field)) {
-    if (s.pickRole==='input') s.mapped.set(message.column,message.field);
     // Page text is checked again here; a name that is not exactly a short clean one is dropped.
     const shape=acceptTargetShape(message.shape);
     const info={mark:s.mark,field:message.field,shape,name:targetNameAllowed(s.pickRole,shape)?acceptTargetName(message.name):''};
-    marks.set(s.markKey,s.mark);
+    marks.set(s.pickingId,s.mark);
     nextMark=Math.max(nextMark,s.mark+1);
-    if (evidenceRoles.includes(s.pickRole)) { s.evidence.set(s.pickRole,message.column); s.evidenceInfo.set(s.pickRole,info); }
+    if (evidenceRoles.includes(s.pickRole)) { s.evidence.set(s.pickRole,message.column); s.evidenceInfo.set(s.pickRole,info); lostEvidence.delete(s.pickRole); }
     else {
-      const entry={id:s.pickingId,kind:s.pickRole,map:message.column,listed:s.listed,...info};
+      const entry={id:s.pickingId,kind:s.pickRole,map:message.column,...info};
       const at=s.entries.findIndex(x=>x.id===entry.id);
       if (at<0) s.entries.push(entry); else s.entries[at]=entry;
-      s.reviewed=false;
     }
+    s.reviewed=false;
     pickNotice(s.pickingId, 'selected');
     s.pickingId=null;
     s.stage = 'mapping';
-    say('欄を指定しました。ほかの列も割り当てるか、転記前の確認へ進めます。');
+    say('対象を指定しました。ほかの対象も指定するか、「実行前確認へ」を押してください。');
   } else if (message?.kind === 'checked' && s.stage === 'preflight') {
     s.stage = 'ready';
     say('全欄・全行を事前に照合しました。対象・操作・件数を確認して開始してください。');
@@ -246,11 +280,13 @@ function read(s, message) {
 function keepSet(s) {
   const inputs=s.entries.filter(x=>x.kind==='input').map(x=>x.map);
   const actions=[...s.entries.filter(x=>x.kind!=='input').map(x=>x.map),...s.evidence.values()];
-  for (const mapped of [...s.mapped.keys()]) if (!inputs.includes(mapped)) s.mapped.delete(mapped);
   return { inputs, actions };
 }
-async function pick(pickRole=role(),id='web-'+nextStep++,columnId=selected()) {
-  if ($('webPane').hidden || !Object.hasOwn(labels,pickRole)&&pickRole!=='input') return false;
+async function pick(pickRole,id,columnId) {
+  // Only for a step in the list, or for a receipt target of the listed registration.
+  const known=evidenceRoles.includes(pickRole) ? listed('register') && id===evidenceId(pickRole) :
+    listedSteps.some(x=>x.id===id && x.kind===(pickRole==='input'?'fill':pickRole));
+  if ($('webPane').hidden || !known) return false;
   if (needsReview) return refusePick(id, 'halted');
   if (live && live.stage !== 'mapping') return refusePick(id, 'busy');
   if (live?.paused) return refusePick(id, 'paused');
@@ -263,22 +299,19 @@ async function pick(pickRole=role(),id='web-'+nextStep++,columnId=selected()) {
   const repick=former!==undefined;
   if (!repick && ((pickRole!=='input' && nextSlot>99) ||
       (live && live.entries.length+live.evidence.size>=maxTargets))) return refusePick(id, 'limit');
-  const markKey=evidenceRoles.includes(pickRole) ? 'role:'+pickRole : id;
-  const mark=marks.get(markKey) ?? nextMark;
+  const mark=marks.get(id) ?? nextMark;
   if (mark>99) return refusePick(id, 'limit');
   const column=repick?former:pickRole==='input'?columnId:String(nextSlot++);
-  const listed=listedSteps.some(x=>x.id===id);
   reviewNotice='';
   if (live) {
     live.stage = 'selecting';
-    live.column = column; live.pickRole=pickRole; live.pickingId=id; live.repick=repick; live.listed=listed;
-    live.mark=mark; live.markKey=markKey;
+    live.column = column; live.pickRole=pickRole; live.pickingId=id; live.repick=repick; live.mark=mark;
     say(pickNotice(id, 'selecting'));
     state();
     // The page releases every mapping that is no longer used here.
     return post(live, { action: 'select', column, role:pickRole, repick, mark, keep:keepSet(live) });
   }
-  const s={stage:'binding',column,pickRole,pickingId:id,repick:false,listed,mark,markKey,reviewed:false,position:1,mapped:new Map(),entries:[],evidence:new Map(),evidenceInfo:new Map(),port:null};
+  const s={stage:'binding',column,pickRole,pickingId:id,repick:false,mark,reviewed:false,position:1,entries:[],evidence:new Map(),evidenceInfo:new Map(),port:null};
   live = s;
   lock(true);
   say(pickNotice(id, 'checking'));
@@ -297,8 +330,6 @@ async function pick(pickRole=role(),id='web-'+nextStep++,columnId=selected()) {
     post(s, { action: 'bind', column, role:pickRole, mark });
   } catch { if (live === s) finish('connection'); }
 }
-$('webPick').onclick=()=>void pick();
-$('webKind').onchange=state;
 function review(steps){
   const s=live;
   const refuse=text=>{ reviewNotice=text; say(text); state(); return false; };
@@ -312,25 +343,42 @@ function review(steps){
   const updated=steps.map(x=>s.entries.find(y=>y.id===x.id && y.kind===(x.kind==='fill'?'input':x.kind) &&
       (y.kind!=='input'||y.map===x.columnId)));
   if (updated.some(x=>!x)) return refuse('すべての手順で対象を指定してください。');
-  const dropped=s.entries.length>updated.length;
   s.entries=updated; s.reviewed=true; reviewNotice='';
   // Targets of deleted steps leave the page now, marks included.
   post(s, { action:'keep', keep:keepSet(s) });
   if (live!==s) return refuse(pickNotices.context);
-  say('手順を確認しました。実行前に照合してください。'+(dropped?'手順の一覧にない対応は外しました。':'')); state(); return true;
+  say('手順を確認しました。実行前に照合してください。'); state(); return true;
+}
+// Without a registration step nothing of its settings may stay behind: not in the
+// panel, and not in the page, which is told at once (marks included).
+function dropRegistration() {
+  const chosen=live?.evidence.size>0;
+  live?.evidence.clear(); live?.evidenceInfo.clear(); lostEvidence.clear();
+  for (const role of evidenceRoles) marks.delete(evidenceId(role)); // A new choice gets a new number.
+  $('webFinalText').value='';
+  $('webRegisterConsent').checked=false;
+  if (chosen && live.stage==='mapping') post(live, { action:'keep', keep:keepSet(live) });
 }
 // The list reports every edit. A target whose step was deleted or changed to
 // another column is dropped, and nothing is prepared until the next review.
 function syncSteps(steps) {
   listedSteps=steps; reviewNotice=''; pickFeedback=null;
   if (live && ['binding','selecting','mapping'].includes(live.stage)) {
-    live.entries=live.entries.filter(x=>!x.listed || steps.some(y=>y.id===x.id &&
+    live.entries=live.entries.filter(x=>steps.some(y=>y.id===x.id &&
       (x.kind!=='input' || y.columnId===x.map)));
     live.reviewed=false;
   }
-  // With nothing listed or selected, the numbers start again from 1.
-  if (!steps.length && !live?.entries.length && !live?.evidence.size) { marks.clear(); nextMark=1; }
+  if (!listed('register')) dropRegistration();
+  // With nothing listed, the numbers start again from 1.
+  if (!steps.length) { marks.clear(); nextMark=1; }
   state();
+}
+function cancelPick() {
+  if (live?.stage==='binding') finish('cancel');
+  else if (live?.stage==='selecting' && !live.cancelling) {
+    live.cancelling=true; // First: the answer may come at once.
+    post(live,{action:'cancel-pick'});
+  }
 }
 window.csvbroinComboWorkflow=Object.freeze({
   pick,review,syncSteps,returnToCell(rowNumber,columnId) {
@@ -342,13 +390,7 @@ window.csvbroinComboWorkflow=Object.freeze({
     return true;
   },dismissProblem() {
     if (!live && preflightProblem) { preflightProblem = null; state(); }
-  },cancelPick(){
-    if (live?.stage==='binding') finish('cancel');
-    else if (live?.stage==='selecting' && !live.cancelling) {
-      live.cancelling=true; // First: the answer may come at once.
-      post(live,{action:'cancel-pick'});
-    }
-  },subscribe(fn) { listeners.add(fn); emitted(); return ()=>listeners.delete(fn); }
+  },cancelPick,subscribe(fn) { listeners.add(fn); emitted(); return ()=>listeners.delete(fn); }
 });
 function stopEarly() { if (live?.stage === 'binding') finish('context'); }
 chrome.tabs.onActivated.addListener(stopEarly);
@@ -358,14 +400,14 @@ chrome.tabs.onUpdated.addListener((_tab, info) => {
 $('webPrepare').onclick = () => {
   const s = live;
   if (s?.stage!=='mapping'||s.paused||!s.entries.length) return;
-  if (listedSteps.length && !s.reviewed) {
+  if (!s.reviewed) {
     say('手順をまだ確認していません。「操作設定」の「実行前確認へ」を押してから照合してください。'); return;
   }
   try {
     const inputs=s.entries.filter(x=>x.kind==='input');
-    s.advanced=s.entries.some(x=>x.kind!=='input')||s.mapped.size!==inputs.length;
+    s.advanced=s.entries.some(x=>x.kind!=='input');
     const registers=s.entries.filter(x=>x.kind==='register');
-    s.handoff=$('webRegisterMode').value==='handoff';
+    s.handoff=modeSet==='entry' && $('webRegisterMode').value==='handoff';
     if (s.handoff && (!inputs.length || inputs.length!==s.entries.length || $('webRange').value==='all')) {
       say('手動への引渡しは選択行の入力だけに使えます。クリック、スクロール、登録の手順を外してください。'); return;
     }
