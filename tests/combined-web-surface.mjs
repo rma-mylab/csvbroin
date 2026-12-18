@@ -177,12 +177,13 @@ const kinds = port => port.sent.map(x => x.kind);
 const show = shown => { document.visibilityState = shown ? 'visible' : 'hidden'; fire('visibilitychange', {}); };
 // One whole mouse click. Returns how many of its events would have reached the page.
 function gesture({ at = performance.now(), detail = 1, between } = {}) {
-  let reached = 0;
+  let reached = 0, cancelled = false;
   for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
     if (type === 'pointerup') between?.();
+    if (cancelled && type.startsWith('mouse')) continue; // As in Chrome, after a cancelled pointerdown.
     let stopped = false;
     fire(type, { isTrusted: true, button: 0, target: cover(), clientX: 5, clientY: 5, detail: type.startsWith('pointer') ? 0 : detail,
-      timeStamp: at, preventDefault() {}, stopImmediatePropagation() { stopped = true; } });
+      timeStamp: at, preventDefault() { if (type === 'pointerdown') cancelled = true; }, stopImmediatePropagation() { stopped = true; } });
     if (!stopped) reached++;
   }
   return reached;

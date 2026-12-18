@@ -182,9 +182,14 @@
         if (name === 'pointerdown') s.down = true;
         if (name === 'pointerup' || name === 'pointercancel') s.down = false;
         // The click that brings the user back chooses nothing: only a gesture that
-        // began after the page was confirmed counts (a double click is one gesture).
-        if (name === 'mousedown' && !s.paused && event.detail <= 1 && event.timeStamp >= s.resumedAt) s.stale = false;
-        if (s.paused || s.stale) return;
+        // began after the page was confirmed counts. Cancelling pointerdown means
+        // that no mousedown follows, so pointerdown has to tell when it began.
+        if (name === 'pointerdown' && !s.paused && event.timeStamp >= s.resumedAt) s.stale = false;
+        if (name === 'click') {
+          // The second half of a double click belongs to the returning click.
+          s.returning = s.paused || s.stale || (s.returning && event.detail > 1);
+          if (s.returning) return;
+        }
         if (!s.pendingPick || name !== 'click' || !event.isTrusted || event.button !== 0) return;
         if (!valid(s) || event.target !== shield) return finish(s, leftCode(s));
         const { mappings, former, column, role, mark, identify } = s.choice, input = role === 'input';
@@ -477,7 +482,7 @@
       return;
     }
     const s = { port, life: new AbortController(), url: null, fields: new Map(), actions: new Map(), rows: null, position: 1, filling: false,
-      paused: false, stale: false, resumedAt: 0, undo: null };
+      paused: false, stale: false, returning: false, resumedAt: 0, undo: null };
     live = s;
     port.onDisconnect.addListener(() => { void chrome.runtime.lastError; dispose(s); });
     const scope = { signal: s.life.signal };
