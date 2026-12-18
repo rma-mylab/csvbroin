@@ -43,13 +43,14 @@ export async function buildCombinedCheck(root) {
   assert.deepEqual(fixed.optional_host_permissions, ['http://*/*', 'https://*/*']);
   manifest.permissions = fixed.permissions;
   manifest.optional_host_permissions = fixed.optional_host_permissions;
+  manifest.version = '0.1.1'; // Distinguishes this kit in exported diagnostics.
   manifest.name = 'csvbroin | Web転記と架空受付の私的検証';
   manifest.description = '通常Webの転記・操作と同梱架空受付を、練習画面と架空データで試す非配布キット。';
   await write('manifest.json', JSON.stringify(manifest, null, 2) + '\n');
 
   const workerSource = (await readFile(new URL('worker.js', ordinaryWeb), 'utf8')).replace(/\r\n/g, '\n');
   const fieldSource = (await readFile(new URL('surface.js', ordinaryWeb), 'utf8')).replace(/\r\n/g, '\n');
-  const scope = slice(workerSource, 'async function panelWindow', 'async function same');
+  const scope = slice(workerSource, 'async function active', 'async function same');
   const fields = slice(fieldSource, '  const secret = ', '  function valid(s)');
   for (const [input, output, token, value] of [
     ['web-router.js', 'combo-web-router.js', '/* COMBO_PANEL_SCOPE */', scope],
@@ -64,10 +65,27 @@ export async function buildCombinedCheck(root) {
     assert.doesNotThrow(() => new Function(compiled), output + ' must parse');
     await write(output, compiled);
   }
+  const panelScope = (await readFile(new URL('panel-scope.js', local), 'utf8')).replace(/\r\n/g, '\n');
+  assert.doesNotThrow(() => new Function(panelScope), 'combo-panel-scope.js must parse');
+  await write('combo-panel-scope.js', panelScope);
   let worker = await read('worker.js');
   worker = swap(worker, "importScripts('record-contract.js', 'run-worker.js');",
-    "importScripts('record-contract.js', 'run-worker.js', 'combo-web-router.js');");
-  worker = swap(worker, 'const diagnostic =', 'const webRouter = createComboWebRouter({ panelUrl: PANEL,\n' +
+    "importScripts('record-contract.js', 'run-worker.js', 'combo-panel-scope.js', 'combo-web-router.js');");
+  worker = swap(worker, "  chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });",
+    "  chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false }).catch(() => {});");
+  // The default pane only drives this extension's own demo page. Its live Port
+  // already identifies the document, and activeTab plus the demo URL check
+  // identify the target, so other windows or panes need not stop it.
+  worker = swap(worker, "  if (sender.tab && !sender.documentId) return fail('PANEL_DOCUMENT_MISSING');",
+    "  if (!sender.tab) {\n" +
+    "    const host = await chrome.windows.get(id).catch(() => null);\n" +
+    "    return host?.type === 'normal' ? { id: sender.documentId || 'side-panel-port' } : fail('PANEL_WINDOW_INVALID');\n" +
+    "  }\n" +
+    "  if (!sender.documentId) return fail('PANEL_DOCUMENT_MISSING');");
+  worker = swap(worker, 'const diagnostic =',
+    'const panelScope = createComboPanelScope({ browser: chrome, demoUrl: DEMO });\n' +
+    'panelScope.install();\n' +
+    'const webRouter = createComboWebRouter({ panelScope,\n' +
     '  isDemoBusy: () => runner.active() || sessions.size > 0 });\nconst diagnostic =');
   worker = swap(worker, '  if (runner.connect(port)) return;',
     '  if (webRouter.connect(port)) return;\n  if (webRouter.active()) { port.disconnect(); return; }\n  if (runner.connect(port)) return;');
@@ -79,7 +97,11 @@ export async function buildCombinedCheck(root) {
     '<button id="webTab" aria-controls="webPane" aria-pressed="false">通常Web転記</button>');
   html = swap(html, '</head>', '<link rel="stylesheet" href="workflow-ui.css"><script type="module" src="combo-workflow-entry.mjs"></script></head>');
   html = swap(html, '  <footer>', '  ' + web + '  <footer>');
-  await write('panel.html', html);
+  await write('panel.html', swap(html,
+    '<button id="webTab" aria-controls="webPane" aria-pressed="false">通常Web転記</button>',
+    '<button id="webTab" aria-controls="webPane" aria-pressed="false" hidden>通常Web転記</button>' +
+    '<p class="note">通常Webは対象ページを表示し、Chromeのツールバーからcsvbroinを開いてください。</p>'));
+  await write('panel-tab.html', html);
 
   let data = await read('data.mjs');
   data = swap(data, "const panes = ['data', 'ops', 'plan', 'run'];", "const panes = ['data', 'ops', 'plan', 'run', 'web'];");

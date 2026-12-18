@@ -10,6 +10,7 @@ import { chromium } from 'playwright';
 import { buildOfflineRegistrationCheck } from './offline-registration-kit.mjs';
 import { buildCombinedCheck } from './combined-check-kit.mjs';
 import { comboSites, comboFixture, verifyComboWeb } from './combined-web.mjs';
+import { verifyCombinedToolbarScope } from './combined-toolbar-scope.mjs';
 import {createReceiptFixture,receiptPath} from './combined-web-receipt-fixture.mjs';
 const combined = process.env.CSVBROIN_COMBINED === '1';
 
@@ -65,7 +66,8 @@ try {
   }
   context = await chromium.launchPersistentContext(join(tmp, 'profile'), {
     channel: 'chromium', headless: true, chromiumSandbox: true,
-    args: ['--disable-extensions-except=' + extensionArgs, '--load-extension=' + extensionArgs],
+    args: ['--disable-extensions-except=' + extensionArgs, '--load-extension=' + extensionArgs,
+      ...(combined ? ['--enable-unsafe-extension-debugging'] : [])],
   });
   context.setDefaultTimeout(15000);
   const outside = [], errors = [];
@@ -132,6 +134,7 @@ try {
     return {
       spellcheck: side.document.body.getAttribute('spellcheck'), translate: side.document.body.getAttribute('translate'),
       externalLinks: side.document.querySelectorAll('a[href^="http"]').length,
+      runStatus: $('runStatus').textContent, runStart: !$('runStart').disabled,
       status: $('batchStatus').textContent, data: $('dataStatus').textContent, workspaceShown: !$('workspace').hidden,
       planReady: $('planLoad').open, start: !$('batchStart').disabled,
       next: !$('demoContinue').disabled, retry: !$('batchRetry').disabled, resume: !$('batchResume').disabled,
@@ -182,6 +185,34 @@ try {
   await loadTableAndPlan();
   assert.equal(await page.locator('body').getAttribute('spellcheck'), 'false');
   assert.equal(await page.locator('body').getAttribute('translate'), 'no');
+
+  if (combined) {
+    // Ordinary use often has several windows, each possibly with its own pane.
+    const other = await viewer.evaluate(async () => {
+      const { id } = await chrome.windows.create({ url: 'about:blank', focused: false });
+      return id;
+    });
+    // Records whether the ordinary build's single-window rule would stop here.
+    const seen = await viewer.evaluate(async () => ({
+      unknown: (await chrome.runtime.getContexts({ contextTypes: ['SIDE_PANEL'] })).some(view => !(view.windowId >= 0)),
+      windows: (await chrome.windows.getAll({ windowTypes: ['normal'] })).length,
+    }));
+    assert(seen.windows >= 2);
+    console.log('COMBO_DEMO_WINDOWS_INFO: pane window ' + (seen.unknown ? 'unknown' : 'reported') + ', normal windows ' + seen.windows);
+    await page.bringToFront();
+    await act('click', 'runPrepare');
+    try { await until(async () => (await act())?.runStart, 'single row did not prepare with two windows'); }
+    catch (error) { throw Error(error.message + ': ' + (await act())?.runStatus); }
+    assert.equal(await item(), '');
+    await act('click', 'runCancel');
+    await until(async () => !(await act())?.runStart, 'single row preparation did not cancel');
+    await prepare();
+    await act('click', 'batchStop');
+    await until(async () => !(await act())?.start, 'batch preparation did not stop');
+    assert.equal(await item(), '');
+    await viewer.evaluate(id => chrome.windows.remove(id), other);
+    console.log('COMBO_DEMO_WINDOWS_PASS: bundled demo prepares while another normal window is open');
+  }
 
   const unapproved = await context.newPage(); // about:blank, not the bundled extension document.
   await unapproved.bringToFront();
@@ -270,7 +301,29 @@ try {
     const granted = workers.find(entry => entry.granted)?.worker;
     assert(granted);
     const grantedOrigin = 'chrome-extension://' + new URL(granted.url()).hostname + '/';
-    await verifyComboWeb({ context, ungranted: act, grantedOrigin, csv, until, receiptFixture });
+    const legacy = await context.newPage();
+    await legacy.goto(comboSites[0]+'/legacy-panel-negative');
+    await legacy.bringToFront();
+    const legacyResult=await viewer.evaluate(()=>new Promise((done,reject)=>{
+      const panel=chrome.extension.getViews().find(v=>v!==window&&v.location.href===location.href);
+      if(!panel || !panel.document.getElementById('webTab').hidden) return reject(Error('default Web control is unexpectedly present'));
+      const port=panel.chrome.runtime.connect({name:'combo-web-panel'});
+      const timer=setTimeout(()=>{port.disconnect();reject(Error('default pane did not disconnect'));},4000);
+      port.onDisconnect.addListener(()=>{void panel.chrome.runtime.lastError;clearTimeout(timer);done('disconnected');});
+      port.onMessage.addListener(msg=>{if(msg.kind==='bound'){clearTimeout(timer);port.disconnect();done('bound');}});
+      port.postMessage({action:'bind',column:'1',role:'scroll'});
+    }));
+    assert.equal(legacyResult,'disconnected');
+    assert.deepEqual(await legacy.evaluate(()=>window.comboEvents),[]);
+    assert.equal(await legacy.evaluate(()=>[...document.documentElement.children].some(node=>node.style?.cursor==='crosshair')),false);
+    console.log('COMBO_TOOLBAR_DEFAULT_REJECT_PASS: default pane cannot start a Web selection');
+    await legacy.close();
+
+    const grantedViewer=await context.newPage();
+    await grantedViewer.goto(grantedOrigin+'panel.html');
+    await verifyCombinedToolbarScope({context,viewer:grantedViewer,until,sites:comboSites});
+    await grantedViewer.close();
+    await verifyComboWeb({ context, ungrantedViewer:viewer, grantedOrigin, csv, until, receiptFixture });
     assert.deepEqual(outside, []);
     assert.deepEqual(errors, []);
     console.log('COMBO_ZIP_PASS: unpacked kit, shared CSV, both modes, no outside requests or non-fixture submission');
