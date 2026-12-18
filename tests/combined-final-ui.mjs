@@ -423,7 +423,18 @@ export async function verifyCombinedPauseAndEscape(scope) {
     if (canReturn) {
       await comeBack();
       await when(async () => !await paused() && await crosshair(), 'coming back to the selection did not go on');
+      // DIAG
+      const state = () => page.evaluate(() => { const r = document.querySelector('#deep').getBoundingClientRect();
+        return { rect: [r.left, r.top, r.width, r.height], inner: [innerWidth, innerHeight], scrollY, now: performance.now(), seen: window.diag }; });
+      await page.evaluate(() => { window.diag = [];
+        const shield = [...document.documentElement.children].find(node => node.style?.cursor === 'crosshair');
+        window.diag.push(['shield', shield?.getBoundingClientRect().width]);
+        for (const type of ['pointerdown', 'mousedown', 'click']) document.documentElement.addEventListener(type, e => window.diag.push(['leaked', type])); });
+      console.log('DIAG before ' + JSON.stringify(await state()) + ' paused ' + await paused());
       await page.mouse.click(...await centre('#deep'));
+      await new Promise(done => setTimeout(done, 500));
+      console.log('DIAG after ' + JSON.stringify(await state()) + ' crosshair ' + await crosshair() + ' paused ' + await paused() +
+        ' log ' + JSON.stringify(await viewer.evaluate(() => window.focusLog)) + ' pick ' + (await get()).pickStatus + ' list ' + (await get()).list);
     } else {
       await status('webCancel'); // A new session in the same page; it has not been left yet.
       await until(async () => !await paused() && !await covered(), 'a paused selection could not be stopped');
