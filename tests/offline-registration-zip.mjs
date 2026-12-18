@@ -10,6 +10,7 @@ import { chromium } from 'playwright';
 import { buildOfflineRegistrationCheck } from './offline-registration-kit.mjs';
 import { buildCombinedCheck } from './combined-check-kit.mjs';
 import { comboSites, comboFixture, verifyComboWeb } from './combined-web.mjs';
+import { verifyCombinedToolbarScope } from './combined-toolbar-scope.mjs';
 import {createReceiptFixture,receiptPath} from './combined-web-receipt-fixture.mjs';
 const combined = process.env.CSVBROIN_COMBINED === '1';
 
@@ -271,7 +272,29 @@ try {
     const granted = workers.find(entry => entry.granted)?.worker;
     assert(granted);
     const grantedOrigin = 'chrome-extension://' + new URL(granted.url()).hostname + '/';
-    await verifyComboWeb({ context, ungranted: act, grantedOrigin, csv, until, receiptFixture });
+    const legacy = await context.newPage();
+    await legacy.goto(comboSites[0]+'/legacy-panel-negative');
+    await legacy.bringToFront();
+    const legacyResult=await viewer.evaluate(()=>new Promise((done,reject)=>{
+      const panel=chrome.extension.getViews().find(v=>v!==window&&v.location.href===location.href);
+      if(!panel || !panel.document.getElementById('webTab').hidden) return reject(Error('default Web control is unexpectedly present'));
+      const port=panel.chrome.runtime.connect({name:'combo-web-panel'});
+      const timer=setTimeout(()=>{port.disconnect();reject(Error('default pane did not disconnect'));},4000);
+      port.onDisconnect.addListener(()=>{void panel.chrome.runtime.lastError;clearTimeout(timer);done('disconnected');});
+      port.onMessage.addListener(msg=>{if(msg.kind==='bound'){clearTimeout(timer);port.disconnect();done('bound');}});
+      port.postMessage({action:'bind',column:'1',role:'scroll'});
+    }));
+    assert.equal(legacyResult,'disconnected');
+    assert.deepEqual(await legacy.evaluate(()=>window.comboEvents),[]);
+    assert.equal(await legacy.evaluate(()=>[...document.documentElement.children].some(node=>node.style?.cursor==='crosshair')),false);
+    console.log('COMBO_TOOLBAR_DEFAULT_REJECT_PASS: default pane cannot start a Web selection');
+    await legacy.close();
+
+    const grantedViewer=await context.newPage();
+    await grantedViewer.goto(grantedOrigin+'panel.html');
+    await verifyCombinedToolbarScope({context,viewer:grantedViewer,until,sites:comboSites});
+    await grantedViewer.close();
+    await verifyComboWeb({ context, ungrantedViewer:viewer, grantedOrigin, csv, until, receiptFixture });
     assert.deepEqual(outside, []);
     assert.deepEqual(errors, []);
     console.log('COMBO_ZIP_PASS: unpacked kit, shared CSV, both modes, no outside requests or non-fixture submission');

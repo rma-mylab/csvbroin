@@ -24,7 +24,13 @@ const pickNotices = Object.freeze({
   rejected: 'この要素は対象外または選択済みです。別の要素を選び直してください。',
   cancel: '対象の選択を取り消しました。',
   permission: '対象はHTTP(S)のWebページです。Chromeのサイト許可を確認してください。',
-  panel: 'このサイドパネルのウィンドウを確認できません。対象を開いているChromeのツールバーから開き直してください。',
+  panel: 'サイドパネルの情報をChromeから取得できませんでした。',
+  'panel-record': 'このパネルを開いた記録を確認できません。対象ページのツールバーから開き直してください。',
+  'panel-sender': '開いたパネルの文書IDを確認できません。',
+  'panel-document': 'Chromeが報告するサイドパネル文書を一意に照合できません。',
+  'panel-owner': 'パネルが報告するタブ・ウィンドウが開いた対象と一致しません。',
+  'panel-options': 'Chromeのタブ別パネル設定が一致しません。',
+  'panel-tab': 'パネルを開いたタブが移動したか、現在の表示タブではありません。',
   tab: '対象のタブ・ページを確認できません。対象ページを前面にして、読み込み後に選び直してください。',
   connection: 'Webページへ接続できませんでした。対象ページを確認して選び直してください。',
   context: 'タブ・ページ・接続が変わったため中止しました。対象ページを前面にして選び直してください。',
@@ -206,10 +212,7 @@ async function pick(pickRole=role(),id='web-'+nextStep++,columnId=selected()) {
       if (live === s) finish(inFlight(s) ? 'unknown' : s.pickingId != null ? 'connection' : 'context');
     });
     s.port.onMessage.addListener(message => read(s, message));
-    // A scoped pane is tied to the toolbar tab by Chrome, not by getCurrent().
-    // Keep the original window hint only for the unchanged default panel route.
-    const hint = location.search ? null : (await chrome.windows.getCurrent())?.id;
-    if (live === s) post(s, { action: 'bind', hint, column, role:pickRole });
+    post(s, { action: 'bind', column, role:pickRole });
   } catch { if (live === s) finish('connection'); }
 }
 $('webPick').onclick=()=>void pick();

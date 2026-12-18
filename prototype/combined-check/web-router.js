@@ -1,6 +1,6 @@
 // Private kit; one bound top document, with the fictional receipt router separate.
-function createComboWebRouter({ panelUrl, panelScope, isDemoBusy }) {
-  const windowValid = id => Number.isInteger(id) && id >= 0;
+function createComboWebRouter({ panelScope, isDemoBusy }) {
+  const panelCodes = ['panel-record','panel-sender','panel-document','panel-owner','panel-options','panel-tab'];
   /* COMBO_PANEL_SCOPE */
   const live = new Set();
   const roles = ['input','click','scroll','register','key','receipt','state','nonce','echo'];
@@ -25,13 +25,11 @@ function createComboWebRouter({ panelUrl, panelScope, isDemoBusy }) {
     clearTimeout(s.timer);
     s.timer = setTimeout(() => finish(s, 'context'), ms);
   }
-  function panelOwner(sender, hint) {
-    return panelScope.isScopedUrl(sender?.url) ? panelScope.verify(sender) : panelWindow(sender,hint);
-  }
   async function bound(s) {
     if (!live.has(s) || isDemoBusy()) throw Error('context');
-    const own = await panelOwner(s.port.sender, s.windowId);
-    if (!live.has(s) || own.windowId !== s.windowId || own.documentId !== s.panelDocument || (own.tabId !== undefined && own.tabId !== s.tabId)) throw Error('context');
+    const own = await panelScope.verify(s.port.sender);
+    if (!live.has(s) || own.windowId !== s.windowId || own.documentId !== s.panelDocument ||
+        own.tabId !== s.tabId || own.binding !== s.panelBinding) throw Error('context');
     const now = await active(s.windowId);
     if (!live.has(s) || now.tabId !== s.tabId || now.url !== s.url || isDemoBusy()) throw Error('context');
   }
@@ -92,14 +90,17 @@ function createComboWebRouter({ panelUrl, panelScope, isDemoBusy }) {
     }
     finish(s, 'context');
   }
-  async function bind(s, hint, column, role) {
+  async function bind(s, column, role) {
     if (isDemoBusy() || !pickValid(column,role)) throw Error('context');
-    const own = await panelOwner(s.port.sender, hint).catch(() => { throw Error('panel'); });
+    const own = await panelScope.verify(s.port.sender).catch(err => {
+      throw Error(panelCodes.includes(err?.message) ? err.message : 'panel');
+    });
     if (!live.has(s)) throw Error('context');
     s.windowId = own.windowId;
     s.panelDocument = own.documentId;
+    s.panelBinding = own.binding;
     const tab = await active(s.windowId).catch(err => { throw Error(err?.message === 'permission' ? 'permission' : 'tab'); });
-    if (!live.has(s) || (own.tabId !== undefined && own.tabId !== tab.tabId) ||
+    if (!live.has(s) || own.tabId !== tab.tabId ||
         [...live].some(other => other !== s && other.tabId === tab.tabId)) throw Error('context');
     Object.assign(s, tab);
     const probe = await chrome.scripting.executeScript({
@@ -126,7 +127,7 @@ function createComboWebRouter({ panelUrl, panelScope, isDemoBusy }) {
   }
   function connect(port) {
     if (port.name !== 'combo-web-panel') return false;
-    if (port.sender?.id !== chrome.runtime.id || (port.sender.url !== panelUrl && !panelScope.isScopedUrl(port.sender.url)) || isDemoBusy()) {
+    if (port.sender?.id !== chrome.runtime.id || !panelScope.isScopedUrl(port.sender.url) || isDemoBusy()) {
       port.disconnect();
       return true;
     }
@@ -139,7 +140,7 @@ function createComboWebRouter({ panelUrl, panelScope, isDemoBusy }) {
       try {
         if (m?.action === 'bind' && s.stage === 'initial') {
           s.stage = 'binding';
-          await bind(s, m.hint, m.column, m.role ?? 'input');
+          await bind(s, m.column, m.role ?? 'input');
         } else if (m?.action === 'select' && s.stage === 'mapping' &&
             pickValid(m.column,m.role ?? 'input')) {
           s.column = m.column;
@@ -165,7 +166,7 @@ function createComboWebRouter({ panelUrl, panelScope, isDemoBusy }) {
         } else finish(s, 'context');
       } catch (err) {
         const code = err?.message;
-        finish(s, ['permission', 'panel', 'tab', 'connection'].includes(code) ? code : 'context');
+        finish(s, ['permission', 'panel', 'tab', 'connection', ...panelCodes].includes(code) ? code : 'context');
       }
     });
     return true;

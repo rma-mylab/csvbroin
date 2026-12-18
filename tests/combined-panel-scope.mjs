@@ -32,13 +32,16 @@ test('verified toolbar paths resolve separate native panes when Chrome omits bot
   const a=tab(1,10), b=tab(2,20);
   tabs.set(1,a); tabs.set(2,b);
   docs.push(context('a',1,10),context('b',2,20));
-  await assert.rejects(scope.verify(sender('a',1,10)),/context/);
+  await assert.rejects(scope.verify(sender('a',1,10)),/panel-/);
   assert(handlers.action(a));
   assert(handlers.action(b));
   assert.deepEqual(log,[['configure',1],['open',1],['configure',2],['open',2]]);
   assert.notEqual(opts.get(1).path,opts.get(2).path);
-  assert.deepEqual(await scope.verify(sender('a',1,10)),{tabId:1,windowId:10,documentId:'a'});
-  assert.deepEqual(await scope.verify(sender('b',2,20)),{tabId:2,windowId:20,documentId:'b'});
+  for (const [id,t,w] of [['a',1,10],['b',2,20]]) {
+    const {tabId,windowId,documentId,binding}=await scope.verify(sender(id,t,w));
+    assert.deepEqual({tabId,windowId,documentId},{tabId:t,windowId:w,documentId:id});
+    assert(binding);
+  }
 });
 test('wrong option, document, identity, and moved or inactive tab all fail closed', async () => {
   const {scope,docs,opts,tabs,log,handlers}=fake(), a=tab(1,10);
@@ -50,32 +53,36 @@ test('wrong option, document, identity, and moved or inactive tab all fail close
   assert.deepEqual(log,[]);
   handlers.action(a);
   const option=opts.get(1); opts.delete(1);
-  await assert.rejects(scope.verify(sender('actual',1,10)),/context/);
+  await assert.rejects(scope.verify(sender('actual',1,10)),/panel-/);
   opts.set(1,option);
-  await assert.rejects(scope.verify(sender('actual',1,10,{documentId:undefined})),/context/);
-  await assert.rejects(scope.verify(sender('forged',1,10)),/context/);
-  await assert.rejects(scope.verify(sender('actual',1,10,{tab:{id:2,windowId:10}})),/context/);
+  await assert.rejects(scope.verify(sender('actual',1,10,{documentId:undefined})),/panel-/);
+  await assert.rejects(scope.verify(sender('forged',1,10)),/panel-/);
+  await assert.rejects(scope.verify(sender('actual',1,10,{tab:{id:2,windowId:10}})),/panel-/);
   expected.windowId=20;
-  await assert.rejects(scope.verify(sender('actual',1,10)),/context/);
+  await assert.rejects(scope.verify(sender('actual',1,10)),/panel-/);
   expected.windowId=-1; expected.tabId=2;
-  await assert.rejects(scope.verify(sender('actual',1,10)),/context/);
-  expected.tabId=-1; a.active=false;
-  await assert.rejects(scope.verify(sender('actual',1,10)),/context/);
+  await assert.rejects(scope.verify(sender('actual',1,10)),/panel-/);
+  expected.tabId='1';
+  await assert.rejects(scope.verify(sender('actual',1,10)),/panel-owner/);
+  expected.tabId=-1; expected.windowId=-2;
+  await assert.rejects(scope.verify(sender('actual',1,10)),/panel-owner/);
+  expected.windowId=-1; a.active=false;
+  await assert.rejects(scope.verify(sender('actual',1,10)),/panel-/);
   a.active=true; a.windowId=20;
-  await assert.rejects(scope.verify(sender('actual',1,10)),/context/);
+  await assert.rejects(scope.verify(sender('actual',1,10)),/panel-/);
 });
 test('records are erased when a document is recreated unbound, on detach, or on worker restart', async () => {
   const {scope,init,docs,tabs,handlers}=fake(), a=tab(1,10);
   tabs.set(1,a); docs.push(context('old',1,10)); handlers.action(a);
   await scope.verify(sender('old',1,10));
   docs[0]=context('new',1,10);
-  await assert.rejects(scope.verify(sender('new',1,10)),/context/);
+  await assert.rejects(scope.verify(sender('new',1,10)),/panel-/);
   handlers.closed({path:'panel-tab.html?webTab=1&webWindow=10',tabId:1,windowId:10});
   handlers.action(a);
   await scope.verify(sender('new',1,10));
   handlers.detached(1);
-  await assert.rejects(scope.verify(sender('new',1,10)),/context/);
+  await assert.rejects(scope.verify(sender('new',1,10)),/panel-/);
   handlers.action(a);
   const restarted=init();
-  await assert.rejects(restarted.verify(sender('new',1,10)),/context/);
+  await assert.rejects(restarted.verify(sender('new',1,10)),/panel-/);
 });

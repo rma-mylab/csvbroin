@@ -22,12 +22,9 @@ function createComboPanelScope({browser, demoUrl}) {
       return true;
     }
     const path = pathFor(tab.id,tab.windowId);
-    const prior = opened.get(tab.id);
-    if (!prior || prior.path !== path) {
-      if (opened.size >= 32 && !prior) opened.delete(opened.keys().next().value);
-      opened.set(tab.id,{windowId:tab.windowId,path,documentId:null});
-    }
-    const record = opened.get(tab.id);
+    if (opened.size >= 32 && !opened.has(tab.id)) opened.delete(opened.keys().next().value);
+    const record = {windowId:tab.windowId,path,documentId:null};
+    opened.set(tab.id,record);
     // Chromium dispatches extension API calls in order; do not await here,
     // because only this action callback holds the toolbar's user gesture.
     const revoke = () => { if (opened.get(tab.id) === record) opened.delete(tab.id); };
@@ -38,11 +35,11 @@ function createComboPanelScope({browser, demoUrl}) {
   async function verify(sender) {
     const scope = parse(sender?.url);
     const record = scope && opened.get(scope.tabId);
-    if (!record || record.path !== scope.path || record.windowId !== scope.windowId ||
-        sender.id !== browser.runtime.id || typeof sender.documentId !== 'string' || !sender.documentId ||
+    if (!record || record.path !== scope.path || record.windowId !== scope.windowId) throw Error('panel-record');
+    if (sender.id !== browser.runtime.id || typeof sender.documentId !== 'string' || !sender.documentId ||
         (record.documentId && record.documentId !== sender.documentId) ||
         (sender.tab && (sender.tab.id !== scope.tabId || sender.tab.windowId !== scope.windowId))) {
-      throw Error('context');
+      throw Error('panel-sender');
     }
     const [views, options, tab] = await Promise.all([
       browser.runtime.getContexts({contextTypes:['SIDE_PANEL'], documentUrls:[sender.url], documentIds:[sender.documentId]}),
@@ -50,19 +47,17 @@ function createComboPanelScope({browser, demoUrl}) {
       browser.tabs.get(scope.tabId),
     ]);
     const view = views?.[0];
-    if (opened.get(scope.tabId) !== record || (record.documentId && record.documentId !== sender.documentId) ||
-        views?.length !== 1 || view.contextType !== 'SIDE_PANEL' ||
-        view.documentId !== sender.documentId || view.documentUrl !== sender.url ||
-        (validId(view.windowId) && view.windowId !== scope.windowId) ||
-        (validId(view.tabId) && view.tabId !== scope.tabId) ||
-        options?.path !== scope.path || options.enabled !== true ||
-        (options.tabId !== undefined && options.tabId !== scope.tabId) ||
-        tab?.id !== scope.tabId || tab.windowId !== scope.windowId || tab.active !== true ||
-        (typeof view.incognito === 'boolean' && view.incognito !== Boolean(tab.incognito))) {
-      throw Error('context');
-    }
+    if (opened.get(scope.tabId) !== record || (record.documentId && record.documentId !== sender.documentId)) throw Error('panel-record');
+    if (views?.length !== 1 || view.contextType !== 'SIDE_PANEL' || view.documentId !== sender.documentId ||
+        view.documentUrl !== sender.url) throw Error('panel-document');
+    const idAgrees = (reported, expected) => reported === undefined || reported === -1 || reported === expected;
+    if (!idAgrees(view.windowId,scope.windowId) || !idAgrees(view.tabId,scope.tabId) ||
+        (typeof view.incognito === 'boolean' && view.incognito !== Boolean(tab?.incognito))) throw Error('panel-owner');
+    if (options?.path !== scope.path || options.enabled !== true ||
+        (options.tabId !== undefined && options.tabId !== scope.tabId)) throw Error('panel-options');
+    if (tab?.id !== scope.tabId || tab.windowId !== scope.windowId || tab.active !== true) throw Error('panel-tab');
     record.documentId = view.documentId;
-    return {tabId:scope.tabId, windowId:scope.windowId, documentId:view.documentId};
+    return {tabId:scope.tabId, windowId:scope.windowId, documentId:view.documentId, binding:record};
   }
   function install() {
     browser.action.onClicked.addListener(openFromAction);
