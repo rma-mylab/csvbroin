@@ -10,7 +10,7 @@ import { pathToFileURL } from 'node:url';
 const kit = await mkdtemp(join(tmpdir(), 'csvbroin-web-panel-'));
 after(() => rm(kit, { recursive: true, force: true }));
 const prototype = new URL('../prototype/combined-check/', import.meta.url);
-for (const name of ['web-panel.mjs', 'web-preflight.mjs', 'workflow-adapter.mjs', 'workflow-ui.mjs'])
+for (const name of ['web-panel.mjs', 'web-preflight.mjs', 'web-target-name.mjs', 'workflow-adapter.mjs', 'workflow-ui.mjs'])
   await copyFile(new URL(name, prototype), join(kit, name));
 await copyFile(new URL('../src/batch-state.mjs', import.meta.url), join(kit, 'batch-state.mjs'));
 await writeFile(join(kit, 'data.mjs'), `
@@ -50,7 +50,7 @@ async function open() {
   $('webRange').value = 'selected';
   $('webRegisterMode').value = 'manual';
   // The page keeps what it was told to keep, like web-surface.js.
-  const page = { inputs: new Map(), actions: new Map(), pending: null, sent: [], receive: null };
+  const page = { inputs: new Map(), actions: new Map(), marks: new Map(), pending: null, sent: [], receive: null };
   const reply = message => page.receive(message);
   const slots = role => role === 'input' ? page.inputs : page.actions;
   Object.assign(globalThis, {
@@ -64,10 +64,13 @@ async function open() {
         onDisconnect: event(), onMessage: { addListener(fn) { page.receive = fn; } }, disconnect() {},
         postMessage(message) {
           page.sent.push(message);
-          if (message.action === 'bind' || message.action === 'select') {
+          if (['bind', 'select', 'keep'].includes(message.action)) {
             for (const [name, map] of [['inputs', page.inputs], ['actions', page.actions]])
-              for (const key of [...map.keys()]) if (message.keep && !message.keep[name].includes(key)) map.delete(key);
-            page.pending = message;
+              for (const key of [...map.keys()]) if (message.keep && !message.keep[name].includes(key)) {
+                map.delete(key);
+                page.marks.delete(name + ':' + key);
+              }
+            if (message.action !== 'keep') page.pending = message;
           }
           if (message.action === 'bind') reply({ kind: 'bound', origin: 'https://combo-b.csvbroin.invalid' });
           if (message.action === 'cancel-pick') { page.pending = null; reply({ kind: 'pick-cancelled' }); }
@@ -107,18 +110,21 @@ async function open() {
       press(all().find(x => x.dataset.workflowKind === kind));
       if (column !== undefined) ui.column(column);
     },
-    point(element, field) { // The user clicks an element on the simulated page.
-      const { role, column } = page.pending;
+    point(element, field, info = {}) { // The user clicks an element on the simulated page.
+      const { role, column, mark } = page.pending;
       page.pending = null;
       slots(role).set(column, element);
-      reply({ kind: 'mapped', column, field: field ?? (role === 'input' ? 'text' : role) });
+      page.marks.set((role === 'input' ? 'inputs' : 'actions') + ':' + column, { element, mark });
+      reply({ kind: 'mapped', column, field: field ?? (role === 'input' ? 'text' : role), ...info });
     },
+    // Mark number shown on each simulated element, in the order they were chosen.
+    shown: () => [...page.marks.values()].map(x => x.element + '=' + x.mark).sort(),
     reject() {
       const { column } = page.pending;
       page.pending = null;
       reply({ kind: 'rejected', column });
     },
-    choose(element, field) { press('画面の対象を選ぶ'); ui.point(element, field); },
+    choose(element, field, info) { press('画面の対象を選ぶ'); ui.point(element, field, info); },
     // Elements the page would operate on, in order, for the last prepare command.
     prepared() {
       const command = page.sent.at(-1);
@@ -157,7 +163,7 @@ test('an input step can be re-picked; another step cannot take its column', asyn
   ui.add('fill', 0);
   ui.choose('old-field');
   ui.choose('new-field', 'textarea');
-  assert.deepEqual(ui.list(), ['入力｜複数行入力欄 ← A列：品名']);
+  assert.deepEqual(ui.list(), ['入力｜印1：複数行入力欄 ← A列：品名']);
   ui.add('fill', 0);
   ui.press('画面の対象を選ぶ');
   assert.equal(ui.page.pending, null, 'a column used by another step must not start a selection');
@@ -325,4 +331,143 @@ test('the former controls still work without the step list', async () => {
   ui.point('button');
   prepare(ui);
   assert.deepEqual(ui.prepared(), ['field=SAMPLE-A', 'click:button']);
+});
+
+// ---- Which element was chosen: mark number, kind and a short safe name ----
+const names = { name: '次へ', shape: 'button' };
+
+test('each chosen target shows a fixed mark number, its kind and a short name everywhere in the panel', async () => {
+  const ui = await open();
+  ui.add('click');
+  ui.choose('next', undefined, names);
+  ui.add('scroll');
+  ui.choose('place', undefined, { shape: 'heading' });
+  ui.add('fill', 0);
+  ui.choose('field', 'text', { shape: 'input', name: '品名' });
+  assert.deepEqual(ui.list(), ['クリック｜印1：ボタン「次へ」', 'スクロール｜印2：見出し', '入力｜印3：入力欄「品名」 ← A列：品名']);
+  assert.deepEqual(ui.shown(), ['field=3', 'next=1', 'place=2']);
+  ui.select(0);
+  assert.match(ui.text(), /Webの対象：印1：ボタン「次へ」/);
+  review(ui);
+  assert.match(ui.text(), /クリック｜印1：ボタン「次へ」/);
+  assert.match(ui.text(), /スクロール｜印2：見出し/);
+  prepare(ui);
+  assert.match(ui.$('webMappings').children.map(x => x.textContent).join('\n'), /印1：ボタン「次へ」/);
+  assert.match(ui.$('webMappings').children.map(x => x.textContent).join('\n'), /1列目 → 印3：入力欄「品名」/);
+  ui.reply({ kind: 'checked' });
+  const preview = ui.$('webPreview').textContent;
+  assert.match(preview, /印1：ボタン「次へ」 → 印2：見出し → 印3：入力欄「品名」/);
+  assert.doesNotMatch(preview, /place|next|field/, 'element objects must not reach the screen');
+});
+
+test('numbers belong to their target: deleting or adding steps never moves a number to another element', async () => {
+  const ui = await open();
+  for (const name of ['first', 'second', 'third']) { ui.add('click'); ui.choose(name, undefined, { shape: 'button', name }); }
+  ui.select(1);
+  ui.press('この手順を削除');
+  // The page still shows the deleted target until the next selection or the review.
+  assert.deepEqual(ui.shown(), ['first=1', 'second=2', 'third=3']);
+  ui.add('click');
+  ui.choose('fourth', undefined, { shape: 'button', name: 'fourth' });
+  assert.deepEqual(ui.list(), ['クリック｜印1：ボタン「first」', 'クリック｜印3：ボタン「third」', 'クリック｜印4：ボタン「fourth」']);
+  assert.deepEqual(ui.shown(), ['first=1', 'fourth=4', 'third=3'], 'the next selection released the deleted step and its mark');
+  ui.select(0);
+  ui.press('この手順を削除');
+  assert.deepEqual(ui.shown(), ['first=1', 'fourth=4', 'third=3'], 'a deletion alone is not reported to the page yet');
+  review(ui);
+  assert.deepEqual(ui.shown(), ['fourth=4', 'third=3'], 'the review synchronizes the page');
+  assert.equal(ui.page.sent.at(-1).action, 'keep');
+});
+
+test('selecting again moves the same number to the new element; a refusal or a cancel keeps the former mark and name', async () => {
+  const ui = await open();
+  ui.add('click');
+  ui.choose('old', undefined, { shape: 'button', name: '旧' });
+  ui.choose('new', undefined, { shape: 'button', name: '新' });
+  assert.deepEqual(ui.list(), ['クリック｜印1：ボタン「新」']);
+  assert.deepEqual(ui.shown(), ['new=1']);
+  ui.press('画面の対象を選ぶ');
+  assert.equal(ui.page.pending.mark, 1, 'the same number is sent again');
+  ui.reject();
+  assert.deepEqual(ui.list(), ['クリック｜印1：ボタン「新」']);
+  assert.deepEqual(ui.shown(), ['new=1']);
+  ui.press('画面の対象を選ぶ');
+  ui.press('対象選択を取り消す');
+  assert.deepEqual(ui.list(), ['クリック｜印1：ボタン「新」']);
+  assert.deepEqual(ui.shown(), ['new=1']);
+});
+
+test('a stopped session keeps the numbers: the step says so and gets the same mark when chosen again', async () => {
+  const ui = await open();
+  ui.add('click');
+  ui.choose('a', undefined, { shape: 'button', name: 'A' });
+  ui.add('click');
+  ui.choose('b', undefined, { shape: 'button', name: 'B' });
+  ui.$('webCancel').onclick();
+  assert.deepEqual(ui.list(), ['クリック｜選び直しが必要', 'クリック｜選び直しが必要']);
+  ui.page.inputs.clear(); ui.page.actions.clear(); ui.page.marks.clear();
+  ui.select(1);
+  ui.choose('b', undefined, { shape: 'button', name: 'B' });
+  assert.deepEqual(ui.list(), ['クリック｜選び直しが必要', 'クリック｜印2：ボタン「B」']);
+  assert.deepEqual(ui.shown(), ['b=2']);
+});
+
+test('numbers start again at 1 only when no step is left', async () => {
+  const ui = await open();
+  ui.add('click');
+  ui.choose('a', undefined, { shape: 'button' });
+  ui.press('この手順を削除');
+  ui.add('click');
+  ui.choose('b', undefined, { shape: 'button' });
+  assert.deepEqual(ui.list(), ['クリック｜印1：ボタン']);
+});
+
+test('scroll explains that choosing the element is the setting, before and after choosing', async () => {
+  const ui = await open();
+  ui.add('scroll');
+  assert.deepEqual(ui.list(), ['スクロール｜移動先の要素を選択']);
+  assert.match(ui.text(), /移動先：選んだ要素が画面の中央に来るまで移動します。/);
+  assert.match(ui.text(), /移動先にしたい要素を選んでください/);
+  ui.choose('place', undefined, { shape: 'section', name: '本文の一部' });
+  assert.deepEqual(ui.list(), ['スクロール｜印1：区画'], 'the text of a section is never shown');
+  assert.match(ui.text(), /移動先：選んだ要素が画面の中央に来るまで移動します。/);
+  assert.doesNotMatch(ui.text(), /移動先にしたい要素を選んでください|本文の一部/);
+});
+
+test('a name from the page is checked again: only a short clean name of a control is shown', async () => {
+  const bad = ['x'.repeat(31), 'a\u202eb', 'a\nb', 'a\u0000b', ' a', 'a  b', '', 5, null, { toString: () => 'x' }, 'a\u200bb', 'a\ud800'];
+  for (const name of bad) {
+    const ui = await open();
+    ui.add('click');
+    ui.choose('b', undefined, { shape: 'button', name });
+    assert.deepEqual(ui.list(), ['クリック｜印1：ボタン'], 'rejected name: ' + JSON.stringify(name));
+  }
+  const ui = await open();
+  ui.add('click');
+  ui.choose('b', undefined, { shape: 'button', name: 'あ'.repeat(29) + '…' });
+  assert.deepEqual(ui.list(), ['クリック｜印1：ボタン「' + 'あ'.repeat(29) + '…」']);
+  // Page text is never shown for a heading, a section or a link, even if one is sent.
+  for (const shape of ['heading', 'section', 'link', 'other', 'unknown', undefined]) {
+    const again = await open();
+    again.add('scroll');
+    again.choose('p', undefined, { shape, name: '受付番号 R-1' });
+    assert.doesNotMatch(again.text(), /R-1/, String(shape));
+    assert.match(again.list()[0], /^スクロール｜印1：(見出し|区画|リンク|要素)$/);
+  }
+  // Receipt displays are body text: no name, only the role.
+  const receipt = await open();
+  for (const role of ['key', 'receipt']) {
+    receipt.$('webKind').value = role;
+    receipt.$('webPick').onclick();
+    receipt.point('shown', role, { shape: 'other', name: 'R-12345' });
+  }
+  const legacy = receipt.$('webMappings').children.map(x => x.textContent);
+  assert.deepEqual(legacy, ['印1：受付の行キー：指定済み', '印2：受付番号：指定済み']);
+});
+
+test('the former controls show the mark and kind of what they chose', async () => {
+  const ui = await open();
+  ui.$('webPick').onclick();
+  ui.point('field', 'text', { shape: 'input', name: '品名' });
+  assert.deepEqual(ui.$('webMappings').children.map(x => x.textContent), ['1列目 → 印1：入力欄「品名」']);
 });

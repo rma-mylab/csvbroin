@@ -37,6 +37,7 @@ async function ui(viewer, panelUrl, command, value) {
         select => select.getClientRects().length).length,
       list: [...root.querySelectorAll('button[data-workflow-selected]')].map(button => button.textContent),
       detail: (details[0]?.textContent ?? ''),
+      text: root.textContent,
       problem: root.querySelector('.workflow-problem')?.textContent ?? '',
       nextStatus: root.querySelector('[data-workflow-next-status]')?.textContent ?? '',
       canReview: [...root.querySelectorAll('button')].some(button => button.textContent === '実行前確認へ' && !button.disabled),
@@ -46,9 +47,40 @@ async function ui(viewer, panelUrl, command, value) {
   }, { panelUrl, command, value });
 }
 
+// The marks the page shows for the chosen elements (an open shadow layer owned by csvbroin).
+export const readPageMarks = page => page.evaluate(() => [...document.documentElement.children]
+  .filter(node => node.hasAttribute?.('data-csvbroin-marks'))
+  .flatMap(host => [...host.shadowRoot.querySelectorAll('[data-mark]')].map(box => {
+    const r = box.getBoundingClientRect();
+    return { mark: box.dataset.mark, text: box.textContent, shown: getComputedStyle(box).display !== 'none',
+      rect: [r.left, r.top, r.width, r.height].map(Math.round) };
+  })));
+// expected: { selector: 'mark number' }. An element on screen must carry exactly that
+// mark on top of its own box; an element off screen shows none; nothing else is marked.
+export async function expectPageMarks(page, until, expected, message) {
+  const sample = async () => ({ found: await readPageMarks(page), real: await page.evaluate(selectors => selectors.map(selector => {
+    const r = document.querySelector(selector).getBoundingClientRect();
+    return { rect: [r.left, r.top, r.width, r.height].map(Math.round),
+      visible: r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight };
+  }), Object.keys(expected)) });
+  const near = (a, b) => a.every((value, index) => Math.abs(value - b[index]) <= 1);
+  try {
+    await until(async () => {
+      const { found, real } = await sample();
+      return found.length === Object.keys(expected).length && Object.values(expected).every((number, index) => {
+        const mark = found.find(item => item.mark === number);
+        return mark && mark.text === '印' + number && (real[index].visible ? mark.shown && near(mark.rect, real[index].rect) : !mark.shown);
+      });
+    }, message);
+  } catch (error) {
+    throw Error(error.message + ': ' + JSON.stringify(await sample()));
+  }
+}
+
 export async function verifyCombinedWorkflowUi({ viewer, panelUrl, page, until, buttonSelector, rejectedSelector, scrollSelector, readEffects }) {
   const get = () => ui(viewer, panelUrl);
   const click = name => ui(viewer, panelUrl, 'button', name);
+  const select = index => ui(viewer, panelUrl, 'select', index);
   const add = async kind => {
     await click('＋手順を追加');
     await ui(viewer, panelUrl, 'kind', kind);
@@ -56,6 +88,7 @@ export async function verifyCombinedWorkflowUi({ viewer, panelUrl, page, until, 
     assert.equal(state.details, 1);
     assert.equal(state.columnSelectors, 0);
   };
+  let state;
   const startPicker = async (first = false) => {
     const starting = await ui(viewer, panelUrl, 'pick');
     if (first) assert.match(starting.pickStatus, /タブ・ページを確認しています/);
@@ -83,12 +116,17 @@ export async function verifyCombinedWorkflowUi({ viewer, panelUrl, page, until, 
   await until(async () => { const state = await get(); return state?.canPick && state.pickStatus.includes('対象外'); },
     'native workflow rejected target did not explain and re-enable selection');
   assert.deepEqual(await readEffects(), [], 'a rejected selection must not activate the submit button');
+  const targetBefore = await page.locator(buttonSelector).evaluate(el => el.outerHTML);
   await choose(buttonSelector);
   assert.match((await get()).pickStatus, /対象を選びました/);
   console.log('COMBO_WEB_PICK_UI_PASS: inline progress, rejected submit without effects, reselect on the same step');
   const first = (await get()).list[0];
   assert.match(first, /クリック/);
   assert.doesNotMatch(first, /対象の欄を選択/);
+  // Number, kind and the button's own caption, in the list and on the page.
+  assert.equal(first, 'クリック｜印1：ボタン「詳細を表示」');
+  await expectPageMarks(page, until, { [buttonSelector]: '1' }, 'the chosen button does not carry mark 1 on the page');
+  assert.equal(await page.locator(buttonSelector).evaluate(el => el.outerHTML), targetBefore, 'marking changed the target element itself');
 
   await add('scroll');
   await startPicker();
@@ -97,9 +135,64 @@ export async function verifyCombinedWorkflowUi({ viewer, panelUrl, page, until, 
     !await page.evaluate(() => [...document.documentElement.children].some(node => node.style?.cursor === 'crosshair')),
   'workflow picker did not cancel');
   assert.equal((await get()).list[0], first, 'cancellation changed an unrelated configured step');
+  await expectPageMarks(page, until, { [buttonSelector]: '1' }, 'cancelling a selection must keep the earlier mark');
+
+  // The marks only look: hit-testing, typing and scrolling work as without them.
+  // (The selection cover is gone after the cancel above.)
+  const buttonId = await page.locator(buttonSelector).evaluate(el => el.id);
+  assert.equal(await page.evaluate(selector => {
+    const r = document.querySelector(selector).getBoundingClientRect();
+    return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.id;
+  }, buttonSelector), buttonId, 'a mark must not be hit instead of the page element');
+  const field = await page.locator('#case').boundingBox();
+  assert(field);
+  await page.mouse.click(field.x + field.width / 2, field.y + field.height / 2);
+  await page.keyboard.type('xyz');
+  assert.equal(await page.locator('#case').inputValue(), 'xyz', 'typing next to a mark must reach the field');
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'case');
+  await page.locator('#case').fill('');
+  await page.mouse.wheel(0, 300);
+  await until(async () => (await page.evaluate(() => scrollY)) > 0, 'the page did not scroll with a mark showing');
+  await expectPageMarks(page, until, { [buttonSelector]: '1' }, 'the mark did not follow the page when it scrolled');
+  await page.evaluate(() => scrollTo(0, 0));
+  await expectPageMarks(page, until, { [buttonSelector]: '1' }, 'the mark did not follow the page back to the top');
+  assert.deepEqual(await readEffects(), [], 'typing and scrolling beside a mark must not operate the page');
 
   await choose(scrollSelector);
   assert.deepEqual(await readEffects(), [], 'choosing click and scroll targets must have no page effects');
+  // Choosing the element is the whole scroll setting, and no page text is shown for it.
+  state = await get();
+  assert.equal(state.list[1], 'スクロール｜印2：区画');
+  assert.match(state.detail, /移動先：選んだ要素が画面の中央に来るまで移動します。/);
+  assert.doesNotMatch(state.text, /スクロール対象/);
+  await expectPageMarks(page, until, { [buttonSelector]: '1', [scrollSelector]: '2' }, 'both marks must show their own numbers');
+
+  // Selecting again moves the same number; what is typed in a field never reaches the panel.
+  const scope = { viewer, panelUrl, page, until };
+  await page.locator('#case').fill('LEAK-VALUE-1');
+  await select(1);
+  await selectTarget(scope, '#case');
+  state = await get();
+  assert.equal(state.list[1], 'スクロール｜印2：入力欄「依頼番号」');
+  assert(!state.text.includes('LEAK-VALUE-1'), 'a typed value reached the panel');
+  await expectPageMarks(page, until, { [buttonSelector]: '1', '#case': '2' }, 'selecting again did not move mark 2');
+  await page.locator('#case').fill('');
+  await select(1);
+  await selectTarget(scope, scrollSelector);
+  assert.equal((await get()).list[1], 'スクロール｜印2：区画');
+  await expectPageMarks(page, until, { [buttonSelector]: '1', [scrollSelector]: '2' }, 'selecting again did not move mark 2 back');
+
+  // A refused selection keeps the former target, its mark and its name.
+  await page.locator(rejectedSelector).scrollIntoViewIfNeeded();
+  await select(0);
+  await startPicker();
+  const refused = await page.locator(rejectedSelector).boundingBox();
+  assert(refused);
+  await page.mouse.dblclick(refused.x + refused.width / 2, refused.y + refused.height / 2);
+  await until(async () => (await get())?.pickStatus.includes('以前に選んだ対象のまま'), 'a refused re-selection was not explained');
+  assert.equal((await get()).list[0], first);
+  await expectPageMarks(page, until, { [buttonSelector]: '1', [scrollSelector]: '2' }, 'a refused selection changed the marks');
+  assert.deepEqual(await readEffects(), [], 'a refused re-selection must not activate the submit button');
   await click('実行前確認へ');
   await until(async () => (await get())?.active === '実行前確認', 'configured steps did not reach explicit review');
   assert.deepEqual(await readEffects(), [], 'review without an explicit start must not operate the page');
@@ -114,6 +207,7 @@ async function startSelection({ viewer, panelUrl, page, until }) {
 }
 async function selectTarget(scope, selector) {
   const { viewer, panelUrl, page, until } = scope;
+  await page.locator(selector).scrollIntoViewIfNeeded();
   await startSelection(scope);
   const box = await page.locator(selector).boundingBox();
   assert(box, 'the synthetic target is not visible: ' + selector);
@@ -147,12 +241,17 @@ export async function verifyCombinedReselection({ act, ...scope }) {
 
   await add('fill', 'A');
   await selectTarget(scope, '#case');
+  assert.match((await get()).list[0], /^入力｜印1：入力欄「依頼番号」 ← A列/);
+  await expectPageMarks(page, until, { '#case': '1' }, 'the first target did not get mark 1');
   await add('click');
   await selectTarget(scope, '#next');
+  assert.equal((await get()).list[1], 'クリック｜印2：ボタン「詳細を表示」');
+  await expectPageMarks(page, until, { '#case': '1', '#next': '2' }, 'the second target did not get mark 2');
   assert((await get()).canReview);
   await act('click', 'webCancel');
   await until(async () => (await get())?.list.length === 2 && (await get()).list.every(step => step.includes('選び直しが必要')),
     'stopped steps still look configured');
+  await until(async () => (await readPageMarks(page)).length === 0, 'a stopped selection left marks on the page');
   let state = await get();
   assert.match(state.list[0], /^入力.*A列/);
   assert.match(state.list[1], /^クリック/);
@@ -160,18 +259,29 @@ export async function verifyCombinedReselection({ act, ...scope }) {
   assert.match(state.nextStatus, /選び直しが必要な手順：1、2/);
 
   await select(0);
+  await page.locator('#attempt').fill('LEAK-ATTEMPT'); // A typed value must never reach the panel.
   await selectTarget(scope, '#attempt');
+  state = await get();
+  assert.match(state.list[0], /^入力｜印1：入力欄「試行キー」 ← A列/);
+  assert(!state.text.includes('LEAK-ATTEMPT'), 'a typed value reached the panel');
+  await expectPageMarks(page, until, { '#attempt': '1' }, 'mark 1 did not show on the re-selected field');
+  await page.locator('#attempt').fill('');
   await selectTarget(scope, '#case'); // Same step and column, new field.
+  assert.match((await get()).list[0], /^入力｜印1：入力欄「依頼番号」 ← A列/, 'the same step keeps its number');
+  await expectPageMarks(page, until, { '#case': '1' }, 'mark 1 did not move to the new field');
   assert.match((await get()).nextStatus, /選び直しが必要な手順：2。/);
   await select(1);
   await selectTarget(scope, '#next');
+  await expectPageMarks(page, until, { '#case': '1', '#next': '2' }, 'the second target did not get its own mark again');
   await startSelection(scope);
   await click('対象選択を取り消す');
   await until(async () => (await get())?.pickStatus.includes('以前に選んだ対象のまま'), 'cancelled re-selection was not explained');
   assert((await get()).canReview, 'a cancelled re-selection must keep the former target');
+  await expectPageMarks(page, until, { '#case': '1', '#next': '2' }, 'a cancelled re-selection changed the marks');
   await selectTarget(scope, '#other');
   await add('click');
   await selectTarget(scope, '#removed');
+  await expectPageMarks(page, until, { '#case': '1', '#other': '2', '#removed': '3' }, 'marks after the third target');
   await click('実行前確認へ');
   await until(async () => (await get())?.active === '実行前確認', 'selected again but could not review');
   await click('操作設定に戻る');
@@ -184,14 +294,29 @@ export async function verifyCombinedReselection({ act, ...scope }) {
   // The page must have released the deleted step's element.
   await add('click');
   await selectTarget(scope, '#removed');
+  // The deleted step's number 3 is not given to the new target.
+  assert.equal((await get()).list[2], 'クリック｜印4：ボタン「removed」');
+  await expectPageMarks(page, until, { '#case': '1', '#other': '2', '#removed': '4' }, 'a new target must not take a deleted target\'s number');
   await click('この手順を削除');
   assert.equal((await get()).list.length, 2);
+  // The page still shows the deleted step's mark until the review reports the list.
   await click('実行前確認へ');
+  await expectPageMarks(page, until, { '#case': '1', '#other': '2' }, 'the review did not remove the deleted step\'s mark');
   await act('click', 'webPrepare');
   await until(async () => (await act())?.start, 'reviewed steps were not ready');
   assert.deepEqual(await effects(), untouched, 'nothing may run before the explicit start');
+  // Marks are gone before the first operation. Note what is on screen at each operation.
+  await page.evaluate(() => {
+    window.marksAtOperation = [];
+    const count = () => [...document.documentElement.children].filter(node => node.hasAttribute('data-csvbroin-marks')).length;
+    document.addEventListener('click', () => window.marksAtOperation.push(['click', count()]), true);
+    document.addEventListener('input', () => window.marksAtOperation.push(['input', count()]), true);
+  });
   await act('click', 'webStart');
   await until(async () => (await act())?.status.includes('指定した操作が終了'), 'reselected workflow did not finish');
+  const atOperation = await page.evaluate(() => window.marksAtOperation);
+  assert(atOperation.length >= 2 && atOperation.every(([, marks]) => marks === 0), 'a mark was still on the page during an operation: ' + JSON.stringify(atOperation));
+  assert.deepEqual(await readPageMarks(page), [], 'marks remain after the run');
   assert.deepEqual(await effects(), { clicks: ['other'], case: 'SAMPLE-003', attempt: '' },
     'only the last selected targets of the listed steps may be operated');
   state = await get();
@@ -312,6 +437,9 @@ export async function prepareCombinedInvalidCell({ viewer, panelUrl, page, until
   assert(box);
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
   await until(async () => (await ui(viewer, panelUrl))?.list.some(step => /選択肢/.test(step)), 'column C did not map');
+  const shown = await ui(viewer, panelUrl);
+  assert(shown.list.some(step => /^入力｜印1：選択肢「地区」 ← C列/.test(step)), 'the select was not named by its label: ' + shown.list);
+  assert.doesNotMatch(shown.text, /北|南|空欄/, 'a choice of the select reached the panel');
   await selectTarget({ viewer, panelUrl, page, until }, '#note');
   assert((await ui(viewer, panelUrl)).list.some(step => /複数行入力欄/.test(step)), 'the same step did not take a new field');
   await selectTarget({ viewer, panelUrl, page, until }, '#region');

@@ -12,10 +12,70 @@
     s.shield?.remove();
     s.pick = s.shield = null;
   }
+  // Marks only show which element was chosen for which step. They sit in one
+  // fixed, click-through layer of their own (never inside the page's own
+  // elements), change nothing on the target, and are gone before the page is
+  // operated and on every way the session can end.
+  function clearMarks(s) {
+    if (s.markFrame) cancelAnimationFrame(s.markFrame);
+    s.markFrame = 0;
+    try { s.markHost?.remove(); } catch {}
+    s.markHost = null;
+  }
+  function renderMarks(s) {
+    clearMarks(s);
+    if (s !== live || s.marksOff) return;
+    const groups = new Map();
+    for (const mapped of [...s.fields.values(), ...s.actions.values()]) {
+      if (!(Number.isSafeInteger(mapped.mark) && mapped.mark > 0 && mapped.mark < 100)) continue;
+      groups.set(mapped.el, [...(groups.get(mapped.el) ?? []), mapped.mark].sort((a, b) => a - b));
+    }
+    if (!groups.size) return;
+    const host = document.createElement('div');
+    host.setAttribute('data-csvbroin-marks', '');
+    for (const [name, value] of [['position', 'fixed'], ['inset', '0'], ['pointer-events', 'none'], ['z-index', '2147483646'],
+      ['display', 'block'], ['visibility', 'visible'], ['opacity', '1'], ['margin', '0'], ['padding', '0'], ['border', '0'],
+      ['background', 'none'], ['transform', 'none'], ['overflow', 'visible']]) host.style.setProperty(name, value, 'important');
+    const root = host.attachShadow({ mode: 'open' });
+    const items = [...groups].map(([el, numbers]) => {
+      const box = document.createElement('div'), badge = document.createElement('span');
+      Object.assign(box.style, { position: 'fixed', display: 'none', pointerEvents: 'none', boxSizing: 'border-box',
+        border: '2px dashed #923809', margin: '0', padding: '0' });
+      Object.assign(badge.style, { position: 'absolute', left: '-2px', top: '-22px', pointerEvents: 'none', font: 'bold 13px/18px sans-serif',
+        color: '#fff', background: '#923809', padding: '0 6px', borderRadius: '4px', whiteSpace: 'nowrap' });
+      badge.textContent = '印' + numbers.join('・');
+      box.dataset.mark = numbers.join(',');
+      box.append(badge);
+      root.append(box);
+      return { el, box, rect: '' };
+    });
+    document.documentElement.append(host);
+    s.markHost = host;
+    const place = () => {
+      if (s !== live || s.markHost !== host) return;
+      for (const item of items) {
+        let show = item.el.isConnected;
+        const r = show ? item.el.getBoundingClientRect() : null;
+        if (r && (r.width <= 0 || r.height <= 0 || r.right <= 0 || r.bottom <= 0 || r.left >= innerWidth || r.top >= innerHeight)) show = false;
+        const next = show ? [r.left, r.top, r.width, r.height].join() : '';
+        if (next === item.rect) continue;
+        item.rect = next;
+        if (!show) { item.box.style.display = 'none'; continue; }
+        Object.assign(item.box.style, { display: 'block', left: r.left + 'px', top: r.top + 'px',
+          width: r.width + 'px', height: r.height + 'px' });
+        // Keep the badge on screen when the element starts at the top edge.
+        item.box.firstChild.style.top = r.top < 24 ? '2px' : '-22px';
+      }
+      s.markFrame = requestAnimationFrame(place);
+    };
+    place();
+  }
   function dispose(s) {
     if (s !== live) return;
     live = null;
-    s.life.abort(); s.manual?.abort(); s.observer?.disconnect(); s.actions.clear();
+    s.life.abort(); s.manual?.abort(); s.observer?.disconnect();
+    clearMarks(s);
+    s.actions.clear();
     releasePick(s);
     s.fields.clear();
     s.rows = null;
@@ -67,12 +127,15 @@
     return true;
   }
   // A repick keeps the former element until the new one is accepted.
-  function pointing(s,column,role='input',repick=false) {
+  function pointing(s,column,role='input',repick=false,mark=null) {
     const input=role==='input', mappings=input?s.fields:s.actions;
     if (!valid(s) || s.pendingPick || !['input','click','scroll','register','key','receipt','state','nonce','echo'].includes(role) ||
         !(input?Number.isSafeInteger(column)&&column>0:typeof column==='string'&&/^[1-9][0-9]?$/.test(column)) ||
-        mappings.has(column)!==repick || (!repick && s.fields.size+s.actions.size>=30)) return finish(s,'target');
+        mappings.has(column)!==repick || (!repick && s.fields.size+s.actions.size>=30) ||
+        !(Number.isSafeInteger(mark) && mark>0 && mark<100)) return finish(s,'target');
     const former=mappings.get(column);
+    // Each mark number belongs to one target; a new target never takes another's.
+    if ([...s.fields.values(),...s.actions.values()].some(other=>other!==former && other.mark===mark)) return finish(s,'target');
     const identify=node=>input?identity(node):actionElement(node,role);
     releasePick(s);
     s.pendingPick = true;
@@ -113,13 +176,17 @@
           s.port.postMessage({ kind: 'rejected', column });
           return;
         }
+        field.mark = mark;
         mappings.set(column, field);
+        renderMarks(s);
+        const shown = describeTarget(field.el, role);
         // Keep covering the page until the next mapping or an explicit
         // row write, including the rest of this click/double-click gesture.
         s.pendingPick = false;
         outline.style.display = 'none';
         shield.style.cursor = 'default';
-        s.port.postMessage({ kind: 'mapped', column, field: input ? field.field : role });
+        s.port.postMessage({ kind: 'mapped', column, field: input ? field.field : role,
+          shape: shown.shape, ...(shown.name ? { name: shown.name } : {}) });
       }, options);
     }
     window.addEventListener('keydown', event => {
@@ -220,6 +287,9 @@
   async function fill(s, position) {
     if (!s.rows || s.filling || position !== s.position || !s.rows[position - 1]) return finish(s, 'context');
     s.filling = true;
+    // The page is about to be operated: no mark may remain, and none is drawn again.
+    s.marksOff = true;
+    clearMarks(s);
     releasePick(s);
     const row = s.rows[position - 1], sent = new Set();
     const wf=s.workflow, plan=wf?wf.steps:row.map(([column])=>({kind:'input',column}));
@@ -358,10 +428,15 @@
       try {
         if (m?.action === 'begin' && !s.url && typeof m.url === 'string') {
           s.url = m.url;
-          pointing(s,m.column,m.role);
+          pointing(s,m.column,m.role,false,m.mark);
         } else if (m?.action === 'select' && s.url && !s.pendingPick && !s.rows) {
           if (!retain(s,m.keep)) return finish(s,'target');
-          pointing(s,m.column,m.role,m.repick);
+          renderMarks(s);
+          pointing(s,m.column,m.role,m.repick,m.mark);
+        } else if (m?.action === 'keep' && s.url && !s.pendingPick && !s.rows) {
+          // The panel's review: release whatever its steps no longer use, marks included.
+          if (!retain(s,m.keep)) return finish(s,'target');
+          renderMarks(s);
         }
         else if (m?.action === 'cancel-pick' && !s.rows) {
           s.pendingPick=false; releasePick(s); s.port.postMessage({kind:'pick-cancelled'});
