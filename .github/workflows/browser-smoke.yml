@@ -54,6 +54,17 @@ jobs:
         run: npm run test:browser
       - name: Run combined verification unit tests
         run: npm run test:combined
+      # Ubuntu blocks the Chromium sandbox for unpackaged builds. Keep the sandbox on
+      # and allow user namespaces for this one test binary on the disposable runner:
+      # https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md
+      - name: Allow the Chromium sandbox for the pinned test browser
+        run: |
+          chrome="$(node -p "require('playwright').chromium.executablePath()")"
+          test -x "$chrome"
+          printf '%s\n' 'abi <abi/4.0>,' 'include <tunables/global>' \
+            "profile csvbroin-test-chromium \"$chrome\" flags=(unconfined) {" '  userns,' '}' |
+            sudo tee /etc/apparmor.d/csvbroin-test-chromium
+          sudo apparmor_parser -r /etc/apparmor.d/csvbroin-test-chromium
       - name: Test unpacked combined private verification ZIP
         env:
           CSVBROIN_COMBINED: '1'
