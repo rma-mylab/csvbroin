@@ -10,6 +10,7 @@ import { chromium } from 'playwright';
 import { buildOfflineRegistrationCheck } from './offline-registration-kit.mjs';
 import { buildCombinedCheck } from './combined-check-kit.mjs';
 import { comboSites, comboFixture, verifyComboWeb } from './combined-web.mjs';
+import {createReceiptFixture,receiptPath} from './combined-web-receipt-fixture.mjs';
 const combined = process.env.CSVBROIN_COMBINED === '1';
 
 const tmp = await mkdtemp(join(tmpdir(), 'csvbroin-offline-registration-'));
@@ -68,9 +69,13 @@ try {
   });
   context.setDefaultTimeout(15000);
   const outside = [], errors = [];
+  const receiptFixture = combined ? createReceiptFixture() : null;
   await context.route(/^https?:/, route => {
     const request = route.request();
-    if (combined && request.method() === 'GET' && comboSites.includes(new URL(request.url()).origin))
+    const url = new URL(request.url());
+    if (receiptFixture && comboSites.includes(url.origin) && [receiptPath,'/mock-accept'].includes(url.pathname))
+      return receiptFixture.routeRequest(route);
+    if (combined && request.method() === 'GET' && comboSites.includes(url.origin))
       return route.fulfill({ contentType: 'text/html; charset=utf-8', body: comboFixture });
     outside.push(request.url());
     return route.abort();
@@ -254,10 +259,10 @@ try {
     const granted = workers.find(entry => entry.granted)?.worker;
     assert(granted);
     const grantedOrigin = 'chrome-extension://' + new URL(granted.url()).hostname + '/';
-    await verifyComboWeb({ context, ungranted: act, grantedOrigin, csv, until });
+    await verifyComboWeb({ context, ungranted: act, grantedOrigin, csv, until, receiptFixture });
     assert.deepEqual(outside, []);
     assert.deepEqual(errors, []);
-    console.log('COMBO_ZIP_PASS: unpacked kit, shared CSV, both modes, no outside requests or target submission');
+    console.log('COMBO_ZIP_PASS: unpacked kit, shared CSV, both modes, no outside requests or non-fixture submission');
   }
 } finally {
   await context?.close();
