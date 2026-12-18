@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 
-// Called by the final ZIP's existing Windows browser session. The registered
-// grip is the real native side-panel document, never the viewer tab itself.
+// Called by the final ZIP's existing Windows browser session. It drives
+// the real native side-panel document, never the viewer tab itself.
 async function ui(viewer, command, value) {
   return viewer.evaluate(({ command, value }) => {
     const side = chrome.extension.getViews().filter(entry => entry !== window && entry.location.href === location.href);
@@ -22,6 +22,7 @@ async function ui(viewer, command, value) {
     const details = root.querySelectorAll('section[aria-label="選択中の手順の設定"]');
     return {
       active: root.querySelector('[aria-current="step"]')?.textContent.trim(),
+      dataAbsent: side[0].document.getElementById('workspace')?.hidden === true,
       details: details.length,
       columnSelectors: [...details].flatMap(detail => [...detail.querySelectorAll('select')]).filter(
         select => select.getClientRects().length).length,
@@ -56,6 +57,7 @@ export async function verifyCombinedWorkflowUi({ viewer, page, until, buttonSele
   };
   await until(async () => (await get())?.active === '操作設定', 'final ZIP did not mount native workflow setup');
   assert.deepEqual((await get()).list, []);
+  assert((await get()).dataAbsent, 'the click-only/scroll-only smoke must start without CSV');
   await add('click');
   await choose(buttonSelector);
   const first = (await get()).list[0];
@@ -78,12 +80,18 @@ export async function verifyCombinedWorkflowUi({ viewer, page, until, buttonSele
   console.log('COMBO_FINAL_WORKFLOW_PASS: native ZIP panel, click and scroll require no CSV column, cancel keeps another step, review applies no effects');
 }
 
-export async function verifyCombinedWorkflowCellReturn({ viewer, until, readSelectedCell, rowNumber, columnNumber, readEffects }) {
+export async function verifyCombinedWorkflowCellReturn({ viewer, until, rowNumber, columnNumber, readEffects }) {
   await until(async () => (await ui(viewer))?.active === '実行前確認', 'workflow did not show a row/column issue');
   await ui(viewer, 'button', '該当セルへ戻る');
   await until(async () => {
-    const selected = await readSelectedCell();
-    return selected?.rowNumber === rowNumber && selected?.columnNumber === columnNumber;
+    return await viewer.evaluate(({ rowNumber, columnNumber }) => {
+      const side = chrome.extension.getViews().filter(entry => entry !== window && entry.location.href === location.href);
+      if (side.length !== 1 || side[0].document.getElementById('dataPane')?.hidden) return false;
+      const panel = side[0].document;
+      const selected = panel.querySelector('#grid td.current button');
+      return selected != null && selected === panel.activeElement &&
+        selected.getAttribute('aria-label')?.startsWith(rowNumber + '行・' + columnNumber + '列 ');
+    }, { rowNumber, columnNumber });
   }, 'workflow did not return to the exact input cell');
   assert.deepEqual(await readEffects(), [], 'returning to an input cell must not touch the website');
   console.log('COMBO_FINAL_CELL_RETURN_PASS: preflight report returns to exact data cell with no page effects');
