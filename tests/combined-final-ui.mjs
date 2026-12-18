@@ -37,11 +37,13 @@ async function ui(viewer, command, value) {
       list: [...root.querySelectorAll('button[data-workflow-selected]')].map(button => button.textContent),
       detail: (details[0]?.textContent ?? ''),
       problem: root.querySelector('.workflow-problem')?.textContent ?? '',
+      pickStatus: root.querySelector('[data-workflow-pick-status]')?.textContent ?? '',
+      canPick: [...root.querySelectorAll('[data-workflow-pick]')].some(button => !button.disabled && button.getClientRects().length),
     };
   }, { command, value });
 }
 
-export async function verifyCombinedWorkflowUi({ viewer, page, until, buttonSelector, scrollSelector, readEffects }) {
+export async function verifyCombinedWorkflowUi({ viewer, page, until, buttonSelector, rejectedSelector, scrollSelector, readEffects }) {
   const get = () => ui(viewer);
   const click = name => ui(viewer, 'button', name);
   const add = async kind => {
@@ -51,10 +53,12 @@ export async function verifyCombinedWorkflowUi({ viewer, page, until, buttonSele
     assert.equal(state.details, 1);
     assert.equal(state.columnSelectors, 0);
   };
-  const startPicker = async () => {
-    await ui(viewer, 'pick');
+  const startPicker = async (first = false) => {
+    const starting = await ui(viewer, 'pick');
+    if (first) assert.match(starting.pickStatus, /タブ・ページを確認しています/);
     await until(() => page.evaluate(() => [...document.documentElement.children].some(
       node => node.style?.cursor === 'crosshair')), 'native workflow selection did not enter picker');
+    await until(async () => (await get())?.pickStatus.includes('青い枠'), 'native workflow selection did not show the next action');
   };
   const choose = async selector => {
     await page.locator(selector).scrollIntoViewIfNeeded();
@@ -69,7 +73,16 @@ export async function verifyCombinedWorkflowUi({ viewer, page, until, buttonSele
   assert.deepEqual((await get()).list, []);
   assert((await get()).dataAbsent, 'the click-only/scroll-only smoke must start without CSV');
   await add('click');
+  await startPicker(true);
+  const rejected = await page.locator(rejectedSelector).boundingBox();
+  assert(rejected, 'the synthetic submit button must be visible');
+  await page.mouse.dblclick(rejected.x + rejected.width / 2, rejected.y + rejected.height / 2);
+  await until(async () => { const state = await get(); return state?.canPick && state.pickStatus.includes('対象外'); },
+    'native workflow rejected target did not explain and re-enable selection');
+  assert.deepEqual(await readEffects(), [], 'a rejected selection must not activate the submit button');
   await choose(buttonSelector);
+  assert.match((await get()).pickStatus, /対象を選びました/);
+  console.log('COMBO_WEB_PICK_UI_PASS: inline progress, rejected submit without effects, reselect on the same step');
   const first = (await get()).list[0];
   assert.match(first, /クリック/);
   assert.doesNotMatch(first, /対象の欄を選択/);
@@ -77,7 +90,7 @@ export async function verifyCombinedWorkflowUi({ viewer, page, until, buttonSele
   await add('scroll');
   await startPicker();
   await click('対象選択を取り消す');
-  await until(async () => !(await get())?.detail.includes('ページに枠が出た対象を選んでください。') &&
+  await until(async () => (await get())?.pickStatus.includes('取り消しました') &&
     !await page.evaluate(() => [...document.documentElement.children].some(node => node.style?.cursor === 'crosshair')),
   'workflow picker did not cancel');
   assert.equal((await get()).list[0], first, 'cancellation changed an unrelated configured step');
@@ -202,6 +215,10 @@ export async function prepareCombinedInvalidCell({ viewer, page, until, startChe
   assert(box);
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
   await until(async () => (await ui(viewer))?.list.some(step => /選択肢/.test(step)), 'column C did not map');
+  const assigned = await ui(viewer, 'pick');
+  assert.match(assigned.pickStatus, /このCSV列はすでに対応付けられています/);
+  assert(assigned.list.some(step => /選択肢/.test(step)), 'retrying an assigned column lost the existing mapping');
+  console.log('COMBO_WEB_PICK_ASSIGNED_PASS: selecting an assigned column explains why and keeps its mapping');
   await click('実行前確認へ');
   await startChecks();
   await until(async () => (await ui(viewer))?.problem.includes('2行目・3列目：'), 'Web preflight did not report row 2, column 3');

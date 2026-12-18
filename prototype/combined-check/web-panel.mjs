@@ -17,14 +17,41 @@ const notices = Object.freeze({
   receipt: '現在行のキーまたは今回分を識別できる確定表示がありません。登録せず停止しました。',
 });
 const labels = { text: '入力欄', textarea: '複数行入力欄', select: '選択肢', click:'クリック', scroll:'スクロール', register:'登録', key:'受付の行キー', receipt:'受付番号', state:'確定状態',nonce:'試行キー入力欄',echo:'確定応答の試行キー' };
-let live=null, needsReview=false, nextSlot=1, nextStep=1, preflightProblem=null;
+const pickNotices = Object.freeze({
+  checking: '対象のタブ・ページを確認しています。',
+  selecting: '同じChromeウィンドウのWebページで、青い枠が出る要素をクリックしてください。',
+  selected: '対象を選びました。',
+  rejected: 'この要素は対象外または選択済みです。別の要素を選び直してください。',
+  cancel: '対象の選択を取り消しました。',
+  permission: '対象はHTTP(S)のWebページです。Chromeのサイト許可を確認してください。',
+  panel: 'このサイドパネルのウィンドウを確認できません。対象を開いているChromeのツールバーから開き直してください。',
+  tab: '対象のタブ・ページを確認できません。対象ページを前面にして、読み込み後に選び直してください。',
+  connection: 'Webページへ接続できませんでした。対象ページを確認して選び直してください。',
+  context: 'タブ・ページ・接続が変わったため中止しました。対象ページを前面にして選び直してください。',
+  assigned: 'このCSV列はすでに対応付けられています。他の列を選ぶか、「中止」して対応付けをやり直してください。',
+  column: '先にCSVの転記元の列を選んでください。',
+  limit: '対象をこれ以上設定できません。「中止」して設定し直してください。',
+  busy: '別の操作中は対象を選べません。現在の処理を終了してから選び直してください。',
+});
+let live=null, needsReview=false, nextSlot=1, nextStep=1, preflightProblem=null, pickFeedback=null;
+function pickNotice(id, code) {
+  const text = Object.hasOwn(pickNotices, code) ? pickNotices[code] : pickNotices.context;
+  pickFeedback = { id, text };
+  return text;
+}
+function refusePick(id, code) {
+  const text = pickNotice(id, code);
+  say(text);
+  state();
+  return false;
+}
 const listeners=new Set(), emitted=()=> {
   const s=live, table=scenarioTableView();
   const problem = webCellReturnPosition(preflightProblem, table?.generation, table?.columns) ?
     { ...preflightProblem, message: notices[preflightProblem.code] } : null;
   const snapshot={steps:s?.entries?.map(x=>({id:x.id,kind:x.kind==='input'?'fill':x.kind,
     columnId:x.kind==='input'?x.map:undefined,targetLabel:labels[x.field]}))??[],
-    stage:s?.stage??null,pickingStepId:s?.pickingId??null,target:s?.lastTarget??null,allowRegister:true,problem};
+    stage:s?.stage??null,pickingStepId:s?.pickingId??null,target:s?.lastTarget??null,allowRegister:true,problem,pickFeedback};
   for (const fn of listeners) { try { fn(snapshot); } catch {} }
 };
 const role = () => $('webKind').value;
@@ -95,8 +122,11 @@ function finish(code, message) {
   if (code === 'unknown' || code === 'partial') needsReview = true;
   s?.port?.disconnect();
   lock(false);
+  const selecting = s?.pickingId != null;
+  if (!selecting) pickFeedback = null;
+  const pickText = selecting ? pickNotice(s.pickingId, code) : null;
   state();
-  if (s) say(message ?? (Object.hasOwn(notices, code) ? notices[code] : notices.unknown));
+  if (s) say(message ?? pickText ?? (Object.hasOwn(notices, code) ? notices[code] : notices.unknown));
 }
 function post(s, command) {
   try { s.port.postMessage(command); }
@@ -113,11 +143,15 @@ function read(s, message) {
   if (message?.kind === 'bound' && s.stage === 'binding' && typeof message.origin === 'string') {
     s.stage = 'selecting';
     s.origin = message.origin;
-    say('対象: ' + s.origin + '。対応する欄をクリックで指定してください。');
+    say(pickNotice(s.pickingId, 'selecting'));
   } else if (message?.kind==='pick-cancelled' && s.stage==='selecting') {
-    s.stage='mapping'; s.pickingId=null; s.lastTarget=null; say('対象の選択を取り消しました。');
+    say(pickNotice(s.pickingId, 'cancel'));
+    s.stage='mapping'; s.pickingId=null; s.lastTarget=null;
   } else if (message?.kind === 'rejected' && s.stage === 'selecting' && message.column === s.column) {
+    pickNotice(s.pickingId, 'rejected');
     s.stage = 'mapping';
+    s.pickingId=null;
+    s.lastTarget=null;
     say('この欄は対象外または重複です。選び直すか中止してください。');
   } else if (message?.kind === 'mapped' && s.stage === 'selecting' && message.column === s.column &&
       Object.hasOwn(labels, message.field)) {
@@ -125,6 +159,7 @@ function read(s, message) {
     if (['key','receipt','state','nonce','echo'].includes(s.pickRole)) s.evidence.set(s.pickRole,message.column);
     else s.entries.push({id:s.pickingId,kind:s.pickRole,map:message.column,field:message.field});
     s.lastTarget={id:s.pickingId,label:labels[message.field]};
+    pickNotice(s.pickingId, 'selected');
     s.pickingId=null;
     s.stage = 'mapping';
     say('欄を指定しました。ほかの列も割り当てるか、転記前の確認へ進めます。');
@@ -146,33 +181,34 @@ function read(s, message) {
   state();
 }
 async function pick(pickRole=role(),id='web-'+nextStep++,columnId=selected()) {
-  if (needsReview || $('webPane').hidden || !Object.hasOwn(labels,pickRole)&&pickRole!=='input') return false;
-  if (pickRole==='input' && (!Number.isSafeInteger(columnId)||columnId<1||live?.mapped.has(columnId))) return false;
-  if (pickRole!=='input' && nextSlot>99) return false;
+  if ($('webPane').hidden || !Object.hasOwn(labels,pickRole)&&pickRole!=='input') return false;
+  if (needsReview || (live && live.stage !== 'mapping')) return refusePick(id, 'busy');
+  if (pickRole==='input' && (!Number.isSafeInteger(columnId)||columnId<1)) return refusePick(id, 'column');
+  if (pickRole==='input' && live?.mapped.has(columnId)) return refusePick(id, 'assigned');
+  if (pickRole!=='input' && nextSlot>99) return refusePick(id, 'limit');
   const column=pickRole==='input'?columnId:String(nextSlot++);
   if (live) {
-    if (live.stage !== 'mapping' || live.mapped.has(column)) return;
     live.stage = 'selecting';
     live.column = column; live.pickRole=pickRole; live.pickingId=id; live.lastTarget=null;
+    say(pickNotice(id, 'selecting'));
     state();
-    say('対応する欄をクリックで指定してください。');
     return post(live, { action: 'select', column, role:pickRole });
   }
   const s={stage:'binding',column,pickRole,pickingId:id,position:1,mapped:new Map(),entries:[],evidence:new Map(),port:null};
   live = s;
   lock(true);
+  say(pickNotice(id, 'checking'));
   state();
-  say('現在の対象を確認しています。');
   try {
     s.port = chrome.runtime.connect({ name: 'combo-web-panel' });
     s.port.onDisconnect.addListener(() => {
       void chrome.runtime.lastError;
-      if (live === s) finish(inFlight(s) ? 'unknown' : 'context');
+      if (live === s) finish(inFlight(s) ? 'unknown' : s.pickingId != null ? 'connection' : 'context');
     });
     s.port.onMessage.addListener(message => read(s, message));
     const hint = await chrome.windows.getCurrent();
     if (live === s) post(s, { action: 'bind', hint: hint?.id, column, role:pickRole });
-  } catch { if (live === s) finish('context'); }
+  } catch { if (live === s) finish('connection'); }
 }
 $('webPick').onclick=()=>void pick();
 $('webKind').onchange=state;
@@ -195,7 +231,8 @@ window.csvbroinComboWorkflow=Object.freeze({
   },dismissProblem() {
     if (!live && preflightProblem) { preflightProblem = null; state(); }
   },cancelPick(){
-    if (live?.stage==='selecting') post(live,{action:'cancel-pick'});
+    if (live?.stage==='binding') finish('cancel');
+    else if (live?.stage==='selecting') post(live,{action:'cancel-pick'});
   },subscribe(fn) { listeners.add(fn); emitted(); return ()=>listeners.delete(fn); }
 });
 function stopEarly() { if (live?.stage === 'binding') finish('context'); }

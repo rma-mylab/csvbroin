@@ -18,8 +18,8 @@ export async function verifyComboWeb({ context, ungranted, grantedOrigin, csv, u
   assert.deepEqual(original, []);
   await a.bringToFront();
   await ungranted('click', 'webTab');
-  await ungranted('click', 'webPick');
-  await until(async () => (await ungranted()).webStatus.includes('サイト許可'), 'original ZIP did not reject missing site permission');
+  await ungranted('workflow-pick');
+  await until(async () => (await ungranted()).pickStatus.includes('サイト許可'), 'original ZIP did not explain missing site permission beside the picker');
   assert.deepEqual(await a.evaluate(() => window.comboEvents), []);
   console.log('COMBO_WEB_PERMISSION_PASS: original unpacked ZIP is ungranted; no site effects');
 
@@ -69,9 +69,9 @@ export async function verifyComboWeb({ context, ungranted, grantedOrigin, csv, u
     await first.bringToFront();
     await act('click','webTab');
     await verifyCombinedWorkflowUi({ viewer:view, page:first, until, buttonSelector:'#next',
-      scrollSelector:'#deep', readEffects:async() => [
+      rejectedSelector:'#submit', scrollSelector:'#deep', readEffects:async() => [
         ...((await first.locator('#details').textContent()) ? ['click'] : []),
-        ...(receiptFixture.counts().attempts ? ['register'] : []),
+        ...(receiptFixture.counts().attempts || receiptFixture.counts().blocked ? ['register'] : []),
       ] });
     assert.equal(await first.locator('#details').textContent(),'');
     await first.evaluate(()=>scrollTo(0,0));

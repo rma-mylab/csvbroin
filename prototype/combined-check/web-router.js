@@ -91,22 +91,22 @@ function createComboWebRouter({ panelUrl, isDemoBusy }) {
   }
   async function bind(s, hint, column, role) {
     if (isDemoBusy() || !pickValid(column,role)) throw Error('context');
-    const own = await panelWindow(s.port.sender, hint);
+    const own = await panelWindow(s.port.sender, hint).catch(() => { throw Error('panel'); });
     if (!live.has(s)) throw Error('context');
     s.windowId = own.windowId;
     s.panelDocument = own.documentId;
-    const tab = await active(s.windowId);
+    const tab = await active(s.windowId).catch(err => { throw Error(err?.message === 'permission' ? 'permission' : 'tab'); });
     if (!live.has(s) || [...live].some(other => other !== s && other.tabId === tab.tabId)) throw Error('context');
     Object.assign(s, tab);
     const probe = await chrome.scripting.executeScript({
       target: { tabId: s.tabId, frameIds: [0] }, func: () => location.href,
-    });
+    }).catch(() => { throw Error('connection'); });
     if (probe.length !== 1 || probe[0].frameId !== 0 || !probe[0].documentId || probe[0].result !== s.url) throw Error('context');
     s.documentId = probe[0].documentId;
     await bound(s);
     const injected = await chrome.scripting.executeScript({
       target: { tabId: s.tabId, documentIds: [s.documentId] }, files: ['combo-web-surface.js'],
-    });
+    }).catch(() => { throw Error('connection'); });
     if (injected.length !== 1 || injected[0].frameId !== 0 || injected[0].documentId !== s.documentId) throw Error('context');
     await bound(s);
     const page = chrome.tabs.connect(s.tabId, { documentId: s.documentId, name: 'combo-web-top' });
@@ -159,7 +159,10 @@ function createComboWebRouter({ panelUrl, isDemoBusy }) {
           s.stage = 'checking';
           await dispatch(s, { action: 'fill', position: m.position }, 'applying', 15000);
         } else finish(s, 'context');
-      } catch (err) { finish(s, err?.message === 'permission' ? 'permission' : 'context'); }
+      } catch (err) {
+        const code = err?.message;
+        finish(s, ['permission', 'panel', 'tab', 'connection'].includes(code) ? code : 'context');
+      }
     });
     return true;
   }
