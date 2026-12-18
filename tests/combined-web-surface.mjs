@@ -89,12 +89,15 @@ const tick = () => { const run = frames.filter(Boolean); frames = []; for (const
 vm.createContext(sandbox);
 vm.runInContext(code, sandbox);
 
+let latest = null;
 function connect() {
+  latest?.disconnects.forEach(fn => fn()); // The page serves one session at a time.
   const port = { name: 'combo-web-top', sender: { id: 'ext' }, sent: [], handlers: [], disconnects: [], disconnect() {} };
   port.postMessage = message => port.sent.push(structuredClone(message));
   port.onMessage = { addListener: fn => port.handlers.push(fn) };
   port.onDisconnect = { addListener: fn => port.disconnects.push(fn) };
   onConnect(port);
+  latest = port;
   port.say = message => { for (const fn of port.handlers) fn(message); };
   return port;
 }
@@ -285,7 +288,7 @@ async function fields(...list) {
 }
 const row = (...values) => values.map((text, index) => [index + 1, text]);
 const answer = async (port, kind) => {
-  for (let i = 0; i < 200 && !port.sent.some(x => x.kind === kind || x.kind === 'end'); i++) await new Promise(done => setTimeout(done, 5));
+  for (let i = 0; i < 200 && ![kind, 'end', 'refused'].includes(port.sent.at(-1)?.kind); i++) await new Promise(done => setTimeout(done, 5));
   return port.sent.at(-1);
 };
 async function run(port, ...rows) {
@@ -420,4 +423,41 @@ test('a page that moved on, or a stop in the middle of a row, gets no further in
   port.say({ action: 'fill', position: 1 });
   sandbox.location.href = 'https://a.invalid/p';
   assert.deepEqual([port.sent.at(-1).kind, field.value], ['end', '']);
+});
+
+test('a problem found by the check, or going back after it, keeps the chosen targets', async () => {
+  const field = new HTMLInputElement({ id: 'first' });
+  field.maxLength = 3;
+  const port = await fields(field), fill = { action: 'fill', position: 1 };
+  port.say({ action: 'preflight', rows: [row('ok'), row('long')] });
+  assert.deepEqual(port.sent.at(-1), { kind: 'refused', code: 'value', position: 2, columnId: 1 });
+  assert.equal(marksOnPage().length, 1);
+  port.say({ action: 'preflight', rows: [row('old')] });
+  port.say({ action: 'edit' });
+  assert.equal(marksOnPage().length, 1);
+  port.say({ action: 'preflight', rows: [row('new')] });
+  assert.equal(port.sent.at(-1).kind, 'checked');
+  port.say(fill);
+  await answer(port, 'filled');
+  assert.equal(field.value, 'new', 'only what was checked last is written');
+  close(port);
+  const early = await fields(new HTMLInputElement({ id: 'first' }));
+  early.say({ action: 'preflight', rows: [row('a')] });
+  early.say({ action: 'edit' });
+  early.say(fill);
+  assert.deepEqual([early.sent.at(-1).kind, onPage[0].value], ['end', ''], 'nothing runs without a new check');
+});
+
+test('a changed click or scroll target is refused with the number of its step', () => {
+  const port = connect();
+  begin(port);
+  gesture();
+  const { querySelector } = document;
+  document.querySelector = () => new Node('DIV', { id: 'deep' });
+  port.say(check);
+  document.querySelector = querySelector;
+  assert.deepEqual(port.sent.at(-1), { kind: 'refused', code: 'target', step: 1 });
+  port.say(check);
+  assert.equal(port.sent.at(-1).kind, 'checked');
+  close(port);
 });

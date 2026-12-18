@@ -117,10 +117,16 @@
     s.fields.clear();
     s.rows = null;
   }
-  function finish(s, code, issue = null) {
+  function finish(s, code) {
     if (s !== live) return;
     dispose(s);
-    try { s.port.postMessage({ kind: 'end', code, ...(issue ? { issue } : {}) }); } catch {}
+    try { s.port.postMessage({ kind: 'end', code }); } catch {}
+  }
+  // The check found a problem before anything was written: the chosen targets stay.
+  // issue is { step } or { position, columnId }.
+  function refuse(s, code, issue = {}) {
+    s.workflow = s.receiptGate = null;
+    s.port.postMessage({ kind: 'refused', code, ...issue });
   }
   function effectiveTarget(el) {
     return (el.getAttribute('formtarget') || el.form?.getAttribute('target') ||
@@ -291,10 +297,9 @@
     for (const [index, row] of rows.entries()) {
       const issue = { position: index + 1 };
       const code = checkRow(s, row, new Set(), issue);
-      if (code) {
-        finish(s, code, Number.isSafeInteger(issue.columnId) ? issue : null);
-        return false;
-      }
+      if (code === 'context') finish(s, 'navigated');
+      else if (code) refuse(s, code, issue);
+      if (code) return false;
     }
     return true;
   }
@@ -302,28 +307,26 @@
   const overwritten = s => [...s.fields.values()].filter(({ el }) => el.value !== '').length;
   function prepareWorkflow(s,m) {
     const wf=normalizeWebWorkflow(m.steps,m.rows,m.registration);
-    if (!valid(s) || s.pendingPick || s.rows || !wf.ok) return finish(s,wf.code??'target');
-    for (const op of wf.steps) {
-      if (op.kind==='input') {
-        if (!s.fields.has(op.column)) return finish(s,'target');
-      } else {
-        const mapped=s.actions.get(op.target);
-        if (!sameAction(mapped) || mapped.role!==op.kind) return finish(s,'target');
-      }
+    if (!valid(s) || s.pendingPick || s.rows) return finish(s,valid(s)?'context':'navigated');
+    if (!wf.ok) return refuse(s,wf.code);
+    for (const [index,op] of wf.steps.entries()) {
+      const mapped=op.kind==='input'?null:s.actions.get(op.target);
+      if (op.kind==='input' ? !s.fields.has(op.column) : !sameAction(mapped) || mapped.role!==op.kind)
+        return refuse(s,'target',{step:index+1});
     }
     s.workflow=wf;
     if (wf.registration) {
       const refs=[['keyTarget','key'],['receiptTarget','receipt'],['stateTarget','state'],['nonceTarget','nonce'],['echoTarget','echo']];
-      if (refs.some(([k,role])=>s.actions.get(wf.registration[k])?.role!==role)) return finish(s,'receipt');
+      if (refs.some(([k,role])=>s.actions.get(wf.registration[k])?.role!==role)) return refuse(s,'receipt');
       const submit=wf.steps.find(x=>x.kind==='register');
       const nonce=s.actions.get(wf.registration.nonceTarget);
       if (!sameSubmitForm(s,wf,s.actions.get(submit?.target),nonce) || nonce.el.value!=='' ||
-          (nonce.el.maxLength>=0 && nonce.el.maxLength<32)) return finish(s,'receipt');
+          (nonce.el.maxLength>=0 && nonce.el.maxLength<32)) return refuse(s,'receipt');
       const baseline=snapshot(s);
       if (!baseline || !((baseline.rowKey===''&&baseline.receiptId==='') ||
           (baseline.rowKey.trim()&&baseline.receiptId.trim())) ||
           baseline.confirmed || wf.rows.some(row=>row.find(([col])=>col===wf.registration.keyColumn)?.[1]===baseline.rowKey))
-        return finish(s,'receipt');
+        return refuse(s,'receipt');
       s.receiptGate=createReceiptGate();
     }
     if (!preflightRows(s, wf.rows)) return;
@@ -510,6 +513,10 @@
             renderMarks(s);
           }
           uncover(s); s.port.postMessage({kind:'pick-cancelled',id:m.id});
+        }
+        else if (m?.action === 'edit' && s.rows && !s.filling && s.position === 1) {
+          // Back to the settings after the check. The targets stay.
+          s.rows = s.workflow = s.receiptGate = null;
         }
         else if (m?.action === 'workflow') prepareWorkflow(s,m);
         else if (m?.action === 'receipt') void waitReceipt(s,m.position);

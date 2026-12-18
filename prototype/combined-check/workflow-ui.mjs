@@ -194,21 +194,22 @@ export function mountWorkflowUI(root, actions = {}) {
       if (model.problem) {
         const column = model.problem.columnId == null ? 0 : columns.findIndex(entry => entry.id === model.problem.columnId) + 1;
         const coord = model.problem.rowNumber != null && column ? model.problem.rowNumber + '行目・' + column + '列目：' : '';
-        const alert = el('p', coord + model.problem.message, 'workflow-problem');
+        const which = model.problem.stepNumber == null ? '' : '手順' + model.problem.stepNumber + '：';
+        const alert = el('p', coord + which + model.problem.message, 'workflow-problem');
         alert.setAttribute('role', 'status');
         body.append(alert);
         if (model.problem.rowNumber != null && model.problem.columnId != null) {
           body.append(button('該当セルへ戻る', () =>
             actions.onReturnToCell?.(model.problem.rowNumber, model.problem.columnId)));
         }
-      } else body.append(el('p', '対象と手順を確認してください。この画面表示だけでは実行しません。'));
+      } else body.append(el('p', '内容を確認し、よければ下の「この手順を開始」を押してください。'));
       if (steps.length) {
         const confirm = el('ol', undefined, 'workflow-list');
         confirm.setAttribute('aria-label', '実行する手順');
         for (const step of steps) confirm.append(el('li', stepSummary(shown(step), columns)));
         body.append(el('p', '実行する手順：'), confirm);
       }
-      if (model.locked) body.append(el('p', '照合を始めた後は手順を変更できません。変更する場合は「中止」を押し、対象を選び直してください。'));
+      if (model.locked) body.append(el('p', '確認中と実行中は手順を変更できません。やめる場合は「中止」を押してください。'));
       else if (actions.onEdit) body.append(button('操作設定に戻る', () => actions.onEdit()));
     }
     root.replaceChildren(path, body);

@@ -25,10 +25,10 @@ const web = '<section id="webPane" hidden aria-label="通常Web転記"><h2>通�
   '<p id="webModeRow" hidden><label>登録方法 <select id="webRegisterMode"></select></label></p>' +
   '<p id="webModeNote" hidden>「自分で登録」は、受付照合に対応しないサイトで、選択行を入力した後に画面でご自身が登録する場合に選びます。拡張は登録も受付の確認もしません。</p>' +
   '<p id="webRangeRow" hidden><label>範囲 <select id="webRange"><option value="selected">選択行</option><option value="all">全行（20行まで）</option></select></label></p>' +
-  '<p><button id="webPrepare" disabled>転記前に照合</button> <button id="webCancel" disabled>中止</button></p>' +
+  '<p><button id="webCancel" disabled>中止</button></p>' +
   '<p id="webStatus" role="status">手順を追加し、画面の対象を選んでください。入力の手順には「データ」で開いた表を使います。</p><pre id="webPreview" hidden></pre>' +
   '<p id="webConsentRow" hidden><label><input type="checkbox" id="webRegisterConsent" disabled>対象・件数を確認し、登録を含む実行を承認する</label></p>' +
-  '<p><button id="webStart" disabled>この手順を開始</button> <button id="webNext" disabled>空欄を確認して次行へ</button> <button id="webVerifyReceipt" hidden disabled>受付を確認</button></p></section>\n';
+  '<p><button id="webStart" disabled>この手順を開始</button> <button id="webNext" disabled>次の行へ</button> <button id="webVerifyReceipt" hidden disabled>受付を確認</button></p></section>\n';
 
 export async function buildCombinedCheck(root) {
   const { extension } = await buildOfflineRegistrationCheck(root);
@@ -42,7 +42,7 @@ export async function buildCombinedCheck(root) {
   assert.deepEqual(fixed.optional_host_permissions, ['http://*/*', 'https://*/*']);
   manifest.permissions = fixed.permissions;
   manifest.optional_host_permissions = fixed.optional_host_permissions;
-  manifest.version = '0.1.3'; // Distinguishes this kit in exported diagnostics.
+  manifest.version = '0.1.4'; // Distinguishes this kit in exported diagnostics.
   manifest.name = 'csvbroin | Web転記と架空受付の私的検証';
   manifest.description = '通常Webの転記・操作とチュートリアル（架空デモ）を、練習画面と架空データで試す非配布キット。';
   await write('manifest.json', JSON.stringify(manifest, null, 2) + '\n');
@@ -113,7 +113,8 @@ export async function buildCombinedCheck(root) {
 
   // The ordinary Web pane keeps the demo elements, which shared scripts look up, but never shows them.
   // `hidden` also takes them out of the keyboard order and the accessibility tree.
-  let webPage = html;
+  let webPage = swap(html, 'このパネル内でのみ保持します。閉じる前に保存してください。Web画面には送信しません。',
+    '表はこのパネルの中だけに保持します。必要なら、閉じる前に保存してください。転記を実行するまで、Web画面には入力しません。');
   for (const id of ['opsTab', 'planTab', 'runTab']) webPage = swap(webPage, '<button id="' + id + '" ', '<button id="' + id + '" hidden ');
   webPage = swap(webPage, '  <footer>', '  <p id="tutorialEntry" class="note">' + link +
     '<br>練習用です。開いたデモのページで、Chromeのツールバーのcsvbroinアイコンを押して使います。</p>\n  <footer>');

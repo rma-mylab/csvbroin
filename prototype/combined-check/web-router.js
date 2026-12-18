@@ -36,13 +36,13 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     if (!live.has(s)) return;
     try { s.port.postMessage(message); } catch { finish(s, 'context', false); }
   }
-  function finish(s, code, notify = true, issue = null) {
+  function finish(s, code, notify = true) {
     if (!live.delete(s)) return;
     keepAwake();
     clearTimeout(s.timer);
     try { s.page?.disconnect(); } catch {}
     if (notify) {
-      try { s.port.postMessage({ kind: 'end', code: s.sent && !['partial', 'target', 'value','receipt'].includes(code) ? 'unknown' : code, ...(issue ? { issue } : {}) }); }
+      try { s.port.postMessage({ kind: 'end', code: s.sent && !['partial', 'target', 'value','receipt'].includes(code) ? 'unknown' : code }); }
       catch {}
     }
   }
@@ -78,11 +78,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     if (!live.has(s)) return;
     if (m?.kind === 'end') {
       const code = ['cancel', 'context', 'navigated', 'target', 'value', 'partial', 'unknown','receipt'].includes(m.code) ? m.code : 'context';
-      const { position, columnId } = m.issue ?? {};
-      const issue = s.stage === 'preflight' && !s.sent && ['target', 'value'].includes(code) &&
-        Number.isSafeInteger(position) && position > 0 && Number.isSafeInteger(columnId) && columnId > 0 &&
-        s.coordinates?.[position - 1]?.includes(columnId) ? { position, columnId } : null;
-      return finish(s, code, true, issue);
+      return finish(s, code);
     }
     // After a cancel only the page's answer to that cancel counts. What it had
     // already sent (a target, a refusal, an Escape) is undone or void.
@@ -104,6 +100,15 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
       // name for a control; anything else is dropped, never repaired.
       const shape = acceptTargetShape(m.shape), name = targetNameAllowed(s.role, shape) ? acceptTargetName(m.name) : '';
       return tell(s, { kind: 'mapped', column: m.column, field: m.field, shape, ...(name ? { name } : {}) });
+    }
+    if (s.stage === 'preflight' && m?.kind === 'refused' && ['target', 'value', 'receipt'].includes(m.code)) {
+      // Nothing was written. Pass on only places that were part of this check.
+      const { position, columnId, step } = m;
+      clearTimeout(s.timer);
+      s.stage = 'mapping';
+      return tell(s, { kind: 'refused', code: m.code,
+        ...(Number.isSafeInteger(position) && s.coordinates[position - 1]?.includes(columnId) ? { position, columnId } : {}),
+        ...(Number.isSafeInteger(step) && step >= 1 && step <= s.steps ? { step } : {}) });
     }
     if (s.stage === 'preflight' && m?.kind === 'checked') {
       s.stage = 'ready';
@@ -221,6 +226,9 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
             m.steps.length > 0 && m.steps.length <= 24 && Array.isArray(m.rows) && m.rows.length <= 20) {
           s.stage = 'checking';
           await dispatch(s,{action:'workflow',steps:m.steps,rows:m.rows,registration:m.registration},'preflight',10000);
+        } else if (m?.action === 'edit' && s.stage === 'ready' && s.position === 1) {
+          s.stage = 'mapping'; // Back to the settings; no row has been started.
+          s.page.postMessage({ action: 'edit' });
         } else if (m?.action === 'receipt' && s.stage === 'pending-receipt' && m.position === s.position) {
           s.stage = 'checking';
           await dispatch(s,{action:'receipt',position:m.position},'applying',8000);
