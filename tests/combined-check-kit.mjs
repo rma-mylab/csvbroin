@@ -19,6 +19,7 @@ const web = '<section id="webPane" hidden aria-label="通常Web転記"><h2>通�
   '<p>許可された練習画面と架空値だけ。クリックや入力でページが処理を行うことがあります。欄が空でない場合は停止します。</p>' +
   '<p><button id="webGrant">ChromeでHTTP(S)を許可</button> <button id="webRevoke">HTTP(S)の許可を取り消す</button></p>' +
   '<p id="webPermission" role="status"></p>' +
+  '<section data-workflow-root aria-label="手順の編集"></section>' +
   '<label>操作 <select id="webKind"><option value="input">入力</option><option value="click">クリック</option><option value="scroll">スクロール</option><option value="register">登録</option><option value="key">受付の行キーを指定</option><option value="receipt">受付番号を指定</option><option value="state">確定状態の表示欄を指定</option><option value="nonce">正式な試行キーを書き込む入力欄</option><option value="echo">確定応答の試行キー表示欄</option></select></label>' +
   '<details><summary>登録を含む場合の照合設定</summary><p>登録は、登録先が正式に受け付ける試行キーを確定応答へ返す、同一画面内の試験フォームが対象です。非対応サイトでは「自分で登録」を選び、入力だけの手順にしてください。拡張は登録成功を判定しません。</p>' +
   '<label>照合に使う列 <select id="webKeyColumn"></select></label><label>確定時の表示文字 <input id="webFinalText" maxlength="120"></label>' +
@@ -57,7 +58,8 @@ export async function buildCombinedCheck(root) {
     const source = (await readFile(new URL(input, local), 'utf8')).replace(/\r\n/g, '\n');
     const pure = input==='web-surface.js' ? (await Promise.all(['web-receipt.mjs','web-workflow.mjs'].map(async name =>
       (await readFile(new URL(name,local),'utf8')).replace(/^export (?=function )/gm,'')))).join('\n') : '';
-    const compiled = swap(source, token, value+'\n'+pure);
+    // Source checkouts may use CRLF on Windows. Normalize the inlined pure modules too.
+    const compiled = swap(source, token, value+'\n'+pure).replace(/\r\n/g, '\n');
     // Validate the generated classic script, not just the source template.
     assert.doesNotThrow(() => new Function(compiled), output + ' must parse');
     await write(output, compiled);
@@ -75,7 +77,7 @@ export async function buildCombinedCheck(root) {
   html = swap(html, '<button id="runTab" aria-controls="runPane" aria-pressed="false">試験実行</button>',
     '<button id="runTab" aria-controls="runPane" aria-pressed="false">同梱架空受付</button>' +
     '<button id="webTab" aria-controls="webPane" aria-pressed="false">通常Web転記</button>');
-  html = swap(html, '</head>', '<script type="module" src="combo-web-panel.mjs"></script></head>');
+  html = swap(html, '</head>', '<link rel="stylesheet" href="workflow-ui.css"><script type="module" src="combo-workflow-entry.mjs"></script></head>');
   html = swap(html, '  <footer>', '  ' + web + '  <footer>');
   await write('panel.html', html);
 
@@ -87,6 +89,14 @@ export async function buildCombinedCheck(root) {
   assert(data.split("$('planTab').disabled = $('runTab').disabled = ").length >= 3);
   data = data.replaceAll("$('planTab').disabled = $('runTab').disabled = ",
     "$('planTab').disabled = $('runTab').disabled = $('webTab').disabled = ");
+  data = swap(data, "export function focusDataCell(revision, rowNumber, columnNumber) {\n" +
+    "  if (!table || generation !== revision || $('runPane').hidden ||",
+    "export function focusDataCell(revision, rowNumber, columnNumber) {\n" +
+    "  return focusScopedCell('runPane', revision, rowNumber, columnNumber);\n}\n" +
+    "export function focusWebDataCell(revision, rowNumber, columnNumber) {\n" +
+    "  return focusScopedCell('webPane', revision, rowNumber, columnNumber);\n}\n" +
+    "function focusScopedCell(pane, revision, rowNumber, columnNumber) {\n" +
+    "  if (!table || generation !== revision || $(pane).hidden ||");
   await write('data.mjs', data);
   for (const file of ['run-panel.mjs', 'batch-panel.mjs']) {
     const source = await read(file);
@@ -94,6 +104,9 @@ export async function buildCombinedCheck(root) {
       "['dataTab', 'opsTab', 'planTab', 'runTab', 'webTab'].map($)"));
   }
   await write('combo-web-panel.mjs', (await readFile(new URL('web-panel.mjs', local), 'utf8')).replace(/\r\n/g, '\n'));
+  for (const name of ['workflow-ui.css', 'workflow-ui.mjs', 'workflow-adapter.mjs', 'combo-workflow-entry.mjs', 'web-preflight.mjs']) {
+    await write(name, (await readFile(new URL(name, local), 'utf8')).replace(/\r\n/g, '\n'));
+  }
   await writeFile(join(root, 'README.txt'), (await readFile(new URL('README.txt', local), 'utf8')).replace(/\r\n/g, '\n'));
   return { root, extension };
 }

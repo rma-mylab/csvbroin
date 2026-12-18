@@ -1,0 +1,13 @@
+import './combo-web-panel.mjs';
+import { connectWorkflowUI } from './workflow-adapter.mjs';
+import { scenarioTableView } from './data.mjs';
+
+const root = document.querySelector('[data-workflow-root]');
+const bridge = window.csvbroinComboWorkflow;
+if (root && bridge) {
+  const ui = connectWorkflowUI(root, bridge, {
+    readContext: () => ({ table: scenarioTableView(), active: 'plan' }),
+  });
+  document.addEventListener('combo-web-show', () => ui.refresh());
+  window.addEventListener('pagehide', () => ui.disconnect(), { once: true });
+}

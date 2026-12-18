@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import { verifyCombinedWorkflowUi, prepareCombinedInvalidCell, verifyCombinedStaleCellReturn,
+  verifyCombinedWorkflowCellReturn, verifyCombinedManualHandoff } from './combined-final-ui.mjs';
 export const comboSites = ['http://combo-a.csvbroin.invalid', 'https://combo-b.csvbroin.invalid'];
 export const comboFixture = '<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,">' +
-  '<form id="fictional"><label>品名 <input id="item"></label><label>メモ <textarea id="note"></textarea></label>' +
+  '<form id="fictional" method="post" action="/never-submit"><label>品名 <input id="item"></label><label>メモ <textarea id="note"></textarea></label>' +
   '<label>地区 <select id="region"><option value="">空欄</option><option value="N">北</option><option value="S">南</option></select></label>' +
-  '<input id="pass" type="password" autocomplete="current-password"><button type="submit">送信禁止</button>' +
+  '<input id="pass" type="password" autocomplete="current-password"><button id="manual-submit" type="submit">送信禁止</button>' +
   '<script>window.comboEvents=[];const f=document.getElementById("fictional");' +
   'for(const t of ["input","change","submit","click","dblclick"]) f.addEventListener(t,e=>{' +
   'window.comboEvents.push([t,e.target.id]);if(t==="submit") e.preventDefault();});</script>';
@@ -66,15 +68,11 @@ export async function verifyComboWeb({ context, ungranted, grantedOrigin, csv, u
     await first.goto(comboSites[0]+'/fictional-demo');
     await first.bringToFront();
     await act('click','webTab');
-    for (const [i,kind,selector] of [[1,'click','#next'],[2,'scroll','#deep']]) {
-      await act('configure',{webKind:kind});
-      await first.locator(selector).scrollIntoViewIfNeeded();
-      await act('click','webPick');
-      await until(()=>first.evaluate(()=>document.querySelector('div[style*="crosshair"]')!==null),'action picker not ready');
-      const box=await first.locator(selector).boundingBox();
-      assert(box); await first.mouse.click(box.x+box.width/2,box.y+box.height/2);
-      await until(async()=>(await act()).count===i,'action not mapped');
-    }
+    await verifyCombinedWorkflowUi({ viewer:view, page:first, until, buttonSelector:'#next',
+      scrollSelector:'#deep', readEffects:async() => [
+        ...((await first.locator('#details').textContent()) ? ['click'] : []),
+        ...(receiptFixture.counts().attempts ? ['register'] : []),
+      ] });
     assert.equal(await first.locator('#details').textContent(),'');
     await first.evaluate(()=>scrollTo(0,0));
     await act('click','webPrepare');
@@ -272,4 +270,75 @@ export async function verifyComboWeb({ context, ungranted, grantedOrigin, csv, u
   assert.equal(await c.locator('#details').textContent(),'');
   assert(!(await act()).start);
   console.log('COMBO_WEB_HANDOFF_GUARD_PASS: no implicit click with registration handoff');
+
+  // Reuse the same isolated Windows browser and take the no-receipt path
+  // through a real (mocked) site's button as the human, not the extension.
+  const generic = await context.newPage();
+  const demoInput = '品名\nSAMPLE-003\n';
+  await generic.goto(comboSites[0] + '/without-receipt');
+  async function freshCsv(text) {
+    await generic.bringToFront();
+    const readEpoch=()=>view.evaluate(()=>{
+      const side=chrome.extension.getViews().find(w=>w!==window&&w.location.href===location.href);
+      return side?.document.readyState==='complete' && side.document.getElementById('workspace') ?
+        {value:side.performance.timeOrigin, noTable:side.document.getElementById('workspace').hidden} : null;
+    });
+    const before=await readEpoch();
+    assert(before?.value);
+    await act('reload');
+    await until(async()=>{ const after=await readEpoch(); return after?.noTable && after.value!==before.value; },
+      'packaged native panel did not finish reloading a new document');
+    await act('csv', text);
+    await until(async()=>(await act())?.data.includes('表を作成'), 'fixture table did not load');
+    await act('click','webTab');
+  }
+  await freshCsv(demoInput);
+  await act('configure',{webKind:'input',webRegisterMode:'handoff'});
+  await choose(generic,'#item',1);
+  await act('click','webPrepare');
+  await until(async()=>(await act())?.start, 'handoff without evidence not ready');
+  await verifyCombinedManualHandoff({ viewer:view, page:generic, until,
+    registrationSelector:'#manual-submit',inputSelector:'#item',preparedValue:'SAMPLE-003',
+    readRegistrationCount:async()=>(await effects(generic)).filter(([type])=>type==='submit').length });
+  assert.equal((await effects(generic)).filter(([type])=>type==='submit').length,1);
+
+  // No correlated acknowledgment configured: automatic mode refuses
+  // before writing or submitting on the same ordinary form.
+  await generic.reload();
+  await freshCsv(demoInput);
+  await act('configure',{webKind:'input'}); await choose(generic,'#item',1);
+  await act('configure',{webKind:'register',webRegisterMode:'auto'}); await choose(generic,'#manual-submit',2);
+  await act('click','webPrepare');
+  await until(async()=>(await act())?.status.includes('正式な試行キーの入力/応答欄') && !(await act())?.start,
+    'automatic registration without evidence was not refused');
+  assert.deepEqual(await effects(generic), []);
+  assert.equal(await generic.locator('#item').inputValue(),'');
+  console.log('COMBO_FINAL_AUTO_REFUSAL_PASS: unconfigured receipt cannot auto-register the same ordinary form');
+
+  const badCsv='品名,メモ,地区\nSAMPLE-001,,N\nSAMPLE-002,,OUTSIDE_OPTIONS\n';
+  const startChecks=async()=>{ await act('range','all'); await act('click','webPrepare'); };
+  await generic.reload();
+  await freshCsv(badCsv);
+  await prepareCombinedInvalidCell({viewer:view,page:generic,until,startChecks});
+  await verifyCombinedStaleCellReturn({viewer:view,until,readEffects:()=>effects(generic),
+    replaceTable:async()=>{
+      await act('csv','品名,メモ,地区\nREPLACEMENT,,N\nSAMPLE-002,,S\n');
+      await until(()=>view.evaluate(()=>{
+        const side=chrome.extension.getViews().find(w=>w!==window&&w.location.href===location.href);
+        return Boolean(side?.document.getElementById('confirm')?.open &&
+          side.document.getElementById('accept')?.textContent==='入れ替える');
+      }), 'replacement CSV confirmation was not shown');
+      await act('click','accept');
+      await until(()=>view.evaluate(()=>{
+        const side=chrome.extension.getViews().find(w=>w!==window&&w.location.href===location.href);
+        return Boolean(side?.document.getElementById('grid')?.textContent.includes('REPLACEMENT'));
+      }), 'replacement CSV generation did not appear');
+    },
+    reopenSetup:()=>act('click','webTab') });
+
+  await freshCsv(badCsv);
+  await prepareCombinedInvalidCell({viewer:view,page:generic,until,startChecks});
+  await verifyCombinedWorkflowCellReturn({viewer:view,until,rowNumber:2,columnNumber:3,
+    readEffects:()=>effects(generic)});
+  await generic.close();
 }

@@ -1,3 +1,4 @@
+import { connectWorkflowUI, workflowColumns } from '../prototype/combined-check/workflow-adapter.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mountWorkflowUI, requiresColumn, stepSummary } from '../prototype/combined-check/workflow-ui.mjs';
@@ -45,4 +46,56 @@ test('click-only review works without CSV; an invalid row returns to its display
   ui.render({ active: 'run', problem: { message: '地区が無効', rowNumber: 2, columnId: 'C' } });
   descendants(root).find(x => x.textContent === '該当セルへ戻る').onclick();
   assert.deepEqual(returned, [2, 'C']);
+});
+
+test('adapter preserves editable steps on picker notifications and does not start actions', () => {
+  const root = document.createElement('div');
+  const calls = [];
+  let listener;
+  const table = { header: true, columns: [17, 21], rows: [{ values: ['品名', '地区'] }] };
+  assert.deepEqual(workflowColumns(table), [{ id: 17, label: 'A列：品名' }, { id: 21, label: 'B列：地区' }]);
+  const bridge = {
+    subscribe(fn) { listener = fn; fn({ steps: [] }); return () => calls.push('unsubscribe'); },
+    pick(...args) { calls.push(['pick', ...args]); },
+    review(steps) { calls.push(['review', steps]); return true; },
+    cancelPick() { calls.push('cancel'); },
+  };
+  const { disconnect } = connectWorkflowUI(root, bridge, { readContext: () => ({ active: 'plan', table }) });
+  const find = name => descendants(root).find(x => x.textContent === name);
+  find('＋手順を追加').onclick();
+  find('入力').onclick();
+  assert.equal(find('画面の対象を選ぶ').disabled, true);
+  const col = descendants(root).find(x => x.tagName === 'select');
+  col.value = '1'; col.onchange();
+  const pick = find('画面の対象を選ぶ');
+  assert.equal(pick.disabled, false);
+  pick.onclick();
+  assert.deepEqual(calls[0], ['pick', 'input', 'workflow-1', 21]);
+  listener({ steps: [], pickingStepId: 'workflow-1' });
+  find('対象選択を取り消す').onclick();
+  listener({ steps: [], pickingStepId: null, target: { id: 'workflow-1', label: '地区' } });
+  find('実行前確認へ').onclick();
+  assert.deepEqual(calls, [
+    ['pick', 'input', 'workflow-1', 21], 'cancel',
+    ['review', [{ id: 'workflow-1', kind: 'fill', columnId: 21 }]],
+  ]);
+  assert.equal(descendants(root).find(x => x.attrs['aria-current'] === 'step').textContent, '実行前確認');
+  find('操作設定に戻る').onclick();
+  assert.equal(descendants(root).find(x => x.attrs['aria-current'] === 'step').textContent, '操作設定');
+  disconnect();
+  assert.equal(calls.at(-1), 'unsubscribe');
+});
+
+test('adapter hides a preflight issue when the spreadsheet generation changes', () => {
+  const root=document.createElement('div');
+  let listen,generation=2;
+  const {refresh}=connectWorkflowUI(root,{
+    subscribe(fn){listen=fn;fn({steps:[]});return ()=>{};},
+  },{readContext:()=>({table:{generation,columns:[34,56,78]},active:'plan'})});
+  listen({stage:null,problem:{code:'value',message:'設定の不備',generation:2,rowNumber:2,columnId:78}});
+  assert(descendants(root).some(x=>x.textContent==='該当セルへ戻る'));
+  assert(descendants(root).some(x=>x.textContent==='2行目・3列目：設定の不備'));
+  generation=3;refresh();
+  assert(!descendants(root).some(x=>x.textContent==='該当セルへ戻る'));
+  assert(descendants(root).some(x=>x.attrs['aria-current']==='step'&&x.textContent==='操作設定'));
 });

@@ -86,4 +86,6 @@ jobs:
       - name: Test unpacked combined private verification ZIP
         env:
           CSVBROIN_COMBINED: '1'
-        run: node tests/offline-registration-zip.mjs
+        run: |
+          node --test tests/combined-web-preflight.mjs tests/combined-workflow-ui.mjs
+          node tests/offline-registration-zip.mjs
