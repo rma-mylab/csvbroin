@@ -159,7 +159,7 @@ function finish(code, message) {
     s.machine.workerNotRun(s.active.token, 'scope');
   s?.machine?.stop(code === 'cancel' ? 'stopped' : 'scope');
   if (code === 'unknown' || code === 'partial') needsReview = true;
-  clearInterval(s?.stay);
+  clearInterval(s?.looking);
   s?.port?.disconnect();
   lock(false);
   const selecting = s?.pickingId != null;
@@ -171,6 +171,9 @@ function finish(code, message) {
 function post(s, command) {
   try { s.port.postMessage(command); }
   catch { finish(inFlight(s) ? 'unknown' : 'context'); }
+}
+function lookAgain(s) {
+  if (s && live === s && ['selecting', 'mapping'].includes(s.stage)) post(s, { action: 'look' });
 }
 function read(s, message) {
   if (s !== live) return;
@@ -289,9 +292,8 @@ async function pick(pickRole=role(),id='web-'+nextStep++,columnId=selected()) {
     s.port.onMessage.addListener(message => read(s, message));
     // Without this Chrome may end the idle worker, and the session with it, long before
     // the router's own limits (60 s, 5 min). From the check onwards nothing is sent.
-    s.stay = setInterval(() => {
-      if (live === s && ['selecting', 'mapping'].includes(s.stage)) post(s, { action: 'stay' });
-    }, 20000);
+    // The router also uses it to see whether another application is in front.
+    s.looking = setInterval(() => lookAgain(s), 1000);
     post(s, { action: 'bind', column, role:pickRole, mark });
   } catch { if (live === s) finish('connection'); }
 }
@@ -434,6 +436,7 @@ chrome.permissions.onRemoved.addListener(() => {
   void permissionText();
 });
 document.addEventListener('combo-web-show', state);
+for (const type of ['blur', 'focus']) window.addEventListener(type, () => lookAgain(live));
 window.addEventListener('pagehide', () => { if (live) finish('cancel'); });
 state();
 void permissionText();

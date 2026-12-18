@@ -332,3 +332,20 @@ test('on return the page and every chosen element must be the same, and nothing 
   early.say(check);
   assert.deepEqual(early.sent.at(-1), { kind: 'end', code: 'context' });
 });
+
+test('the page asks for a look when it gains or loses the focus, only while choosing or setting up', () => {
+  const port = connect(), self = vm.runInContext('window', sandbox);
+  fire('blur', { target: self });
+  assert.deepEqual(port.sent, []);
+  begin(port);
+  fire('blur', { target: self });
+  fire('focus', { target: self });
+  fire('focus', { target }); // An element of the page, not the window.
+  assert.deepEqual(port.sent, [{ kind: 'look' }, { kind: 'look' }]);
+  gesture();
+  port.say(check);
+  const sent = port.sent.length;
+  fire('blur', { target: self });
+  assert.equal(port.sent.length, sent);
+  close(port);
+});

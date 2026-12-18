@@ -566,7 +566,7 @@ test('the panel keeps the worker awake only while choosing or setting up, paused
     for (const { fn, ms } of [...ui.beats.values()]) { assert(ms < 30000); fn(); }
     return ui.page.sent.slice(before);
   };
-  const stay = [{ action: 'stay' }];
+  const stay = [{ action: 'look' }];
   assert.equal(ui.beats.size, 0, 'nothing runs without a session');
   ui.add('click');
   ui.press('画面の対象を選ぶ');

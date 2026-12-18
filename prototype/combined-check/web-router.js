@@ -50,7 +50,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
   // The time limit is neither stopped nor extended.
   async function resume(s, why) {
     s.away[why] = false;
-    if (!s.paused || s.away.focus || s.away.hidden) return;
+    if (!s.paused || Object.values(s.away).some(Boolean)) return;
     const visit = ++s.visit;
     const current = () => live.has(s) && s.paused && s.visit === visit;
     try {
@@ -65,6 +65,17 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     } catch (err) {
       if (current()) finish(s, stopCode(err));
     }
+  }
+  // Chrome does not always report that another application came to the front while its
+  // own window stays visible (seen on Windows), nor the return from it. So ask, whenever
+  // the page or the panel gains or loses the focus, and on the panel's regular message.
+  async function look(s) {
+    if (!pausable(s)) return;
+    const turn = ++s.looks;
+    const win = await chrome.windows.get(s.windowId).catch(() => null);
+    if (!live.has(s) || !pausable(s) || turn !== s.looks || !win) return;
+    if (win.focused === false) { if (!s.away.app) pause(s, 'app'); }
+    else if (s.away.app) await resume(s, 'app');
   }
   // The page only knows that it is hidden. Chrome knows whether another tab took its place.
   async function leftBy(s) {
@@ -110,9 +121,10 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     if (!live.has(s) || s.stage === 'ending') return;
     if (m?.kind === 'hidden') return void hidden(s, false);
     if (m?.kind === 'end' && m.code === 'hidden') return void hidden(s, true);
+    if (m?.kind === 'look') return void look(s);
     if (m?.kind === 'visible') return void resume(s, 'hidden');
     if (m?.kind === 'resumed') {
-      if (!pausable(s) || !s.paused || m.visit !== s.visit || s.away.focus || s.away.hidden) return;
+      if (!pausable(s) || !s.paused || m.visit !== s.visit || Object.values(s.away).some(Boolean)) return;
       s.paused = false;
       return tell(s, { kind: 'resumed' });
     }
@@ -229,15 +241,16 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
       port.disconnect();
       return true;
     }
-    const s = { port, stage: 'initial', sent: false, paused: false, away: { focus: false, hidden: false }, visit: 0,
+    const s = { port, stage: 'initial', sent: false, paused: false, away: { focus: false, hidden: false, app: false }, looks: 0, visit: 0,
       turn: 0, choosing: false, outcome: null, cancelling: 0, cancels: 0 };
     live.add(s);
     expire(s, 10000);
     port.onDisconnect.addListener(() => finish(s, 'context', false));
     port.onMessage.addListener(async m => {
-      // Sent by the panel while choosing or setting up. Receiving it is all it is for:
-      // Chrome stops an idle worker after about 30 seconds. No limit or stage changes.
-      if (!live.has(s) || m?.action === 'stay') return;
+      if (!live.has(s)) return;
+      // Sent by the panel while choosing or setting up. It also keeps the worker alive,
+      // which Chrome stops after about 30 idle seconds. It never extends a limit.
+      if (m?.action === 'look') return void look(s);
       try {
         if (m?.action === 'bind' && s.stage === 'initial') {
           if (!markValid(m.mark)) throw Error('context');

@@ -43,7 +43,7 @@ function world() {
     clearTimeout: id => timers.delete(id),
     chrome: {
       runtime: { id: 'ext' },
-      windows: { get: async () => ({ type: 'normal' }), onFocusChanged: events.focus },
+      windows: { get: async id => ({ type: 'normal', focused: w.front === undefined || w.front === id }), onFocusChanged: events.focus },
       tabs: { query: async ({ windowId }) => [{ ...tabs.get(windowId) }], onActivated: events.activated, onUpdated: events.updated,
         onDetached: events.detached, onRemoved: events.removed,
         connect: id => { const page = port('combo-web-top'); pages.set(id, page); return page; } },
@@ -386,16 +386,59 @@ test('leaving again before the page confirmed needs a new confirmation', async (
   assert.deepEqual(kit.last(), { kind: 'resumed' });
 });
 
-test('the panel\'s sign of life changes nothing: no stage, no limit, no pause, no message to the page', async () => {
+test('the panel\'s regular question extends no limit and says nothing while the window is in front', async () => {
   for (const [start, limit] of [[w => w.open(), 60000], [w => mapping(w), 300000], [w => ready(w), 300000]]) {
     const w = world(), kit = await start(w), sent = [kit.panel.sent.length, kit.page.sent.length];
-    for (let passed = 20000; passed < limit; passed += 20000) { await w.pass(20000); await kit.panel.say({ action: 'stay' }); }
+    for (let passed = 20000; passed < limit; passed += 20000) { await w.pass(20000); await kit.panel.say({ action: 'look' }); }
     assert.deepEqual([kit.panel.sent.length, kit.page.sent.length], sent);
     await w.pass(20000);
     assert.deepEqual(kit.codes(), ['timeout'], 'the limit must not be extended');
   }
   const w = world(), kit = await mapping(w);
   await w.fire('focus', NONE);
-  await kit.panel.say({ action: 'stay' });
-  assert.deepEqual(kit.last(), { kind: 'paused' });
+  await kit.panel.say({ action: 'look' });
+  assert.deepEqual(kit.last(), { kind: 'paused' }, 'a pause Chrome reported ends only with its own return');
+});
+
+test('another application in front pauses even though Chrome reports no focus change, and coming back goes on', async () => {
+  for (const ask of [kit => kit.panel.say({ action: 'look' }), kit => kit.page.say({ kind: 'look' })]) for (const start of [w => w.open(), w => mapping(w)]) {
+    const w = world(), kit = await start(w);
+    w.front = 5;
+    await ask(kit); // The focus only moved between the page and the panel.
+    assert.notEqual(kit.last().kind, 'paused');
+    w.front = null;
+    await ask(kit);
+    await ask(kit);
+    assert.equal(kit.panel.sent.filter(x => x.kind === 'paused').length, 1);
+    assert.equal(kit.page.sent.at(-1).action, 'pause');
+    w.front = 5;
+    await ask(kit);
+    assert.deepEqual(kit.last(), { kind: 'paused' }, 'not before the page confirmed its targets');
+    await kit.page.say({ kind: 'resumed', visit: kit.page.sent.at(-1).visit });
+    assert.deepEqual(kit.last(), { kind: 'resumed' });
+  }
+  const hidden = world(), kit = await mapping(hidden); // Every reason must be over.
+  hidden.front = null;
+  await kit.panel.say({ action: 'look' });
+  await kit.page.say({ kind: 'hidden' });
+  hidden.front = 5;
+  await kit.panel.say({ action: 'look' });
+  assert.equal(kit.page.sent.at(-1).action, 'pause');
+  await kit.page.say({ kind: 'visible' });
+  assert.equal(kit.page.sent.at(-1).action, 'resume');
+});
+
+test('an outdated answer about the window never pauses, and nothing is asked from the check onwards', async () => {
+  const w = world(), kit = await mapping(w);
+  w.front = null;
+  kit.panel.post({ action: 'look' });
+  w.front = 5;
+  kit.panel.post({ action: 'look' });
+  await settle();
+  assert.notEqual(kit.last().kind, 'paused');
+  const checked = world(), other = await ready(checked), sent = other.panel.sent.length;
+  checked.front = null;
+  await other.panel.say({ action: 'look' });
+  await other.page.say({ kind: 'look' });
+  assert.equal(other.panel.sent.length, sent);
 });

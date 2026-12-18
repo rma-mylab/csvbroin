@@ -496,6 +496,9 @@
         s.port.postMessage({ kind: shown ? 'visible' : 'hidden' });
       } else if (!shown) finish(s, s.filling ? 'unknown' : 'hidden');
     }, scope);
+    for (const type of ['blur', 'focus']) window.addEventListener(type, event => {
+      if (event.target === window && s.url && !s.rows && !s.filling) s.port.postMessage({ kind: 'look' });
+    }, scope);
     window.navigation?.addEventListener('currententrychange', () => finish(s, s.filling ? 'unknown' : 'navigated'), scope);
     port.onMessage.addListener(m => {
       try {
