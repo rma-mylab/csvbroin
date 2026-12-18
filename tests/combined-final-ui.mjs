@@ -380,6 +380,30 @@ export async function verifyCombinedPauseAndEscape(scope) {
     ', panel ' + JSON.stringify(await get());
   const when = async (check, message) => { try { await until(check, message); } catch { throw Error(await explain(message)); } };
   const focus = id => viewer.evaluate(id => chrome.windows.update(id, { focused: true }), id);
+  { // PROBE: which ways of returning raise a real focus event here?
+    const create = () => viewer.evaluate(async () => (await chrome.windows.create({ url: 'about:blank', focused: true })).id);
+    const ways = {
+      update: () => focus(home), bringToFront: () => page.bringToFront(),
+      blurThenUpdate: async id => { await viewer.evaluate(id => chrome.windows.update(id, { focused: false }), id); await focus(home); },
+      minimizeOther: id => viewer.evaluate(id => chrome.windows.update(id, { state: 'minimized' }), id),
+      removeOther: id => viewer.evaluate(id => chrome.windows.remove(id), id),
+      minimizeHomeRestore: async () => { await viewer.evaluate(id => chrome.windows.update(id, { state: 'minimized' }), home);
+        await viewer.evaluate(id => chrome.windows.update(id, { state: 'normal', focused: true }), home); },
+    };
+    for (const [name, way] of Object.entries(ways)) {
+      const id = await create();
+      await new Promise(done => setTimeout(done, 700));
+      const before = await viewer.evaluate(() => window.focusLog.length);
+      let error = '';
+      try { await way(id); } catch (e) { error = e.message.slice(0, 120); }
+      await new Promise(done => setTimeout(done, 700));
+      const log = await viewer.evaluate(async home => ({ log: window.focusLog, focused: (await chrome.windows.get(home)).focused }), home);
+      console.log('PROBE ' + name + ': home ' + home + ' other ' + id + ' before ' + before + ' ' + JSON.stringify(log) + ' ' + error +
+        ' paused=' + await paused());
+      await viewer.evaluate(id => chrome.windows.remove(id).catch(() => {}), id);
+      await new Promise(done => setTimeout(done, 300));
+    }
+  }
   const other = await viewer.evaluate(async () => (await chrome.windows.create({ url: 'about:blank', focused: true })).id);
   try {
     await when(paused, 'leaving while setting up did not pause');
