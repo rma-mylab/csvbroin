@@ -190,7 +190,7 @@ export async function verifyComboWeb({ context, ungranted, grantedOrigin, csv, u
     await until(async()=>(await act()).data.includes('表を作成'),'receipt CSV did not load');
     await act('click','webTab');
     for (const [i,kind,selector] of [[1,'input','#case'],[2,'register','#submit'],
-        [3,'key','#key'],[4,'receipt','#receipt'],[5,'state','#final']]) {
+        [3,'key','#key'],[4,'receipt','#receipt'],[5,'state','#final'],[6,'nonce','#attempt'],[7,'echo','#echo']]) {
       await act('configure',{webKind:kind}); await choose(c,selector,i);
     }
     await act('configure',{webRegisterMode:mode,webFinalText:'受付確定'});
@@ -219,11 +219,15 @@ export async function verifyComboWeb({ context, ungranted, grantedOrigin, csv, u
   assert.equal(receiptFixture.counts().attempts,before+1);
   assert.equal(await c.locator('#key').textContent(),'SAMPLE-002');
   before=await setupReceipt(comboSites[1],'SAMPLE-002','auto');
-  // Old final status/receipt for a different row must not count after HTTP 409.
+  // Fixtures simulate a duplicate (409). Then fabricate the correct row key on
+  // screen with a wrong attempt, mimicking a foreign response in the same document.
   await c.evaluate(()=>{
-    document.querySelector('#key').textContent='SAMPLE-003';
-    document.querySelector('#receipt').textContent='OLD-1';
-    document.querySelector('#final').textContent='受付確定';
+    document.querySelector('#practice').addEventListener('submit',()=>setTimeout(()=>{
+      document.querySelector('#key').textContent='SAMPLE-002';
+      document.querySelector('#receipt').textContent='OLD-1';
+      document.querySelector('#echo').textContent='wrong-attempt';
+      document.querySelector('#final').textContent='受付確定';
+    },0),{once:true});
   });
   await act('click','webStart');
   await waitStatus('結果を確認できない');
