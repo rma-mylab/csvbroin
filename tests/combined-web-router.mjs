@@ -27,12 +27,11 @@ function open() {
   const page = port('combo-web-top');
   page.onMessage.addListener = fn => page.handlers.push(fn);
   const sandbox = {
-    setTimeout: () => 0, clearTimeout() {}, structuredClone, Error, Array, Object, Number, Set, URL, Promise,
+    setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {}, structuredClone, Error, Array, Object, Number, Set, URL, Promise,
     chrome: {
       runtime: { id: 'ext' },
-      windows: { get: async () => ({ type: 'normal' }), onFocusChanged: event() },
-      tabs: { query: async () => [{ id: 1, status: 'complete', url: 'https://a.invalid/p' }], connect: () => page,
-        onActivated: event(), onUpdated: event(), onDetached: event(), onRemoved: event() },
+      tabs: { get: async id => ({ id, status: 'complete', url: 'https://a.invalid/p' }), connect: () => page,
+        onUpdated: event(), onDetached: event(), onRemoved: event() },
       scripting: { executeScript: async ({ files }) => files ?
         [{ frameId: 0, documentId: 'doc' }] : [{ frameId: 0, documentId: 'doc', result: 'https://a.invalid/p' }] },
       permissions: { contains: async () => true, onRemoved: event() },
@@ -40,7 +39,7 @@ function open() {
   };
   vm.createContext(sandbox);
   vm.runInContext(code, sandbox);
-  const own = { windowId: 5, documentId: 'panel', tabId: 1, binding: {} };
+  const own = { windowId: 5, documentId: 'panel', tabId: 1 };
   const panelScope = { isScopedUrl: () => true, verify: async () => own };
   const router = vm.runInContext('createComboWebRouter', sandbox)({ panelScope, isDemoBusy: () => false });
   const panel = port();

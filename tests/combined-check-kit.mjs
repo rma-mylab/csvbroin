@@ -10,11 +10,6 @@ function swap(text, before, after) {
   assert.equal(text.split(before).length, 2, 'combined source changed near ' + before.slice(0, 50));
   return text.replace(before, () => after);
 }
-function slice(text, start, end) {
-  const a = text.indexOf(start), b = text.indexOf(end, a + start.length);
-  assert(a >= 0 && b > a);
-  return text.slice(a, b);
-}
 const web = '<section id="webPane" hidden aria-label="通常Web転記"><h2>通常Webの転記・操作</h2>' +
   '<p>許可された練習画面と架空値だけ。クリックや入力でページが処理を行うことがあります。入力欄にすでに値が入っているときは上書きします。</p>' +
   '<p><button id="webGrant">ChromeでHTTP(S)を許可</button> <button id="webRevoke">HTTP(S)の許可を取り消す</button></p>' +
@@ -52,19 +47,14 @@ export async function buildCombinedCheck(root) {
   manifest.description = '通常Webの転記・操作とチュートリアル（架空デモ）を、練習画面と架空データで試す非配布キット。';
   await write('manifest.json', JSON.stringify(manifest, null, 2) + '\n');
 
-  const workerSource = (await readFile(new URL('worker.js', ordinaryWeb), 'utf8')).replace(/\r\n/g, '\n');
-  const scope = slice(workerSource, 'async function active', 'async function same');
-  for (const [input, output, token, value] of [
-    ['web-router.js', 'combo-web-router.js', '/* COMBO_PANEL_SCOPE */', scope],
-    ['web-surface.js', 'combo-web-surface.js', '/* COMBO_PURE_MODULES */', ''],
-  ]) {
+  for (const [input, output] of [['web-router.js', 'combo-web-router.js'], ['web-surface.js', 'combo-web-surface.js']]) {
     const source = (await readFile(new URL(input, local), 'utf8')).replace(/\r\n/g, '\n');
     // The router and the page script check and describe targets with the same pure module as the panel.
     const pure = (await Promise.all((input==='web-surface.js' ? ['web-receipt.mjs','web-workflow.mjs','web-target-name.mjs'] :
       ['web-target-name.mjs']).map(async name =>
       (await readFile(new URL(name,local),'utf8')).replace(/\r\n/g,'\n').replace(/^export (?=function )/gm,'')))).join('\n');
     // Source checkouts may use CRLF on Windows. Normalize the inlined pure modules too.
-    const compiled = swap(source, token, value+'\n'+pure).replace(/\r\n/g, '\n');
+    const compiled = swap(source, '/* COMBO_PURE_MODULES */', pure).replace(/\r\n/g, '\n');
     // Validate the generated classic script, not just the source template.
     assert.doesNotThrow(() => new Function(compiled), output + ' must parse');
     await write(output, compiled);

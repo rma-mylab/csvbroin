@@ -54,7 +54,6 @@ export function mountWorkflowUI(root, actions = {}) {
     const numbers = test => steps.flatMap((step, index) => test(step) ? [index + 1] : []).join('、');
     if (model.halted) return '一部入力または結果不明で停止しました。対象ページの状態を確認し、同じ行は再入力しないでください。' +
       '確認後に別の行を扱う場合は、パネルを閉じて、対象ページのツールバーから開き直してください。';
-    if (model.paused) return '一時停止中です。対象のウィンドウに戻ると続けられます。';
     if (model.pickingStepId != null) return '対象の選択を終えると、実行前確認へ進めます。';
     if (adding) return '追加する操作の種類を選ぶか、追加を取り消してください。';
     if (!steps.length) return '手順を追加してください。';
@@ -87,11 +86,6 @@ export function mountWorkflowUI(root, actions = {}) {
       path.append(item);
     }
     const body = el('div');
-    if (model.paused) {
-      const pausedNote = el('p', model.paused, 'workflow-paused');
-      pausedNote.setAttribute('role', 'status');
-      body.append(pausedNote);
-    }
     const columns = model.columns ?? [];
     const shown = step => model.halted ? { ...step, targetLabel: '結果の確認が必要' } : step;
     if (active === 'data') {
@@ -144,7 +138,7 @@ export function mountWorkflowUI(root, actions = {}) {
         } else {
           const needsColumn = requiresColumn(step.kind) && !columns.some(column => column.id === step.columnId);
           const pick = button('画面の対象を選ぶ', () => actions.onPick?.(step.kind, step.id, step.columnId),
-            picking || model.paused || model.halted || needsColumn);
+            picking || model.halted || needsColumn);
           pick.dataset.workflowPick = '';
           detail.append(pick);
           if (needsColumn) detail.append(el('p', '先にCSVの転記元の列を選んでください。'));

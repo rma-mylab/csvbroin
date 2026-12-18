@@ -56,7 +56,6 @@ async function open() {
     window: { addEventListener() {} },
     Option: class { constructor(textContent, value) { Object.assign(this, { textContent, value }); } },
     chrome: {
-      tabs: { onActivated: event(), onUpdated: event() },
       permissions: { contains: async () => true, request: async () => true, remove: async () => true, onRemoved: event() },
       runtime: { connect: () => ({
         onDisconnect: event(), onMessage: { addListener(fn) { page.receive = fn; } }, disconnect() {},
@@ -76,9 +75,6 @@ async function open() {
       }) },
     },
   });
-  const beats = new Map(); // Intervals run only when the test says so.
-  globalThis.setInterval = (fn, ms) => { const id = {}; beats.set(id, { fn, ms }); return id; };
-  globalThis.clearInterval = id => beats.delete(id);
   const query = '?load=' + ++loads;
   await import(pathToFileURL(join(kit, 'web-panel.mjs')).href + query);
   const { connectWorkflowUI } = await import(pathToFileURL(join(kit, 'workflow-adapter.mjs')).href);
@@ -107,7 +103,7 @@ async function open() {
     settings: () => ({ column: all().some(x => x.tagName === 'select'), range: !$('webRangeRow').hidden,
       mode: $('webModeRow').hidden ? null : $('webRegisterMode').children.map(x => x.value),
       register: !$('webRegisterPane').hidden, consent: !$('webConsentRow').hidden, verify: !$('webVerifyReceipt').hidden }),
-    $, page, press, button, reply, beats,
+    $, page, press, button, reply,
     list: () => listed().map(x => x.textContent),
     select: index => press(listed()[index]),
     active: () => all().find(x => x.attrs['aria-current'] === 'step')?.textContent,
@@ -461,10 +457,9 @@ test('a name from the page is checked again: only a short clean name of a contro
   assert.doesNotMatch(receipt.receiptTexts().join(), /R-12345/);
 });
 
-// ---- Why it stopped, pausing, and a cancel that crosses the choice ----
+// ---- Why it stopped, and a cancel that crosses the choice ----
 test('each reason for stopping is explained with the next step, while choosing and after the check', async () => {
-  const words = { 'tab-switched': /別のタブに切り替えた.*対象のタブに戻り/, 'window-switched': /別のウィンドウやアプリに移った.*対象のウィンドウに戻り/,
-    navigated: /ページが移動したか、読み込み直された.*選び直して/, timeout: /制限時間を過ぎた.*選び直し/, context: /接続が変わったため/ };
+  const words = { navigated: /ページが移動したか、読み込み直された.*選び直して/, timeout: /応答がない.*選び直し/, context: /接続が変わったため/ };
   for (const [code, text] of Object.entries(words)) {
     const ui = await open();
     ui.add('click');
@@ -481,38 +476,6 @@ test('each reason for stopping is explained with the next step, while choosing a
     assert.deepEqual(ui.list(), ['クリック｜選び直しが必要']);
     ui.press('画面の対象を選ぶ'); // Nothing was run, so it may be set up again.
   }
-});
-
-test('a pause is shown, blocks choosing and checking, keeps every target, and ends with the confirmation', async () => {
-  const ui = await open();
-  ui.add('click');
-  ui.choose('button');
-  ui.reply({ kind: 'paused' });
-  assert.match(ui.text(), /一時停止中：.*戻ると.*続けられます/);
-  assert.match(ui.$('webStatus').textContent, /一時停止中/);
-  assert.deepEqual(ui.list(), ['クリック｜印1：ボタン']);
-  for (const name of ['画面の対象を選ぶ', '実行前確認へ']) assert.equal(Boolean(ui.button(name).disabled), true, name);
-  assert.equal(ui.$('webPrepare').disabled, true);
-  assert.equal(ui.$('webCancel').disabled, false);
-  const sent = ui.page.sent.length;
-  prepare(ui);
-  assert.equal(await window.csvbroinComboWorkflow.pick('click', 'workflow-1'), false);
-  assert.equal(window.csvbroinComboWorkflow.review([{ id: 'workflow-1', kind: 'click' }]), false);
-  assert.equal(ui.page.sent.length, sent);
-  ui.reply({ kind: 'resumed' });
-  assert.doesNotMatch(ui.text(), /一時停止中：/);
-  review(ui);
-  prepare(ui);
-  assert.deepEqual(ui.prepared(), ['click:button']);
-
-  const choosing = await open();
-  choosing.add('click');
-  choosing.press('画面の対象を選ぶ');
-  choosing.reply({ kind: 'paused' });
-  assert.match(choosing.text(), /一時停止中：/);
-  choosing.reply({ kind: 'resumed' });
-  choosing.point('button');
-  assert.deepEqual(choosing.list(), ['クリック｜印1：ボタン']);
 });
 
 test('a choice that was already cancelled in the panel never takes effect', async () => {
@@ -544,33 +507,6 @@ test('the panel says that the cover takes clicks and how to remove it', async ()
   assert.doesNotMatch(ui.text(), /邪魔になりません/);
 });
 
-test('the panel keeps the worker awake only while choosing or setting up, paused or not', async () => {
-  const ui = await open();
-  const beat = () => {
-    const before = ui.page.sent.length;
-    for (const { fn, ms } of [...ui.beats.values()]) { assert(ms < 30000); fn(); }
-    return ui.page.sent.slice(before);
-  };
-  const stay = [{ action: 'look' }];
-  assert.equal(ui.beats.size, 0, 'nothing runs without a session');
-  ui.add('click');
-  ui.press('画面の対象を選ぶ');
-  assert.deepEqual(beat(), stay);
-  ui.reply({ kind: 'paused' });
-  assert.deepEqual(beat(), stay);
-  ui.reply({ kind: 'resumed' });
-  ui.point('button');
-  assert.deepEqual(beat(), stay);
-  review(ui);
-  prepare(ui);
-  assert.deepEqual(beat(), [], 'checking');
-  ui.reply({ kind: 'checked' });
-  assert.deepEqual(beat(), [], 'ready');
-  ui.$('webStart').onclick();
-  assert.deepEqual(beat(), [], 'running');
-  ui.reply({ kind: 'end', code: 'timeout' });
-  assert.equal(ui.beats.size, 0, 'it ends with the session');
-});
 
 // ---- One place for the settings: the step list; registration settings belong to its step ----
 const roles = ['key', 'receipt', 'state', 'nonce', 'echo'];
@@ -663,7 +599,7 @@ test('the receipt targets show what is set and what is missing, and all five rea
   assert.equal(ui.page.sent.filter(x => x.action === 'fill').length, 0);
 });
 
-test('a receipt target can be selected again; a cancel, a refusal and a pause behave as for a step', async () => {
+test('a receipt target can be selected again; a cancel and a refusal behave as for a step', async () => {
   const ui = await registration();
   const key = () => ui.receiptRow('key');
   assert.equal(key().cancel.hidden, true);
@@ -680,11 +616,6 @@ test('a receipt target can be selected again; a cancel, a refusal and a pause be
   ui.reject();
   assert.match(key().status, /対象外.*以前に選んだ対象のまま/);
   assert([...ui.page.actions.values()].includes('new-key'));
-  ui.reply({ kind: 'paused' });
-  for (const role of roles) assert.equal(ui.receiptRow(role).pick.disabled, true);
-  ui.reply({ kind: 'resumed' });
-  assert.equal(key().pick.disabled, false);
-  assert.equal(key().text, '受付の行キーの表示欄：指定済み（印3）');
   ui.$('webCancel').onclick();
   assert.deepEqual(ui.receiptTexts().map(x => x.split('：')[1]), Array(5).fill('選び直しが必要'));
   ui.page.actions.clear(); ui.page.inputs.clear(); ui.page.marks.clear();

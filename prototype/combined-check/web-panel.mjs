@@ -9,10 +9,8 @@ const tabs = ['dataTab', 'planTab', 'runTab'].map($);
 const notices = Object.freeze({
   permission: '対象のHTTP(S)練習画面とChromeのサイト許可を確認してください。操作は停止しました。',
   context: '対象タブ・文書・接続が変わったため停止しました。この行には入力していません。',
-  'tab-switched': '別のタブに切り替えたため停止しました。この行には入力していません。対象のタブに戻り、対象を選び直してください。',
-  'window-switched': '別のウィンドウやアプリに移ったか、対象のウィンドウが隠れたため停止しました。この行には入力していません。対象のウィンドウに戻り、対象を選び直してください。照合を始めたら、終わるまで離れないでください。',
   navigated: 'ページが移動したか、読み込み直されたため停止しました。この行には入力していません。正しいページを開き、対象を選び直してください。',
-  timeout: '制限時間を過ぎたため停止しました。この行には入力していません。対象を選び直し、設定・確認・開始はそれぞれ5分以内に進めてください。',
+  timeout: 'ページからの応答がないため停止しました。この行には入力していません。ページの状態を確認し、対象を選び直してください。',
   target: '対象欄が重複・置換・対象外または内容が変化したため、この行には入力していません。',
   value: '入力の文字数・改行・選択肢などを確認してください。この行には入力していません。',
   partial: '一部入力の後に停止しました。後続の欄や行には進みません。画面を確認し、この行は再入力しないでください。',
@@ -23,7 +21,7 @@ const notices = Object.freeze({
 const labels = { text: '入力欄', textarea: '複数行入力欄', select: '選択肢', click:'クリック', scroll:'スクロール', register:'登録', key:'受付の行キー', receipt:'受付番号', state:'確定状態',nonce:'試行キー入力欄',echo:'確定応答の試行キー' };
 const pickNotices = Object.freeze({
   checking: '対象のタブ・ページを確認しています。',
-  selecting: '同じChromeウィンドウのWebページで、青い枠が出る要素をクリックしてください。',
+  selecting: 'このパネルを開いたタブのページで、青い枠が出る要素をクリックしてください。',
   selected: '対象を選びました。',
   rejected: 'この要素は対象外または選択済みです。別の要素を選び直してください。',
   cancel: '対象の選択を取り消しました。',
@@ -36,23 +34,19 @@ const pickNotices = Object.freeze({
   'panel-document': 'Chromeが報告するサイドパネル文書を一意に照合できません。',
   'panel-owner': 'パネルが報告するタブ・ウィンドウが開いた対象と一致しません。',
   'panel-options': 'Chromeのタブ別パネル設定が一致しません。',
-  'panel-tab': 'パネルを開いたタブが移動したか、現在の表示タブではありません。',
-  tab: '対象のタブ・ページを確認できません。対象ページを前面にして、読み込み後に選び直してください。',
+  'panel-tab': 'パネルを開いたタブが、閉じられたか別のウィンドウへ移りました。対象ページのツールバーから開き直してください。',
+  tab: '対象のタブ・ページを確認できません。対象ページの読み込みが終わってから選び直してください。',
   connection: 'Webページへ接続できませんでした。対象ページを確認して選び直してください。',
-  context: 'タブ・ページ・接続が変わったため中止しました。対象ページを前面にして選び直してください。',
-  'tab-switched': '別のタブに切り替えたため中止しました。対象のタブに戻り、選び直してください。',
-  'window-switched': '別のウィンドウやアプリに移ったか、対象のウィンドウが隠れたため中止しました。対象のウィンドウに戻り、選び直してください。',
+  context: 'タブ・ページ・接続が変わったため中止しました。対象ページを確認して選び直してください。',
   navigated: 'ページが移動したか、読み込み直されたため中止しました。正しいページを開き、選び直してください。',
-  timeout: '制限時間を過ぎたため中止しました。選び直して、60秒以内に対象をクリックしてください。',
+  timeout: 'ページからの応答がないため中止しました。ページの状態を確認し、対象を選び直してください。',
   target: '設定した対象が、ページ上で置き換わったか変化したため中止しました。ページを確認して選び直してください。',
-  paused: '一時停止中は対象を選べません。対象のウィンドウに戻り、再開の表示を待ってください。',
   assigned: 'このCSV列はすでに対応付けられています。他の列を選ぶか、「中止」して対応付けをやり直してください。',
   column: '先にCSVの転記元の列を選んでください。',
   limit: '対象をこれ以上設定できません。「中止」して設定し直してください。',
   halted: '一部入力または結果不明で停止したため、対象を選べません。対象ページの状態を確認してください。',
   busy: '別の操作中は対象を選べません。現在の処理を終了してから選び直してください。',
 });
-const pausedText = '一時停止中：対象のウィンドウから離れています。戻ると、同じページと対象かを確かめてから続けられます。戻るためのクリックでは何も選ばれません。制限時間は進んでいます。';
 // What the receipt check of a registration needs on the page. They are settings of
 // the registration step: shown, kept and used only while the list has one.
 const evidenceNames = { key:'受付の行キーの表示欄', receipt:'受付番号の表示欄', state:'確定状態の表示欄', nonce:'正式な試行キーを書き込む入力欄', echo:'確定応答の試行キーの表示欄' };
@@ -91,7 +85,7 @@ const listeners=new Set(), emitted=()=> {
     { ...preflightProblem, message: notices[preflightProblem.code] } : null;
   const snapshot={mappings:s?.entries?.map(x=>({id:x.id,kind:x.kind==='input'?'fill':x.kind,
     columnId:x.kind==='input'?x.map:undefined,label:targetText(x)}))??[],
-    paused:s?.paused?pausedText:'',halted:needsReview,reviewed:Boolean(s?.reviewed),reviewNotice,
+    halted:needsReview,reviewed:Boolean(s?.reviewed),reviewNotice,
     stage:s?.stage??null,pickingStepId:s?.pickingId??null,allowRegister:true,problem,pickFeedback};
   for (const fn of listeners) { try { fn(snapshot); } catch {} }
 };
@@ -149,7 +143,7 @@ function showReceiptTargets(s) {
     if (!mark) missing.push(evidenceNames[role]);
     text.textContent=evidenceNames[role]+'：'+(needsReview ? '結果の確認が必要' : mark ? '指定済み（印'+mark+'）' :
       lostEvidence.has(role) ? '選び直しが必要' : '未指定');
-    pickButton.disabled=needsReview || Boolean(s?.paused) || Boolean(s && s.stage!=='mapping');
+    pickButton.disabled=needsReview || Boolean(s && s.stage!=='mapping');
     cancelButton.hidden=s?.pickingId!==id;
     status.textContent=pickFeedback?.id===id ? pickFeedback.text : '';
   }
@@ -159,13 +153,13 @@ function showReceiptTargets(s) {
 }
 function state() {
   refreshColumns();
-  const s = live, stage = s?.stage, paused = Boolean(s?.paused);
+  const s = live, stage = s?.stage;
   // Only what the listed steps need is shown. Hidden controls are never read.
   $('webRegisterPane').hidden=$('webConsentRow').hidden=$('webVerifyReceipt').hidden=!listed('register');
   $('webRangeRow').hidden=!listed('fill');
   showModes();
   showReceiptTargets(s);
-  $('webPrepare').disabled=needsReview || paused || stage!=='mapping' || !s?.entries.length;
+  $('webPrepare').disabled=needsReview || stage!=='mapping' || !s?.entries.length;
   for (const id of bindingControls) $(id).disabled=Boolean(s && stage!=='mapping');
   $('webVerifyReceipt').disabled=stage!=='pending-receipt';
   $('webRegisterConsent').disabled=stage!=='ready';
@@ -189,12 +183,10 @@ function finish(code, message) {
   $('webRegisterConsent').checked=false;
   defaultMode();
   if (s?.active && code === 'partial') s.machine.workerPartial(s.active.token, 'invalid-result');
-  else if (s?.active && ['target', 'value', 'permission', 'context',
-    'tab-switched', 'window-switched', 'navigated', 'timeout'].includes(code))
+  else if (s?.active && ['target', 'value', 'permission', 'context', 'navigated', 'timeout'].includes(code))
     s.machine.workerNotRun(s.active.token, 'scope');
   s?.machine?.stop(code === 'cancel' ? 'stopped' : 'scope');
   if (code === 'unknown' || code === 'partial') needsReview = true;
-  clearInterval(s?.looking);
   s?.port?.disconnect();
   lock(false);
   const selecting = s?.pickingId != null;
@@ -207,9 +199,6 @@ function post(s, command) {
   try { s.port.postMessage(command); }
   catch { finish(inFlight(s) ? 'unknown' : 'context'); }
 }
-function lookAgain(s) {
-  if (s && live === s && ['selecting', 'mapping'].includes(s.stage)) post(s, { action: 'look' });
-}
 function read(s, message) {
   if (s !== live) return;
   if (message?.kind === 'end') {
@@ -217,15 +206,6 @@ function read(s, message) {
       { ...message.issue, code: message.code }, s.rows.map(row => ({ number: row.number,
         columns: row.cells.map(([id]) => id) })), s.generation);
     return finish(message.code);
-  }
-  // Leaving the window only pauses choosing and setting up. The router confirms
-  // the same window, tab, page and targets before it reports "resumed".
-  if (['paused', 'resumed'].includes(message?.kind) && ['selecting', 'mapping', 'preflight'].includes(s.stage)) {
-    s.paused = message.kind === 'paused';
-    if (reviewNotice === pausedText) reviewNotice = '';
-    if (pickFeedback?.text === pickNotices.paused) pickFeedback = null;
-    say(s.paused ? pausedText : s.stage === 'selecting' ? pickNotices.selecting : '再開しました。設定した対象はそのまま使えます。続けてください。');
-    return state();
   }
   // Cancelled, but the page had already answered: only the confirmed cancel counts.
   if (s.cancelling && s.stage === 'selecting' && message?.kind === 'mapped') return;
@@ -290,7 +270,6 @@ async function pick(pickRole,id,columnId) {
   if ($('webPane').hidden || !known) return false;
   if (needsReview) return refusePick(id, 'halted');
   if (live && live.stage !== 'mapping') return refusePick(id, 'busy');
-  if (live?.paused) return refusePick(id, 'paused');
   if (pickRole==='input' && (!Number.isSafeInteger(columnId)||columnId<1)) return refusePick(id, 'column');
   if (pickRole==='input' && columnUsed(columnId, id)) return refusePick(id, 'assigned');
   // Selecting again for the same step (or receipt role) takes over its key, so
@@ -324,10 +303,6 @@ async function pick(pickRole,id,columnId) {
       if (live === s) finish(inFlight(s) ? 'unknown' : s.pickingId != null ? 'connection' : 'context');
     });
     s.port.onMessage.addListener(message => read(s, message));
-    // Without this Chrome may end the idle worker, and the session with it, long before
-    // the router's own limits (60 s, 5 min). From the check onwards nothing is sent.
-    // The router also uses it to see whether another application is in front.
-    s.looking = setInterval(() => lookAgain(s), 1000);
     post(s, { action: 'bind', column, role:pickRole, mark });
   } catch { if (live === s) finish('connection'); }
 }
@@ -336,7 +311,6 @@ function review(steps){
   const refuse=text=>{ reviewNotice=text; say(text); state(); return false; };
   if (needsReview) return refuse(pickNotices.halted);
   if (!s) return refuse('対象の対応付けがありません。各手順で「画面の対象を選ぶ」を押して選び直してください。');
-  if (s.paused) return refuse(pausedText);
   if (s.stage!=='mapping') return refuse(['binding','selecting'].includes(s.stage) ?
     '対象の選択を終えてから、もう一度押してください。' : '照合または実行の途中です。変更する場合は「中止」を押してください。');
   if (!Array.isArray(steps)||!steps.length||steps.length>24||new Set(steps.map(x=>x?.id)).size!==steps.length)
@@ -393,14 +367,9 @@ window.csvbroinComboWorkflow=Object.freeze({
     if (!live && preflightProblem) { preflightProblem = null; state(); }
   },cancelPick,subscribe(fn) { listeners.add(fn); emitted(); return ()=>listeners.delete(fn); }
 });
-function stopEarly() { if (live?.stage === 'binding') finish('context'); }
-chrome.tabs.onActivated.addListener(stopEarly);
-chrome.tabs.onUpdated.addListener((_tab, info) => {
-  if (info.url || info.status === 'loading' || info.discarded) stopEarly();
-});
 $('webPrepare').onclick = () => {
   const s = live;
-  if (s?.stage!=='mapping'||s.paused||!s.entries.length) return;
+  if (s?.stage!=='mapping'||!s.entries.length) return;
   if (!s.reviewed) {
     say('手順をまだ確認していません。「操作設定」の「実行前確認へ」を押してから照合してください。'); return;
   }
@@ -479,7 +448,6 @@ chrome.permissions.onRemoved.addListener(() => {
   void permissionText();
 });
 document.addEventListener('combo-web-show', state);
-for (const type of ['blur', 'focus']) window.addEventListener(type, () => lookAgain(live));
 window.addEventListener('pagehide', () => { if (live) finish('cancel'); });
 state();
 void permissionText();

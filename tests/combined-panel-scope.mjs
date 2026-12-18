@@ -18,8 +18,8 @@ function fake() {
       async getContexts(query){return docs.filter(doc=>query.contextTypes.includes(doc.contextType) &&
         query.documentUrls.includes(doc.documentUrl) && (!query.documentIds || query.documentIds.includes(doc.documentId)));}},
     action:{onClicked:on('action')},
-    tabs:{onRemoved:on('removed'),onDetached:on('detached'),async get(id){return tabs.get(id);}},
-    sidePanel:{onClosed:on('closed'),setPanelBehavior:async()=>{},
+    tabs:{async get(id){return tabs.get(id);}},
+    sidePanel:{setPanelBehavior:async()=>{},
       async setOptions(options){log.push(['configure',options.tabId]);opts.set(options.tabId,options);},
       async getOptions({tabId}){return opts.get(tabId)??{path:'panel.html',enabled:true};},
       async open(target){log.push(['open',target.tabId??target.windowId]);}},
@@ -38,12 +38,11 @@ test('verified toolbar paths resolve separate native panes when Chrome omits bot
   assert.deepEqual(log,[['configure',1],['open',1],['configure',2],['open',2]]);
   assert.notEqual(opts.get(1).path,opts.get(2).path);
   for (const [id,t,w] of [['a',1,10],['b',2,20]]) {
-    const {tabId,windowId,documentId,binding}=await scope.verify(sender(id,t,w));
+    const {tabId,windowId,documentId}=await scope.verify(sender(id,t,w));
     assert.deepEqual({tabId,windowId,documentId},{tabId:t,windowId:w,documentId:id});
-    assert(binding);
   }
 });
-test('wrong option, document, identity, and moved or inactive tab all fail closed', async () => {
+test('wrong option, document, identity, and moved tab all fail closed; a tab that is not in front does not', async () => {
   const {scope,docs,opts,tabs,log,handlers}=fake(), a=tab(1,10);
   tabs.set(1,a);
   const expected=context('actual',1,10); docs.push(expected);
@@ -66,8 +65,8 @@ test('wrong option, document, identity, and moved or inactive tab all fail close
   expected.tabId=-1; expected.windowId=-2;
   await assert.rejects(scope.verify(sender('actual',1,10)),/panel-owner/);
   expected.windowId=-1; a.active=false;
-  await assert.rejects(scope.verify(sender('actual',1,10)),/panel-/);
-  a.active=true; a.windowId=20;
+  assert.equal((await scope.verify(sender('actual',1,10))).tabId,1);
+  a.windowId=20;
   await assert.rejects(scope.verify(sender('actual',1,10)),/panel-/);
 });
 test('an omitted sender document ID resolves only to the sole native pane at the scoped path', async () => {
@@ -82,19 +81,18 @@ test('an omitted sender document ID resolves only to the sole native pane at the
   docs.push(context('duplicate',1,10));
   await assert.rejects(scope.verify(anonymous(1,10)),/panel-document/);
 });
-test('a worker restart restores the toolbar record; replaced documents and moved tabs do not reuse it', async () => {
+test('a worker restart changes nothing; a replaced document is told apart, and a moved tab is refused', async () => {
   const {scope,init,docs,opts,tabs,handlers}=fake(), a=tab(1,10);
   tabs.set(1,a); docs.push(context('old',1,10)); handlers.action(a);
   const first=await scope.verify(sender('old',1,10));
-  assert.equal((await scope.verify(sender('old',1,10))).binding,first.binding);
+  assert.deepEqual(await scope.verify(sender('old',1,10)),first);
   docs[0]=context('new',1,10);
   const second=await scope.verify(sender('new',1,10));
-  assert.notEqual(second.binding,first.binding,'an older session must not continue in a new document');
+  assert.notEqual(second.documentId,first.documentId,'an older session must not continue in a new document');
   const restarted=init();
   const restored=await restarted.verify(sender('new',1,10));
-  assert.equal(restored.documentId,'new');
-  assert.equal((await restarted.verify(sender('new',1,10))).binding,restored.binding);
-  a.windowId=20; handlers.detached(1);
+  assert.deepEqual(restored,second);
+  a.windowId=20;
   await assert.rejects(restarted.verify(sender('new',1,10)),/panel-tab/);
   a.windowId=10; opts.delete(1);
   await assert.rejects(init().verify(sender('new',1,10)),/panel-options/);
