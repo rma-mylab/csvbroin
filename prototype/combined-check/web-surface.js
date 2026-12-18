@@ -217,6 +217,13 @@
     }
     try {
       if (!inspect()) return;
+      if (wf?.registration) {
+        const submit=s.actions.get(plan.find(x=>x.kind==='register')?.target);
+        const nonce=s.actions.get(wf.registration.nonceTarget);
+        const before=snapshot(s);
+        if (!sameSubmitForm(s,wf,submit,nonce) || nonce.el.value!=='' || !before || before.confirmed)
+          return finish(s,'receipt');
+      }
       for (const op of plan) {
         if (!inspect()) return;
         if (op.kind!=='input') {
