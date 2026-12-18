@@ -57,7 +57,7 @@ test('adapter preserves editable steps on picker notifications and does not star
   const bridge = {
     subscribe(fn) { listener = fn; fn({ steps: [] }); return () => calls.push('unsubscribe'); },
     pick(...args) { calls.push(['pick', ...args]); },
-    review(steps) { calls.push(['review', steps]); },
+    review(steps) { calls.push(['review', steps]); return true; },
     cancelPick() { calls.push('cancel'); },
   };
   const { disconnect } = connectWorkflowUI(root, bridge, { readContext: () => ({ active: 'plan', table }) });
@@ -79,6 +79,9 @@ test('adapter preserves editable steps on picker notifications and does not star
     ['pick', 'input', 'workflow-1', 21], 'cancel',
     ['review', [{ id: 'workflow-1', kind: 'fill', columnId: 21 }]],
   ]);
+  assert.equal(descendants(root).find(x => x.attrs['aria-current'] === 'step').textContent, '実行前確認');
+  find('操作設定に戻る').onclick();
+  assert.equal(descendants(root).find(x => x.attrs['aria-current'] === 'step').textContent, '操作設定');
   disconnect();
   assert.equal(calls.at(-1), 'unsubscribe');
 });
