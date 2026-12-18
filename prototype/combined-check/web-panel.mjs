@@ -129,7 +129,7 @@ function read(s, message) {
   } else if (['filled','registered'].includes(message?.kind) && s.stage === 'applying' && s.active?.position === message.position &&
       s.machine.checkedInput(s.active.token)) {
     s.active = null;
-    if (message.position===s.rows.length) return finish('done',message.kind==='registered'?'今回の確定受付を確認しました。':
+    if (message.position===s.rows.length) return finish('done',s.handoff?'入力・操作を終えました。登録は画面でご自身で行ってください。受付は未確認です。次行へは進みません。':message.kind==='registered'?'今回の確定受付を確認しました。':
       s.advanced?'指定した操作が終了しました。':'指定した各行を転記しました。送信や登録はしていません。');
     s.position += 1;
     s.stage = 'next';
@@ -193,6 +193,10 @@ $('webPrepare').onclick = () => {
     const inputs=s.entries.filter(x=>x.kind==='input');
     s.advanced=s.entries.some(x=>x.kind!=='input')||s.mapped.size!==inputs.length;
     const registers=s.entries.filter(x=>x.kind==='register');
+    s.handoff=$('webRegisterMode').value==='handoff';
+    if (s.handoff && (registers.length || !inputs.length || $('webRange').value==='all')) {
+      say('手動への引渡しは、登録ステップを含まない選択行の入力だけに使えます。'); return;
+    }
     const registration=registers.length?{
       mode:$('webRegisterMode').value,keyColumn:Number($('webKeyColumn').value),
       keyTarget:s.evidence.get('key'),receiptTarget:s.evidence.get('receipt'),stateTarget:s.evidence.get('state'),nonceTarget:s.evidence.get('nonce'),echoTarget:s.evidence.get('echo'),

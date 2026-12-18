@@ -22,7 +22,7 @@ const web = '<section id="webPane" hidden aria-label="通常Web転記"><h2>通�
   '<label>操作 <select id="webKind"><option value="input">入力</option><option value="click">クリック</option><option value="scroll">スクロール</option><option value="register">登録</option><option value="key">受付の行キーを指定</option><option value="receipt">受付番号を指定</option><option value="state">確定状態の表示欄を指定</option><option value="nonce">正式な試行キーを書き込む入力欄</option><option value="echo">確定応答の試行キー表示欄</option></select></label>' +
   '<details><summary>登録を含む場合の照合設定</summary><p>登録は、登録先が正式に受け付ける試行キーを確定応答へ返す、同一画面内の試験フォームが対象です。非対応サイトでは入力後に利用者本人が登録してください。拡張は登録成功を判定しません。</p>' +
   '<label>照合に使う列 <select id="webKeyColumn"></select></label><label>確定時の表示文字 <input id="webFinalText" maxlength="120"></label>' +
-  '<label>登録方法 <select id="webRegisterMode"><option value="manual">手動</option><option value="auto">自動</option></select></label></details>' +
+  '<label>登録方法 <select id="webRegisterMode"><option value="manual">手動・受付照合あり</option><option value="auto">自動・受付照合あり</option><option value="handoff">自分で登録（結果は未確認）</option></select></label></details>' +
   '<label>データの列 <select id="webColumn"></select></label> <button id="webPick" disabled>対応する欄を指定</button>' +
   '<ul id="webMappings"></ul><label>範囲 <select id="webRange"><option value="selected">選択行</option><option value="all">全行（20行まで）</option></select></label>' +
   '<p><button id="webPrepare" disabled>転記前に照合</button> <button id="webCancel" disabled>中止</button></p>' +
