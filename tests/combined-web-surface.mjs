@@ -34,6 +34,27 @@ class Node {
   closest() { return null; }
   matches() { return false; }
 }
+// Text-like fields keep their value behind a prototype accessor, as in a browser.
+class Field extends Node {
+  constructor(tagName, type, attrs = {}, rect) {
+    super(tagName, attrs);
+    Object.assign(this, { type, form: null, labels: [], maxLength: -1, isConnected: true, current: '', events: [], effect: null, scrolls: 0 });
+    if (rect) this.rect = rect;
+  }
+  getAttribute(name) { return super.getAttribute(name); }
+  dispatchEvent(event) { this.events.push(event.type); this.effect?.(event.type); return true; }
+  scrollIntoView() { this.scrolls++; const by = this.rect.top - 290; for (const field of onPage) field.rect = { ...field.rect, top: field.rect.top - by }; }
+  closest(selector) { return this.hiddenBy && selector.includes(this.hiddenBy) ? this : null; }
+}
+const value = { get() { return this.current; }, set(next) { this.current = next; }, configurable: true };
+class HTMLInputElement extends Field { constructor(...args) { super('INPUT', 'text', ...args); } }
+class HTMLTextAreaElement extends Field { constructor(...args) { super('TEXTAREA', 'textarea', ...args); } }
+class HTMLSelectElement extends Field {
+  constructor(options, ...args) { super('SELECT', 'select-one', ...args); this.multiple = false;
+    this.options = options.map(value => ({ value, matches: () => false })); }
+}
+for (const type of [HTMLInputElement, HTMLTextAreaElement, HTMLSelectElement]) Object.defineProperty(type.prototype, 'value', value);
+let onPage = [];
 const html = new Node('HTML');
 html.isConnected = true;
 const target = new Node('DIV', { id: 'deep' });
@@ -42,8 +63,10 @@ let frames = [], listeners = {}, onConnect, scrolled = [];
 const document = {
   documentElement: html, visibilityState: 'visible',
   createElement: tag => new Node(tag.toUpperCase()),
-  querySelectorAll: selector => selector === '#deep' ? [target] : [],
-  querySelector: selector => selector === '#deep' ? target : null,
+  querySelectorAll: selector => selector === '#deep' ? [target] : onPage.filter(field => '#' + field.id === selector),
+  querySelector: selector => document.querySelectorAll(selector)[0] ?? null,
+  getElementById: id => onPage.find(field => field.id === id) ?? null,
+  getElementsByName: name => onPage.filter(field => field.getAttribute('name') === name),
   elementFromPoint: () => target,
   addEventListener: (type, fn, options) => { (listeners[type] ??= []).push({ fn, signal: options?.signal }); },
 };
@@ -52,7 +75,7 @@ target.scrollIntoView = () => scrolled.push(marksOnPage().length);
 const marksOnPage = () => html.children.filter(node => node.hasAttribute('data-csvbroin-marks'));
 const sandbox = {
   document, location: { href: 'https://a.invalid/p', protocol: 'https:' }, innerWidth: 800, innerHeight: 600,
-  HTMLElement: Node, getComputedStyle: () => ({ visibility: 'visible', display: 'block', opacity: '1' }),
+  HTMLElement: Node, HTMLInputElement, HTMLTextAreaElement, HTMLSelectElement, getComputedStyle: el => ({ visibility: 'visible', display: 'block', opacity: '1', ...el.computed }),
   CSS: { escape: x => x }, performance, crypto, setTimeout, clearTimeout, Event, Error, AbortController, URL,
   requestAnimationFrame: fn => frames.push(fn), cancelAnimationFrame: id => { frames[id - 1] = null; },
   chrome: { runtime: { id: 'ext', onConnect: { addListener: fn => { onConnect = fn; } } } },
@@ -347,5 +370,46 @@ test('the page asks for a look when it gains or loses the focus, only while choo
   const sent = port.sent.length;
   fire('blur', { target: self });
   assert.equal(port.sent.length, sent);
+  close(port);
+});
+
+// ---- Fields and values ----
+// Chooses each field for column 1, 2, ... and returns the port, ready to be checked.
+async function fields(...list) {
+  onPage = list;
+  const port = connect(), { elementFromPoint } = document;
+  list.forEach((field, index) => {
+    const column = index + 1, keep = { inputs: list.slice(0, index).map((_, i) => i + 1), actions: [] };
+    const { rect } = field;
+    field.rect = { ...rect, top: 40 }; // The user scrolled there to choose it, and back.
+    document.elementFromPoint = () => field;
+    port.say(index ? { action: 'select', column, role: 'input', repick: false, mark: column, keep } :
+      { action: 'begin', url: 'https://a.invalid/p', column, role: 'input', mark: column });
+    gesture();
+    field.rect = rect;
+    assert.equal(port.sent.at(-1).kind, 'mapped', 'field ' + column + ': ' + JSON.stringify(port.sent.at(-1)));
+  });
+  document.elementFromPoint = elementFromPoint;
+  return port;
+}
+const row = (...values) => values.map((text, index) => [index + 1, text]);
+const answer = async (port, kind) => {
+  for (let i = 0; i < 200 && !port.sent.some(x => x.kind === kind || x.kind === 'end'); i++) await new Promise(done => setTimeout(done, 5));
+  return port.sent.at(-1);
+};
+async function run(port, ...rows) {
+  port.say({ action: 'preflight', rows });
+  if (port.sent.at(-1).kind !== 'checked') return port.sent.at(-1);
+  port.say({ action: 'fill', position: 1 });
+  return answer(port, 'filled');
+}
+const below = { left: 10, top: 4000, width: 100, height: 20 };
+
+test('a long form is filled although its fields are never all on screen; each one is scrolled into view first', async () => {
+  const first = new HTMLInputElement({ id: 'first' }), last = new HTMLTextAreaElement({ id: 'last' }, { ...below });
+  const port = await fields(first, last);
+  last.effect = type => { if (type === 'input') assert(last.rect.top < 600 && last.rect.top >= 0, 'written while off screen'); };
+  assert.deepEqual(await run(port, row('a', 'b')), { kind: 'filled', position: 1 });
+  assert.deepEqual([first.value, last.value, first.scrolls, last.scrolls], ['a', 'b', 0, 1]);
   close(port);
 });
