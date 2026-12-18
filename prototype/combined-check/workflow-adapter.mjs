@@ -44,7 +44,7 @@ export function connectWorkflowUI(root, bridge, { readContext, onPlan, onReturnT
     const active = problem || reviewing || locked ? 'run' : context.active;
     view.render({ ...context, active, problem, locked, halted: current.halted, mappings: current.mappings,
       reviewNotice: current.reviewNotice, pickingStepId: current.pickingStepId, allowRegister: current.allowRegister,
-      pickFeedback: current.pickFeedback,
+      pickFeedback: current.pickFeedback, paused: current.paused,
       columns: workflowColumns(context.table),
       ...(current.target ? { target: current.target } : {}),
       ...(!initialized || current.replaceSteps === true ? { steps: current.steps ?? [] } : {}),
