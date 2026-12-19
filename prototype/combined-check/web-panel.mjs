@@ -7,6 +7,7 @@ import { fitValue, foldText, switchValue } from './web-values.mjs';
 import { clueValid, freePlanName, makePlan, matchColumns } from './web-plans.mjs';
 import { createPlanStore } from './web-store.mjs';
 import { mountSavedPlans, newPlanId } from './web-saved.mjs';
+import { mountTutorial } from './web-tutorial.mjs';
 import { acceptTargetName, acceptTargetShape, targetNameAllowed } from './web-target-name.mjs';
 
 const $ = id => document.getElementById(id);
@@ -148,6 +149,26 @@ const planStore=createPlanStore((() => { try { return globalThis.localStorage; }
 // The tab this panel was opened for, and the site it shows: { origin, path, ready }.
 const ownTab=/^\?webTab=(\d+)&/.exec(globalThis.location?.search ?? '')?.[1];
 let site=null, declined=false;
+// Whether that tab shows the practice page that comes with the extension (#72).
+let practice=false;
+async function showsPractice() {
+  try {
+    const url=chrome.runtime.getURL('tutorial.html');
+    return (await chrome.runtime.getContexts({ contextTypes:['TAB'], tabIds:[Number(ownTab)], documentUrls:[url], frameIds:[0] })).length===1;
+  } catch { return false; }
+}
+// How far the user has come, for the guide of the tutorial.
+function tutorialFacts() {
+  const s=live, table=scenarioTableView(), names=table?.header ? table.rows[0].values.map(text=>text.trim()) : [];
+  const about=step=>step && { kind:step.kind, header:names[table?.columns.indexOf(step.columnId)] ?? null };
+  const sum=results.size() ? results.count(webRowIds()) : null;
+  return { table:table && names, away:$('webPane').hidden, stage:s?.stage ?? null,
+    steps:listedSteps.map(step=>({ ...about(step), target:s?.entries.some(x=>x.id===step.id) ? own.clues.get(step.id)?.id ?? '' : null })),
+    picking:about(listedSteps.find(step=>step.id===s?.pickingId)) ?? null,
+    results:sum && { pending:sum.pending, done:sum.success+sum.done, unsaved },
+    halted:halted && { next:webRowIds().at(-1)!==halted.id, code:results.get(halted.id)?.code ?? null } };
+}
+const tutorial=mountTutorial(document,Number(ownTab),{ facts:tutorialFacts, restart:()=>globalThis.location.reload() });
 // Steps opened before a table is there hold a column of their own until one is loaded.
 const pendingFrom=1e12;
 let nextPending=pendingFrom, replacing=false;
@@ -173,7 +194,7 @@ function keepPlan() {
     if (own.id) { own=blankPlan(); declined=true; }
     return;
   }
-  if (!own.origin) return;
+  if (!/^https?:/.test(own.origin ?? '')) return; // Nothing yet, or the practice page: its steps are not kept.
   if (!own.id) {
     if (!listedSteps.some(step=>own.clues.has(step.id))) return;
     own.id=newPlanId();
@@ -300,6 +321,11 @@ async function lookAtSite() {
     const tab=await chrome.tabs.get(Number(ownTab)), url=new URL(tab.url);
     if (['http:','https:'].includes(url.protocol)) found={ origin:url.origin, path:url.pathname, ready:tab.status==='complete' && !tab.pendingUrl };
   } catch {}
+  practice=!found && await showsPractice();
+  $('webSaved').hidden=$('tutorialEntry').hidden=practice;
+  $('webGuideNote').hidden=!practice;
+  if (practice) $('webGrant').hidden=true; // The practice page needs no permission.
+  tutorial.show(practice);
   if (found && site && found.origin!==site.origin) declined=false;
   site=found;
   if (live && !site?.ready) live.fresh=false; // What is missing was told of the former page.
@@ -488,7 +514,7 @@ function preview(s) {
   const plan=node('ol',undefined,'web-plan');
   plan.setAttribute('aria-label','実行する手順');
   plan.append(...s.plan.map((op,i)=>planLine(s,op,row,i+1,at)));
-  return [node('p','対象のサイト：'+s.origin),
+  return [node('p','対象のサイト：'+(practice ? '練習ページ（どこにも送信しません）' : s.origin)),
     which ? node('p','実行する行：'+which,'web-plan-rows') : node('p','実行する行がありません。','web-plan-rows'),
     ...(row && row.id!==null && all ? [node('p',row.number+'行目の手順と、入力する値','web-plan-caption')] : []),plan,
     ...(!ready ? [] : [
@@ -605,6 +631,7 @@ function state() {
   keepPlan();
   saved.draw();
   emitted();
+  tutorial.draw();
 }
 function finish(code, message) {
   const s = live;
@@ -1178,13 +1205,25 @@ document.addEventListener('keydown', event => {
   event.preventDefault();
   cancelPick();
 });
-// The bar never hides the end of the screen, however high it is.
-if (globalThis.ResizeObserver) new ResizeObserver(() =>
-  document.documentElement.style.setProperty('--web-bar', $('webBar').offsetHeight+'px')).observe($('webBar'));
+// The bar never hides the end of the screen, however high it is, and the guide never what is scrolled
+// to. In the next frame: a change of the layout while sizes are reported makes Chrome log an error
+// ("ResizeObserver loop completed with undelivered notifications", #72).
+if (globalThis.ResizeObserver) {
+  let asked=false;
+  const sizes=new ResizeObserver(()=>{
+    if (asked) return;
+    asked=true;
+    requestAnimationFrame(()=>{
+      asked=false;
+      for (const [name,id] of [['--web-bar','webBar'],['--web-guide','webGuide']]) document.documentElement.style.setProperty(name,$(id).offsetHeight+'px');
+    });
+  });
+  for (const id of ['webBar','webGuide']) sizes.observe($(id));
+}
 async function permissionText() {
   try {
     const granted = await chrome.permissions.contains(scheme);
-    $('webGrant').hidden = granted;
+    $('webGrant').hidden = granted || practice;
     $('webPermission').textContent = granted ? 'ChromeのHTTP(S)許可が有効です。' : '初回のみChromeのHTTP(S)許可が必要です。';
   } catch { $('webPermission').textContent = 'Chromeのサイト設定を確認してください。'; }
 }

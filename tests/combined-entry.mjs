@@ -60,11 +60,13 @@ export async function verifyCombinedEntry({ context, origin }) {
     assert(await page.locator('#dataPane').isHidden());
     for (const name of ['操作確認', '操作設定', '同梱架空受付', 'デモの操作設定', 'デモの受付'])
       assert.equal(await button(name).count(), 0, name + ' is still reachable from the ordinary Web panel');
-    const link = page.getByRole('link', { name: 'チュートリアル（架空デモ）を開く', exact: true });
-    assert.equal(await link.count(), 1);
-    assert((await page.locator('#tutorialEntry').textContent()).includes('アイコンを押'));
+    const link = page.getByRole('link', { name: 'チュートリアル（練習ページ）を開く', exact: true });
+    assert.equal(await link.getAttribute('href'), 'tutorial.html');
+    assert((await page.locator('#tutorialEntry').textContent()).includes('どこにも送信しません'));
+    assert.equal(await page.locator('a[href="offline-demo.html"]').count(), 0, 'the former demo has no entry here');
+    assert(await page.locator('#webGuide').isHidden(), 'no guide without the practice page');
     const stops = await tabStops(page, demoOnly);
-    for (const id of ['webLoad', 'webTable', 'openOfflineDemo']) assert(stops.has(id), 'keyboard must reach ' + id);
+    for (const id of ['webLoad', 'webTable', 'openTutorial']) assert(stops.has(id), 'keyboard must reach ' + id);
     // A table with long names, then steps of every kind, at the narrowest and widest panel.
     await page.locator('#sourceFile').setInputFiles({ name: 'long.csv', mimeType: 'text/csv',
       buffer: Buffer.from('依頼番号という長い見出しの列,備考\n' + 'SAMPLE-'.repeat(12) + ',架空\n') });
@@ -99,6 +101,22 @@ export async function verifyCombinedEntry({ context, origin }) {
         return Math.max(...last) <= document.getElementById('webBar').getBoundingClientRect().top;
       }), 'the bar hides the end of the screen at ' + width);
     }
+    // A bar that changes its height in every frame: nothing is logged (#72). The last part makes sure that it would be seen here.
+    const logged = await page.evaluate(async () => {
+      const seen = [], frame = () => new Promise(done => requestAnimationFrame(() => setTimeout(done)));
+      addEventListener('error', event => seen.push(event.message));
+      const status = document.getElementById('webStatus'), former = status.textContent;
+      for (let i = 0; i < 30; i++) { status.textContent = '長い文。'.repeat(i % 3 * 20 + 1); await frame(); }
+      status.textContent = former;
+      for (let i = 0; i < 3; i++) await frame();
+      const own = seen.splice(0), box = document.body.appendChild(document.createElement('div'));
+      const bad = new ResizeObserver(() => { box.style.height = box.offsetHeight + 1 + 'px'; });
+      bad.observe(box);
+      for (let i = 0; i < 3; i++) await frame();
+      bad.disconnect(); box.remove();
+      return { own, control: seen.length > 0, bar: document.documentElement.style.getPropertyValue('--web-bar') === document.getElementById('webBar').offsetHeight + 'px' };
+    });
+    assert.deepEqual(logged, { own: [], control: true, bar: true });
     await page.setViewportSize(narrow);
     // What is shown before the start and between rows, with everything it can hold.
     const parts = ['webSaveRow', 'webMarkRow', 'webSheet', 'webPauseRow', 'webBlankRow', 'webOnwardRow', 'webAgainRow', 'webOptions', 'webRowResult', 'webReturn', 'webReturnPress', 'webReturnOpen', 'webReturnChange', 'webReturnCancel'];

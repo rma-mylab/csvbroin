@@ -26,7 +26,7 @@ function world() {
   const panels = new Map([[1, { windowId: 5, documentId: 'panel-1', tabId: 1 }], [2, { windowId: 6, documentId: 'panel-2', tabId: 2 }]]);
   const timers = new Map(), pages = new Map();
   const beats = new Map();
-  const w = { tabs, docs, panels, pages, beats, opened: [], everyPage: [], awake: 0, asked: [], demo: false, allowed: true, now: 0, gate: null };
+  const w = { tabs, docs, panels, pages, beats, opened: [], everyPage: [], awake: 0, asked: [], contexts: [], shown: [], scripts: 0, linked: [], demo: false, allowed: true, now: 0, gate: null };
   let serial = 0;
   const port = (name, sender) => {
     const p = { name, sender, sent: [], handlers: [], gone: [], closed: false };
@@ -45,13 +45,16 @@ function world() {
     clearTimeout: id => timers.delete(id),
     setInterval: (fn, ms) => { beats.set(++serial, { fn, ms }); return serial; }, clearInterval: id => beats.delete(id),
     chrome: {
-      runtime: { id: 'ext', getPlatformInfo: async () => { w.awake++; } },
+      runtime: { id: 'ext', getURL: path => 'chrome-extension://ext/' + path,
+        // What the tabs of the extension's own pages show; Chrome does not tell their address otherwise.
+        getContexts: async query => { w.contexts.push(query); return w.shown.filter(x => query.tabIds.includes(x.tabId) && query.documentUrls.includes(x.documentUrl)); },
+        getPlatformInfo: async () => { w.awake++; } },
       tabs: { get: async id => { w.asked.push(id); return { ...tabs.get(id) }; }, onUpdated: events.updated,
         update: async (id, { url }) => { w.opened.push([id, url]); },
         onDetached: events.detached, onRemoved: events.removed,
-        connect: id => { const page = port('combo-web-top'); pages.set(id, page); w.everyPage.push(page); return page; } },
-      scripting: { executeScript: async ({ target, files }) => [{ frameId: 0, documentId: docs.get(target.tabId),
-        ...(files ? {} : { result: new URL(tabs.get(target.tabId).url).origin }) }] },
+        connect: (id, options) => { w.linked.push([id, options.documentId]); const page = port('combo-web-top'); pages.set(id, page); w.everyPage.push(page); return page; } },
+      scripting: { executeScript: async ({ target, files }) => { w.scripts++; return [{ frameId: 0, documentId: docs.get(target.tabId),
+        ...(files ? {} : { result: new URL(tabs.get(target.tabId).url).origin }) }]; } },
       permissions: { contains: async () => w.allowed, onRemoved: events.permission },
     },
   };
@@ -1047,4 +1050,51 @@ test('saved targets of another make, or for another site, are refused', async ()
   const w = world(), kit = await reopen(w, { origin: 'https://b.invalid' });
   assert.deepEqual(kit.codes(), ['tab']);
   assert.equal(w.everyPage.length, 0);
+});
+
+// ---- The practice page of the tutorial (#72) ----
+const practiceUrl = 'chrome-extension://ext/tutorial.html';
+function practiceWorld(shown = [{ tabId: 1, documentUrl: practiceUrl, documentId: 'practice-1' }]) {
+  const w = world();
+  w.allowed = false; // No site permission at all.
+  w.tabs.get(1).url = undefined;
+  w.shown.push(...shown);
+  return w;
+}
+test('the practice page is operated without any permission and without putting a script into it', async () => {
+  const w = practiceWorld(), kit = await w.open();
+  assert.deepEqual(kit.panel.sent[0], { kind: 'bound', origin: 'chrome-extension://ext', path: '/tutorial.html' });
+  assert.deepEqual([w.scripts, w.linked], [0, [[1, 'practice-1']]]);
+  await kit.answer(chosen('practice-send'));
+  await kit.panel.say({ action: 'workflow', steps: [{ kind: 'click', target: '1' }], rows: [[]] });
+  await kit.answer({ kind: 'checked' });
+  assert.deepEqual([kit.last().kind, kit.last().path], ['checked', '/tutorial.html']);
+  await kit.panel.say({ action: 'fill', position: 1 });
+  assert(kit.page().sent.some(x => x.id), 'the run reaches the page');
+  assert(w.contexts.every(query => query.tabIds.join() === '1' && query.documentUrls.join() === practiceUrl), 'only the own tab is looked at');
+});
+test('loaded again, the practice page keeps its targets; another page in that tab is never operated', async () => {
+  const w = practiceWorld(), kit = await mapping(w);
+  Object.assign(w.shown[0], { documentId: 'practice-2' });
+  await w.move(undefined);
+  assert.deepEqual(w.linked.at(-1), [1, 'practice-2']);
+  assert.deepEqual(kit.codes(), []);
+  w.shown.length = 0;
+  w.allowed = true;
+  await w.move('https://a.invalid/p');
+  assert.deepEqual(kit.last(), { kind: 'place', at: 'elsewhere' });
+  assert.deepEqual([w.scripts, w.linked.length], [0, 2]);
+});
+test('no other page of the extension or of Chrome is taken for the practice page', async () => {
+  for (const shown of [[], [{ tabId: 2, documentUrl: practiceUrl, documentId: 'x' }], [{ tabId: 1, documentUrl: 'chrome-extension://ext/offline-demo.html', documentId: 'x' }],
+    [{ tabId: 1, documentUrl: practiceUrl }], [1, 2].map(n => ({ tabId: 1, documentUrl: practiceUrl, documentId: 'x' + n }))]) {
+    const w = practiceWorld(shown), kit = w.connect();
+    await kit.panel.say({ action: 'bind', column: '1', role: 'click', mark: 1 });
+    assert.deepEqual([kit.codes(), w.linked, w.scripts], [['permission'], [], 0], JSON.stringify(shown));
+  }
+  // With an address that is known, the address decides.
+  const w = practiceWorld(), kit = w.connect();
+  w.tabs.get(1).url = 'https://a.invalid/p';
+  await kit.panel.say({ action: 'bind', column: '1', role: 'click', mark: 1 });
+  assert.deepEqual([kit.codes(), w.linked], [['permission'], []]);
 });

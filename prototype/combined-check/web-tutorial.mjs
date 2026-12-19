@@ -1,0 +1,124 @@
+// The guide of the tutorial (#72): what to do next on the practice page, told in the ordinary panel.
+// It only reads how far the user has come and points at a place. It never presses anything, and it
+// is there only while the panel's own tab shows the practice page that comes with the extension.
+export const practiceFields = Object.freeze({ 氏名: 'practice-name', 数量: 'practice-count', 区分: 'practice-kind' });
+const send = 'practice-send', stages = 6;
+
+// facts: { table: headers or null, away: the table is open, stage, adding, sequence, steps: [{ kind, header, target }],
+// picking: { kind, header } or null, results: { pending, done, unsaved } or null, halted: { next, code } or null, seen }.
+// steps: target is the id of what was chosen, '' for one without an id, null for none.
+// Returns { at, title, text, mark: a place in the panel, page: a place on the practice page, next }.
+export function guideFor(f) {
+  const say = (at, title, text, rest) => ({ at, title, text, mark: null, page: null, next: false, ...rest });
+  const ready = Boolean(f.table) && Object.keys(practiceFields).every(name => f.table.includes(name));
+  const loading = 'CSVを読み込む';
+  if (f.away) return say(ready ? 2 : 1, '表を見ています', '見終わったら「手順に戻る」を押します。', { mark: 'webBack' });
+  if (!f.table) return say(1, loading, '「CSVを読み込む」を押し、ZIPを展開したフォルダーの「tutorial-data.csv」を選びます。', { mark: 'webLoad' });
+  if (!ready) return say(1, loading, 'この表は練習用ではありません。「CSVを読み込む」を押し、「tutorial-data.csv」を選び直します。', { mark: 'webLoad' });
+
+  // While something is under way, whatever the part of the tutorial is.
+  const part = !f.results ? 3 : f.results.pending || f.halted ? 5 : 6;
+  const trying = part === 3 ? '1行だけ試す' : '残りの行を実行する';
+  if (f.stage === 'ready') return say(part, trying, '「実行する内容」で、入れる欄と値を確かめます。よければ「開始」を押します。', { mark: 'webStart' });
+  if (f.stage === 'next') return say(part, trying, '1行終わりました。続けるときは「次の行へ」を押します。', { mark: 'webNext' });
+  if (['preflight', 'applying', 'stopping', 'resetting', 'returning'].includes(f.stage))
+    return say(part, trying, f.stage === 'applying' ? '実行しています。やめるときは「中止」を押します。' : '確かめています。');
+
+  const choosing = '欄とボタンを選ぶ';
+  if (f.stage === 'binding' || f.stage === 'selecting') {
+    const at = f.picking?.kind === 'fill' ? practiceFields[f.picking.header] : f.picking?.kind === 'click' ? send : null;
+    const what = at === send ? '「登録する」ボタン' : at ? '「' + f.picking.header + '」の欄' : '対象';
+    return say(2, choosing, '練習ページで、' + what + 'をクリックします。', { page: at });
+  }
+  const expected = step => step.kind === 'fill' ? practiceFields[step.header] : step.kind === 'click' ? send : undefined;
+  const off = f.steps.findIndex(step => expected(step) && step.target !== null && step.target !== expected(step));
+  if (off >= 0) return say(2, choosing, '手順' + (off + 1) + 'の対象が、' + (f.steps[off].kind === 'click' ? '「登録する」ボタン' : '「' + f.steps[off].header + '」の欄') +
+    'ではありません。その手順の「選び直す」を押します。', { mark: 'pick:' + off });
+  const empty = f.steps.findIndex(step => expected(step) && step.target === null);
+  if (empty >= 0) return say(2, choosing, '手順' + (empty + 1) + 'の対象がまだありません。その手順の「選ぶ」を押します。', { mark: 'pick:' + empty });
+  if (Object.keys(practiceFields).some(name => !f.steps.some(step => step.kind === 'fill' && step.header === name)))
+    return say(2, choosing, '「連続で選ぶ」を押します。CSVの列の順に、入れる欄を練習ページでクリックしていきます。', { mark: 'sequence' });
+  if (!f.steps.some(step => step.kind === 'click')) return f.adding ?
+    say(2, choosing, '「クリック」を押します。', { mark: 'click' }) :
+    say(2, choosing, '3つの欄を選びました。次は登録のボタンです。「＋追加」を押します。', { mark: 'add' });
+
+  if (!f.results) return say(3, trying, '手順ができました。まず1行で確かめます。「1行だけ試す」を押します。内容が出るだけで、まだ登録しません。', { mark: 'one' });
+  if (!f.seen && f.results.done === 1 && !f.halted) return say(4, '届いたかを確かめる',
+    '練習ページの「届いた登録」に、1行目が1件あることを確かめます。実際の業務でも、最初の1件は業務システムの側で確かめてください。', { page: 'received', next: true });
+  if (f.halted) {
+    const planned = f.halted.code === 'reverted';
+    const why = planned ? '「要確認」で止まりました。この練習ページは、数量が100を超えると欄を空にするためです。「届いた登録」にこの行がないことを確かめてから、' :
+      '途中で止まりました。「届いた登録」で、この行が届いたかを確かめてから、';
+    return say(5, trying, why + (f.halted.next ? '「次の行から続ける」を押します。' : '結果へ進みます。「◀」を押すと、前の行を見られます。'),
+      { page: 'received', mark: f.halted.next ? 'resume' : 'webRowPrev' });
+  }
+  if (f.results.pending) return say(5, trying, '残りの行をまとめて登録します。「最後まで実行」を押します。', { mark: 'all' });
+  if (f.results.unsaved) return say(6, '結果を保存する', '最後の行まで終わりました。行ごとの結果は「表を開く」でも見られます。「結果をCSVで保存」を押します。', { mark: 'webSave' });
+  return say(6, '練習はおわりです', '実際のWebページを表示し、Chromeのツールバーのcsvbroinアイコンを押すと、同じ画面で使えます。そこで作った手順は自動で保存され、次にそのページでパネルを開くと出てきます。');
+}
+
+// panel: { facts(), restart() }. tab: the number of the panel's own tab.
+export function mountTutorial(doc, tab, panel) {
+  const $ = id => doc.getElementById(id);
+  let on = false, off = false, seen = false, channel = null, told, marked = null, shown = '';
+  const bar = text => [...doc.querySelectorAll('[data-workflow-bar] button')].find(button => button.textContent === text);
+  const places = { sequence: () => bar('連続で選ぶ'), add: () => bar('＋追加'), one: () => bar('1行だけ試す'), all: () => bar('最後まで実行'),
+    resume: () => bar('次の行から続ける'), click: () => doc.querySelector('[data-workflow-kind="click"]') };
+  function placeOf(mark) {
+    const at = !mark ? null : mark.startsWith('pick:') ? doc.querySelectorAll('.workflow-step')[Number(mark.slice(5))]?.querySelector('[data-workflow-pick]') :
+      places[mark] ? places[mark]() : $(mark);
+    return at && !at.disabled && at.getClientRects().length ? at : null;
+  }
+  const tell = (message, always) => {
+    const text = JSON.stringify(message);
+    if (!always && text === told) return;
+    told = text;
+    channel?.postMessage({ to: 'page', tab, ...message });
+  };
+  function point(mark) {
+    const at = placeOf(mark);
+    if (at === marked && (!at || at.classList.contains('web-guide-here'))) return;
+    marked?.classList.remove('web-guide-here');
+    marked = at;
+    at?.classList.add('web-guide-here');
+  }
+  function draw() {
+    const active = on && !off;
+    $('webGuide').hidden = !on;
+    $('webGuideBody').hidden = !active;
+    $('webGuideOpen').hidden = active;
+    if (!active) { shown = ''; point(null); return tell({ at: null }); }
+    const now = guideFor({ ...panel.facts(), seen, adding: Boolean(doc.querySelector('[data-workflow-kind]')) });
+    // Set only when it changed: it is read aloud.
+    for (const [id, text] of [['webGuideAt', '練習 ' + now.at + '／' + stages], ['webGuideTitle', now.title], ['webGuideText', now.text]])
+      if ($(id).textContent !== text) $(id).textContent = text;
+    $('webGuideNext').hidden = !now.next;
+    $('webGuideNext').classList.toggle('web-guide-here', now.next);
+    point(now.mark);
+    tell({ at: now.page });
+    // Something new to press is brought into view, once.
+    const key = now.at + (now.mark ?? '') + now.text;
+    if (key !== shown) marked?.scrollIntoView({ block: 'nearest' });
+    shown = key;
+  }
+  $('webGuideNext').onclick = () => { seen = true; draw(); };
+  $('webGuideQuit').onclick = () => { off = true; draw(); $('webGuideOpen').focus(); };
+  $('webGuideOpen').onclick = () => { off = false; draw(); $('webGuideQuit').focus(); };
+  $('webGuideRestart').onclick = () => { tell({ at: null, reset: true }, true); panel.restart(); };
+  // Both start once, with the practice page. The list and the bar are built anew at every change.
+  function start() {
+    channel = new BroadcastChannel('csvbroin-tutorial');
+    channel.onmessage = ({ data }) => { if (on && data?.to === 'panel' && data.tab === tab) { told = undefined; draw(); } };
+    new MutationObserver(draw).observe($('webPane'), { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden', 'disabled'] });
+  }
+  return Object.freeze({
+    draw: () => { if (on) draw(); },
+    // Whether the tab shows the practice page now.
+    show(value) {
+      if (on === value) return;
+      on = value;
+      if (on && !channel) start();
+      draw();
+    },
+  });
+}

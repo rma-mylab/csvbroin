@@ -11,6 +11,11 @@ function swap(text, before, after) {
   return text.replace(before, () => after);
 }
 // One screen: the data row at the top, the steps in the middle, the buttons in a bar at the bottom.
+// The guide of the tutorial (#72), shown only while the tab shows the practice page.
+const guide = '<section id="webGuide" aria-label="練習の案内" hidden><div id="webGuideBody">' +
+  '<p role="status"><strong id="webGuideAt"></strong><strong id="webGuideTitle"></strong><br><span id="webGuideText"></span></p>' +
+  '<div class="web-row"><button id="webGuideNext" hidden>次へ</button> <button id="webGuideRestart">最初からやり直す</button> ' +
+  '<button id="webGuideQuit">案内を閉じる</button></div></div><button id="webGuideOpen" hidden>練習の案内を出す</button></section>\n  ';
 const web = '<section id="webPane" hidden aria-label="通常Web転記">' +
   '<div id="webTop"><div class="web-row"><button id="webLoad">CSVを読み込む</button> <button id="webTable">表を開く</button></div>' +
   '<div class="web-row" id="webRowNav" hidden><button id="webRowPrev" aria-label="前の行">◀</button> <strong id="webRowLabel"></strong> ' +
@@ -37,6 +42,7 @@ const web = '<section id="webPane" hidden aria-label="通常Web転記">' +
   '<button id="webReturnPress">ページ内のボタンやリンクで戻る（おすすめ）</button> <button id="webReturnOpen">最初のページを開き直す</button> ' +
   '<button id="webReturnChange">戻り方を選び直す</button> <button id="webReturnCancel" hidden>対象選択を取り消す</button></div></div>' +
   // The steps saved for this site (#51 C-2).
+  '<p id="webGuideNote" class="note" hidden>練習ページの手順は保存しません。</p>' +
   '<details id="webSaved"><summary id="webSavedTitle">保存した手順</summary>' +
   // In a frame of its own: the steps in use, with their name.
   '<div id="webSavedNow" class="web-saved-card" role="group" aria-label="使用中の手順" hidden>' +
@@ -79,12 +85,16 @@ export async function buildCombinedCheck(root) {
   assert.deepEqual(fixed.optional_host_permissions, ['http://*/*', 'https://*/*']);
   manifest.permissions = fixed.permissions;
   manifest.optional_host_permissions = fixed.optional_host_permissions;
-  manifest.version = '0.1.15'; // Distinguishes this kit in exported diagnostics.
+  manifest.version = '0.1.17'; // Distinguishes this kit in exported diagnostics.
   // A fixed public key: the same extension, whatever folder it is loaded from, so that the saved
   // steps are still there with the next version. Nobody holds the private one; nothing is signed.
   manifest.key = 'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyEmq81MIBcmN4l2fI3lMaFQBg2lYVIN/SXR1Y5PfjrcbRx79RmhfJ4AHVPk9RTZSpYQ/gUYNwYucBVN/W1Lr3pX5JWxKyuJ5xToxEmNDYIrSjLOSbRPZ2/7bGI+otPkjE5WS7bcT7JEY2uwM2MklxXl0JNSZr/bWaNu24SYlfkecq305/D42Hnfsm01NOdBD8fWROWL4MmKX1q1Z2MUmqJGvvmrI3/BMDA+RjZk0Ku2hjqz95Im5ltsurof++6eTMtE7sEZ61uFILtK3j9LhjdWyFsuWGkwD+yg7PG5rObJhsbaIzCdhQRHlTnVRCs2PxbHtyp5BFwmnZdVkwD6KKwIDAQAB';
-  manifest.name = 'csvbroin | Web転記と架空受付の私的検証';
-  manifest.description = '通常Webの転記・操作とチュートリアル（架空デモ）を試す検証版。正式版ではありません。';
+  manifest.name = 'csvbroin（検証版）';
+  // No panel for tabs where none was opened. The default one was that of the former demo, which then
+  // appeared on any other tab, the practice page included (#72). Only the tests still open it.
+  assert.equal(manifest.side_panel.default_path, 'panel.html');
+  delete manifest.side_panel;
+  manifest.description = '通常Webの転記・操作を試す検証版。練習ページ付き。正式版ではありません。';
   await write('manifest.json', JSON.stringify(manifest, null, 2) + '\n');
 
   for (const [input, output] of [['web-router.js', 'combo-web-router.js'], ['web-surface.js', 'combo-web-surface.js']]) {
@@ -130,7 +140,7 @@ export async function buildCombinedCheck(root) {
     '<button id="runTab" aria-controls="runPane" aria-pressed="false">デモの受付</button>' +
     '<button id="webTab" aria-controls="webPane" aria-pressed="false">通常Web転記</button>');
   html = swap(html, '</head>', '<link rel="stylesheet" href="workflow-ui.css"><script type="module" src="combo-workflow-entry.mjs"></script></head>');
-  html = swap(html, '  <footer>', '  ' + web + '  <footer>');
+  html = swap(html, '  <footer>', '  ' + guide + web + '  <footer>');
   // Only the tutorial (bundled demo) pane shows these names, so they cannot be taken for Web controls.
   html = swap(html, 'aria-pressed="false">操作設定</button>', 'aria-pressed="false">デモの操作設定</button>');
   html = swap(html, '<section id="planPane" aria-label="操作設定" hidden>',
@@ -158,8 +168,9 @@ export async function buildCombinedCheck(root) {
   // Real data may be used here (#8, 2026-12-19). The tutorial pane keeps its own sentence.
   webPage = swap(webPage, '架空データ専用です。実データは使わないでください。', '検証版です。正式版ではありません。');
   for (const id of ['opsTab', 'planTab', 'runTab']) webPage = swap(webPage, '<button id="' + id + '" ', '<button id="' + id + '" hidden ');
-  webPage = swap(webPage, '  <footer>', '  <p id="tutorialEntry" class="note">' + link +
-    '<br>練習用です。開いたデモのページで、Chromeのツールバーのcsvbroinアイコンを押して使います。</p>\n  <footer>');
+  webPage = swap(webPage, '  <footer>', '  <p id="tutorialEntry" class="note">' +
+    '<a id="openTutorial" href="tutorial.html" target="_blank" rel="noopener">チュートリアル（練習ページ）を開く</a>' +
+    '<br>架空のデータで、この画面の使い方を練習できます。どこにも送信しません。</p>\n  <footer>');
   // The ordinary Web page is one screen. The table is opened from it and closed back to it.
   webPage = swap(webPage, '<body spellcheck="false" translate="no">', '<body class="web-screen" spellcheck="false" translate="no">');
   webPage = swap(webPage, '<nav ', '<nav hidden ');
@@ -251,9 +262,11 @@ export async function buildCombinedCheck(root) {
       "['dataTab', 'opsTab', 'planTab', 'runTab', 'webTab'].map($)"));
   }
   await write('combo-web-panel.mjs', (await readFile(new URL('web-panel.mjs', local), 'utf8')).replace(/\r\n/g, '\n'));
-  for (const name of ['workflow-ui.css', 'workflow-ui.mjs', 'workflow-adapter.mjs', 'combo-workflow-entry.mjs', 'web-preflight.mjs', 'web-target-name.mjs', 'web-reload.mjs', 'web-workflow.mjs', 'web-results.mjs', 'web-values.mjs', 'web-plans.mjs', 'web-store.mjs', 'web-saved.mjs']) {
+  for (const name of ['workflow-ui.css', 'workflow-ui.mjs', 'workflow-adapter.mjs', 'combo-workflow-entry.mjs', 'web-preflight.mjs', 'web-target-name.mjs', 'web-reload.mjs', 'web-workflow.mjs', 'web-results.mjs', 'web-values.mjs', 'web-plans.mjs', 'web-store.mjs', 'web-saved.mjs', 'web-tutorial.mjs',
+    'tutorial.html', 'tutorial.js', 'tutorial.css']) {
     await write(name, (await readFile(new URL(name, local), 'utf8')).replace(/\r\n/g, '\n'));
   }
+  await writeFile(join(root, 'tutorial-data.csv'), (await readFile(new URL('tutorial-data.csv', local), 'utf8')).replace(/\r\n/g, '\n'));
   await writeFile(join(root, 'README.txt'), (await readFile(new URL('README.txt', local), 'utf8')).replace(/\r\n/g, '\n'));
   return { root, extension };
 }

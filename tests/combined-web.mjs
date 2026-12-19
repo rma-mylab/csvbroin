@@ -17,7 +17,7 @@ export const comboFixture = '<!doctype html><meta charset="utf-8"><link rel="ico
   'for(const t of ["input","change","submit","click","dblclick"]) f.addEventListener(t,e=>{' +
   'window.comboEvents.push([t,e.target.id]);if(t==="submit") e.preventDefault();});</script>';
 
-export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, csv, until, sendFixture }) {
+export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, csv, until, sendFixture, shots = [] }) {
   const a = await context.newPage();
   let b = await context.newPage();
   await a.goto(comboSites[0] + '/practice');
@@ -401,7 +401,7 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
     await verifyCombinedMarkMoves({...rowTools,page:c,how});
   }
   c=await newScope(c,entry,'name,kind\nLOOK-1,N\nLOOK-2,S\n,N\nLOOK-4,OUTSIDE\n');
-  const pictures={...panelTools,context,origin:grantedOrigin,shots:[]};
+  const pictures={...panelTools,context,origin:grantedOrigin,shots};
   await verifyCombinedLook({...pictures,page:c});
   c=await newScope(c,comboSites[0]+'/fields',fieldsCsv);
   await verifyCombinedFields({...pictures,page:c});

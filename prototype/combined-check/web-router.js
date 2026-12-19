@@ -4,10 +4,20 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
   /* COMBO_PURE_MODULES */
   const sleep = ms => new Promise(done => setTimeout(done, ms));
   const permitted = url => chrome.permissions.contains({ origins: [url.protocol + '//' + url.hostname + '/*'] });
+  // The practice page of the tutorial (#72), the only page of the extension that can be operated.
+  // Chrome does not tell the address of such a tab here, but which document it shows.
+  const practiceUrl = chrome.runtime.getURL('tutorial.html');
+  const practicePage = { href: practiceUrl, origin: practiceUrl.slice(0, practiceUrl.lastIndexOf('/')), pathname: '/tutorial.html' };
+  async function practiceDocument(tab) {
+    if (tab.url !== undefined && tab.url !== practiceUrl) return null;
+    const found = await chrome.runtime.getContexts({ contextTypes: ['TAB'], tabIds: [tab.id], documentUrls: [practiceUrl], frameIds: [0] });
+    return found.length === 1 && found[0].documentUrl === practiceUrl && found[0].documentId || null;
+  }
   // The tab the panel was opened for, in front or not. No other tab is ever looked up.
   async function target(tabId) {
     const tab = await chrome.tabs.get(tabId);
     if (tab.id !== tabId || tab.status !== 'complete' || tab.pendingUrl || tab.discarded) throw Error('context');
+    if (await practiceDocument(tab)) return practicePage;
     let url;
     try { url = new URL(tab.url); } catch { throw Error('permission'); }
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || !await permitted(url)) throw Error('permission');
@@ -65,6 +75,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     const tab = await chrome.tabs.get(s.tabId);
     if (tab.id !== s.tabId || tab.discarded) throw Error('context');
     const loaded = tab.status === 'complete' && !tab.pendingUrl;
+    if (s.origin === practicePage.origin) return !loaded ? 'busy' : await practiceDocument(tab) ? 'ready' : 'away';
     let url;
     try { url = new URL(tab.url); } catch {}
     if (url?.origin !== s.origin) return loaded ? 'away' : 'busy';
@@ -73,6 +84,11 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
   }
   // Puts the script into the document that is there now and connects to exactly that one.
   async function attach(s) {
+    if (s.origin === practicePage.origin) { // Its script is part of the page.
+      const documentId = await practiceDocument(await chrome.tabs.get(s.tabId));
+      if (!documentId) throw Error('context');
+      return join(s, documentId);
+    }
     const probe = await chrome.scripting.executeScript({
       target: { tabId: s.tabId, frameIds: [0] }, func: () => location.origin,
     });
@@ -82,6 +98,9 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
       target: { tabId: s.tabId, documentIds: [documentId] }, files: ['combo-web-surface.js'],
     });
     if (injected.length !== 1 || injected[0].frameId !== 0 || injected[0].documentId !== documentId) throw Error('context');
+    join(s, documentId);
+  }
+  function join(s, documentId) {
     if (!live.has(s) || s.page) return;
     const page = s.page = chrome.tabs.connect(s.tabId, { documentId, name: 'combo-web-top' });
     page.onDisconnect.addListener(() => { void chrome.runtime.lastError; left(s, page); });
@@ -293,7 +312,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
         found = await ask(s, { action: 'check', steps, rows: rows.length, home: Boolean(home), ...(mark ? { mark } : {}) });
         if (!live.has(s) || s.turn !== turn) return;
       } while (found.kind === 'moved');
-      ({ url } = await chrome.tabs.get(s.tabId));
+      url = s.origin === practicePage.origin ? practicePage.href : (await chrome.tabs.get(s.tabId)).url;
       if (!live.has(s) || s.turn !== turn) return;
     } catch (err) {
       if (!live.has(s) || s.turn !== turn) return;
@@ -318,7 +337,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     s.stage = 'ready';
     s.position = 1;
     s.plan = { steps: plan.steps, rows, home, away, mark, markSeconds, begun: false };
-    tell(s, { kind: 'checked', ...(away ? {} : { path: new URL(url).pathname }), overwrite: count(found.overwrite, 30), ...(found.holds ? { holds: places(found.holds) } : {}), later: places(found.later), blocked: places(found.blocked),
+    tell(s, { kind: 'checked', ...(away ? {} : { path: url === practicePage.href ? practicePage.pathname : new URL(url).pathname }), overwrite: count(found.overwrite, 30), ...(found.holds ? { holds: places(found.holds) } : {}), later: places(found.later), blocked: places(found.blocked),
       ...(bad.length ? { bad } : {}), ...(worded.length ? { worded } : {}), ...(found.placed ? { placed: places(found.placed) } : {}), ...(away ? { away } : {}), ...(found.shown === true ? { shown: true } : {}) });
   }
   // Another document is shown than the one that was typed into. What was typed since the last

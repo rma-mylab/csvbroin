@@ -29,7 +29,7 @@ function open() {
   const sandbox = {
     setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {}, structuredClone, Error, Array, Object, Number, Set, Map, URL, Promise, Date,
     chrome: {
-      runtime: { id: 'ext' },
+      runtime: { id: 'ext', getURL: path => 'chrome-extension://ext/' + path },
       tabs: { get: async id => ({ id, status: 'complete', url: 'https://a.invalid/p' }), connect: () => page,
         onUpdated: event(), onDetached: event(), onRemoved: event() },
       scripting: { executeScript: async ({ files }) => files ?

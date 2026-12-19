@@ -232,7 +232,7 @@ export async function verifyCombinedMarkMoves(scope) {
 
 // ---- How the screen looks in its main states (#51, the screens after B) ----
 // The content of the real side panel, drawn at a narrow width with the same styles, checked and kept as a picture.
-async function look({ view, panelUrl, context, origin, shots }, name) {
+export async function look({ view, panelUrl, context, origin, shots }, name) {
   const html = await view.evaluate(url => {
     const side = chrome.extension.getViews().find(entry => entry !== window && entry.location.href === url);
     const body = side.document.body.cloneNode(true), live = side.document.body.querySelectorAll('input, option');

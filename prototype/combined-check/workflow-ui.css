@@ -1,6 +1,6 @@
 /* Colours of the ordinary Web screen. The tutorial screen keeps its own. */
 body.web-screen{--canvas:#f3f6f7;--ink:#17232b;--muted:#51626d;--line:#d3dde2;--control-border:#6c808b;--accent:#0b6777;--accent-weak:#e2f1f3;padding-bottom:calc(var(--web-bar,14rem) + 1rem);overflow-wrap:anywhere}
-html:has(body.web-screen){scroll-padding-bottom:calc(var(--web-bar,14rem) + 8px);scroll-padding-top:8px}
+html:has(body.web-screen){scroll-padding-bottom:calc(var(--web-bar,14rem) + 8px);scroll-padding-top:calc(var(--web-guide,0px) + 8px)}
 body.web-screen nav[hidden]{display:none}
 body.web-screen #webPane{min-width:0}
 body.web-screen .web-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:6px}
@@ -141,3 +141,12 @@ p.workflow-guide{margin-block:8px}
 .workflow-wait{display:grid;gap:4px;margin-top:4px}
 .workflow-wait label{font-size:13px}
 .workflow-wait input{box-sizing:border-box;font-size:13px;min-width:0}
+/* The guide of the tutorial, and the place it points at: a frame, and the word for it. */
+body.web-screen #webGuide{position:sticky;top:0;z-index:4;max-height:45vh;overflow-y:auto;box-sizing:border-box;margin:0 0 10px;padding:8px 10px;border:2px solid #c2410c;border-radius:8px;background:#fff4ec}
+body.web-screen #webGuide[hidden],body.web-screen #webGuide [hidden]{display:none}
+body.web-screen #webGuide p{margin:0 0 6px;font-size:15px;line-height:1.5}
+body.web-screen #webGuide .web-row{margin-bottom:0}
+body.web-screen #webGuide button{font-size:13px;padding:3px 8px}
+body.web-screen #webGuideAt{margin-right:.6em;color:#8a3b12}
+body.web-screen .web-guide-here{position:relative;outline:4px solid #c2410c;outline-offset:1px}
+body.web-screen .web-guide-here::after{content:'ここ' / '';position:absolute;top:-14px;left:4px;padding:0 6px;border-radius:6px;background:#c2410c;color:#fff;font-size:12px;font-weight:bold;line-height:17px;pointer-events:none}
