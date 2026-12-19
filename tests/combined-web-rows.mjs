@@ -524,7 +524,7 @@ const savedAct = ({ view, panelUrl }, work, value) => view.evaluate(async ({ url
     const { createObjectURL } = side.URL;
     let blob;
     side.URL.createObjectURL = made => { blob = made; return createObjectURL.call(side.URL, made); };
-    try { press('書き出す'); } finally { side.URL.createObjectURL = createObjectURL; }
+    try { press('全手順をJSONに書き出す'); } finally { side.URL.createObjectURL = createObjectURL; }
     text = await blob.text();
   }
   if (work === 'import') {
@@ -533,7 +533,7 @@ const savedAct = ({ view, panelUrl }, work, value) => view.evaluate(async ({ url
     $('webSavedFile').files = files.files;
     $('webSavedFile').dispatchEvent(new side.Event('change'));
   }
-  return { text, title: $('webSavedTitle').textContent, rows: $('webSavedList').children.length, note: $('webSavedNote').textContent };
+  return { text, title: $('webSavedTitle').textContent, rows: $('webSavedList').children.length, used: !$('webSavedNow').hidden, note: $('webSavedNote').textContent };
 }, { url: panelUrl(), work, value });
 
 export async function verifyCombinedSaved(scope) {
@@ -555,8 +555,17 @@ export async function verifyCombinedSaved(scope) {
     ['', '', '', '', false, false, false, false, ''], 'opening writes nothing');
   assert.equal(sendFixture.posts().length, from, 'and sends nothing');
   const saved = { ...scope, page };
-  await savedAct(saved, 'state');
+  // Two more of this site, so that the picture shows the frames of the others as well.
+  await scope.view.evaluate(() => {
+    const [key, text] = Object.entries(localStorage).find(([key]) => key.startsWith('csvbroin.web-plan.')), { plan } = JSON.parse(text);
+    for (const [i, name] of ['架空の住所の変更', 'とても長い名前の架空の手順でも枠からはみ出さないことを確かめる'].entries())
+      localStorage.setItem(key + i, JSON.stringify({ used: i + 1, plan: { ...plan, name, path: '/other' } }));
+  });
+  await savedAct(saved, 'press', '全手順をJSONに書き出す');
+  const shown2 = await savedAct(saved, 'state');
+  assert.deepEqual([shown2.rows, shown2.used], [2, true]);
   await look(saved, '10-saved-steps');
+  await scope.view.evaluate(() => { for (const key of Object.keys(localStorage)) if (/^csvbroin\.web-plan\..*/.test(key) && JSON.parse(localStorage.getItem(key)).plan.path === '/other') localStorage.removeItem(key); });
   // The columns come in another order, and one has another name.
   const rows = oldCsv.trim().split('\n').map(line => line.split(',').reverse());
   rows[0][rows[0].indexOf('郵便')] = '郵便での連絡';
@@ -579,7 +588,7 @@ export async function verifyCombinedSaved(scope) {
 
   // Out to a file, deleted, and in again. The page has one field more: only what is found by its place is missing.
   const file = (await savedAct(saved, 'export')).text;
-  assert.deepEqual(JSON.parse(file), (await savedPlans(scope))[0]);
+  assert.deepEqual(JSON.parse(file), { format: 'csvbroin-web-plans', version: 1, plans: await savedPlans(scope) });
   await savedAct(saved, 'press', '削除');
   assert.deepEqual([(await savedPlans(scope)).length, (await act()).list.length], [0, 0]);
   page = await reopen('/old', oldCsv);
@@ -587,6 +596,9 @@ export async function verifyCombinedSaved(scope) {
   assert.equal((await act()).list.length, 0, 'nothing is left to open');
   await page.evaluate(() => document.querySelector('.main tr:nth-child(3)').insertAdjacentHTML('beforebegin', '<tr><td>携帯</td><td colspan="3"><input class="new"></td></tr>'));
   await savedAct({ ...scope, page }, 'import', file);
+  await until(async () => (await savedAct(scope, 'state')).note.includes('1件の手順を読み込みました。'), 'the file was not read');
+  assert.equal((await act()).list.length, 0, 'reading a file opens nothing');
+  await savedAct(scope, 'press', 'この手順に切り替える');
   await says('手順3、4の対象は、このページにありません');
   assert.equal((await act()).start, false);
   for (const [index, name] of [[2, 'c'], [3, 'd']]) await choose(page, { index, kind: 'fill' }, '.main .' + name, 9);

@@ -20,7 +20,7 @@ const web = '<section id="webPane" hidden aria-label="通常Web転記">' +
   '<p id="webTotal"></p>' +
   '<div class="web-row" id="webSaveRow" hidden><button id="webSave">結果をCSVで保存</button> <span id="webSaveNote" role="status"></span></div>' +
   '<p id="webCsvStatus" role="status"></p></div>' +
-  '<p class="note">架空値と練習画面だけ。入力欄の値は上書きします。</p>' +
+  '<p class="note">入力欄の値は上書きします。</p>' +
   '<p><button id="webGrant">ChromeでHTTP(S)を許可</button></p>' +
   // What is about to be written, shown after the check.
   '<section id="webSheet" tabindex="-1" aria-labelledby="webSheetTitle" hidden><h2 id="webSheetTitle">実行する内容</h2><div id="webPreview" hidden></div>' +
@@ -38,17 +38,25 @@ const web = '<section id="webPane" hidden aria-label="通常Web転記">' +
   '<button id="webReturnChange">戻り方を選び直す</button> <button id="webReturnCancel" hidden>対象選択を取り消す</button></div></div>' +
   // The steps saved for this site (#51 C-2).
   '<details id="webSaved"><summary id="webSavedTitle">保存した手順</summary>' +
-  '<label id="webSavedNameRow" hidden>この手順の名前<input id="webSavedName" type="text" maxlength="60" autocomplete="off"></label>' +
-  '<ul id="webSavedList" aria-label="このサイトの手順"></ul><p id="webSavedNote" role="status"></p>' +
+  // In a frame of its own: the steps in use, with their name.
+  '<div id="webSavedNow" class="web-saved-card" role="group" aria-label="使用中の手順" hidden>' +
+  '<p><strong class="web-saved-tag">使用中</strong> <span id="webSavedFacts" class="web-saved-facts"></span></p>' +
+  '<label>この手順の名前<input id="webSavedName" type="text" maxlength="60" autocomplete="off"></label>' +
+  '<div class="web-row"><button id="webSavedAgain" hidden>開き直す</button> <button id="webSavedDrop" class="web-danger">削除</button></div></div>' +
+  '<h3 id="webSavedOthers" hidden></h3><ul id="webSavedList" aria-labelledby="webSavedOthers"></ul>' +
+  '<p id="webSavedRest" class="note"></p><p id="webSavedNote" role="status"></p>' +
   '<div class="web-row"><button id="webSavedUndo" hidden>削除を取り消す</button></div>' +
-  '<div class="web-row"><button id="webSavedNew">新しい手順を作る</button> <button id="webSavedImport">JSONを読み込む</button> ' +
-  '<button id="webSavedClear">すべて削除</button><input id="webSavedFile" type="file" accept=".json,application/json" aria-label="手順のJSON" hidden></div>' +
-  '<p id="webSavedRest" class="note"></p><p class="note">手順はこの拡張機能の中だけに保存します。CSVの値は保存しません。「すべて削除」は、ほかのサイトの手順も消します。</p></details>' +
+  // What concerns no single one of them, apart from the frames.
+  '<div class="web-saved-part"><div class="web-row"><button id="webSavedNew">新しい手順を作る</button></div></div>' +
+  '<div class="web-saved-part"><h3>控え・ほかのパソコンへの引っ越し</h3><div class="web-row"><button id="webSavedExport">全手順をJSONに書き出す</button> ' +
+  '<button id="webSavedImport">JSONを読み込む</button><input id="webSavedFile" type="file" accept=".json,application/json" aria-label="手順のJSON" hidden></div></div>' +
+  '<div class="web-saved-part"><div class="web-row"><button id="webSavedClear" class="web-danger">すべて削除</button></div>' +
+  '<p class="note">「すべて削除」は、ほかのサイトの手順も消します。手順はこの拡張機能の中だけに保存します。CSVの値は保存しません。</p></div></details>' +
   '<section data-workflow-root aria-label="手順の編集"></section>' +
   // The text that tells a success. Optional; kept only in this field.
   '<p id="webMarkRow" hidden><label>成功の目印（任意）：最後の手順の後に、ページに出る文字<input id="webMark" type="text" autocomplete="off"></label>' +
   '<label>待つ秒数<input id="webMarkSeconds" type="number" min="1" max="300" value="30" autocomplete="off"></label></p>' +
-  '<details><summary>許可と注意</summary><p>許可された練習画面だけで使ってください。クリックや入力でページが処理を行うことがあります。</p>' +
+  '<details><summary>許可と注意</summary><p>使用を許可された画面だけで使ってください。初めての画面では「1行だけ試す」で1件を登録し、業務システムの側で結果を確かめてから続けてください。クリックや入力でページが処理を行うことがあります。</p>' +
   '<p id="webPermission" role="status"></p><p><button id="webRevoke">HTTP(S)の許可を取り消す</button> ' +
   '<button id="webRelease" disabled>選んだ対象をすべて外す</button></p></details>' +
   '<div id="webBar">' +
@@ -71,12 +79,12 @@ export async function buildCombinedCheck(root) {
   assert.deepEqual(fixed.optional_host_permissions, ['http://*/*', 'https://*/*']);
   manifest.permissions = fixed.permissions;
   manifest.optional_host_permissions = fixed.optional_host_permissions;
-  manifest.version = '0.1.13'; // Distinguishes this kit in exported diagnostics.
+  manifest.version = '0.1.14'; // Distinguishes this kit in exported diagnostics.
   // A fixed public key: the same extension, whatever folder it is loaded from, so that the saved
   // steps are still there with the next version. Nobody holds the private one; nothing is signed.
   manifest.key = 'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyEmq81MIBcmN4l2fI3lMaFQBg2lYVIN/SXR1Y5PfjrcbRx79RmhfJ4AHVPk9RTZSpYQ/gUYNwYucBVN/W1Lr3pX5JWxKyuJ5xToxEmNDYIrSjLOSbRPZ2/7bGI+otPkjE5WS7bcT7JEY2uwM2MklxXl0JNSZr/bWaNu24SYlfkecq305/D42Hnfsm01NOdBD8fWROWL4MmKX1q1Z2MUmqJGvvmrI3/BMDA+RjZk0Ku2hjqz95Im5ltsurof++6eTMtE7sEZ61uFILtK3j9LhjdWyFsuWGkwD+yg7PG5rObJhsbaIzCdhQRHlTnVRCs2PxbHtyp5BFwmnZdVkwD6KKwIDAQAB';
   manifest.name = 'csvbroin | Web転記と架空受付の私的検証';
-  manifest.description = '通常Webの転記・操作とチュートリアル（架空デモ）を、練習画面と架空データで試す非配布キット。';
+  manifest.description = '通常Webの転記・操作とチュートリアル（架空デモ）を試す検証版。正式版ではありません。';
   await write('manifest.json', JSON.stringify(manifest, null, 2) + '\n');
 
   for (const [input, output] of [['web-router.js', 'combo-web-router.js'], ['web-surface.js', 'combo-web-surface.js']]) {
@@ -147,6 +155,8 @@ export async function buildCombinedCheck(root) {
   // `hidden` also takes them out of the keyboard order and the accessibility tree.
   let webPage = swap(html, 'このパネル内でのみ保持します。閉じる前に保存してください。Web画面には送信しません。',
     '表はこのパネルの中だけに保持します。必要なら、閉じる前に保存してください。転記を実行するまで、Web画面には入力しません。');
+  // Real data may be used here (#8, 2026-12-19). The tutorial pane keeps its own sentence.
+  webPage = swap(webPage, '架空データ専用です。実データは使わないでください。', '検証版です。正式版ではありません。');
   for (const id of ['opsTab', 'planTab', 'runTab']) webPage = swap(webPage, '<button id="' + id + '" ', '<button id="' + id + '" hidden ');
   webPage = swap(webPage, '  <footer>', '  <p id="tutorialEntry" class="note">' + link +
     '<br>練習用です。開いたデモのページで、Chromeのツールバーのcsvbroinアイコンを押して使います。</p>\n  <footer>');
