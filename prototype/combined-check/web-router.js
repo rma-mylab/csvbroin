@@ -101,7 +101,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
       if (left <= 0) throw Error('loading');
       if (turn !== null) note(s, 'load');
       if (at === 'ready') await Promise.race([tryAttach(s), sleep(200)]);
-      if (!s.page) await sleep(200);
+      if (at !== 'ready' || !s.page) await sleep(200);
       if (over()) return false;
     }
   }
@@ -154,7 +154,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     s.noted = step + ':' + waiting;
     tell(s, { kind: 'progress', step, waiting });
   }
-  const hindrances = ['missing', 'many', 'changed', 'blocked', 'value'];
+  const hindrances = ['missing', 'many', 'changed', 'blocked', 'value', 'text'];
   const count = (n, most) => Number.isSafeInteger(n) && n > 0 && n <= most ? n : 0;
   function receive(s, m) {
     if (!live.has(s)) return;
@@ -321,6 +321,25 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     }
     return 'blocked';
   }
+  // Waits for a text, also on the pages that follow, or for some seconds.
+  async function pause(s, turn, op) {
+    if (op.mode === 'seconds') {
+      note(s, 'seconds');
+      await sleep(op.seconds * 1000);
+      return null;
+    }
+    const over = () => !live.has(s) || s.turn !== turn;
+    for (let limit = op.seconds * 1000, tries = 0; tries < 100; tries++) {
+      if (!await linked(s, turn)) return null;
+      note(s, 'text');
+      const from = Date.now();
+      const found = await ask(s, { action: 'watch', mode: op.mode, text: op.text, row: s.run.position, limit });
+      if (over() || found.kind === 'ready') return null;
+      if (found.kind !== 'moved') return 'text';
+      limit = Math.max(0, limit - (Date.now() - from));
+    }
+    return 'text';
+  }
   // One row of the checked plan, step by step. The panel decides which row comes next.
   async function runRow(s, position) {
     const turn = ++s.turn, { steps, rows } = s.plan, progress = createStepRun(steps.length);
@@ -331,7 +350,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     try {
       while (progress.current() !== null) {
         const op = steps[progress.current()];
-        const code = await perform(s, turn, op, rows[position - 1].get(op.column), progress);
+        const code = op.kind === 'wait' ? await pause(s, turn, op) : await perform(s, turn, op, rows[position - 1].get(op.column), progress);
         if (over()) return;
         if (code) return stopped(s, code);
         progress.finish();

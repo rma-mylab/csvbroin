@@ -49,3 +49,8 @@ body.web-screen #webCancel{color:#8a3b12;border-color:#8a3b12;font-weight:bold}
 p.workflow-guide{margin-block:8px}
 .workflow-problem{border:1px solid #8a3b12;background:#fdeee4;color:#8a3b12;border-radius:8px;padding:6px 8px;margin-block:8px}
 .workflow-problem p{margin:2px 0}
+.workflow-guide-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+.workflow-ui button.workflow-close{flex:none;border-color:transparent;background:none;color:#51626d;font-size:18px;line-height:1;padding:2px 8px}
+.workflow-wait{display:grid;gap:4px;margin-top:4px}
+.workflow-wait label{font-size:13px}
+.workflow-wait input{box-sizing:border-box;font-size:13px;min-width:0}

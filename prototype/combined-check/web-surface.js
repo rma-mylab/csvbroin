@@ -322,6 +322,40 @@
       last = now;
     }
   }
+  // ---- Text on the page ----
+  const unread = ['INPUT', 'SELECT', 'TEXTAREA', 'OPTION', 'DATALIST', 'SCRIPT', 'STYLE', 'TEMPLATE', 'NOSCRIPT'];
+  // Whether the text is shown, white space aside. Never what a field holds. Text of separate
+  // blocks (two cells, two paragraphs) is never read as one.
+  function showsText(text) {
+    if (!document.body || !bareText(document.body.textContent).includes(text)) return false;
+    let all = '';
+    const read = node => {
+      for (const child of node.childNodes) {
+        if (child.nodeType === 3) {
+          const part = bareText(child.data);
+          if (part && node.checkVisibility({ opacityProperty: true, visibilityProperty: true, checkOpacity: true, checkVisibilityCSS: true })) all += part;
+        } else if (child.nodeType === 1 && !unread.includes(child.tagName.toUpperCase()) && !child.isContentEditable) {
+          const { display } = getComputedStyle(child);
+          if (display === 'none') continue;
+          const block = child.tagName !== 'BR' && !['inline', 'contents'].includes(display);
+          if (block) all += '\n';
+          read(child);
+          if (block) all += '\n';
+        }
+      }
+    };
+    read(document.body);
+    return all.includes(text);
+  }
+  // "Until it is gone" first gives the text a moment to appear.
+  function textWait({ mode, text }) {
+    let seen = false;
+    return spent => {
+      const shown = showsText(text);
+      seen ||= shown;
+      return { why: (mode === 'appear' ? shown : !shown && (seen || spent >= 800)) ? null : 'text' };
+    };
+  }
   // Why the step cannot be done now. Nothing is written; a field is brought into view.
   function hindrance({ target, value }) {
     const { el, why } = resolve(target);
@@ -349,17 +383,17 @@
       await rest();
       return done();
     }
+    // Whether the page is about to move on because of this step.
+    let leaving = false;
+    const watch = new AbortController();
+    window.navigation?.addEventListener('navigate', event => { leaving ||= event.destination?.sameDocument === false; },
+      { signal: watch.signal });
     if (target.role === 'click') {
       s.written.clear();
-      // A page that is about to move on gets a moment, so that the next step is not done on it.
-      let leaving = false;
-      const watch = new AbortController();
-      window.navigation?.addEventListener('navigate', event => { leaving ||= event.destination?.sameDocument === false; },
-        { signal: watch.signal });
       try {
         el.click(); // Returns only after the user answered a dialog of the page.
         await rest(50);
-        if (leaving) await rest(500);
+        if (leaving) await rest(500); // So that the next step is not done on the old page.
       } finally { watch.abort(); }
       return done();
     }
@@ -373,7 +407,9 @@
     const now = resolve(target);
     if (now.el && !lost(now.el, entry)) now.el.dispatchEvent(new Event('change', { bubbles: true }));
     // Let queued page effects run before any later field is touched.
-    await rest();
+    await rest(20);
+    watch.abort();
+    if (leaving) return answer(s, m, 'failed'); // Nobody can tell whether the value arrived.
     for (let tries = 0; tries < 20 && resolve(target).why === 'missing'; tries++) await rest(50);
     if (s !== live || s.job !== m.id) return;
     const after = resolve(target).el;
@@ -408,6 +444,7 @@
           case 'cancel-pick': s.choice = null; return releasePick(s);
           case 'check': return check(s, m);
           case 'ready': operate(s, m); return void wait(s, m, 100, () => hindrance(m)).catch(failed);
+          case 'watch': operate(s, m); return void wait(s, m, 200, textWait(m)).catch(failed);
           case 'act': operate(s, m); return void act(s, m).catch(failed);
           case 'reset': return reset(s);
           default: throw Error('command');

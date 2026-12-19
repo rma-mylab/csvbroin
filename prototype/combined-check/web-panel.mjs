@@ -1,6 +1,7 @@
 import { batchDataRows, focusWebDataCell, scenarioTableView, setWebReplace, webMoveRow, webRowInfo } from './data.mjs';
 import { compareTables } from './web-reload.mjs';
 import { locateWebPreflightIssue, webCellReturnPosition } from './web-preflight.mjs';
+import { waitProblem } from './web-workflow.mjs';
 import { createBatch } from './batch-state.mjs';
 import { acceptTargetName, acceptTargetShape, targetNameAllowed } from './web-target-name.mjs';
 
@@ -79,7 +80,10 @@ const pickNotices = Object.freeze({
 // How a chosen element is named on screen: mark number, kind, and a short name
 // only for controls. The name came from the page and is shown as text only.
 const shapeWords = { button:'ボタン', heading:'見出し', section:'区画', link:'リンク', input:'入力欄', textarea:'複数行入力欄', select:'選択肢', other:'要素' };
-const kindWords = { input:'入力', click:'クリック', scroll:'スクロール' };
+const kindWords = { input:'入力', click:'クリック', scroll:'スクロール', wait:'待機' };
+// text is what the user typed into the step, shown as text only.
+const waitText = ({ mode, text, seconds }) => mode==='seconds' ? seconds+'秒待つ' :
+  '「'+text+'」が'+(mode==='appear' ? '出る' : '消える')+'まで（最大'+seconds+'秒）';
 const targetKind = (field, shape) => field==='click' ? 'ボタン' : field==='scroll' ? shapeWords[shape] ?? '要素' : labels[field];
 const targetText = ({ mark, field, shape, name }) => '印'+mark+'：'+targetKind(field, shape)+(name ? '「'+name+'」' : '');
 // A mark number belongs to one step's target for as long as
@@ -160,7 +164,7 @@ function state() {
   $('webPreview').hidden = !plan || (stage !== 'ready' && stage !== 'next');
   $('webSheet').hidden = $('webPreview').hidden;
   $('webPreview').textContent = $('webPreview').hidden ? '' : '対象: '+s.origin+'／'+s.rows.length+'件\n'+
-    s.entries.map(targetText).join(' → ')+'\n'+
+    s.plan.map(x=>x.kind==='wait' ? '待機'+waitText(x) : targetText(s.entries.find(y=>y.map===(x.column ?? x.target)))).join(' → ')+'\n'+
     plan.cells.map(([col,value])=>(cols.indexOf(col)+1)+'列目: '+(value||'（空欄）')).join('\n')+
     (stage === 'ready' ? places('\nあとのページで探す対象：', s.later)+places('\nまだ操作できない対象（使えるまで待ちます）：', s.blocked) : '')+
     (stage === 'ready' && s.overwrite ? '\nすでに値が入っている欄が'+s.overwrite+'件あります。上書きします。' : '');
@@ -211,6 +215,7 @@ function read(s, message) {
   if (message?.kind === 'reset' && ['resetting', 'preflight', 'ready'].includes(s.stage)) {
     const text = s.after ?? '中止しました。何も入力していません。選んだ対象は残っています。';
     s.after = null;
+    s.result = text;
     toSettings(s);
     say(text);
     return state();
@@ -278,7 +283,8 @@ function place(s, { at, missing }) {
   s.away=at==='page' ? null : at;
   s.missing=at==='page' && Array.isArray(missing) ? missing : [];
   if (s.stage==='mapping' && !needsReview) {
-    if (s.away) say(reasons[s.away]+'。選んだ対象は残っています。');
+    // The result of the last row stays readable.
+    if (s.away) say((s.result ? s.result+' ' : '')+reasons[s.away]+'。選んだ対象は残っています。');
     else if (former) say('対象のサイトのページに戻りました。選んだ対象は残っています。');
   }
   state();
@@ -289,15 +295,19 @@ function progress(s, { step, waiting }) {
   if (s.stage!=='applying') return;
   const op=s.plan[step-1];
   if (!op) return;
+  if (op.kind==='wait' && ['text','seconds'].includes(waiting))
+    return say(stepName(step)+'／'+s.plan.length+'（待機）：'+waitText(op)+'、待っています。');
   say(stepName(step)+'／'+s.plan.length+'（'+kindWords[op.kind]+'）：'+(waits[waiting] ?? '実行しています。'));
 }
 // The row ended on the way. It is never started again by itself; the targets stay.
 function stopped(s, { code, step, done, touched, unsure }) {
   const row=s.rows[s.position-1]?.number, byUser=code==='cancel';
+  const op=s.plan[step-1], reason=code==='text' && op?.kind==='wait' ?
+    '「'+op.text+'」が、'+op.seconds+'秒以内に'+(op.mode==='appear' ? '出ません' : '消えません')+'でした' : reasons[code] ?? reasons.unknown;
   const where=(s.plan.some(x=>x.kind==='input') ? row+'行目の' : '')+stepName(step);
   if (touched) needsReview=true;
   toSettings(s);
-  say((byUser ? where+'で中止しました。' : where+'で止まりました：'+(reasons[code] ?? reasons.unknown)+'。')+
+  say((byUser ? where+'で中止しました。' : where+'で止まりました：'+reason+'。')+
     (unsure ? stepName(step)+'の結果は確認できません。' : '')+(done ? stepName(done)+'まで終わっています。' : '')+
     (touched ? 'この行は自動でやり直しません。ページを確認してから「ページを確認しました」を押してください。' :
       'この行には何も入力していません。')+'選んだ対象は残っています。');
@@ -334,6 +344,7 @@ async function pick(pickRole,id,columnId) {
   const column=repick?former:pickRole==='input'?columnId:String(nextSlot++);
   reviewNotice=''; preflightProblem=null;
   if (live) {
+    live.result=null;
     live.stage = 'selecting';
     live.column = column; live.pickRole=pickRole; live.pickingId=id; live.repick=repick; live.mark=mark;
     say(pickNotice(id, 'selecting'));
@@ -361,12 +372,15 @@ function review(steps){
   const s=live;
   const refuse=text=>{ reviewNotice=text; say(text); state(); };
   if (needsReview) return refuse(pickNotices.halted);
-  if (!s) return refuse('対象の対応付けがありません。各手順の「選ぶ」を押して選び直してください。');
+  if (!s) return refuse(listedSteps.every(x=>x.kind==='wait') ? '待機だけの手順は実行できません。入力・クリック・スクロールの手順を足してください。' :
+    '対象の対応付けがありません。各手順の「選ぶ」を押して選び直してください。');
   if (s.stage!=='mapping') return refuse(['binding','selecting'].includes(s.stage) ?
     '対象の選択を終えてから、もう一度押してください。' : '確認または実行の途中です。やめる場合は「中止」を押してください。');
   if (!Array.isArray(steps)||!steps.length||steps.length>24||new Set(steps.map(x=>x?.id)).size!==steps.length)
     return refuse('手順を確認できません。手順を追加し直してください。');
-  const updated=steps.map(x=>s.entries.find(y=>y.id===x.id && y.kind===(x.kind==='fill'?'input':x.kind) &&
+  const waiting=steps.filter(x=>x.kind==='wait');
+  if (waiting.some(waitProblem)) return refuse('待機の手順の、文字か秒数を確認してください。');
+  const updated=steps.filter(x=>x.kind!=='wait').map(x=>s.entries.find(y=>y.id===x.id && y.kind===(x.kind==='fill'?'input':x.kind) &&
       (y.kind!=='input'||y.map===x.columnId)));
   if (updated.some(x=>!x)) return refuse('すべての手順で対象を指定してください。');
   const inputs=updated.filter(x=>x.kind==='input');
@@ -374,8 +388,12 @@ function review(steps){
   try { rows=inputs.length?batchDataRows($('webRange').value==='all'):[{number:1,id:1,values:[],columns:[]}]; }
   catch { return refuse('データ行と列を確認してください。全行は20行までです。'); }
   reviewNotice=''; pickFeedback=null; preflightProblem=null;
-  Object.assign(s,{oneRow:inputs.length>0 && $('webRange').value==='selected',entries:updated,advanced:inputs.length!==updated.length,generation:scenarioTableView()?.generation,
-    plan:updated.map(x=>x.kind==='input'?{kind:'input',column:x.map}:{kind:x.kind,target:x.map}),
+  Object.assign(s,{result:null,oneRow:inputs.length>0 && $('webRange').value==='selected',entries:updated,advanced:inputs.length!==steps.length,generation:scenarioTableView()?.generation,
+    plan:steps.map(step=>{
+      if (step.kind==='wait') return { kind:'wait', mode:step.mode, text:step.text, seconds:step.seconds };
+      const x=updated.find(y=>y.id===step.id);
+      return x.kind==='input'?{kind:'input',column:x.map}:{kind:x.kind,target:x.map};
+    }),
     rows:rows.map(r=>({number:r.number,cells:inputs.map(x=>[x.map,r.values[r.columns.indexOf(x.map)]])})),
     machine:createBatch(rows.map(r=>r.id)),stage:'preflight'});
   s.machine.start();
