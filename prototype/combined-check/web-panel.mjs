@@ -7,26 +7,43 @@ import { acceptTargetName, acceptTargetShape, targetNameAllowed } from './web-ta
 const $ = id => document.getElementById(id);
 const scheme = { origins: ['http://*/*', 'https://*/*'] };
 const tabs = ['dataTab', 'planTab', 'runTab'].map($);
+// The connection ended: the targets are gone.
 const notices = Object.freeze({
   permission: '対象のHTTP(S)練習画面とChromeのサイト許可を確認してください。操作は停止しました。',
-  context: '対象タブ・文書・接続が変わったため停止しました。この行には入力していません。',
-  navigated: 'ページが移動したか、読み込み直されたため停止しました。この行には入力していません。正しいページを開き、対象を選び直してください。',
+  context: '対象のタブ・パネル・接続が変わったため停止しました。この行には入力していません。',
   timeout: 'ページからの応答がないため停止しました。この行には入力していません。ページの状態を確認し、対象を選び直してください。',
-  target: '対象欄が重複・置換・対象外または内容が変化したため、この行には入力していません。',
-  value: '入力の文字数・改行・選択肢などを確認してください。この行には入力していません。',
-  partial: '一部入力の後に停止しました。後続の欄や行には進みません。画面を確認し、この行は再入力しないでください。',
-  unknown: '入力結果を確認できないため停止しました。ページで結果を確認してください。後続の欄や行には進みません。同じ行は再入力しないでください。',
+  unknown: '入力結果を確認できないため停止しました。ページで結果を確認してください。同じ行は自動でやり直しません。',
   cancel: '中止して、選んだ対象をすべて外しました。',
 });
 // Why the targets were given up while nothing was running.
 const idleNotices = Object.freeze({
-  context: '対象タブ・文書・接続が変わったため、選んだ対象を外しました。対象を選び直してください。',
-  navigated: 'ページが移動したか、読み込み直されたため、選んだ対象を外しました。正しいページを開き、対象を選び直してください。',
+  context: '対象のタブ・パネル・接続が変わったため、選んだ対象を外しました。対象を選び直してください。',
   timeout: 'ページからの応答がないため、選んだ対象を外しました。ページの状態を確認し、対象を選び直してください。',
+});
+// Why a row stopped at a step. The targets stay.
+const reasons = Object.freeze({
+  missing: '対象が見つかりません',
+  many: '対象が複数あり、1つに決められません',
+  changed: '対象の種類かボタンの文字が、選んだときと違います',
+  blocked: '対象が表示されていないか、操作できません',
+  value: '値の文字数・改行・選択肢が、対象の欄に合いません',
+  reverted: '入力した欄が、空になったか、元の値に戻ったか、なくなりました',
+  elsewhere: '別のサイトへ移動しました。元のサイトへ戻ると続けて使えます',
+  loading: 'ページの読み込みが60秒以内に終わりませんでした',
+  unknown: '入力の途中でページが移動したか、応答が途切れました',
+});
+const waits = Object.freeze({
+  missing: '対象が見つかるのを待っています。',
+  many: '対象が1つに決まるのを待っています。',
+  changed: 'ボタンの文字などが、選んだときと同じになるのを待っています。',
+  blocked: '対象が操作できるようになるのを待っています。',
+  value: '選択肢が出るのを待っています。',
+  load: 'ページの読み込みを待っています。',
+  page: 'ページの応答を待っています。確認の画面が出ていれば、答えてください。',
 });
 // Found by the check before the run. Nothing was written and every target is still set.
 const problems = Object.freeze({
-  target: '対象が見つからないか、置き換わったか、複数あります。この手順の「選び直す」を押してください。',
+  target: '対象が見つからないか、複数あります。この手順の「選び直す」を押すか、対象のあるページを開いてください。',
   value: '文字数・改行・選択肢が対象の欄に合いません。値を直すか、対象を選び直してください。',
 });
 const labels = { text: '入力欄', textarea: '複数行入力欄', select: '選択肢', click:'クリック', scroll:'スクロール' };
@@ -49,18 +66,20 @@ const pickNotices = Object.freeze({
   tab: '対象のタブ・ページを確認できません。対象ページの読み込みが終わってから選び直してください。',
   connection: 'Webページへ接続できませんでした。対象ページを確認して選び直してください。',
   context: 'タブ・ページ・接続が変わったため中止しました。対象ページを確認して選び直してください。',
-  navigated: 'ページが移動したか、読み込み直されたため中止しました。正しいページを開き、選び直してください。',
+  moved: 'ページが移動したため、対象の選択を取り消しました。選んだ対象は残っています。',
+  elsewhere: '別のサイトが開いているため、対象を選べません。選んだ対象は残っています。',
+  loading: 'ページの読み込みが終わらないため、対象を選べません。選んだ対象は残っています。',
   timeout: 'ページからの応答がないため中止しました。ページの状態を確認し、対象を選び直してください。',
-  target: '設定した対象が、ページ上で置き換わったか変化したため中止しました。ページを確認して選び直してください。',
   assigned: 'このCSV列はすでに対応付けられています。他の列を選んでください。',
   column: '先にCSVの転記元の列を選んでください。',
   limit: '対象をこれ以上設定できません。「選んだ対象をすべて外す」を押して設定し直してください。',
-  halted: '一部入力または結果不明で停止したため、対象を選べません。対象ページの状態を確認してください。',
+  halted: '途中で止まった行があります。ページを確認して「ページを確認しました」を押してください。',
   busy: '別の操作中は対象を選べません。現在の処理を終了してから選び直してください。',
 });
 // How a chosen element is named on screen: mark number, kind, and a short name
 // only for controls. The name came from the page and is shown as text only.
 const shapeWords = { button:'ボタン', heading:'見出し', section:'区画', link:'リンク', input:'入力欄', textarea:'複数行入力欄', select:'選択肢', other:'要素' };
+const kindWords = { input:'入力', click:'クリック', scroll:'スクロール' };
 const targetKind = (field, shape) => field==='click' ? 'ボタン' : field==='scroll' ? shapeWords[shape] ?? '要素' : labels[field];
 const targetText = ({ mark, field, shape, name }) => '印'+mark+'：'+targetKind(field, shape)+(name ? '「'+name+'」' : '');
 // A mark number belongs to one step's target for as long as
@@ -89,15 +108,17 @@ function refusePick(id, code) {
 const listeners=new Set(), emitted=()=> {
   const s=live, table=scenarioTableView();
   const problem = preflightProblem && preflightProblem.generation === table?.generation ?
-    { ...preflightProblem, message: problems[preflightProblem.code] } : null;
+    { ...preflightProblem, message: (preflightProblem.why ? reasons[preflightProblem.why]+'。' : '')+problems[preflightProblem.code] } : null;
   const snapshot={mappings:s?.entries?.map(x=>({id:x.id,kind:x.kind==='input'?'fill':x.kind,
-    columnId:x.kind==='input'?x.map:undefined,label:targetText(x)}))??[],
+    columnId:x.kind==='input'?x.map:undefined,label:targetText(x),
+    absent:Boolean(s.away || s.missing.includes(x.mark))}))??[],
     halted:needsReview,reviewNotice,
     stage:s?.stage??null,pickingStepId:s?.pickingId??null,problem,pickFeedback,...listEdit};
   listEdit=null;
   for (const fn of listeners) { try { fn(snapshot); } catch {} }
 };
-const inFlight = s => s?.stage === 'applying';
+// stopping: the stop was sent; the row may still have ended by itself.
+const inFlight = s => ['applying', 'stopping'].includes(s?.stage);
 const columnUsed = (id, stepId) => Boolean(live?.entries.some(x => x.kind==='input' && x.map===id && x.id!==stepId));
 const say = message => { $('webStatus').textContent = message; };
 // The data can be opened and corrected while the targets are being set up, but not
@@ -119,6 +140,7 @@ function showRow(busy) {
   $('webLoad').disabled = $('webTable').disabled = busy;
   $('webCsvStatus').textContent = $('dataStatus').textContent;
 }
+const places = (text, steps) => steps?.length ? text+'手順'+steps.join('、') : '';
 let shownStage = null;
 function state() {
   const s = live, stage = s?.stage;
@@ -128,7 +150,7 @@ function state() {
   $('webRangeRow').hidden=!listed('fill');
   $('webRange').disabled=Boolean(s && stage!=='mapping');
   // Stop is offered while something is under way. Buttons that cannot be used are not shown.
-  $('webCancel').disabled = !s || stage === 'mapping' || stage === 'resetting';
+  $('webCancel').disabled = !s || stage === 'mapping' || stage === 'resetting' || stage === 'stopping';
   $('webStart').disabled = needsReview || stage !== 'ready';
   $('webNext').disabled = needsReview || stage !== 'next';
   for (const id of ['webCancel', 'webStart', 'webNext']) $(id).hidden = $(id).disabled;
@@ -140,6 +162,7 @@ function state() {
   $('webPreview').textContent = $('webPreview').hidden ? '' : '対象: '+s.origin+'／'+s.rows.length+'件\n'+
     s.entries.map(targetText).join(' → ')+'\n'+
     plan.cells.map(([col,value])=>(cols.indexOf(col)+1)+'列目: '+(value||'（空欄）')).join('\n')+
+    (stage === 'ready' ? places('\nあとのページで探す対象：', s.later)+places('\nまだ操作できない対象（使えるまで待ちます）：', s.blocked) : '')+
     (stage === 'ready' && s.overwrite ? '\nすでに値が入っている欄が'+s.overwrite+'件あります。上書きします。' : '');
   // What is to be confirmed, or what was found wrong, is brought into view.
   if (stage === 'ready' && shownStage !== 'ready') $('webSheet').scrollIntoView?.({ block: 'nearest' });
@@ -149,21 +172,16 @@ function state() {
 function finish(code, message) {
   const s = live;
   live = null; nextSlot = 1; reviewNotice = ''; preflightProblem = null;
-  if (s?.active && code === 'partial') s.machine.workerPartial(s.active.token, 'invalid-result');
-  else if (s?.active && ['target', 'value', 'permission', 'context', 'navigated', 'timeout'].includes(code))
-    s.machine.workerNotRun(s.active.token, 'scope');
+  if (s?.active && Object.hasOwn(notices, code) && code !== 'unknown') s.machine.workerNotRun(s.active.token, 'scope');
   s?.machine?.stop(code === 'cancel' ? 'stopped' : 'scope');
-  if (code === 'unknown' || code === 'partial') needsReview = true;
+  if (code === 'unknown') needsReview = true;
   s?.port?.disconnect();
   const selecting = s?.pickingId != null;
   if (!selecting) pickFeedback = null;
   const pickText = selecting ? pickNotice(s.pickingId, code) : null;
   state();
   const idle = s?.stage === 'mapping' && !needsReview && Object.hasOwn(idleNotices, code) ? idleNotices[code] : null;
-  // After a click the page may have moved on because of it: say what to check.
-  const afterClick = s?.clicked && !needsReview && Object.hasOwn(idleNotices, code) ?
-    'クリックの後にページが変わったため、終了しました。ページで結果を確認してください。同じ行は自動で再送しません。選んだ対象は外しました。' : null;
-  if (s) say(message ?? pickText ?? afterClick ?? idle ?? (Object.hasOwn(notices, code) ? notices[code] : notices.unknown));
+  if (s) say(message ?? pickText ?? idle ?? (Object.hasOwn(notices, code) ? notices[code] : notices.unknown));
 }
 function post(s, command) {
   try { s.port.postMessage(command); }
@@ -172,10 +190,18 @@ function post(s, command) {
 function read(s, message) {
   if (s !== live) return;
   if (message?.kind === 'end') return finish(message.code);
+  if (message?.kind === 'place') return place(s, message);
+  if (message?.kind === 'progress') return progress(s, message);
+  if (message?.kind === 'stopped' && inFlight(s)) return stopped(s, message);
   if (message?.kind === 'refused' && s.stage === 'preflight') {
+    if (['elsewhere','loading'].includes(message.code)) {
+      toSettings(s);
+      say(reasons[message.code]+'。入力はしていません。選んだ対象は残っています。');
+      return state();
+    }
     preflightProblem = locateWebPreflightIssue(message,
       s.rows.map(row => ({ number: row.number, columns: row.cells.map(([id]) => id) })),
-      s.entries.map(x => x.kind === 'input' ? x.map : null), s.generation);
+      s.plan.map(x => x.kind === 'input' ? x.column : null), s.generation);
     if (!preflightProblem) return finish('context');
     toSettings(s);
     say('実行前の確認で不備が見つかりました。入力はしていません。設定した対象は残っています。');
@@ -197,7 +223,7 @@ function read(s, message) {
     s.origin = message.origin;
     say(pickNotice(s.pickingId, 'selecting'));
   } else if (message?.kind==='pick-cancelled' && s.stage==='selecting') {
-    say(pickNotice(s.pickingId, s.repick ? 'cancel-kept' : 'cancel'));
+    say(pickNotice(s.pickingId, ['moved','elsewhere','loading'].includes(message.why) ? message.why : s.repick ? 'cancel-kept' : 'cancel'));
     s.stage='mapping'; s.pickingId=null; s.cancelling=false;
   } else if (message?.kind === 'rejected' && s.stage === 'selecting' && message.column === s.column) {
     pickNotice(s.pickingId, s.repick ? 'rejected-kept' : 'rejected');
@@ -221,12 +247,12 @@ function read(s, message) {
   } else if (message?.kind === 'checked' && s.stage === 'preflight') {
     s.stage = 'ready';
     s.overwrite = Number.isSafeInteger(message.overwrite) ? message.overwrite : 0;
+    s.later = message.later ?? []; s.blocked = message.blocked ?? [];
     say('対象・行・値を確認し、よければ「開始」を押してください。');
-  } else if (message?.kind === 'filled' && s.stage === 'applying' && s.active?.position === message.position &&
+  } else if (message?.kind === 'filled' && inFlight(s) && s.active?.position === message.position &&
       s.machine.checkedInput(s.active.token)) {
     s.active = null;
     const clicked = s.entries.some(x=>x.kind==='click');
-    s.clicked ||= clicked;
     const reshaped = Number.isSafeInteger(message.changed) && message.changed > 0 ?
       message.changed+'件の欄は、ページ側で値の表示が変わりました。内容を確認してください。' : '';
     if (message.position===s.rows.length) {
@@ -246,7 +272,44 @@ function read(s, message) {
   } else return finish(inFlight(s) ? 'unknown' : 'context');
   state();
 }
-// What the page must keep: the mappings that steps still use. It drops the rest, marks included.
+// Whether the starting site is shown, and which targets are not on the page now.
+function place(s, { at, missing }) {
+  const former=s.away;
+  s.away=at==='page' ? null : at;
+  s.missing=at==='page' && Array.isArray(missing) ? missing : [];
+  if (s.stage==='mapping' && !needsReview) {
+    if (s.away) say(reasons[s.away]+'。選んだ対象は残っています。');
+    else if (former) say('対象のサイトのページに戻りました。選んだ対象は残っています。');
+  }
+  state();
+}
+const stepName = step => '手順'+step;
+function progress(s, { step, waiting }) {
+  if (s.stage==='preflight' && waiting) return say(waits[waiting] ?? waits.page);
+  if (s.stage!=='applying') return;
+  const op=s.plan[step-1];
+  if (!op) return;
+  say(stepName(step)+'／'+s.plan.length+'（'+kindWords[op.kind]+'）：'+(waits[waiting] ?? '実行しています。'));
+}
+// The row ended on the way. It is never started again by itself; the targets stay.
+function stopped(s, { code, step, done, touched, unsure }) {
+  const row=s.rows[s.position-1]?.number, byUser=code==='cancel';
+  const where=(s.plan.some(x=>x.kind==='input') ? row+'行目の' : '')+stepName(step);
+  if (touched) needsReview=true;
+  toSettings(s);
+  say((byUser ? where+'で中止しました。' : where+'で止まりました：'+(reasons[code] ?? reasons.unknown)+'。')+
+    (unsure ? stepName(step)+'の結果は確認できません。' : '')+(done ? stepName(done)+'まで終わっています。' : '')+
+    (touched ? 'この行は自動でやり直しません。ページを確認してから「ページを確認しました」を押してください。' :
+      'この行には何も入力していません。')+'選んだ対象は残っています。');
+  state();
+}
+function reviewed() {
+  if (!needsReview) return;
+  needsReview=false;
+  say('次の操作ができます。同じ行をもう一度実行すると、二重に入力・送信されることがあります。');
+  state();
+}
+// What must be kept: the mappings that steps still use.
 function keepSet(s) {
   const inputs=s.entries.filter(x=>x.kind==='input').map(x=>x.map);
   const actions=s.entries.filter(x=>x.kind!=='input').map(x=>x.map);
@@ -278,7 +341,7 @@ async function pick(pickRole,id,columnId) {
     // The page releases every mapping that is no longer used here.
     return post(live, { action: 'select', column, role:pickRole, repick, mark, keep:keepSet(live) });
   }
-  const s={stage:'binding',column,pickRole,pickingId:id,repick:false,mark,position:1,entries:[],port:null};
+  const s={stage:'binding',column,pickRole,pickingId:id,repick:false,mark,position:1,entries:[],missing:[],away:null,port:null};
   live = s;
   say(pickNotice(id, 'checking'));
   state();
@@ -311,7 +374,8 @@ function review(steps){
   try { rows=inputs.length?batchDataRows($('webRange').value==='all'):[{number:1,id:1,values:[],columns:[]}]; }
   catch { return refuse('データ行と列を確認してください。全行は20行までです。'); }
   reviewNotice=''; pickFeedback=null; preflightProblem=null;
-  Object.assign(s,{clicked:false,oneRow:inputs.length>0 && $('webRange').value==='selected',entries:updated,advanced:inputs.length!==updated.length,generation:scenarioTableView()?.generation,
+  Object.assign(s,{oneRow:inputs.length>0 && $('webRange').value==='selected',entries:updated,advanced:inputs.length!==updated.length,generation:scenarioTableView()?.generation,
+    plan:updated.map(x=>x.kind==='input'?{kind:'input',column:x.map}:{kind:x.kind,target:x.map}),
     rows:rows.map(r=>({number:r.number,cells:inputs.map(x=>[x.map,r.values[r.columns.indexOf(x.map)]])})),
     machine:createBatch(rows.map(r=>r.id)),stage:'preflight'});
   s.machine.start();
@@ -320,13 +384,11 @@ function review(steps){
   // Targets of deleted steps leave the page first, marks included.
   post(s,{action:'keep',keep:keepSet(s)});
   if (live!==s) return;
-  const cells=s.rows.map(row=>row.cells);
-  post(s,s.advanced?{action:'workflow',rows:cells,steps:updated.map(x=>
-    x.kind==='input'?{kind:'input',column:x.map}:{kind:x.kind,target:x.map})}:{action:'preflight',rows:cells});
+  post(s,{action:'workflow',rows:s.rows.map(row=>row.cells),steps:s.plan});
 }
 // Drops what was checked, not what was chosen.
 function toSettings(s) {
-  Object.assign(s,{stage:'mapping',rows:null,machine:null,active:null,position:1});
+  Object.assign(s,{stage:'mapping',rows:null,plan:null,machine:null,active:null,position:1});
 }
 // The page drops what was checked too, and answers; until then nothing can be changed.
 function backToSettings(s, text) {
@@ -348,12 +410,16 @@ function moveColumn(id, from, to) {
   preflightProblem=null;
   post(s,{action:'move',from,to});
 }
-// Stop: what was written last is unknown if a row was under way; otherwise the
-// chosen targets stay.
+// Stop. The worker tells how far a row under way had come. The targets stay.
 function stop() {
   const s=live;
   if (!s) return;
-  if (inFlight(s)) return finish('unknown');
+  if (s.stage==='applying') {
+    s.stage='stopping';
+    say('中止しています。');
+    state();
+    return post(s,{action:'halt'});
+  }
   if (s.stage==='binding') return finish('cancel');
   if (s.stage==='selecting') return cancelPick();
   if (s.stage==='preflight' || s.stage==='ready') return backToSettings(s,'中止しました。何も入力していません。選んだ対象は残っています。');
@@ -363,10 +429,7 @@ function edit() {
   const s=live;
   preflightProblem=null;
   if (s?.stage==='ready') {
-    post(s,{action:'edit'});
-    if (live!==s) return;
-    toSettings(s);
-    say('操作設定に戻りました。設定した対象は残っています。');
+    return backToSettings(s,'操作設定に戻りました。設定した対象は残っています。');
   }
   state();
 }
@@ -466,7 +529,7 @@ window.csvbroinComboWorkflow=Object.freeze({
     if (!pos || !focusWebDataCell(issue.generation, pos.rowNumber, pos.columnNumber)) return false;
     preflightProblem = null; state();
     return true;
-  },edit,cancelPick,subscribe(fn) { listeners.add(fn); emitted(); return ()=>listeners.delete(fn); }
+  },edit,cancelPick,reviewed,subscribe(fn) { listeners.add(fn); emitted(); return ()=>listeners.delete(fn); }
 });
 const applyRow = expected => {
   const s = live;
@@ -475,7 +538,7 @@ const applyRow = expected => {
   if (!row || row.position !== s.position || !s.machine.beforeInput(row.token)) return finish('context');
   s.active = row;
   s.stage = 'applying';
-  say('この1行の入力を実行しています。');
+  say('この1行を実行しています。');
   state();
   post(s, { action: 'fill', position: s.position });
 };

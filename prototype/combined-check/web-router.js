@@ -2,15 +2,16 @@
 function createComboWebRouter({ panelScope, isDemoBusy }) {
   const panelCodes = ['panel-record','panel-sender','panel-document','panel-owner','panel-options','panel-tab'];
   /* COMBO_PURE_MODULES */
+  const sleep = ms => new Promise(done => setTimeout(done, ms));
+  const permitted = url => chrome.permissions.contains({ origins: [url.protocol + '//' + url.hostname + '/*'] });
   // The tab the panel was opened for, in front or not. No other tab is ever looked up.
   async function target(tabId) {
     const tab = await chrome.tabs.get(tabId);
     if (tab.id !== tabId || tab.status !== 'complete' || tab.pendingUrl || tab.discarded) throw Error('context');
     let url;
     try { url = new URL(tab.url); } catch { throw Error('permission'); }
-    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password ||
-        !await chrome.permissions.contains({ origins: [url.protocol + '//' + url.hostname + '/*'] })) throw Error('permission');
-    return { url: url.href, origin: url.origin };
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || !await permitted(url)) throw Error('permission');
+    return url.origin;
   }
   const live = new Set();
   // Chrome stops an idle worker after about 30 seconds, and the settings with it. Calling
@@ -26,8 +27,9 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     return roles.includes(role) && (role === 'input' ?
       Number.isSafeInteger(column) && column > 0 : typeof column === 'string' && /^[1-9][0-9]?$/.test(column));
   }
+  const keyOf = (column, role) => (role === 'input' ? 'input:' : 'action:') + column;
   const markValid = mark => Number.isSafeInteger(mark) && mark >= 1 && mark <= 99;
-  // Mappings the panel still uses. The page releases all others.
+  // Mappings the panel still uses. All others are released.
   function keepValid(keep) {
     return Array.isArray(keep?.inputs) && Array.isArray(keep.actions) && keep.inputs.length + keep.actions.length <= 30 &&
       keep.inputs.every(x => pickValid(x,'input')) && keep.actions.every(x => pickValid(x,'click'));
@@ -36,128 +38,324 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     if (!live.has(s)) return;
     try { s.port.postMessage(message); } catch { finish(s, 'context', false); }
   }
+  // To the page. One that is gone hears nothing; its disconnect tells what to do.
+  function post(s, message) {
+    try { s.page?.postMessage(message); } catch {}
+  }
   function finish(s, code, notify = true) {
     if (!live.delete(s)) return;
     keepAwake();
     clearTimeout(s.timer);
+    const touched = s.run?.progress.state().touched;
+    settle(s, 'stale');
     try { s.page?.disconnect(); } catch {}
-    if (notify) {
-      try { s.port.postMessage({ kind: 'end', code: s.sent && !['partial', 'target', 'value'].includes(code) ? 'unknown' : code }); }
-      catch {}
-    }
-  }
-  // Only for an answer that should come at once. Waiting for the user has no limit.
-  function expire(s, ms) {
-    clearTimeout(s.timer);
-    s.timer = setTimeout(() => finish(s, 'timeout'), ms);
+    s.page = s.run = s.plan = null;
+    s.targets.clear();
+    if (notify) try { s.port.postMessage({ kind: 'end', code: touched ? 'unknown' : code }); } catch {}
   }
   const stopCode = err => ['permission', 'panel', 'tab', 'connection', ...panelCodes].includes(err?.message) ? err.message : 'context';
-  async function bound(s) {
-    if (!live.has(s) || isDemoBusy()) throw Error('context');
+
+  // ---- The page the session is connected to ----
+  // ready: the starting site is loaded; busy: not yet; away: another site is shown.
+  // Anything that ends the session is thrown.
+  async function standing(s) {
+    if (isDemoBusy()) throw Error('context');
     const own = await panelScope.verify(s.port.sender);
-    if (!live.has(s) || own.windowId !== s.windowId || own.documentId !== s.panelDocument ||
-        own.tabId !== s.tabId) throw Error('context');
-    const now = await target(s.tabId);
-    if (!live.has(s) || now.url !== s.url || isDemoBusy()) throw Error('context');
+    if (own.windowId !== s.windowId || own.documentId !== s.panelDocument || own.tabId !== s.tabId) throw Error('context');
+    const tab = await chrome.tabs.get(s.tabId);
+    if (tab.id !== s.tabId || tab.discarded) throw Error('context');
+    const loaded = tab.status === 'complete' && !tab.pendingUrl;
+    let url;
+    try { url = new URL(tab.url); } catch {}
+    if (url?.origin !== s.origin) return loaded ? 'away' : 'busy';
+    if (!await permitted(url)) throw Error('permission');
+    return loaded ? 'ready' : 'busy';
   }
-  async function dispatch(s, command, stage, timeout) {
-    const turn = s.turn;
-    await bound(s);
-    if (s.turn !== turn) return; // Cancelled meanwhile: the page never hears of it.
-    s.stage = stage;
-    s.choosing = false;
-    if (stage === 'preflight') {
-      s.steps = (command.steps ?? command.rows[0]).length;
-      s.coordinates = command.rows.map(row => Array.isArray(row) ? row.map(pair => pair?.[0]) : []);
+  // Puts the script into the document that is there now and connects to exactly that one.
+  async function attach(s) {
+    const probe = await chrome.scripting.executeScript({
+      target: { tabId: s.tabId, frameIds: [0] }, func: () => location.origin,
+    });
+    if (probe.length !== 1 || probe[0].frameId !== 0 || !probe[0].documentId || probe[0].result !== s.origin) throw Error('context');
+    const { documentId } = probe[0];
+    const injected = await chrome.scripting.executeScript({
+      target: { tabId: s.tabId, documentIds: [documentId] }, files: ['combo-web-surface.js'],
+    });
+    if (injected.length !== 1 || injected[0].frameId !== 0 || injected[0].documentId !== documentId) throw Error('context');
+    if (!live.has(s) || s.page) return;
+    const page = s.page = chrome.tabs.connect(s.tabId, { documentId, name: 'combo-web-top' });
+    page.onDisconnect.addListener(() => { void chrome.runtime.lastError; left(s, page); });
+    page.onMessage.addListener(m => { if (s.page === page) receive(s, m); });
+    post(s, { action: 'begin', targets: [...s.targets.values()], marks: s.stage !== 'running' });
+  }
+  const tryAttach = s => s.attaching ??= attach(s).catch(() => {}).finally(() => { s.attaching = null; });
+  // Waits until the tab shows the starting site and the script is in it. It is also the
+  // check right before every command. False if the work it was asked for is over.
+  async function linked(s, turn = null) {
+    const over = () => !live.has(s) || (turn !== null && s.turn !== turn);
+    for (let left = 60000; ; left -= 200) {
+      const at = await standing(s);
+      if (over()) return false;
+      if (at === 'away') throw Error('elsewhere');
+      if (at === 'ready' && s.page) return true;
+      if (left <= 0) throw Error('loading');
+      if (turn !== null) note(s, 'load');
+      if (at === 'ready') await Promise.race([tryAttach(s), sleep(200)]);
+      if (!s.page) await sleep(200);
+      if (over()) return false;
     }
-    if (stage === 'applying') s.sent = true;
-    if (timeout) expire(s, timeout); else clearTimeout(s.timer);
-    s.page.postMessage(command);
   }
+  // The document is gone: the page moved on or was loaded again. What was chosen stays.
+  function left(s, page) {
+    if (!live.has(s) || s.page !== page) return;
+    s.page = null;
+    settle(s, 'moved');
+    if (s.stage === 'selecting' && s.pick.sent) cancelled(s, 'moved');
+    void restore(s);
+  }
+  async function restore(s) {
+    if (s.restoring || s.page || ['initial', 'binding'].includes(s.stage)) return;
+    s.restoring = true;
+    try { await linked(s); }
+    catch (err) {
+      if (['elsewhere', 'loading'].includes(err?.message)) tell(s, { kind: 'place', at: err.message });
+      else finish(s, stopCode(err));
+    } finally { s.restoring = false; }
+  }
+
+  // ---- One command, one answer ----
+  // Every command has a number and the page answers with it. A stop, a page that moved on
+  // or a newer command makes the former number void, so late answers change nothing.
+  function settle(s, kind) {
+    clearTimeout(s.quiet);
+    const { asked } = s;
+    s.asked = null;
+    asked?.done({ kind });
+  }
+  // A page that shows a dialog answers nothing. That is said, and waited for.
+  function listen(s) {
+    clearTimeout(s.quiet);
+    s.quiet = setTimeout(() => note(s, 'page'), 3000);
+  }
+  function ask(s, command) {
+    settle(s, 'stale');
+    if (!s.page) return Promise.resolve({ kind: 'moved' });
+    return new Promise(done => {
+      s.asked = { id: ++s.serial, done };
+      listen(s);
+      post(s, { ...command, id: s.serial, sent: Date.now() });
+    });
+  }
+  // What a check or a run is waiting for, for the panel to show.
+  function note(s, waiting) {
+    if (!['preflight', 'running'].includes(s.stage)) return;
+    const step = s.run?.progress.state().step ?? 0;
+    if (s.noted === step + ':' + waiting) return;
+    s.noted = step + ':' + waiting;
+    tell(s, { kind: 'progress', step, waiting });
+  }
+  const hindrances = ['missing', 'many', 'changed', 'blocked', 'value'];
+  const count = (n, most) => Number.isSafeInteger(n) && n > 0 && n <= most ? n : 0;
   function receive(s, m) {
     if (!live.has(s)) return;
-    if (m?.kind === 'end') {
-      const code = ['cancel', 'context', 'navigated', 'target', 'value', 'partial', 'unknown'].includes(m.code) ? m.code : 'context';
-      return finish(s, code);
+    if (m?.kind === 'present') {
+      const known = [...s.targets.values()].map(x => x.mark);
+      return tell(s, { kind: 'place', at: 'page', missing: Array.isArray(m.missing) ? m.missing.filter(x => known.includes(x)) : [] });
     }
-    // While going back to the settings, only the page's answer to that counts. The
-    // page also does it on its own for Escape after the check.
-    if (s.stage === 'resetting' || m?.kind === 'reset') {
-      if (m?.kind !== 'reset') return;
-      if (!['resetting', 'preflight', 'ready'].includes(s.stage)) return finish(s, 'context');
-      ++s.turn;
-      s.stage = 'mapping';
-      clearTimeout(s.timer);
-      return tell(s, { kind: 'reset' });
+    // Escape on the page after the check.
+    if (m?.kind === 'reset' && s.stage === 'ready') { settings(s); return tell(s, { kind: 'reset' }); }
+    if (s.asked && m?.id === s.asked.id) {
+      if (m.kind === 'waiting') {
+        listen(s);
+        return note(s, hindrances.includes(m.why) ? m.why : 'missing');
+      }
+      const { done } = s.asked;
+      clearTimeout(s.quiet);
+      s.asked = null;
+      return done(m);
     }
-    // After a cancel only the page's answer to that cancel counts. What it had
-    // already sent (a target, a refusal, an Escape) is undone or void.
-    if (s.stage === 'selecting' && s.cancelling && ['mapped', 'rejected', 'pick-cancelled'].includes(m?.kind) &&
-        m.id !== s.cancelling) return;
-    if (s.stage === 'selecting' && m?.kind === 'pick-cancelled') {
-      return cancelled(s);
-    }
-    if (s.stage === 'selecting' && m?.kind === 'rejected' && m.column === s.column) {
-      s.stage = 'mapping';
-      s.outcome = 'rejected';
-      return tell(s, { kind: 'rejected', column: m.column });
-    }
-    if (s.stage === 'selecting' && m?.kind === 'mapped' && m.column === s.column &&
-        (s.role === 'input' ? ['text', 'textarea', 'select'].includes(m.field) : m.field === s.role)) {
-      s.stage = 'mapping';
-      s.outcome = 'mapped';
-      // The name is page text. Pass it on only if it is exactly a short, clean
-      // name for a control; anything else is dropped, never repaired.
-      const shape = acceptTargetShape(m.shape), name = targetNameAllowed(shape) ? acceptTargetName(m.name) : '';
-      return tell(s, { kind: 'mapped', column: m.column, field: m.field, shape, ...(name ? { name } : {}) });
-    }
-    if (s.stage === 'preflight' && m?.kind === 'refused' && ['target', 'value'].includes(m.code)) {
-      // Nothing was written. Pass on only places that were part of this check.
-      const { position, columnId, step } = m;
-      clearTimeout(s.timer);
-      s.stage = 'mapping';
-      return tell(s, { kind: 'refused', code: m.code,
-        ...(Number.isSafeInteger(position) && s.coordinates[position - 1]?.includes(columnId) ? { position, columnId } : {}),
-        ...(Number.isSafeInteger(step) && step >= 1 && step <= s.steps ? { step } : {}) });
-    }
-    if (s.stage === 'preflight' && m?.kind === 'checked') {
-      s.stage = 'ready';
-      s.position = 1;
-      clearTimeout(s.timer);
-      const overwrite = Number.isSafeInteger(m.overwrite) && m.overwrite > 0 && m.overwrite <= 30 ? m.overwrite : 0;
-      return tell(s, { kind: 'checked', overwrite });
-    }
-    if (s.stage === 'applying' && m?.kind === 'filled' && m.position === s.position) {
-      s.sent = false;
-      s.stage = 'ready';
-      s.position += 1;
-      clearTimeout(s.timer);
-      const changed = Number.isSafeInteger(m.changed) && m.changed > 0 && m.changed <= 30 ? m.changed : 0;
-      return tell(s, { kind: 'filled', position: m.position, changed });
-    }
-    finish(s, 'context');
+    if (s.stage === 'selecting' && s.pick.sent && m?.id === s.pick.id) picked(s, m);
   }
-  function cancelled(s) {
+  // Back to the settings. Whatever the page still does about the former work is void.
+  function settings(s) {
+    ++s.turn;
+    settle(s, 'stale');
     s.stage = 'mapping';
-    s.outcome = 'cancelled';
-    s.cancelling = 0;
-    clearTimeout(s.timer);
-    tell(s, { kind: 'pick-cancelled' });
+    s.plan = s.run = null;
+    post(s, { action: 'reset' });
+  }
+
+  // ---- Choosing ----
+  const shared = s => post(s, { action: 'targets', targets: [...s.targets.values()] });
+  function cancelled(s, why) {
+    ++s.turn;
+    s.stage = 'mapping';
+    tell(s, { kind: 'pick-cancelled', ...(why ? { why } : {}) });
+  }
+  async function select(s, { column, role, mark }) {
+    const turn = ++s.turn;
+    s.stage = 'selecting';
+    s.undo = null;
+    s.pick = { id: ++s.serial, column, role, mark, sent: false };
+    try { if (!await linked(s, turn)) return; }
+    catch (err) {
+      if (!live.has(s) || s.turn !== turn) return;
+      return ['elsewhere', 'loading'].includes(err?.message) ? cancelled(s, err.message) : finish(s, stopCode(err));
+    }
+    s.pick.sent = true;
+    post(s, { action: 'select', id: s.pick.id, role, mark });
+  }
+  const clueValid = (c, role) => c?.role === role && typeof c.type === 'string' && c.type.length <= 40 &&
+    ['id', 'name', 'label'].every(key => typeof c[key] === 'string' && c[key].length <= 5000) && Boolean(c.id || c.name);
+  function picked(s, m) {
+    const { column, role, mark } = s.pick;
+    if (m.kind === 'pick-cancelled') return cancelled(s);
+    if (m.kind === 'rejected') { s.stage = 'mapping'; return tell(s, { kind: 'rejected', column }); }
+    if (m.kind !== 'mapped' || !(role === 'input' ? ['text', 'textarea', 'select'].includes(m.field) : m.field === role) ||
+        !clueValid(m.clue, role)) return finish(s, 'context');
+    const key = keyOf(column, role), { type, id, name, label } = m.clue;
+    s.undo = { key, former: s.targets.get(key) };
+    s.targets.set(key, { role, mark, type, id, name, label });
+    s.stage = 'mapping';
+    shared(s);
+    // The name is page text. Pass it on only if it is exactly a short, clean
+    // name for a control; anything else is dropped, never repaired. The clues stay here.
+    const shape = acceptTargetShape(m.shape), shown = targetNameAllowed(shape) ? acceptTargetName(m.name) : '';
+    tell(s, { kind: 'mapped', column, field: m.field, shape, ...(shown ? { name: shown } : {}) });
   }
   // Ends the current selection wherever it is: not sent to the page yet, waiting
-  // for a click, or just finished (the page then puts the former target back).
+  // for a click, or just finished (the former target is then put back).
   function cancelPick(s) {
-    if (s.stage === 'checking' && s.choosing) { ++s.turn; s.choosing = false; return cancelled(s); }
-    if (s.stage === 'mapping' && ['cancelled', 'rejected'].includes(s.outcome)) return; // Already over.
-    if (s.stage === 'mapping' && s.outcome !== 'mapped') return finish(s, 'context');
-    s.stage = 'selecting';
-    s.outcome = null;
-    s.cancelling = ++s.cancels;
-    expire(s, 10000);
-    s.page.postMessage({ action: 'cancel-pick', id: s.cancelling });
+    if (s.stage === 'mapping' && s.undo) {
+      const { key, former } = s.undo;
+      if (former) s.targets.set(key, former); else s.targets.delete(key);
+      shared(s);
+    } else if (s.stage === 'mapping') return; // Already over.
+    s.undo = null;
+    post(s, { action: 'cancel-pick' });
+    cancelled(s);
   }
-  async function bind(s, column, role) {
-    if (isDemoBusy() || !pickValid(column,role)) throw Error('context');
+  // Forgets the targets that no step uses any more.
+  function retain(s, keep) {
+    const used = [...keep.inputs.map(x => keyOf(x, 'input')), ...keep.actions.map(x => keyOf(x, 'click'))];
+    if (!used.every(key => s.targets.has(key))) throw Error('context');
+    for (const key of [...s.targets.keys()]) if (!used.includes(key)) s.targets.delete(key);
+    shared(s);
+  }
+  // Which column goes into a chosen field. The two columns swap their fields.
+  function move(s, from, to) {
+    const keys = [keyOf(from, 'input'), keyOf(to, 'input')], [a, b] = keys.map(key => s.targets.get(key));
+    for (const key of keys) s.targets.delete(key);
+    if (a) s.targets.set(keys[1], a);
+    if (b) s.targets.set(keys[0], b);
+    s.undo = null;
+    shared(s);
+  }
+
+  // ---- The check, and one row ----
+  const targetOf = (s, op) => op.kind === 'input' ? s.targets.get(keyOf(op.column, 'input')) : s.targets.get(keyOf(op.target, op.kind));
+  async function check(s, m) {
+    const turn = ++s.turn;
+    s.stage = 'preflight';
+    s.noted = null;
+    s.undo = null;
+    const refuse = issue => { settings(s); tell(s, { kind: 'refused', ...issue }); };
+    const plan = normalizeWebWorkflow(m.steps, m.rows);
+    if (!plan.ok) return refuse({ code: plan.code });
+    for (const [index, op] of plan.steps.entries()) {
+      if (!['input', 'click', 'scroll'].includes(op.kind)) continue;
+      if (targetOf(s, op)?.role !== op.kind) return refuse({ code: 'target', step: index + 1 });
+    }
+    const rows = plan.rows.map(row => new Map(row));
+    const steps = plan.steps.map(op => ({ target: targetOf(s, op) ?? null,
+      ...(op.kind === 'input' ? { values: rows.map(row => row.get(op.column)) } : {}) }));
+    let found;
+    try {
+      do {
+        if (!await linked(s, turn)) return;
+        found = await ask(s, { action: 'check', steps, rows: rows.length });
+        if (!live.has(s) || s.turn !== turn) return;
+      } while (found.kind === 'moved');
+    } catch (err) {
+      if (!live.has(s) || s.turn !== turn) return;
+      return ['elsewhere', 'loading'].includes(err?.message) ? refuse({ code: err.message }) : finish(s, stopCode(err));
+    }
+    const { step } = found, known = count(step, steps.length);
+    if (found.kind === 'refused' && ['target', 'value'].includes(found.code)) {
+      // Nothing was written. Pass on only places that were part of this check.
+      const columnId = plan.steps[known - 1]?.column, position = count(found.position, rows.length);
+      return refuse({ code: found.code, ...(known ? { step } : {}), ...(hindrances.includes(found.why) ? { why: found.why } : {}),
+        ...(found.code === 'value' && columnId && position ? { position, columnId } : {}) });
+    }
+    if (found.kind !== 'checked') return finish(s, 'context');
+    const places = list => Array.isArray(list) ? list.filter(x => count(x, steps.length)) : [];
+    s.stage = 'ready';
+    s.position = 1;
+    s.plan = { steps: plan.steps, rows };
+    tell(s, { kind: 'checked', overwrite: count(found.overwrite, 30), later: places(found.later), blocked: places(found.blocked) });
+  }
+  // Does one step. Returns why the row cannot go on, or null.
+  async function perform(s, turn, op, value, progress) {
+    const target = targetOf(s, op), over = () => !live.has(s) || s.turn !== turn;
+    for (let tries = 0; tries < 30; tries++) {
+      if (!await linked(s, turn)) return null;
+      note(s, null);
+      const { page } = s, row = s.run.position;
+      // Nothing is done to the page yet. If it moves on now, the next page is asked again.
+      const found = await ask(s, { action: 'ready', target, value, row, limit: 10000 });
+      if (over()) return null;
+      if (found.kind === 'moved') continue;
+      if (found.kind !== 'ready') return hindrances.includes(found.why) ? found.why : 'blocked';
+      if (!await linked(s, turn)) return null;
+      if (s.page !== page) continue;
+      if (!progress.issue(op.kind !== 'scroll')) return 'unknown';
+      const done = await ask(s, { action: 'act', target, value, row });
+      if (over()) return null;
+      // Only the page's own word that nothing was done allows this step to be sent again.
+      if (done.kind === 'notyet') { progress.notDone(); continue; }
+      // The page moved on: a click is taken as done, what was typed is not known.
+      if (done.kind === 'moved') return op.kind === 'input' ? 'unknown' : null;
+      if (done.kind !== 'done') return done.kind === 'reverted' ? 'reverted' : 'unknown';
+      s.run.reshaped += count(done.reshaped, 30);
+      return null;
+    }
+    return 'blocked';
+  }
+  // One row of the checked plan, step by step. The panel decides which row comes next.
+  async function runRow(s, position) {
+    const turn = ++s.turn, { steps, rows } = s.plan, progress = createStepRun(steps.length);
+    s.stage = 'running';
+    s.noted = null;
+    s.run = { position, progress, reshaped: 0 };
+    const over = () => !live.has(s) || s.turn !== turn;
+    try {
+      while (progress.current() !== null) {
+        const op = steps[progress.current()];
+        const code = await perform(s, turn, op, rows[position - 1].get(op.column), progress);
+        if (over()) return;
+        if (code) return stopped(s, code);
+        progress.finish();
+      }
+    } catch (err) {
+      if (over()) return;
+      return ['elsewhere', 'loading'].includes(err?.message) ? stopped(s, err.message) : finish(s, stopCode(err));
+    }
+    s.stage = 'ready';
+    s.position = position + 1;
+    const { reshaped } = s.run;
+    s.run = null;
+    tell(s, { kind: 'filled', position, changed: Math.min(reshaped, 30) });
+  }
+  // The row ends here and is never started again by itself. The targets stay.
+  function stopped(s, code) {
+    const { position, progress } = s.run, at = progress.state();
+    settings(s);
+    tell(s, { kind: 'stopped', code, position, step: at.step, done: at.done, touched: at.touched, unsure: at.unsure });
+  }
+
+  async function bind(s, m) {
+    const { column, mark } = m, role = m.role ?? 'input';
+    if (isDemoBusy() || !pickValid(column, role)) throw Error('context');
     const own = await panelScope.verify(s.port.sender).catch(err => {
       throw Error(panelCodes.includes(err?.message) ? err.message : 'panel');
     });
@@ -165,30 +363,14 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     s.windowId = own.windowId;
     s.panelDocument = own.documentId;
     s.tabId = own.tabId;
-    const tab = await target(s.tabId).catch(err => { throw Error(err?.message === 'permission' ? 'permission' : 'tab'); });
+    const origin = await target(s.tabId).catch(err => { throw Error(err?.message === 'permission' ? 'permission' : 'tab'); });
     if (!live.has(s) || [...live].some(other => other !== s && other.tabId === s.tabId)) throw Error('context');
-    Object.assign(s, tab);
-    const probe = await chrome.scripting.executeScript({
-      target: { tabId: s.tabId, frameIds: [0] }, func: () => location.href,
-    }).catch(() => { throw Error('connection'); });
-    if (probe.length !== 1 || probe[0].frameId !== 0 || !probe[0].documentId || probe[0].result !== s.url) throw Error('context');
-    s.documentId = probe[0].documentId;
-    await bound(s);
-    const injected = await chrome.scripting.executeScript({
-      target: { tabId: s.tabId, documentIds: [s.documentId] }, files: ['combo-web-surface.js'],
-    }).catch(() => { throw Error('connection'); });
-    if (injected.length !== 1 || injected[0].frameId !== 0 || injected[0].documentId !== s.documentId) throw Error('context');
-    await bound(s);
-    const page = chrome.tabs.connect(s.tabId, { documentId: s.documentId, name: 'combo-web-top' });
-    s.page = page;
-    page.onDisconnect.addListener(() => { void chrome.runtime.lastError; finish(s, 'context'); });
-    page.onMessage.addListener(m => receive(s, m));
-    s.stage = 'selecting';
-    s.column = column;
-    s.role = role;
+    s.origin = origin;
+    await attach(s).catch(() => { throw Error('connection'); });
+    if (!live.has(s)) return;
     clearTimeout(s.timer);
-    tell(s, { kind: 'bound', origin: s.origin });
-    page.postMessage({ action: 'begin', url: s.url, column, role, mark: s.mark });
+    tell(s, { kind: 'bound', origin });
+    await select(s, { column, role, mark });
   }
   function connect(port) {
     if (port.name !== 'combo-web-panel') return false;
@@ -196,58 +378,47 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
       port.disconnect();
       return true;
     }
-    const s = { port, stage: 'initial', sent: false,
-      turn: 0, choosing: false, outcome: null, cancelling: 0, cancels: 0 };
+    const s = { port, stage: 'initial', origin: null, page: null, attaching: null, restoring: false,
+      // Targets by column or slot: the clues to find them again. In memory only.
+      targets: new Map(), pick: null, undo: null, plan: null, run: null, position: 1,
+      turn: 0, serial: 0, asked: null, quiet: 0, noted: null };
     live.add(s);
     keepAwake();
-    expire(s, 10000);
+    // Only until the first page is connected. Waiting for the user has no limit.
+    s.timer = setTimeout(() => finish(s, 'timeout'), 10000);
     port.onDisconnect.addListener(() => finish(s, 'context', false));
     port.onMessage.addListener(async m => {
       if (!live.has(s)) return;
+      const role = m?.role ?? 'input';
       try {
         if (m?.action === 'bind' && s.stage === 'initial') {
           if (!markValid(m.mark)) throw Error('context');
           s.stage = 'binding';
-          s.mark = m.mark;
-          await bind(s, m.column, m.role ?? 'input');
+          await bind(s, m);
         } else if (m?.action === 'select' && s.stage === 'mapping' &&
-            pickValid(m.column,m.role ?? 'input') && typeof m.repick === 'boolean' && keepValid(m.keep) && markValid(m.mark)) {
-          s.column = m.column;
-          s.role = m.role ?? 'input';
-          s.stage = 'checking';
-          s.choosing = true;
-          s.outcome = null;
-          await dispatch(s, { action: 'select', column: m.column, role: s.role,
-            repick: m.repick, mark: m.mark, keep: { inputs: m.keep.inputs, actions: m.keep.actions } }, 'selecting', 0);
+            pickValid(m.column, role) && keepValid(m.keep) && markValid(m.mark)) {
+          const key = keyOf(m.column, role);
+          retain(s, m.keep);
+          if (s.targets.has(key) !== m.repick || (!m.repick && s.targets.size >= 30) ||
+              [...s.targets].some(([other, { mark }]) => other !== key && mark === m.mark)) throw Error('context');
+          await select(s, { column: m.column, role, mark: m.mark });
         } else if (m?.action === 'keep' && s.stage === 'mapping' && keepValid(m.keep)) {
-          // Only releases what the panel no longer lists; the stage does not change.
-          s.page.postMessage({ action: 'keep', keep: { inputs: m.keep.inputs, actions: m.keep.actions } });
-        } else if (m?.action === 'cancel-pick' && !s.cancelling &&
-            (['selecting', 'mapping'].includes(s.stage) || (s.stage === 'checking' && s.choosing))) {
+          s.undo = null;
+          retain(s, m.keep);
+        } else if (m?.action === 'cancel-pick' && ['selecting', 'mapping'].includes(s.stage)) {
           cancelPick(s);
-        } else if (m?.action === 'workflow' && s.stage === 'mapping' && Array.isArray(m.steps) &&
-            m.steps.length > 0 && m.steps.length <= 24 && Array.isArray(m.rows) && m.rows.length <= 20) {
-          s.stage = 'checking';
-          await dispatch(s,{action:'workflow',steps:m.steps,rows:m.rows},'preflight',10000);
-        } else if (m?.action === 'edit' && s.stage === 'ready' && s.position === 1) {
-          s.stage = 'mapping'; // Back to the settings; no row has been started.
-          s.page.postMessage({ action: 'edit' });
-        } else if (m?.action === 'move' && s.stage === 'mapping' && pickValid(m.from,'input') && pickValid(m.to,'input')) {
-          s.page.postMessage({ action: 'move', from: m.from, to: m.to });
-        } else if (m?.action === 'reset' && !s.sent &&
-            (['ready', 'preflight'].includes(s.stage) || (s.stage === 'checking' && !s.choosing))) {
-          ++s.turn; // A check not sent to the page yet is dropped.
-          s.stage = 'resetting';
-          expire(s, 10000);
-          s.page.postMessage({ action: 'reset' });
-        } else if (m?.action === 'preflight' && s.stage === 'mapping' && Array.isArray(m.rows) &&
-            m.rows.length > 0 && m.rows.length <= 20) {
-          s.stage = 'checking';
-          await dispatch(s, { action: 'preflight', rows: m.rows }, 'preflight', 10000);
-        } else if (m?.action === 'fill' && s.stage === 'ready' && m.position === s.position) {
-          s.stage = 'checking';
-          // Longer than the page's own limit, which depends on the number of steps too.
-          await dispatch(s, { action: 'fill', position: m.position }, 'applying', 15000 + s.steps * 1500);
+        } else if (m?.action === 'move' && s.stage === 'mapping' && pickValid(m.from, 'input') && pickValid(m.to, 'input')) {
+          move(s, m.from, m.to);
+        } else if (m?.action === 'workflow' && s.stage === 'mapping') {
+          await check(s, m);
+        } else if (m?.action === 'reset' && ['preflight', 'ready', 'mapping'].includes(s.stage)) {
+          settings(s);
+          tell(s, { kind: 'reset' });
+        } else if (m?.action === 'fill' && s.stage === 'ready' && m.position === s.position && s.position <= s.plan.rows.length) {
+          await runRow(s, m.position);
+        } else if (m?.action === 'halt') {
+          // May cross the end of the row. Then there is nothing left to stop.
+          if (s.stage === 'running') stopped(s, 'cancel');
         } else finish(s, 'context');
       } catch (err) {
         finish(s, stopCode(err));
@@ -255,10 +426,13 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     });
     return true;
   }
-  // Never carry a field assignment into another page, tab or session.
+  // A page that moves on is noticed by its connection. These events say when to look again
+  // after another site was shown or a page did not load.
   chrome.tabs.onUpdated.addListener((id, change) => {
-    if (!change.url && !change.discarded && change.status !== 'loading') return;
-    for (const s of live) if (s.tabId === id) finish(s, change.discarded ? 'context' : 'navigated');
+    for (const s of live) if (s.tabId === id) {
+      if (change.discarded) finish(s, 'context');
+      else void restore(s);
+    }
   });
   chrome.tabs.onDetached.addListener(id => { for (const s of live) if (s.tabId === id) finish(s,'context'); });
   chrome.tabs.onRemoved.addListener(id => { for (const s of live) if (s.tabId === id) finish(s, 'context'); });

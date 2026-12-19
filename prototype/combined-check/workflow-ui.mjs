@@ -6,7 +6,7 @@ const maxSteps = 20;
 export const requiresColumn = kind => kind === 'fill';
 export function stepSummary(step, columns = []) {
   const label = Object.hasOwn(kinds, step.kind) ? kinds[step.kind] : '未設定';
-  const target = step.targetLabel || (step.lost ? '選び直しが必要' : '対象は未選択');
+  const target = step.targetLabel ? step.targetLabel + (step.absent ? '（このページにはありません）' : '') : (step.lost ? '選び直しが必要' : '対象は未選択');
   const column = columns.find(item => item.id === step.columnId)?.label || '列を選択';
   return label + '｜' + target + (requiresColumn(step.kind) ? ' ← ' + column : '');
 }
@@ -53,13 +53,13 @@ export function mountWorkflowUI(root, actions = {}, bar = null) {
       if (found) step.lost = false;
       else if (step.targetLabel) step.lost = true;
       step.targetLabel = found?.label ?? '';
+      step.absent = Boolean(found?.absent);
     }
   }
   // Why the steps cannot be run yet; empty when they can.
   function blocked() {
     const numbers = test => steps.flatMap((step, index) => test(step) ? [index + 1] : []).join('、');
-    if (model.halted) return '一部入力または結果不明で停止しました。対象ページの状態を確認し、同じ行は再入力しないでください。' +
-      '確認後に別の行を扱う場合は、パネルを閉じて、対象ページのツールバーから開き直してください。';
+    if (model.halted) return '行の途中で止まりました。ページの状態を確認してください。この行は自動でやり直しません。';
     if (picking()) return '対象の選択を終えると、実行できます。';
     if (!steps.length) return '手順がありません。「連続で選ぶ」か「追加」で作ります。';
     const column = numbers(step => requiresColumn(step.kind) && !columns().some(item => item.id === step.columnId));
@@ -240,8 +240,7 @@ export function mountWorkflowUI(root, actions = {}, bar = null) {
     const item = el('li', undefined, 'workflow-step');
     const locked = !idle() || picking() || Boolean(sequence);
     const head = el('div', undefined, 'workflow-step-head');
-    const shown = model.halted ? { ...step, targetLabel: '結果の確認が必要' } : step;
-    const summary = stepSummary(shown, columns()).split(' ← ')[0];
+    const summary = stepSummary(step, columns()).split(' ← ')[0];
     const name = button(summary, () => { open = open === step.id ? null : step.id; update(); }, false, 'workflow-step-name');
     name.dataset.workflowSelected = String(open === step.id);
     name.setAttribute('aria-expanded', String(open === step.id));
@@ -310,6 +309,11 @@ export function mountWorkflowUI(root, actions = {}, bar = null) {
     const why = el('p', reason || model.reviewNotice || '', 'workflow-reason');
     why.setAttribute('role', 'status');
     why.dataset.workflowNextStatus = '';
+    if (model.halted) {
+      const row = el('div', undefined, 'workflow-buttons');
+      row.append(button('ページを確認しました', () => actions.onReviewed?.(), false, 'primary'));
+      return barHost.append(why, row);
+    }
     const make = el('div', undefined, 'workflow-buttons');
     make.append(button('＋追加', () => { adding = !adding; notice = ''; update('[data-workflow-kind]'); },
       locked || steps.length >= maxSteps),
