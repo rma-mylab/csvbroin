@@ -1743,8 +1743,9 @@ test('a double is refused with its reason', async () => {
 const site = 'https://combo-b.csvbroin.invalid';
 const clueFor = (role, id) => ({ role, type: role === 'input' ? 'text' : 'BUTTON:submit', id, name: '', label: role === 'input' ? 0 : 5 });
 const kept = storage => [...storage.map].map(([key, text]) => ({ key, ...JSON.parse(text) }));
-const savedRows = ui => ui.$('webSavedList').children.map(item => ({ name: item.children[0].textContent.replace(/　.*/, ''),
-  press: text => { const found = item.children[1].children.find(x => x.textContent === text); assert.equal(found.disabled, false, text); found.onclick(); } }));
+const savedRows = ui => ui.$('webSavedList').children.map(item => ({ name: item.children[0].textContent,
+  press: text => { const found = item.children[2].children.find(x => x.textContent === text); assert.equal(found.disabled, false, text); found.onclick(); } }));
+const memoryOf = storage => { const made = memory(); for (const [key, text] of storage.map) made.setItem(key, text); return made; };
 const wait = () => new Promise(done => setImmediate(done));
 // Two inputs, a wait and a button, with a text for a success.
 async function build(storage = memory(), data) {
@@ -1840,8 +1841,10 @@ test('other sites, a list that is begun, and steps that were put away are left a
   other.add('fill');
   other.choose('new', 'text', { clue: clueFor('input', 'new') });
   assert.deepEqual(kept(storage).map(x => [x.plan.name, x.plan.steps.length]), [['手順1', 3], ['手順2', 1]]);
-  savedRows(other).find(x => x.name === '手順1').press('開く');
+  savedRows(other).find(x => x.name === '手順1').press('この手順に切り替える');
   assert.equal(other.list().length, 3, 'another one can be opened over it');
+  assert.deepEqual(savedRows(other).map(x => x.name), ['手順2'], 'the one in use has its own frame');
+  assert.deepEqual([other.$('webSavedNow').hidden, other.$('webSavedName').value, other.$('webSavedOthers').textContent], [false, '手順1', 'このサイトのほかの手順']);
   assert.equal(kept(storage).find(x => x.plan.name === '手順2').plan.steps.length, 1);
   const begun = await open(undefined, { storage });
   begun.add('click');
@@ -1860,16 +1863,49 @@ test('steps of one site are never saved over those of another', async () => {
 test('one or all can be deleted, and put back', async () => {
   const ui = await build(), before = kept(ui.storage);
   ui.reply({ kind: 'end', code: 'context' });
-  savedRows(ui)[0].press('削除');
+  assert.deepEqual(savedRows(ui), [], 'nothing to switch to');
+  ui.$('webSavedDrop').onclick();
   assert.equal(ui.storage.map.size, 0);
   assert.deepEqual(ui.list(), [], 'steps on screen would be saved again');
   assert.equal(ui.$('webSavedUndo').hidden, false);
   ui.$('webSavedUndo').onclick();
   assert.deepEqual(kept(ui.storage), before);
+  // Not in use any more: deleted from the list of the others, with its own button.
+  const idle = await open(undefined, { storage: memoryOf(ui.storage), url: site + '/entry' });
+  idle.$('webSavedNew').onclick();
+  assert.deepEqual([idle.$('webSavedNow').hidden, idle.$('webSavedOthers').textContent], [true, 'このサイトの手順']);
+  savedRows(idle)[0].press('削除');
+  assert.equal(idle.storage.map.size, 0);
+  idle.$('webSavedUndo').onclick();
+  assert.equal(idle.storage.map.size, 1);
   ui.storage.setItem('csvbroin.web-plan.broken', '{');
   ui.$('webSavedClear').onclick();
   assert.equal(ui.storage.map.size, 0);
   assert.match(ui.$('webSavedNote').textContent, /1件の手順|削除しました/);
+});
+test('the steps of the page that is open come first, then those used last on the site', async () => {
+  const { storage } = await build(), [{ key, plan }] = kept(storage);
+  const put = (id, name, path, used) => storage.setItem(key + id, JSON.stringify({ used, plan: { ...plan, name, path } }));
+  storage.map.clear();
+  put(1, '受付', '/entry', 30); put(2, '住所の前', '/address', 10); put(3, '住所', '/address', 20);
+  storage.setItem(key + 4, JSON.stringify({ used: 99, plan: { ...plan, name: '別のサイト', origin: 'https://other.invalid', path: '/address' } }));
+  const opened = async path => (await open(undefined, { storage: memoryOf(storage), url: site + path })).$('webSavedName').value;
+  assert.equal(await opened('/address?id=SECRET'), '住所');
+  assert.equal(await opened('/entry'), '受付');
+  assert.equal(await opened('/elsewhere'), '受付', 'no steps for this page: as before');
+  // Steps on screen are not changed by going to another page.
+  const ui = await open(undefined, { storage: memoryOf(storage), url: site + '/entry' });
+  await ui.go({ url: site + '/address' });
+  assert.equal(ui.$('webSavedName').value, '受付');
+});
+test('steps that lost their page can look for it again', async () => {
+  const ui = await build();
+  assert.equal(ui.$('webSavedAgain').hidden, true);
+  ui.reply({ kind: 'end', code: 'context' });
+  assert.equal(ui.$('webSavedAgain').hidden, false);
+  ui.$('webSavedAgain').onclick();
+  assert.equal(ui.page.sent.at(-1).action, 'restore');
+  assert.equal(ui.list().length, 3);
 });
 test('a file brings the same steps back; a bad one changes nothing', async () => {
   const ui = await build(), files = [];
@@ -1878,13 +1914,17 @@ test('a file brings the same steps back; a bad one changes nothing', async () =>
   URL.createObjectURL = blob => { files.push(blob); return 'blob:x'; };
   const { createElement } = document;
   document.createElement = tag => Object.assign(createElement(tag), { click() {} });
-  try { savedRows(ui)[0].press('書き出す'); } finally { URL.createObjectURL = createObjectURL; document.createElement = createElement; }
+  // All of them, also those of another site.
+  const [first] = kept(ui.storage), far = { ...first.plan, name: '遠く', origin: 'https://other.invalid' };
+  ui.storage.setItem('csvbroin.web-plan.far', JSON.stringify({ used: 1, plan: far }));
+  try { ui.$('webSavedExport').onclick(); } finally { URL.createObjectURL = createObjectURL; document.createElement = createElement; }
   assert.match(ui.$('webSavedNote').textContent, /CSVの値は入りません/);
   const text = await files[0].text();
-  assert.deepEqual(JSON.parse(text), kept(ui.storage)[0].plan);
+  assert.match(ui.$('webSavedNote').textContent, /全手順（2件）.*ほかのサイトの手順も入ります/);
+  assert.deepEqual(JSON.parse(text), { format: 'csvbroin-web-plans', version: 1, plans: [first.plan, far] });
   const next = await open(undefined, { url: site + '/entry' });
   const give = async body => { await next.$('webSavedFile').onchange({ target: { files: [{ size: body.length, text: async () => body }], value: 'x' } }); await wait(); };
-  for (const bad of ['', '{', 'null', text.replace('"fill"', '"script"')]) {
+  for (const bad of ['', '{', 'null', text.replace('"fill"', '"script"'), JSON.stringify(first.plan)]) {
     await give(bad);
     assert.match(next.$('webSavedNote').textContent, /読み込めません/);
   }
@@ -1892,12 +1932,30 @@ test('a file brings the same steps back; a bad one changes nothing', async () =>
   assert.match(next.$('webSavedNote').textContent, /使えない形式/);
   assert.deepEqual([next.storage.map.size, next.page.sent.length], [0, 0]);
   await give(text);
+  assert.deepEqual([next.storage.map.size, next.page.sent.length], [2, 0], 'all are there, none is opened');
+  assert.match(next.$('webSavedNote').textContent, /^2件の手順を読み込みました。.*1件は別のサイトの手順です。/);
+  await give(text);
+  assert.match(next.$('webSavedNote').textContent, /2件）は、すべて保存してある手順と同じです。何も変えていません。/);
+  assert.equal(next.storage.map.size, 2, 'the same file twice adds nothing');
+  savedRows(next)[0].press('この手順に切り替える');
   assert.equal(next.page.sent[0].action, 'restore');
   assert.deepEqual(next.list().length, 3);
   assert(!next.page.sent.some(x => ['workflow', 'fill'].includes(x.action)), 'never run by itself');
-  await give(text.replaceAll(site, 'https://other.invalid'));
-  assert.match(next.$('webSavedNote').textContent, /別のサイトの手順です/);
-  assert.equal(next.storage.map.size, 2);
+  // The same name with other steps stays beside it, and so it does when that file is read again.
+  const changed = text.replaceAll('"地区"', '"別"');
+  for (const size of [4, 4]) {
+    await give(changed);
+    assert.equal(next.storage.map.size, size);
+  }
+  assert.deepEqual(kept(next.storage).map(x => x.plan.name).sort(), ['手順1', '手順1（2）', '遠く', '遠く（2）']);
+  // No room for all of them: none is kept.
+  const { setItem } = next.storage;
+  let room = 1;
+  next.storage.setItem = function (...entry) { if (!room--) throw Error('full'); return setItem.apply(this, entry); };
+  await give(text.replaceAll('"地区"', '"さらに別"'));
+  next.storage.setItem = setItem;
+  assert.match(next.$('webSavedNote').textContent, /何も変えていません/);
+  assert.equal(next.storage.map.size, 4);
 });
 test('the way back is saved and used again; a page that cannot be reached keeps the steps', async () => {
   const ui = await build(memory(), [['1', '2'], ['3', '4']]);

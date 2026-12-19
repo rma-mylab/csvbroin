@@ -69,11 +69,22 @@ body.web-screen #webMarkRow label+label{flex:none;width:5.5em}
 /* The saved steps of this site. */
 body.web-screen #webSaved{margin:8px 0;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:#fff}
 body.web-screen #webSaved summary{font-weight:bold;cursor:pointer}
-body.web-screen #webSaved label[hidden],body.web-screen #webSaved button[hidden]{display:none}
+body.web-screen #webSaved [hidden]{display:none}
 body.web-screen #webSavedName{box-sizing:border-box}
 body.web-screen #webSavedList{margin:8px 0;padding:0;list-style:none}
-body.web-screen #webSavedList li{padding:6px 0;border-top:1px solid var(--line)}
-body.web-screen #webSavedList p{margin:0 0 4px}
+body.web-screen #webSaved h3{margin:12px 0 4px;font-size:14px}
+/* One frame for each list of steps; the one in use also says so in words. */
+body.web-screen .web-saved-card{margin:8px 0;padding:8px 10px;border:1px solid #9fb0b9;border-radius:8px;background:#fff}
+body.web-screen #webSavedNow{border:2px solid var(--accent)}
+body.web-screen .web-saved-card p{margin:0 0 4px}
+body.web-screen .web-saved-tag{display:inline-block;padding:0 8px;border-radius:6px;font-size:13px;color:#fff;background:var(--accent)}
+body.web-screen .web-saved-name{font-size:16px;font-weight:bold}
+body.web-screen .web-saved-facts{font-size:13px;color:var(--muted)}
+body.web-screen .web-saved-card .web-row{margin-bottom:0}
+body.web-screen #webSaved .web-danger{margin-left:auto}
+body.web-screen #webSaved .web-danger:enabled{color:#8a3b12;border-color:#8a3b12}
+body.web-screen .web-saved-part{margin-top:12px;padding-top:10px;border-top:2px solid var(--line)}
+body.web-screen .web-saved-part h3:first-child{margin-top:0}
 body.web-screen #webSaved .web-row button{font-size:13px;padding:3px 8px}
 body.web-screen #webSavedNote:empty,body.web-screen #webSavedRest:empty,body.web-screen #webSavedList:empty{display:none}
 body.web-screen #webReturn{border:2px solid var(--accent);background:var(--accent-weak);border-radius:8px;padding:6px 8px;margin-block:8px}

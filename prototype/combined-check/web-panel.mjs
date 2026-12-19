@@ -14,7 +14,7 @@ const scheme = { origins: ['http://*/*', 'https://*/*'] };
 const tabs = ['dataTab', 'planTab', 'runTab'].map($);
 // The connection ended: the targets are gone.
 const notices = Object.freeze({
-  permission: '対象のHTTP(S)練習画面とChromeのサイト許可を確認してください。操作は停止しました。',
+  permission: '対象のHTTP(S)の画面とChromeのサイト許可を確認してください。操作は停止しました。',
   context: '対象のタブ・パネル・接続が変わったため停止しました。この行には入力していません。',
   timeout: 'ページからの応答がないため停止しました。この行には入力していません。ページの状態を確認し、対象を選び直してください。',
   unknown: '入力結果を確認できないため停止しました。ページで結果を確認してください。同じ行は自動でやり直しません。',
@@ -144,7 +144,7 @@ function refusePick(id, code) {
 const blankPlan = () => ({ id:null, name:'', origin:null, path:null, home:null, clues:new Map(), columns:new Map(), guessed:new Map(), last:null, failed:false });
 let own=blankPlan();
 const planStore=createPlanStore((() => { try { return globalThis.localStorage; } catch { return null; } })());
-// The tab this panel was opened for, and the site it shows: { origin, ready }.
+// The tab this panel was opened for, and the site it shows: { origin, path, ready }.
 const ownTab=/^\?webTab=(\d+)&/.exec(globalThis.location?.search ?? '')?.[1];
 let site=null, declined=false;
 // Steps opened before a table is there hold a column of their own until one is loaded.
@@ -269,18 +269,20 @@ function opened(s) {
   say('保存した手順「'+own.name+'」を開きました。'+(gone.length ? '手順'+gone.join('、')+'の対象は、このページにありません。ほかのページの対象なら、そのままで使えます。そうでなければ、その手順だけ「選び直す」を押してください。' :
     '対象はすべて見つかりました。')+(!scenarioTableView() && listedSteps.some(step=>step.kind==='fill') ? 'CSVを読み込むと、実行できます。' : ''));
 }
-// The site in the tab; its address can only be read where the user allowed it. If the list is empty, the steps used last on it are opened.
+// The site in the tab; its address can only be read where the user allowed it. If the list is empty,
+// the steps used last on this page are opened, or else those used last on the site.
 async function lookAtSite() {
   if (!ownTab) return;
   let found=null;
   try {
     const tab=await chrome.tabs.get(Number(ownTab)), url=new URL(tab.url);
-    if (['http:','https:'].includes(url.protocol)) found={ origin:url.origin, ready:tab.status==='complete' && !tab.pendingUrl };
+    if (['http:','https:'].includes(url.protocol)) found={ origin:url.origin, path:url.pathname, ready:tab.status==='complete' && !tab.pendingUrl };
   } catch {}
   if (found && site && found.origin!==site.origin) declined=false;
   site=found;
   if (site?.ready && !live && !listedSteps.length && !declined && !$('webPane').hidden) {
-    const item=planStore.list().find(({ plan })=>plan.origin===found.origin);
+    const here=planStore.list().filter(({ plan })=>plan.origin===found.origin);
+    const item=here.find(({ plan })=>plan.path===found.path) ?? here[0];
     if (item) return openPlan(item);
   }
   saved.draw();
@@ -592,7 +594,7 @@ function finish(code, message) {
   if (!selecting) pickFeedback = null;
   const pickText = selecting ? pickNotice(s.pickingId, code) : null;
   state();
-  const idle = s?.opened && code !== 'cancel' ? '保存した手順「' + own.name + '」は開きましたが、ページにつながりませんでした。ページの読み込みが終わってから、「開く」をもう一度押してください。' :
+  const idle = s?.opened && code !== 'cancel' ? '保存した手順「' + own.name + '」は開きましたが、ページにつながりませんでした。ページの読み込みが終わってから、「保存した手順」の「開き直す」を押してください。' :
     s?.stage === 'mapping' && Object.hasOwn(idleNotices, code) ? idleNotices[code] : null;
   if (s) say(message ?? pickText ?? idle ?? (Object.hasOwn(notices, code) ? notices[code] : notices.unknown));
 }
