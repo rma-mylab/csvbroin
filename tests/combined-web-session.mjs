@@ -968,3 +968,34 @@ test('the seconds of a wait step are counted down, and a stop ends the count', a
   assert.equal(kit.panel.sent.length, length);
   assert.deepEqual(acts(w), ['first=x']);
 });
+
+// ---- The clues of fields without an id or name (#51 C-1b) ----
+test('a field is kept by its heading or its place; clues of another make are refused', async () => {
+  const field = rest => ({ ...chosen('', 'input'), clue: { ...clue('', 'input'), ...rest } }), place = { at: 2, of: 3, page: 12345 };
+  for (const rest of [{ heading: '氏名', buttons: 7 }, { heading: '', buttons: 0, place }]) {
+    const w = world(), kit = await w.open(1, 'input', 1);
+    await kit.answer({ ...field(rest), clue: { ...field(rest).clue, extra: 'SECRET' } });
+    assert.equal(kit.last().kind, 'mapped');
+    assert.deepEqual(Object.keys(kit.last()).sort(), ['column', 'field', 'kind', 'shape'], 'the clues stay in the worker');
+    assert.deepEqual(kit.page().sent.at(-1).targets, [{ ...field(rest).clue, mark: 1 }]);
+  }
+  for (const rest of [{}, { heading: '' }, { heading: 'x'.repeat(201) }, { heading: 5 }, { heading: '氏名', place }, { place }, { heading: '', place: { ...place, at: 4 } },
+    { heading: '', place: { ...place, at: 0 } }, { heading: '', place: { at: 1, of: 1 } }, { heading: '氏名', buttons: 'x' }]) {
+    const w = world(), kit = await w.open(1, 'input', 1);
+    await kit.answer(field(rest));
+    assert.deepEqual(kit.codes(), ['context'], JSON.stringify(rest));
+  }
+});
+
+test('a double is told as such, and which targets are looked for by place', async () => {
+  const w = world(), one = await w.open(1, 'input', 1);
+  await one.answer({ kind: 'rejected', why: 'many' });
+  assert.deepEqual(one.last(), { kind: 'rejected', column: 1, why: 'many' });
+  const x = world(), kit = await ready(x);
+  await kit.page().say({ kind: 'present', missing: [], placed: [1, 9, 'x'] });
+  assert.deepEqual(kit.last(), { kind: 'place', at: 'page', missing: [], placed: [1] });
+  await kit.panel.say({ action: 'reset' });
+  await kit.panel.say(plan);
+  await kit.answer({ kind: 'checked', placed: [1, 99, 'x'] });
+  assert.deepEqual(kit.last().placed, [1]);
+});

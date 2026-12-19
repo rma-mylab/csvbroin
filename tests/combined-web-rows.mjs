@@ -45,7 +45,7 @@ export async function verifyCombinedRows(scope) {
   assert.equal(path(page), '/entry-done');
   await until(async () => (await act()).back.join() === offered.join(), 'the way back was not asked for');
   await back('.twin'); // Two links with the same words: never a guess.
-  await says('対象外または重複');
+  await says('1つに決められません');
   assert.equal(path(page), '/entry-done');
   await back('a[href="/entry-menu"]'); // Leads to a page without the form.
   await says('この戻り方は使えませんでした');
@@ -428,4 +428,82 @@ export async function verifyCombinedFields(scope) {
     row('last@example.invalid', '', '', '', '', '', '1', undefined, 'fast', 'w', '20', 'mail tel count day word site agree fast west dept'),
   ].map(sent => ['/fields', JSON.parse(JSON.stringify(sent))]), 'each row is sent exactly once, with every change made once');
   console.log('COMBO_WEB_FIELDS_PASS: eleven kinds of fields, hidden boxes behind their labels, four rows; each sent once, the bad one passed over');
+}
+
+// Fields without an id or name in an old table layout, and ids that change with every load (#51 C-1b).
+export const oldCsv = '氏名,区分,電話1,電話2,メール,郵便,配送,備考\nOLD-1,N,03,0001,TRUE,FALSE,急ぎ,memo-1\n' +
+  'OLD-2,南,06,0002,false,True,標準,memo-2\nOLD-3,S,052,0003,1,はい,急ぎ,\nOLD-4,N,011,0004,0,0,標準,memo-4\n';
+export async function verifyCombinedOldForm(scope) {
+  const { page, act, choose, until, sendFixture } = scope, { says, prepare, run } = tools(scope), from = sendFixture.posts().length;
+  const posts = () => sendFixture.posts().slice(from).map(([path, body]) => path + ' ' + new URLSearchParams(body).get('all'));
+  for (const [index, name] of [...'abcdefgi'].entries()) await choose(page, { index, kind: 'fill', column: String.fromCharCode(65 + index) }, '.main .' + name, index + 1);
+  await choose(page, { index: 8, kind: 'click' }, '.main [type=submit]', 9);
+  const list = (await act()).list;
+  for (const [at, text] of [[0, '入力欄「氏名※」'], [1, '選択肢「区分」'], [4, 'チェックボックス「メール」'], [5, 'チェックボックス「郵便」'], [7, '複数行入力欄「備考」']]) assert(list[at].includes(text), text + ' / ' + list[at]);
+  assert.deepEqual(list.map((step, i) => step.includes('（位置で探します）') ? i + 1 : 0).filter(Boolean), [3, 4], 'only the two parts of the phone number');
+  const shown = await prepare('1行だけ試す');
+  assert.match(shown, /注意\n[^]*位置だけで探す対象：手順3、4。/);
+  assert.match(shown, /ラジオボタン ← 急ぎ（表示文字で選びます）/);
+  await look(scope, '9-confirm-by-place');
+  await act('click', 'webStart');
+  await says('次の行へ進みました');
+  await run('最後まで実行');
+  await says('最後の行まで終わりました。実行済み（未確認）3件。');
+  await page.waitForTimeout(1000);
+  assert.deepEqual(posts(), ['OLD-1|N|03|0001|1|0|0|1|memo-1', 'OLD-2|S|06|0002|0|1|1|0|memo-2', 'OLD-3|S|052|0003|1|1|0|1|', 'OLD-4|N|011|0004|0|0|1|0|memo-4'].map(x => '/old ' + x),
+    'each row is sent exactly once, every value in its own field');
+  console.log('COMBO_WEB_OLD_FORM_PASS: a form in tables without ids and names; four rows, each sent once with the values in the right fields');
+
+  // While the row is filled the page adds a field. The fields that only their place tells are not written.
+  await page.evaluate(() => document.querySelector('.main .a').addEventListener('change', () => {
+    document.querySelector('.main tr:nth-child(3)').insertAdjacentHTML('beforebegin', '<tr><td>携帯</td><td colspan="3"><input class="new"></td></tr>');
+  }));
+  await prepare('1行だけ試す');
+  await act('click', 'webStart');
+  await says('4行目の手順3で止まりました：対象が見つかりません');
+  assert.deepEqual(await page.evaluate(() => ['a', 'b', 'new', 'c', 'd', 'i'].map(name => document.querySelector('.main .' + name).value)), ['OLD-4', 'N', '', '', '', '']);
+  assert.equal(await page.locator('[name=q]').inputValue(), '');
+  assert.equal(posts().length, 4, 'nothing is sent');
+  assert.match((await act()).result, /^この行：要確認/);
+  await until(async () => (await act()).list[2].includes('このページにはありません'), 'the list does not tell that the place is gone');
+  console.log('COMBO_WEB_PLACE_PASS: a field that comes up while the row runs stops it; nothing is written to a moved place and nothing is sent');
+
+  // Thousands of fields: how long the page is held up while a target is looked for in it.
+  await page.reload();
+  await page.evaluate(() => {
+    const rows = Array.from({ length: 3000 }, (_, i) => '<tr><td>明細' + i + '</td><td><input></td><td>数量' + i + '</td><td><input></td></tr>').join('');
+    document.body.insertAdjacentHTML('beforeend', '<form><table>' + rows + '</table></form>');
+    window.held = [];
+    new PerformanceObserver(list => window.held.push(...list.getEntries().map(x => x.duration))).observe({ type: 'longtask' });
+  });
+  await page.waitForTimeout(1500); // Laid out.
+  // Chosen again here, so that the whole page is compared for its place: that takes the longest.
+  await page.evaluate(() => { window.held = []; });
+  await act('step', { index: 2, kind: 'fill', column: 'C' });
+  await act('pick');
+  await until(() => page.evaluate(() => [...document.documentElement.children].some(node => node.style?.cursor === 'crosshair')), 'choosing did not start');
+  const box = await page.locator('.main .c').boundingBox();
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await until(async () => !(await act()).list[2].includes('このページにはありません'), 'the target was not chosen again');
+  await page.waitForTimeout(3000); // Looks by itself twice a second.
+  const held = await page.evaluate(() => window.held.map(Math.round));
+  console.log('COMBO_WEB_MANY_FIELDS: 6009 fields; the page was held up for (ms, where over 50): ' + held.join(' '));
+  assert(held.every(ms => ms < 1000), 'looking for the targets holds up the page: ' + held);
+}
+
+export const shiftCsv = '氏名,番号,東,西,配送\nSHIFT-1,A1,TRUE,FALSE,急ぎ\nSHIFT-2,A2,,1,標準\nSHIFT-3,A3,○,○,急ぎ\n';
+export async function verifyCombinedShiftingIds(scope) {
+  const { page, act, choose, sendFixture } = scope, { says, run } = tools(scope), from = sendFixture.posts().length;
+  for (const [index, selector] of ['[name=name]', '.b', '[value=east]', '[value=west]', '[name=way][value="2"]'].entries())
+    await choose(page, { index, kind: 'fill', column: String.fromCharCode(65 + index) }, selector, index + 1);
+  await choose(page, { index: 5, kind: 'click' }, '.main button', 6);
+  const id = await page.locator('.b').getAttribute('id');
+  await page.reload();
+  assert.notEqual(await page.locator('.b').getAttribute('id'), id);
+  assert.doesNotMatch(await run('最後まで実行'), /位置だけで/);
+  await says('最後の行まで終わりました。実行済み（未確認）3件。');
+  await page.waitForTimeout(1000);
+  assert.deepEqual(sendFixture.posts().slice(from).map(([path, body]) => [path, [...new URLSearchParams(body)].map(x => x.join('=')).join('&')]), [
+    'name=SHIFT-1&opt=east&way=2&code=A1', 'name=SHIFT-2&opt=west&way=1&code=A2', 'name=SHIFT-3&opt=east&opt=west&way=2&code=A3'].map(x => ['/shift', x]), 'each row exactly once');
+  console.log('COMBO_WEB_SHIFTING_IDS_PASS: every id is new with each load; three rows, each sent once with the right values');
 }

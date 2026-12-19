@@ -165,7 +165,8 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     if (!live.has(s)) return;
     if (m?.kind === 'present') {
       const known = [...s.targets.values()].map(x => x.mark);
-      return tell(s, { kind: 'place', at: 'page', missing: Array.isArray(m.missing) ? m.missing.filter(x => known.includes(x)) : [] });
+      const among = list => Array.isArray(list) ? list.filter(x => known.includes(x)) : [];
+      return tell(s, { kind: 'place', at: 'page', missing: among(m.missing), ...(m.placed ? { placed: among(m.placed) } : {}) });
     }
     if (s.asked && m?.id === s.asked.id) {
       if (m.kind === 'waiting') {
@@ -210,18 +211,32 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     s.pick.sent = true;
     post(s, { action: 'select', id: s.pick.id, role, mark });
   }
-  const clueValid = (c, role) => c?.role === role && typeof c.type === 'string' && c.type.length <= 40 &&
-    ['id', 'name', 'label'].every(key => typeof c[key] === 'string' && c[key].length <= 5000) && Boolean(c.id || c.name || (role === 'click' && c.label)) &&
-    (c.type === 'radio' && role === 'input' ? typeof c.form === 'string' && c.form.length <= 5000 : c.form === undefined);
+  // The make of the clues, for what the page sends (DESIGN.md). form only for radio buttons;
+  // heading only for other fields; place only where there is no heading.
+  const clueValid = (c, role) => {
+    const field = role === 'input', radio = field && c?.type === 'radio', whole = n => Number.isSafeInteger(n) && n >= 0;
+    const { heading, place } = c ?? {};
+    return c?.role === role && typeof c.type === 'string' && c.type.length <= 40 &&
+      ['id', 'name', 'label'].every(key => typeof c[key] === 'string' && c[key].length <= 5000) &&
+      Boolean(c.id || c.name || (role === 'click' && c.label) || (field && (heading || place))) &&
+      (radio ? typeof c.form === 'string' && c.form.length <= 5000 : c.form === undefined) &&
+      (heading === undefined || (field && !radio && typeof heading === 'string' && heading.length <= 200)) &&
+      (c.buttons === undefined || whole(c.buttons)) &&
+      (place === undefined || (heading === '' && [place?.at, place?.of, place?.page].every(whole) && place.at >= 1 && place.at <= place.of));
+  };
+  // Only what is known of the clues is kept.
+  const clueOf = ({ type, id, name, label, form, heading, buttons, place }) => ({ type, id, name, label, ...(form === undefined ? {} : { form }),
+    ...(heading === undefined ? {} : { heading }), ...(buttons === undefined ? {} : { buttons }),
+    ...(place === undefined ? {} : { place: { at: place.at, of: place.of, page: place.page } }) });
   function picked(s, m) {
     const { column, role, mark } = s.pick;
     if (m.kind === 'pick-cancelled') return cancelled(s);
-    if (m.kind === 'rejected') { s.stage = 'mapping'; return tell(s, { kind: 'rejected', column }); }
+    if (m.kind === 'rejected') { s.stage = 'mapping'; return tell(s, { kind: 'rejected', column, ...(m.why === 'many' ? { why: 'many' } : {}) }); }
     if (m.kind !== 'mapped' || !(role === 'input' ? isFieldType(m.field) : m.field === role) ||
         !clueValid(m.clue, role)) return finish(s, 'context');
-    const key = keyOf(column, role), { type, id, name, label, form } = m.clue;
+    const key = keyOf(column, role);
     s.undo = { key, former: s.targets.get(key) };
-    s.targets.set(key, { role, mark, type, id, name, label, ...(form === undefined ? {} : { form }) });
+    s.targets.set(key, { role, mark, ...clueOf(m.clue) });
     s.stage = 'mapping';
     shared(s);
     // The name is page text. Pass it on only if it is exactly a short, clean
@@ -312,7 +327,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     s.position = 1;
     s.plan = { steps: plan.steps, rows, home, away, mark, markSeconds, begun: false };
     tell(s, { kind: 'checked', overwrite: count(found.overwrite, 30), ...(found.holds ? { holds: places(found.holds) } : {}), later: places(found.later), blocked: places(found.blocked),
-      ...(bad.length ? { bad } : {}), ...(worded.length ? { worded } : {}), ...(away ? { away } : {}), ...(found.shown === true ? { shown: true } : {}) });
+      ...(bad.length ? { bad } : {}), ...(worded.length ? { worded } : {}), ...(found.placed ? { placed: places(found.placed) } : {}), ...(away ? { away } : {}), ...(found.shown === true ? { shown: true } : {}) });
   }
   // Another document is shown than the one that was typed into. What was typed since the last
   // click must still be there before anything else is done; it is never typed again. must: the

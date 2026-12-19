@@ -63,7 +63,7 @@ export async function buildCombinedCheck(root) {
   assert.deepEqual(fixed.optional_host_permissions, ['http://*/*', 'https://*/*']);
   manifest.permissions = fixed.permissions;
   manifest.optional_host_permissions = fixed.optional_host_permissions;
-  manifest.version = '0.1.11'; // Distinguishes this kit in exported diagnostics.
+  manifest.version = '0.1.12'; // Distinguishes this kit in exported diagnostics.
   manifest.name = 'csvbroin | Web転記と架空受付の私的検証';
   manifest.description = '通常Webの転記・操作とチュートリアル（架空デモ）を、練習画面と架空データで試す非配布キット。';
   await write('manifest.json', JSON.stringify(manifest, null, 2) + '\n');
@@ -72,8 +72,8 @@ export async function buildCombinedCheck(root) {
     const source = (await readFile(new URL(input, local), 'utf8')).replace(/\r\n/g, '\n');
     // The router and the page script check and describe targets with the same pure module as the panel.
     const pure = (await Promise.all(['web-workflow.mjs','web-target-name.mjs','web-values.mjs',
-      ...(input==='web-router.js' ? ['web-steps.mjs'] : [])].map(async name =>
-      (await readFile(new URL(name,local),'utf8')).replace(/\r\n/g,'\n').replace(/^export (?=function )/gm,'')))).join('\n');
+      input==='web-router.js' ? 'web-steps.mjs' : 'web-headings.mjs'].map(async name =>
+      (await readFile(new URL(name,local),'utf8')).replace(/\r\n/g,'\n').replace(/^export (?=function )/gm,'').replace(/^import .*\n/gm,'')))).join('\n');
     // Source checkouts may use CRLF on Windows. Normalize the inlined pure modules too.
     const compiled = swap(source, '/* COMBO_PURE_MODULES */', pure).replace(/\r\n/g, '\n');
     // Validate the generated classic script, not just the source template.

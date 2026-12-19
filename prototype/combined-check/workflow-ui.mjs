@@ -13,7 +13,7 @@ export function stepSummary(step, columns = []) {
   const label = Object.hasOwn(kinds, step.kind) ? kinds[step.kind] : '未設定';
   if (step.kind === 'wait') return label + '｜' + (step.mode === 'seconds' ? step.seconds + '秒待つ' :
     '「' + step.text + '」が' + (step.mode === 'appear' ? '出る' : '消える') + 'まで');
-  const target = step.targetLabel ? step.targetLabel + (step.absent ? '（このページにはありません）' : '') : (step.lost ? '選び直しが必要' : '対象は未選択');
+  const target = step.targetLabel ? step.targetLabel + (step.placed ? '（位置で探します）' : '') + (step.absent ? '（このページにはありません）' : '') : (step.lost ? '選び直しが必要' : '対象は未選択');
   const column = columns.find(item => item.id === step.columnId)?.label || '列を選択';
   return label + '｜' + target + (requiresColumn(step.kind) ? ' ← ' + column : '');
 }
@@ -61,6 +61,7 @@ export function mountWorkflowUI(root, actions = {}, bar = null) {
       else if (step.targetLabel) step.lost = true;
       step.targetLabel = found?.label ?? '';
       step.absent = Boolean(found?.absent);
+      step.placed = Boolean(found?.placed);
     }
   }
   // Why the steps cannot be run yet; empty when they can.

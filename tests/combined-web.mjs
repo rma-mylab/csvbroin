@@ -3,7 +3,8 @@ import { openCombinedToolbar } from './combined-toolbar-scope.mjs';
 import { verifyCombinedPages } from './combined-web-pages.mjs';
 import { verifyCombinedNewTab, verifyCombinedRows, verifyCombinedReopen, verifyCombinedManyRows, verifyCombinedMark, verifyCombinedMarkMoves,
   verifyCombinedSelfReload, verifyCombinedLook, verifyCombinedLongTable, verifyCombinedBlankCells,
-  verifyCombinedFields, fieldsCsv, keepCombinedShots } from './combined-web-rows.mjs';
+  verifyCombinedFields, fieldsCsv, keepCombinedShots,
+  verifyCombinedOldForm, oldCsv, verifyCombinedShiftingIds, shiftCsv } from './combined-web-rows.mjs';
 import assert from 'node:assert/strict';
 import { verifyCombinedWorkflowUi, verifyCombinedReselection, verifyCombinedEscape, verifyCombinedStay, verifyCombinedLongForm, prepareCombinedInvalidCell, verifyCombinedStaleCellReturn,
   verifyCombinedWorkflowCellReturn, readPageMarks, expectPageMarks } from './combined-final-ui.mjs';
@@ -402,6 +403,10 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   await verifyCombinedLook({...pictures,page:c});
   c=await newScope(c,comboSites[0]+'/fields',fieldsCsv);
   await verifyCombinedFields({...pictures,page:c});
+  c=await newScope(c,comboSites[0]+'/old',oldCsv);
+  await verifyCombinedOldForm({...pictures,page:c});
+  c=await newScope(c,comboSites[0]+'/shift',shiftCsv);
+  await verifyCombinedShiftingIds({...rowTools,page:c});
   if (process.env.CSVBROIN_SHOTS) await keepCombinedShots(pictures,process.env.CSVBROIN_SHOTS);
   c=await newScope(c,comboSites[0]+'/depend','name,kind\nLOAD-1,N\nLOAD-2,S\n');
   await verifyCombinedSelfReload({...rowTools,page:c});

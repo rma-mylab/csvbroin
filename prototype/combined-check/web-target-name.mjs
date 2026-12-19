@@ -50,6 +50,11 @@ export function targetShapeOf(el) {
   if (tag === 'A') return 'link';
   return sectionTags.includes(tag) ? 'section' : 'other';
 }
+// Parts of an element whose text is not what it says: fields, buttons, hidden or editable content.
+export function isUnsaid(el) {
+  return nameSkipTags.includes(nameUpper(el.tagName)) || Boolean(el.hasAttribute?.('hidden')) ||
+    nameAttr(el, 'aria-hidden') === 'true' || Boolean(el.hasAttribute?.('contenteditable'));
+}
 // Text of an element without anything a user could have typed or chosen:
 // no input, select, textarea, option, button, output or editable content.
 function plainText(node, parts = [], used = { n: 0 }) {
@@ -60,8 +65,7 @@ function plainText(node, parts = [], used = { n: 0 }) {
       parts.push(text);
       used.n += text.length;
     } else if (child.nodeType === 1) {
-      if (nameSkipTags.includes(nameUpper(child.tagName)) || child.hasAttribute?.('hidden') ||
-          nameAttr(child, 'aria-hidden') === 'true' || child.hasAttribute?.('contenteditable')) continue;
+      if (isUnsaid(child)) continue;
       plainText(child, parts, used);
     }
   }
