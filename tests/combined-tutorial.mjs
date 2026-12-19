@@ -22,6 +22,8 @@ export async function verifyCombinedTutorial({ context, viewer, origin, csv, unt
     await fits(page, 'the practice page');
     await page.setViewportSize({ width: 900, height: 900 });
     assert.equal(await page.locator('#receivedRows tr').count(), 0);
+    // The numbered marks are drawn up to 22px above a field. They must not hide its name.
+    assert(await page.locator('.field label').evaluateAll(all => all.every(label => label.getBoundingClientRect().right <= label.control.getBoundingClientRect().left)), 'a mark would hide the name of its field');
     await page.locator('#openPanel').click();
     const panelUrl = await until(async () => (await panels()).find(url => !before.includes(url)), 'the button on the practice page did not open its panel');
     // op: click what is marked, or load a table.

@@ -13,8 +13,10 @@ button{font-weight:bold;cursor:pointer}
 #openPanel{color:#fff;background:#0b6777;border-color:#0b6777}
 .guided #openPanel{color:inherit;background:#fff;border-color:#6c808b}
 :focus-visible{outline:3px solid #0b6777;outline-offset:2px}
-.field{position:relative;margin:0 0 14px;padding:6px;border-radius:8px}
-.field label{display:block;font-weight:bold}
+.field{position:relative;margin:0 0 14px;padding:14px 6px 6px;border-radius:8px}
+/* The name beside the field: the numbered mark of a chosen field sits above it. */
+.field:has(label){display:grid;grid-template-columns:4em minmax(0,1fr);align-items:center}
+.field label{font-weight:bold}
 .field input,.field select{width:100%}
 #formNote{min-height:1.6em}
 .received{position:relative}
