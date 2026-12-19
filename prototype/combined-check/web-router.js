@@ -11,7 +11,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     let url;
     try { url = new URL(tab.url); } catch { throw Error('permission'); }
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || !await permitted(url)) throw Error('permission');
-    return url.origin;
+    return url;
   }
   const live = new Set();
   // Chrome stops an idle worker after about 30 seconds, and the settings with it. Calling
@@ -86,7 +86,8 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     const page = s.page = chrome.tabs.connect(s.tabId, { documentId, name: 'combo-web-top' });
     page.onDisconnect.addListener(() => { void chrome.runtime.lastError; left(s, page); });
     page.onMessage.addListener(m => { if (s.page === page) receive(s, m); });
-    post(s, { action: 'begin', targets: [...s.targets.values()], marks: s.stage !== 'running' });
+    post(s, { action: 'begin', targets: [...s.targets.values()], marks: s.stage !== 'running',
+      ...(s.unnamed.size ? { unnamed: [...s.unnamed] } : {}) });
   }
   const tryAttach = s => s.attaching ??= attach(s).catch(() => {}).finally(() => { s.attaching = null; });
   // Waits until the tab shows the starting site and the script is in it. It is also the
@@ -166,7 +167,10 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     if (m?.kind === 'present') {
       const known = [...s.targets.values()].map(x => x.mark);
       const among = list => Array.isArray(list) ? list.filter(x => known.includes(x)) : [];
-      return tell(s, { kind: 'place', at: 'page', missing: among(m.missing), ...(m.placed ? { placed: among(m.placed) } : {}) });
+      // How targets of saved steps are called, once for each, checked like the name of a choice.
+      const named = (Array.isArray(m.named) ? m.named : []).filter(x => s.unnamed.delete(x?.mark)).map(x => ({ mark: x.mark,
+        ...shownOf(x, [...s.targets.values()].find(target => target.mark === x.mark)?.role) }));
+      return tell(s, { kind: 'place', at: 'page', missing: among(m.missing), ...(m.placed ? { placed: among(m.placed) } : {}), ...(named.length ? { named } : {}) });
     }
     if (s.asked && m?.id === s.asked.id) {
       if (m.kind === 'waiting') {
@@ -211,23 +215,12 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     s.pick.sent = true;
     post(s, { action: 'select', id: s.pick.id, role, mark });
   }
-  // The make of the clues, for what the page sends (DESIGN.md). form only for radio buttons;
-  // heading only for other fields; place only where there is no heading.
-  const clueValid = (c, role) => {
-    const field = role === 'input', radio = field && c?.type === 'radio', whole = n => Number.isSafeInteger(n) && n >= 0;
-    const { heading, place } = c ?? {};
-    return c?.role === role && typeof c.type === 'string' && c.type.length <= 40 &&
-      ['id', 'name', 'label'].every(key => typeof c[key] === 'string' && c[key].length <= 5000) &&
-      Boolean(c.id || c.name || (role === 'click' && c.label) || (field && (heading || place))) &&
-      (radio ? typeof c.form === 'string' && c.form.length <= 5000 : c.form === undefined) &&
-      (heading === undefined || (field && !radio && typeof heading === 'string' && heading.length <= 200)) &&
-      (c.buttons === undefined || whole(c.buttons)) &&
-      (place === undefined || (heading === '' && [place?.at, place?.of, place?.page].every(whole) && place.at >= 1 && place.at <= place.of));
-  };
-  // Only what is known of the clues is kept.
-  const clueOf = ({ type, id, name, label, form, heading, buttons, place }) => ({ type, id, name, label, ...(form === undefined ? {} : { form }),
-    ...(heading === undefined ? {} : { heading }), ...(buttons === undefined ? {} : { buttons }),
-    ...(place === undefined ? {} : { place: { at: place.at, of: place.of, page: place.page } }) });
+  // A name is page text. It is passed on only if it is exactly a short, clean name for a
+  // control; anything else is dropped, never repaired.
+  function shownOf(m, role) {
+    const shape = acceptTargetShape(m.shape), name = targetNameAllowed(shape, role) ? acceptTargetName(m.name) : '';
+    return { shape, ...(name ? { name } : {}) };
+  }
   function picked(s, m) {
     const { column, role, mark } = s.pick;
     if (m.kind === 'pick-cancelled') return cancelled(s);
@@ -236,13 +229,12 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
         !clueValid(m.clue, role)) return finish(s, 'context');
     const key = keyOf(column, role);
     s.undo = { key, former: s.targets.get(key) };
-    s.targets.set(key, { role, mark, ...clueOf(m.clue) });
+    s.unnamed.delete(mark);
+    s.targets.set(key, { mark, ...clueOf(m.clue) });
     s.stage = 'mapping';
     shared(s);
-    // The name is page text. Pass it on only if it is exactly a short, clean
-    // name for a control; anything else is dropped, never repaired. The clues stay here.
-    const shape = acceptTargetShape(m.shape), shown = targetNameAllowed(shape, role) ? acceptTargetName(m.name) : '';
-    tell(s, { kind: 'mapped', column, field: m.field, shape, ...(shown ? { name: shown } : {}) });
+    // The clues go along, for the panel to save them with the steps. They are never shown.
+    tell(s, { kind: 'mapped', column, field: m.field, ...shownOf(m, role), clue: clueOf(m.clue) });
   }
   // Ends the current selection wherever it is: not sent to the page yet, waiting
   // for a click, or just finished (the former target is then put back).
@@ -326,7 +318,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     s.stage = 'ready';
     s.position = 1;
     s.plan = { steps: plan.steps, rows, home, away, mark, markSeconds, begun: false };
-    tell(s, { kind: 'checked', overwrite: count(found.overwrite, 30), ...(found.holds ? { holds: places(found.holds) } : {}), later: places(found.later), blocked: places(found.blocked),
+    tell(s, { kind: 'checked', ...(away ? {} : { path: new URL(url).pathname }), overwrite: count(found.overwrite, 30), ...(found.holds ? { holds: places(found.holds) } : {}), later: places(found.later), blocked: places(found.blocked),
       ...(bad.length ? { bad } : {}), ...(worded.length ? { worded } : {}), ...(found.placed ? { placed: places(found.placed) } : {}), ...(away ? { away } : {}), ...(found.shown === true ? { shown: true } : {}) });
   }
   // Another document is shown than the one that was typed into. What was typed since the last
@@ -569,9 +561,21 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     tell(s, { kind: 'stopped', code, position, step: home ? 0 : at.step, done: at.done, touched: at.touched, unsure: at.unsure });
   }
 
+  // Saved steps: their targets, as they were kept. Nothing is chosen, written or run by this.
+  function takeIn(s, { origin, path, targets }) {
+    if (!Array.isArray(targets) || !targets.length || targets.length > 30) return false;
+    for (const { role, column, mark, clue } of targets) {
+      const key = keyOf(column, role);
+      if (!pickValid(column, role) || !markValid(mark) || !clueValid(clue, role) || s.targets.has(key) || s.unnamed.has(mark)) return false;
+      s.targets.set(key, { mark, ...clueOf(clue) });
+      s.unnamed.add(mark);
+    }
+    s.start = pageAddress(origin, path);
+    return true;
+  }
   async function bind(s, m) {
-    const { column, mark } = m, role = m.role ?? 'input';
-    if (isDemoBusy() || !pickValid(column, role)) throw Error('context');
+    const { column, mark } = m, role = m.role ?? 'input', again = m.action === 'restore';
+    if (isDemoBusy() || !(again ? takeIn(s, m) : pickValid(column, role))) throw Error('context');
     const own = await panelScope.verify(s.port.sender).catch(err => {
       throw Error(panelCodes.includes(err?.message) ? err.message : 'panel');
     });
@@ -579,13 +583,18 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     s.windowId = own.windowId;
     s.panelDocument = own.documentId;
     s.tabId = own.tabId;
-    const origin = await target(s.tabId).catch(err => { throw Error(err?.message === 'permission' ? 'permission' : 'tab'); });
+    const { origin, pathname } = await target(s.tabId).catch(err => { throw Error(err?.message === 'permission' ? 'permission' : 'tab'); });
     if (!live.has(s) || [...live].some(other => other !== s && other.tabId === s.tabId)) throw Error('context');
+    if (again && origin !== m.origin) throw Error('tab');
     s.origin = origin;
     await attach(s).catch(() => { throw Error('connection'); });
     if (!live.has(s)) return;
     clearTimeout(s.timer);
-    tell(s, { kind: 'bound', origin });
+    tell(s, { kind: 'bound', origin, path: pathname });
+    if (again) {
+      s.stage = 'mapping';
+      return void restore(s); // The page may have moved on meanwhile.
+    }
     await select(s, { column, role, mark });
   }
   function connect(port) {
@@ -596,7 +605,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     }
     const s = { port, stage: 'initial', origin: null, page: null, attaching: null, restoring: false,
       // Targets by column or slot: the clues to find them again. In memory only.
-      targets: new Map(), pick: null, undo: null, plan: null, run: null, position: 1, start: null,
+      targets: new Map(), unnamed: new Set(), pick: null, undo: null, plan: null, run: null, position: 1, start: null,
       turn: 0, serial: 0, asked: null, quiet: 0, noted: null, heard: null };
     live.add(s);
     keepAwake();
@@ -609,6 +618,9 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
       try {
         if (m?.action === 'bind' && s.stage === 'initial') {
           if (!markValid(m.mark)) throw Error('context');
+          s.stage = 'binding';
+          await bind(s, m);
+        } else if (m?.action === 'restore' && s.stage === 'initial') {
           s.stage = 'binding';
           await bind(s, m);
         } else if (m?.action === 'select' && s.stage === 'mapping' &&

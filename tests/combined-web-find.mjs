@@ -8,6 +8,8 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { buildCombinedCheck } from './combined-check-kit.mjs';
 import { openPage } from './mini-page.mjs';
+import { acceptPlan } from '../prototype/combined-check/web-plans.mjs';
+import { wordsNumber } from '../prototype/combined-check/web-values.mjs';
 
 const root = await mkdtemp(join(tmpdir(), 'csvbroin-web-find-'));
 after(() => rm(root, { recursive: true, force: true }));
@@ -67,7 +69,7 @@ test('each form of heading that is clear gives the heading; the field is written
     [table(['<input type=checkbox>', '東', '<input type=checkbox me>', '西']), '西'],
   ];
   for (const [html, expected] of cases) {
-    assert.equal(heading(html), expected, html);
+    assert.equal(heading(html), wordsNumber(expected), html);
     const clue = clueOf(html), at = await moved(form('前 <input placeholder=x><hr>') + form(html), form('前 <input placeholder=x><hr>') + form(html + '<hr>新しい欄 <input>'), { value: html.includes('checkbox') ? '1' : html.includes('select me') ? '南' : 'X' });
     assert(Number.isSafeInteger(at) && at > 0, html + ' ' + at);
     assert.equal(clue.place, undefined);
@@ -86,7 +88,7 @@ test('words that could belong to another field are no heading; then the place is
     table(['東', '<input type=checkbox me>', '西']), '東 <input type=checkbox me> 西',
   ]) {
     const { heading, place } = clueOf(html);
-    assert.equal(heading, '', html);
+    assert.equal(heading, 0, html);
     assert(place.at >= 1 && place.at <= place.of && Number.isSafeInteger(place.page), html);
   }
 });
@@ -124,7 +126,7 @@ test('a field without a name is refused while several have the same one; only ch
   assert.equal(page.choose(1, page.find('[me]')[0]).why, 'many');
   page.show('甲 <input name=a me>');
   page.choose(1, page.find('[me]')[0]);
-  assert.deepEqual(page.targets.get(1), { role: 'input', type: 'text', id: '', name: 'a', label: '', mark: 1 }, 'one name alone is enough, as before');
+  assert.deepEqual(page.targets.get(1), { role: 'input', type: 'text', id: '', name: 'a', label: 0, mark: 1 }, 'one name alone is enough, as before');
 });
 
 // ---- Place ----
@@ -256,7 +258,7 @@ test('the next button of the page before is not pressed for the one that is wait
 test('checkboxes of one name are told apart by their words', async () => {
   const list = (...names) => form(names.map(x => '<label><input type=checkbox name=opt' + (x === '西' ? ' me' : '') + '> ' + x + '</label>').join(''));
   const { name, heading } = clueOf(list('東', '西', '南'));
-  assert.deepEqual([name, heading], ['opt', '西']);
+  assert.deepEqual([name, heading], ['opt', wordsNumber('西')]);
   assert.equal(await moved(list('東', '西', '南'), list('南', '北', '西'), { value: 'TRUE' }), 2);
   assert.equal(await moved(list('東', '西'), list('西'), { value: '1' }), 0);
   for (const [second, why] of [[list('東', '南'), 'missing'], [list('東'), 'missing'], [list('西', '西'), 'many'], [list('西').replace('opt', 'other'), 'missing']])
@@ -337,4 +339,30 @@ test('a page with thousands of fields is looked at in a moment', async () => {
   const ms = performance.now() - from;
   assert(ms < 6000, 'slow: ' + ms);
   console.log('# 7502 fields, 12 looks: ' + Math.round(ms) + ' ms');
+});
+
+// ---- Saved steps (#51 C-2) ----
+test('clues that were saved as text and read again find the same elements, and each is named when it is there', async () => {
+  const inner = table(['氏名', '<input me>', '電話', '<input> - <input me>'], ['配送', '<input type=radio name=way value=1 me>標準 <input type=radio name=way value=2>急ぎ']);
+  const page = openPage(code), html = form(inner, '登録');
+  page.show(html);
+  const roles = ['input', 'input', 'input', 'click'];
+  for (const [i, el] of [...page.find('[me]'), ...page.find('button')].entries()) assert.equal(page.choose(i + 1, el, roles[i]).kind, 'mapped');
+  const raw = { format: 'csvbroin-web-plan', version: 1, name: 'x', origin: 'https://a.invalid', path: '/p', steps: [...page.targets.values()].map((clue, i) =>
+    roles[i] === 'click' ? { kind: 'click', target: clue } : { kind: 'fill', column: i + 1, header: null, target: clue }) };
+  const text = JSON.stringify(acceptPlan(raw).plan);
+  for (const word of ['氏名', '電話', '配送', '標準', '登録']) assert(!text.includes(word), 'words of the page are saved: ' + word);
+  const next = openPage(code);
+  next.show('<p>ほかのページ</p>');
+  const targets = JSON.parse(text).steps.map(({ target }, i) => ({ ...target, mark: i + 1 }));
+  next.port.say({ action: 'begin', targets, marks: true, unnamed: [1, 2, 3, 4] });
+  assert.deepEqual(next.look(), { kind: 'present', missing: [1, 2, 3, 4], placed: [2] });
+  next.show(html);
+  assert.deepEqual(next.look(), { kind: 'present', missing: [], placed: [2], named: [{ mark: 1, shape: 'input', name: '氏名' }, { mark: 2, shape: 'input' },
+    { mark: 3, shape: 'input' }, { mark: 4, shape: 'button', name: '登録' }] });
+  assert.deepEqual(touched(next), [], 'nothing is written by looking');
+  targets.forEach(target => next.targets.set(target.mark, target));
+  assert.equal(await next.step(1, 'X'), 'done');
+  assert.equal(await next.step(2, '0001'), 'done');
+  assert.deepEqual(fieldsOf(next).slice(0, 3).map(x => x.value), ['X', '', '0001']);
 });

@@ -47,7 +47,7 @@ function open() {
   return { panel, page };
 }
 // The clues the page sends with a choice. They stay in the worker.
-const clue = (role, id = 'x') => ({ role, type: role === 'input' ? 'text' : role === 'click' ? 'BUTTON:submit' : 'DIV', id, name: '', label: role === 'click' ? '次へ' : '' });
+const clue = (role, id = 'x') => ({ role, type: role === 'input' ? 'text' : role === 'click' ? 'BUTTON:submit' : 'DIV', id, name: '', label: role === 'click' ? 77 : 0 });
 // A connected page that is waiting for a selection.
 async function selecting(role = 'click', column = '1') {
   const kit = open();
@@ -78,7 +78,7 @@ test('the router passes on a short clean name and drops anything else', async ()
     await kit.map('click', { name });
     const [, mapped] = kit.panel.sent;
     assert.equal(mapped.kind, 'mapped');
-    assert.deepEqual(Object.keys(mapped).sort(), good.includes(name) ? ['column', 'field', 'kind', 'name', 'shape'] : ['column', 'field', 'kind', 'shape'],
+    assert.deepEqual(Object.keys(mapped).sort(), good.includes(name) ? ['clue', 'column', 'field', 'kind', 'name', 'shape'] : ['clue', 'column', 'field', 'kind', 'shape'],
       JSON.stringify(name));
     if (good.includes(name)) assert.equal(mapped.name, name);
   }
@@ -97,20 +97,21 @@ test('the router never passes on a name for page text, and only for known kinds'
   // Extra fields from the page are not forwarded.
   const extra = await selecting('click');
   await extra.map('click', { name: 'OK', url: 'https://x.invalid/', value: 'secret' });
-  assert.deepEqual(Object.keys(extra.panel.sent[1]).sort(), ['column', 'field', 'kind', 'name', 'shape']);
+  assert.deepEqual(Object.keys(extra.panel.sent[1]).sort(), ['clue', 'column', 'field', 'kind', 'name', 'shape']);
 });
 
-test('a choice without proper clues is refused, and the clues never reach the panel', async () => {
-  for (const bad of [undefined, {}, clue('scroll'), { ...clue('click'), label: '' , id: '' }, { ...clue('click'), id: 5 }, { ...clue('click'), type: 'x'.repeat(41) },
-    { ...clue('click'), label: 'x'.repeat(5001) }]) {
+test('a choice without proper clues is refused, and the panel gets only what is known of the clues', async () => {
+  for (const bad of [undefined, {}, clue('scroll'), { ...clue('click'), label: 0, id: '' }, { ...clue('click'), id: 5 }, { ...clue('click'), type: 'x'.repeat(41) },
+    { ...clue('click'), label: '次へ' }]) {
     const kit = await selecting('click');
     await kit.map('click', { clue: bad });
     assert.equal(kit.panel.sent.at(-1).kind, 'end', JSON.stringify(bad)?.slice(0, 80));
   }
   const kit = await selecting('click');
-  await kit.map('click', { clue: { ...clue('click', 'SECRET-ID'), label: 'SECRET-LABEL', extra: 'SECRET' } });
-  assert(!JSON.stringify(kit.panel.sent).includes('SECRET'));
-  assert.deepEqual(kit.page.sent.at(-1), { action: 'targets', targets: [{ ...clue('click', 'SECRET-ID'), label: 'SECRET-LABEL', mark: 1 }] });
+  await kit.map('click', { clue: { ...clue('click', 'SECRET-ID'), label: 5, extra: 'SECRET-WORDS' } });
+  assert.deepEqual(kit.panel.sent.at(-1).clue, { ...clue('click', 'SECRET-ID'), label: 5 });
+  assert(!JSON.stringify([kit.panel.sent, kit.page.sent]).includes('SECRET-WORDS'));
+  assert.deepEqual(kit.page.sent.at(-1), { action: 'targets', targets: [{ ...clue('click', 'SECRET-ID'), label: 5, mark: 1 }] });
 });
 
 test('a new selection and a review sync need a valid mark and keep list; a mark belongs to one target', async () => {
@@ -172,12 +173,12 @@ test('what the check tells about overwriting and later pages is only ever number
     await kit.map('text');
     await kit.panel.say(check());
     await kit.answer({ kind: 'checked', overwrite: odd, later: [odd], blocked: odd });
-    assert.deepEqual(kit.panel.sent.at(-1), { kind: 'checked', overwrite: 0, later: [], blocked: [] });
+    assert.deepEqual(kit.panel.sent.at(-1), { kind: 'checked', path: '/p', overwrite: 0, later: [], blocked: [] });
   }
   const kit = await inputAndClick();
   await kit.panel.say(check(two));
   await kit.answer({ kind: 'checked', overwrite: 1, later: [2, 3], blocked: [1] });
-  assert.deepEqual(kit.panel.sent.at(-1), { kind: 'checked', overwrite: 1, later: [2], blocked: [1] });
+  assert.deepEqual(kit.panel.sent.at(-1), { kind: 'checked', path: '/p', overwrite: 1, later: [2], blocked: [1] });
 });
 
 test('going back to the settings does not wait for the page; its late answers are ignored', async () => {

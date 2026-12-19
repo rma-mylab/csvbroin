@@ -4,7 +4,7 @@ import { verifyCombinedPages } from './combined-web-pages.mjs';
 import { verifyCombinedNewTab, verifyCombinedRows, verifyCombinedReopen, verifyCombinedManyRows, verifyCombinedMark, verifyCombinedMarkMoves,
   verifyCombinedSelfReload, verifyCombinedLook, verifyCombinedLongTable, verifyCombinedBlankCells,
   verifyCombinedFields, fieldsCsv, keepCombinedShots,
-  verifyCombinedOldForm, oldCsv, verifyCombinedShiftingIds, shiftCsv } from './combined-web-rows.mjs';
+  verifyCombinedOldForm, oldCsv, verifyCombinedShiftingIds, shiftCsv, verifyCombinedSaved } from './combined-web-rows.mjs';
 import assert from 'node:assert/strict';
 import { verifyCombinedWorkflowUi, verifyCombinedReselection, verifyCombinedEscape, verifyCombinedStay, verifyCombinedLongForm, prepareCombinedInvalidCell, verifyCombinedStaleCellReturn,
   verifyCombinedWorkflowCellReturn, readPageMarks, expectPageMarks } from './combined-final-ui.mjs';
@@ -152,7 +152,9 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   // Each new scenario receives a native panel only through Chrome's actual
   // toolbar event on its own synthetic tab, never the global panel or a fake
   // navigation into an extension document. It cannot reuse a different tab's data.
-  async function scope(page, seed=null) {
+  async function scope(page, seed=null, keep=false) {
+    // Each scenario begins without saved steps; those of another one would open with the panel.
+    if (!keep) await view.evaluate(() => localStorage.clear());
     ({url:panelUrl}=await openCombinedToolbar({context,viewer:view,page,until}));
     await until(async()=>Boolean(await act()), 'exact tab-scoped native panel unavailable');
     if (seed!==null) {
@@ -162,11 +164,11 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
     await act('back');
     return page;
   }
-  async function newScope(previous,url,seed=csv) {
+  async function newScope(previous,url,seed=csv,keep=false) {
     if(previous && !previous.isClosed()) await previous.close();
     const page=await context.newPage();
     await page.goto(url);
-    return scope(page,seed);
+    return scope(page,seed,keep);
   }
   if (sendFixture) {
     const first=await newScope(null,comboSites[0]+'/fictional-demo',null);
@@ -407,6 +409,8 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   await verifyCombinedOldForm({...pictures,page:c});
   c=await newScope(c,comboSites[0]+'/shift',shiftCsv);
   await verifyCombinedShiftingIds({...rowTools,page:c});
+  c=await newScope(c,comboSites[0]+'/old',oldCsv);
+  await verifyCombinedSaved({...pictures,page:c,reopen:async(path,seed)=>(c=await newScope(c,comboSites[0]+path,seed,true))});
   if (process.env.CSVBROIN_SHOTS) await keepCombinedShots(pictures,process.env.CSVBROIN_SHOTS);
   c=await newScope(c,comboSites[0]+'/depend','name,kind\nLOAD-1,N\nLOAD-2,S\n');
   await verifyCombinedSelfReload({...rowTools,page:c});

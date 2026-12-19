@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import vm from 'node:vm';
 import { after, test } from 'node:test';
 import { buildCombinedCheck } from './combined-check-kit.mjs';
+import { wordsNumber } from '../prototype/combined-check/web-values.mjs';
 
 const root = await mkdtemp(join(tmpdir(), 'csvbroin-web-surface-'));
 after(() => rm(root, { recursive: true, force: true }));
@@ -678,7 +679,7 @@ test('links, and buttons without an id, are found by kind and words; never when 
     onPage = [one, other];
     const port = connect();
     assert.equal(port.choose(1, 'click', one).kind, 'mapped');
-    assert.deepEqual(port.targets.get(1), { role: 'click', type: one.tagName === 'A' ? 'A' : 'BUTTON:' + one.type, id: '', name: '', label: '続けて 登録', mark: 1 });
+    assert.deepEqual(port.targets.get(1), { role: 'click', type: one.tagName === 'A' ? 'A' : 'BUTTON:' + one.type, id: '', name: '', label: wordsNumber('続けて 登録'), mark: 1 });
     const step = { target: port.targets.get(1) }, again = make('続けて 登録');
     onPage = [other, again]; // Another document.
     assert.deepEqual(await port.run([1]), { kind: 'filled', changed: 0 });
@@ -1109,7 +1110,7 @@ test('radio buttons of one name are one target, chosen by the words beside them'
   onPage = options;
   const chosen = port.choose(1, 'input', options[2]);
   assert.deepEqual([chosen.kind, chosen.field, options[2].checked], ['mapped', 'radio', false]);
-  assert.deepEqual(port.targets.get(1), { role: 'input', type: 'radio', id: '', name: 'plan', label: '', form: '', buttons: 0, mark: 1 });
+  assert.deepEqual(port.targets.get(1), { role: 'input', type: 'radio', id: '', name: 'plan', label: 0, form: '', buttons: 0, mark: 1 });
   for (const other of [options[0], options[1].labels[0]]) assert.equal(port.choose(2, 'input', other).kind, 'rejected', 'the same group for another step');
   assert.deepEqual(port.check([1], [['標準'], ['なし'], [''], ['急ぎ 便']]), { kind: 'checked', overwrite: 0, later: [], blocked: [],
     bad: [{ position: 2, step: 1 }, { position: 3, step: 1, filled: 0 }] });

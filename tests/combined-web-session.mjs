@@ -75,20 +75,24 @@ function world() {
       if (!page.left) { page.left = true; await page.drop(); }
       await w.fire('updated', 1, { status });
     },
-    async open(tab = 1, role = 'click', column = '1') {
+    connect(tab = 1) {
       const panel = port('combo-web-panel', { id: 'ext', url: 'chrome-extension://ext/panel-tab.html', tab1: tab });
       assert.equal(router.connect(panel), true);
-      await panel.say({ action: 'bind', column, role, mark: 1 });
-      assert.equal(panel.sent[0]?.kind, 'bound', JSON.stringify(panel.sent));
       const page = () => pages.get(tab);
       return { panel, page, answer: message => page().say({ id: page().sent.findLast(x => x.id)?.id, ...message }),
         told: kind => panel.sent.filter(x => x.kind === kind), last: () => panel.sent.at(-1), codes: () => panel.sent.filter(x => x.kind === 'end').map(x => x.code) };
+    },
+    async open(tab = 1, role = 'click', column = '1') {
+      const { panel, ...kit } = w.connect(tab);
+      await panel.say({ action: 'bind', column, role, mark: 1 });
+      assert.equal(panel.sent[0]?.kind, 'bound', JSON.stringify(panel.sent));
+      return { panel, ...kit };
     },
   });
   return w;
 }
 // What the page finds on an element, and what it answers: always with the command's number.
-const clue = (id, role = 'click') => ({ role, type: role === 'input' ? 'text' : 'BUTTON:submit', id, name: '', label: role === 'click' ? '次へ' : '' });
+const clue = (id, role = 'click') => ({ role, type: role === 'input' ? 'text' : 'BUTTON:submit', id, name: '', label: role === 'click' ? 77 : 0 });
 const chosen = (id, role = 'click') => ({ kind: 'mapped', field: role === 'input' ? 'text' : role, shape: role === 'input' ? 'input' : 'button', clue: clue(id, role) });
 const keep = { inputs: [], actions: ['1'] };
 const second = { action: 'select', column: '2', role: 'click', repick: false, keep, mark: 2 };
@@ -118,7 +122,7 @@ test('cancelling a later selection while the tab is being checked cancels only t
   await panel.say(second); // And the next one works.
   assert.equal(page.sent.at(-1).action, 'select');
   await answer(chosen('b'));
-  assert.deepEqual(last(), { kind: 'mapped', column: '2', field: 'click', shape: 'button' });
+  assert.deepEqual(last(), { kind: 'mapped', column: '2', field: 'click', shape: 'button', clue: clue('b') });
   assert(w.router.active());
 });
 
@@ -387,7 +391,7 @@ async function withReturn(w, command = plan) {
   const kit = await ready(w);
   await kit.panel.say({ action: 'reset' });
   await kit.panel.say({ action: 'select', column: '4', role: 'click', repick: false, keep: { inputs: [1, 3], actions: ['2'] }, mark: 4 });
-  await kit.answer({ ...chosen('', 'click'), clue: { ...clue('', 'click'), type: 'A', label: '続けて登録' } });
+  await kit.answer({ ...chosen('', 'click'), clue: { ...clue('', 'click'), type: 'A', label: 88 } });
   kit.home = { how: 'button', back: '4' };
   kit.begin = async (home = kit.home, found = {}) => {
     await kit.panel.say({ ...command, home });
@@ -431,7 +435,7 @@ test('the button back is pressed once for each row, also when its answer is lost
     await w.move('https://a.invalid/done');
     await w.pass(400);
     await kit.panel.say({ action: 'fill', position: 2 });
-    assert.equal(asks(kit).back.label, '続けて登録');
+    assert.equal(asks(kit).back.label, 88);
     assert.equal(asks(kit).stay, 1500, 'the page after a row may come a moment later');
     await kit.answer({ kind: 'ready', at: 'back' });
     assert.equal(asks(kit).action, 'ready');
@@ -905,7 +909,7 @@ test('a group of radio buttons is known by its form too; an unknown kind of fiel
   const w = world(), kit = await w.open(1, 'input', 1);
   await kit.answer(radio);
   assert.equal(kit.last().field, 'radio');
-  assert(!JSON.stringify(kit.last()).includes('#a'), 'the clues stay in the worker');
+  assert.equal(kit.last().clue.form, '#a');
   assert.deepEqual(kit.page().sent.at(-1).targets, [{ ...radio.clue, mark: 1 }]);
   for (const wrong of [{ ...radio, field: 'password' }, { ...radio, clue: { ...radio.clue, form: undefined } },
     { ...chosen('a', 'input'), clue: { ...clue('a', 'input'), form: '#a' } }]) {
@@ -972,15 +976,16 @@ test('the seconds of a wait step are counted down, and a stop ends the count', a
 // ---- The clues of fields without an id or name (#51 C-1b) ----
 test('a field is kept by its heading or its place; clues of another make are refused', async () => {
   const field = rest => ({ ...chosen('', 'input'), clue: { ...clue('', 'input'), ...rest } }), place = { at: 2, of: 3, page: 12345 };
-  for (const rest of [{ heading: '氏名', buttons: 7 }, { heading: '', buttons: 0, place }]) {
+  for (const rest of [{ heading: 99, buttons: 7 }, { heading: 0, buttons: 0, place }]) {
     const w = world(), kit = await w.open(1, 'input', 1);
     await kit.answer({ ...field(rest), clue: { ...field(rest).clue, extra: 'SECRET' } });
     assert.equal(kit.last().kind, 'mapped');
-    assert.deepEqual(Object.keys(kit.last()).sort(), ['column', 'field', 'kind', 'shape'], 'the clues stay in the worker');
+    assert.deepEqual(kit.last().clue, field(rest).clue, 'what is known of the clues goes to the panel, to be saved');
+    assert.deepEqual(Object.keys(kit.last()).sort(), ['clue', 'column', 'field', 'kind', 'shape']);
     assert.deepEqual(kit.page().sent.at(-1).targets, [{ ...field(rest).clue, mark: 1 }]);
   }
-  for (const rest of [{}, { heading: '' }, { heading: 'x'.repeat(201) }, { heading: 5 }, { heading: '氏名', place }, { place }, { heading: '', place: { ...place, at: 4 } },
-    { heading: '', place: { ...place, at: 0 } }, { heading: '', place: { at: 1, of: 1 } }, { heading: '氏名', buttons: 'x' }]) {
+  for (const rest of [{}, { heading: 0 }, { heading: '氏名', buttons: 7 }, { heading: -5 }, { heading: 99, place }, { place }, { heading: 0, place: { ...place, at: 4 } },
+    { heading: 0, place: { ...place, at: 0 } }, { heading: 0, place: { at: 1, of: 1 } }, { heading: 99, buttons: 'x' }]) {
     const w = world(), kit = await w.open(1, 'input', 1);
     await kit.answer(field(rest));
     assert.deepEqual(kit.codes(), ['context'], JSON.stringify(rest));
@@ -998,4 +1003,48 @@ test('a double is told as such, and which targets are looked for by place', asyn
   await kit.panel.say(plan);
   await kit.answer({ kind: 'checked', placed: [1, 99, 'x'] });
   assert.deepEqual(kit.last().placed, [1]);
+});
+
+// ---- Saved steps (#51 C-2) ----
+const savedTargets = () => [{ role: 'input', column: 1, mark: 1, clue: { ...clue('first', 'input'), heading: 99, buttons: 7 } }, { role: 'click', column: '1', mark: 2, clue: clue('go') }];
+async function reopen(w, change = {}) {
+  const kit = w.connect();
+  await kit.panel.say({ action: 'restore', origin: 'https://a.invalid', path: '/first', targets: savedTargets(), ...change });
+  return kit;
+}
+test('the targets of saved steps are looked for again; nothing is chosen, written or run, and each is named once', async () => {
+  const w = world(), kit = await reopen(w);
+  assert.deepEqual(kit.panel.sent, [{ kind: 'bound', origin: 'https://a.invalid', path: '/p' }]);
+  const targets = savedTargets().map(({ mark, clue }) => ({ ...clue, mark }));
+  assert.deepEqual(kit.page().sent, [{ action: 'begin', targets, marks: true, unnamed: [1, 2] }]);
+  await kit.page().say({ kind: 'present', missing: [2], named: [{ mark: 1, shape: 'input', name: '氏名' }, { mark: 9, shape: 'input', name: 'x' }, null] });
+  assert.deepEqual(kit.last(), { kind: 'place', at: 'page', missing: [2], named: [{ mark: 1, shape: 'input', name: '氏名' }] });
+  await kit.page().say({ kind: 'present', missing: [2], named: [{ mark: 1, shape: 'input', name: 'ほか' }] });
+  assert.deepEqual(kit.last(), { kind: 'place', at: 'page', missing: [2] }, 'only once');
+  // The button is on the next page. Its name is checked like any other.
+  await w.move('https://a.invalid/next');
+  assert.deepEqual(kit.page().sent[0].unnamed, [2]);
+  await kit.page().say({ kind: 'present', missing: [1], named: [{ mark: 2, shape: 'button', name: ' 次\nへ ' }] });
+  assert.deepEqual(kit.last().named, [{ mark: 2, shape: 'button' }]);
+  assert.deepEqual(kit.codes(), []);
+  // From here on it is a session like any other.
+  await kit.panel.say({ action: 'workflow', steps: [{ kind: 'input', column: 1 }, { kind: 'click', target: '1' }], rows: [[[1, 'x']]], home: { how: 'open' } });
+  await kit.answer({ kind: 'checked', later: [1], away: true });
+  assert.equal(kit.last().kind, 'checked');
+  assert(!('path' in kit.last()), 'the first page is another one');
+  await kit.panel.say({ action: 'fill', position: 1 });
+  await kit.answer({ kind: 'failed', why: 'missing' });
+  assert.deepEqual(w.opened, [[1, 'https://a.invalid/first']], 'the first page is known by its saved path');
+});
+test('saved targets of another make, or for another site, are refused', async () => {
+  const [field, button] = savedTargets();
+  for (const change of [{ targets: [] }, { targets: undefined }, { targets: [null] }, { targets: [field, { ...button, mark: 1 }] }, { targets: [field, field] }, { targets: [{ ...field, role: 'click' }] },
+    { targets: [{ ...field, clue: { ...field.clue, heading: '氏名' } }] }, { targets: [{ ...button, clue: { ...button.clue, type: 'a,button' } }] }]) {
+    const w = world(), kit = await reopen(w, change);
+    assert.deepEqual(kit.codes(), ['context'], JSON.stringify(change));
+    assert.equal(w.everyPage.length, 0, 'the page is not touched');
+  }
+  const w = world(), kit = await reopen(w, { origin: 'https://b.invalid' });
+  assert.deepEqual(kit.codes(), ['tab']);
+  assert.equal(w.everyPage.length, 0);
 });

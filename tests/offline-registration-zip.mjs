@@ -64,7 +64,7 @@ try {
     // hosts. The exact ZIP handles the ungranted and built-in demo paths.
     const mock = join(tmp, 'mock-hosts');
     await cp(extension, mock, { recursive: true });
-    await writeFile(join(mock, 'manifest.json'), JSON.stringify({ ...manifest, host_permissions: comboSites.map(s => s + '/*') }));
+    await writeFile(join(mock, 'manifest.json'), JSON.stringify({ ...manifest, key: undefined, host_permissions: comboSites.map(s => s + '/*') }));
     extensionArgs += ',' + mock;
   }
   context = await chromium.launchPersistentContext(join(tmp, 'profile'), {
@@ -94,6 +94,8 @@ try {
   const worker = workers.find(entry => !entry.granted)?.worker;
   assert(worker);
   const origin = 'chrome-extension://' + new URL(worker.url()).hostname + '/';
+  // The fixed key gives the same id from any folder, so that saved steps are found again.
+  if (combined) assert.equal(origin, 'chrome-extension://jdfljalbhnebhmfhncplpapndlephaab/');
   if (combined) await verifyCombinedEntry({ context, origin });
   const viewer = await context.newPage();
   viewer.on('pageerror', error => errors.push(error.message));

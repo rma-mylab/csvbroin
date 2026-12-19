@@ -36,6 +36,14 @@ const web = '<section id="webPane" hidden aria-label="通常Web転記">' +
   '<div id="webReturn" hidden><p id="webReturnText" role="status"></p><div class="web-row">' +
   '<button id="webReturnPress">ページ内のボタンやリンクで戻る（おすすめ）</button> <button id="webReturnOpen">最初のページを開き直す</button> ' +
   '<button id="webReturnChange">戻り方を選び直す</button> <button id="webReturnCancel" hidden>対象選択を取り消す</button></div></div>' +
+  // The steps saved for this site (#51 C-2).
+  '<details id="webSaved"><summary id="webSavedTitle">保存した手順</summary>' +
+  '<label id="webSavedNameRow" hidden>この手順の名前<input id="webSavedName" type="text" maxlength="60" autocomplete="off"></label>' +
+  '<ul id="webSavedList" aria-label="このサイトの手順"></ul><p id="webSavedNote" role="status"></p>' +
+  '<div class="web-row"><button id="webSavedUndo" hidden>削除を取り消す</button></div>' +
+  '<div class="web-row"><button id="webSavedNew">新しい手順を作る</button> <button id="webSavedImport">JSONを読み込む</button> ' +
+  '<button id="webSavedClear">すべて削除</button><input id="webSavedFile" type="file" accept=".json,application/json" aria-label="手順のJSON" hidden></div>' +
+  '<p id="webSavedRest" class="note"></p><p class="note">手順はこの拡張機能の中だけに保存します。CSVの値は保存しません。「すべて削除」は、ほかのサイトの手順も消します。</p></details>' +
   '<section data-workflow-root aria-label="手順の編集"></section>' +
   // The text that tells a success. Optional; kept only in this field.
   '<p id="webMarkRow" hidden><label>成功の目印（任意）：最後の手順の後に、ページに出る文字<input id="webMark" type="text" autocomplete="off"></label>' +
@@ -63,7 +71,10 @@ export async function buildCombinedCheck(root) {
   assert.deepEqual(fixed.optional_host_permissions, ['http://*/*', 'https://*/*']);
   manifest.permissions = fixed.permissions;
   manifest.optional_host_permissions = fixed.optional_host_permissions;
-  manifest.version = '0.1.12'; // Distinguishes this kit in exported diagnostics.
+  manifest.version = '0.1.13'; // Distinguishes this kit in exported diagnostics.
+  // A fixed public key: the same extension, whatever folder it is loaded from, so that the saved
+  // steps are still there with the next version. Nobody holds the private one; nothing is signed.
+  manifest.key = 'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyEmq81MIBcmN4l2fI3lMaFQBg2lYVIN/SXR1Y5PfjrcbRx79RmhfJ4AHVPk9RTZSpYQ/gUYNwYucBVN/W1Lr3pX5JWxKyuJ5xToxEmNDYIrSjLOSbRPZ2/7bGI+otPkjE5WS7bcT7JEY2uwM2MklxXl0JNSZr/bWaNu24SYlfkecq305/D42Hnfsm01NOdBD8fWROWL4MmKX1q1Z2MUmqJGvvmrI3/BMDA+RjZk0Ku2hjqz95Im5ltsurof++6eTMtE7sEZ61uFILtK3j9LhjdWyFsuWGkwD+yg7PG5rObJhsbaIzCdhQRHlTnVRCs2PxbHtyp5BFwmnZdVkwD6KKwIDAQAB';
   manifest.name = 'csvbroin | Web転記と架空受付の私的検証';
   manifest.description = '通常Webの転記・操作とチュートリアル（架空デモ）を、練習画面と架空データで試す非配布キット。';
   await write('manifest.json', JSON.stringify(manifest, null, 2) + '\n');
@@ -72,7 +83,7 @@ export async function buildCombinedCheck(root) {
     const source = (await readFile(new URL(input, local), 'utf8')).replace(/\r\n/g, '\n');
     // The router and the page script check and describe targets with the same pure module as the panel.
     const pure = (await Promise.all(['web-workflow.mjs','web-target-name.mjs','web-values.mjs',
-      input==='web-router.js' ? 'web-steps.mjs' : 'web-headings.mjs'].map(async name =>
+      ...(input==='web-router.js' ? ['web-steps.mjs','web-plans.mjs'] : ['web-headings.mjs'])].map(async name =>
       (await readFile(new URL(name,local),'utf8')).replace(/\r\n/g,'\n').replace(/^export (?=function )/gm,'').replace(/^import .*\n/gm,'')))).join('\n');
     // Source checkouts may use CRLF on Windows. Normalize the inlined pure modules too.
     const compiled = swap(source, '/* COMBO_PURE_MODULES */', pure).replace(/\r\n/g, '\n');
@@ -230,7 +241,7 @@ export async function buildCombinedCheck(root) {
       "['dataTab', 'opsTab', 'planTab', 'runTab', 'webTab'].map($)"));
   }
   await write('combo-web-panel.mjs', (await readFile(new URL('web-panel.mjs', local), 'utf8')).replace(/\r\n/g, '\n'));
-  for (const name of ['workflow-ui.css', 'workflow-ui.mjs', 'workflow-adapter.mjs', 'combo-workflow-entry.mjs', 'web-preflight.mjs', 'web-target-name.mjs', 'web-reload.mjs', 'web-workflow.mjs', 'web-results.mjs', 'web-values.mjs']) {
+  for (const name of ['workflow-ui.css', 'workflow-ui.mjs', 'workflow-adapter.mjs', 'combo-workflow-entry.mjs', 'web-preflight.mjs', 'web-target-name.mjs', 'web-reload.mjs', 'web-workflow.mjs', 'web-results.mjs', 'web-values.mjs', 'web-plans.mjs', 'web-store.mjs', 'web-saved.mjs']) {
     await write(name, (await readFile(new URL(name, local), 'utf8')).replace(/\r\n/g, '\n'));
   }
   await writeFile(join(root, 'README.txt'), (await readFile(new URL('README.txt', local), 'utf8')).replace(/\r\n/g, '\n'));

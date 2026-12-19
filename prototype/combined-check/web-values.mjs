@@ -63,3 +63,20 @@ export function choiceFinder(list) {
     return item ? { item, worded } : null;
   };
 }
+// A number made from a text, to compare two texts without keeping either. Saved steps hold such
+// numbers: another way to make them needs another version in web-plans.mjs.
+export function numberOf(line) {
+  let a = 0xdeadbeef, b = 0x41c6ce57;
+  for (let i = 0; i < line.length; i++) {
+    const code = line.charCodeAt(i);
+    a = Math.imul(a ^ code, 2654435761);
+    b = Math.imul(b ^ code, 1597334677);
+  }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return 4294967296 * (2097151 & b) + (a >>> 0);
+}
+// The same for words that may be missing: 0 only if there are none.
+export function wordsNumber(text) {
+  return text ? numberOf(text) || 1 : 0;
+}
