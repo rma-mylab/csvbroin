@@ -45,7 +45,7 @@ export async function verifyCombinedRows(scope) {
   assert.equal(path(page), '/entry-done');
   await until(async () => (await act()).back.join() === offered.join(), 'the way back was not asked for');
   await back('.twin'); // Two links with the same words: never a guess.
-  await says('対象外または重複');
+  await says('1つに決められません');
   assert.equal(path(page), '/entry-done');
   await back('a[href="/entry-menu"]'); // Leads to a page without the form.
   await says('この戻り方は使えませんでした');
