@@ -106,9 +106,19 @@ jobs:
         env:
           CSVBROIN_COMBINED: '1'
           CSVBROIN_KEEP_ZIP: ${{ runner.temp }}/combined-zip
+          CSVBROIN_SHOTS: ${{ runner.temp }}/combined-screens.png
         run: |
           npm run test:combined
           node tests/offline-registration-zip.mjs
+      # One picture of the panel in its main states, with fictional data only, to look at by eye.
+      - name: Keep pictures of the panel for three days
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ runner.temp }}/combined-screens.png
+          archive: false
+          if-no-files-found: ignore
+          retention-days: 3
       # Runs only when every step above passed. Uploads the tested file itself, not a rebuilt one.
       - name: Keep the tested combined ZIP for three days
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -233,14 +233,12 @@ test('up to 2000 rows are taken, one more is refused', async () => {
   }
 });
 
-test('the page may only report going back to the settings from a checked state', async () => {
+test('the page never ends a check by itself', async () => {
   const kit = await selecting('click');
-  const before = kit.panel.sent.length;
-  await kit.page.say({ kind: 'reset' });
-  assert.equal(kit.panel.sent.length, before);
   await kit.map();
   await kit.panel.say(check([{ kind: 'click', target: '1' }], [[]]));
   await kit.answer({ kind: 'checked' });
+  const before = kit.panel.sent.length;
   await kit.page.say({ kind: 'reset' });
-  assert.deepEqual(kit.panel.sent.at(-1), { kind: 'reset' });
+  assert.equal(kit.panel.sent.length, before);
 });

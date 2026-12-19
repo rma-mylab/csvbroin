@@ -14,21 +14,28 @@ function swap(text, before, after) {
 const web = '<section id="webPane" hidden aria-label="通常Web転記">' +
   '<div id="webTop"><div class="web-row"><button id="webLoad">CSVを読み込む</button> <button id="webTable">表を開く</button></div>' +
   '<div class="web-row" id="webRowNav" hidden><button id="webRowPrev" aria-label="前の行">◀</button> <strong id="webRowLabel"></strong> ' +
-  '<button id="webRowNext" aria-label="次の行">▶</button></div><p id="webRowValues"></p><p id="webRowResult"></p>' +
+  '<button id="webRowNext" aria-label="次の行">▶</button></div><p id="webRowValues"></p>' +
+  // What came of the row in view, and apart from it the numbers of all rows.
+  '<div id="webRowResult" hidden><p><strong id="webRowState"></strong> <span id="webRowTime"></span></p><p id="webRowReason"></p></div>' +
+  '<p id="webTotal"></p>' +
   '<div class="web-row" id="webSaveRow" hidden><button id="webSave">結果をCSVで保存</button> <span id="webSaveNote" role="status"></span></div>' +
   '<p id="webCsvStatus" role="status"></p></div>' +
   '<p class="note">架空値と練習画面だけ。入力欄の値は上書きします。</p>' +
   '<p><button id="webGrant">ChromeでHTTP(S)を許可</button></p>' +
   // What is about to be written, shown after the check.
-  '<div id="webSheet" hidden><pre id="webPreview" hidden></pre>' +
-  '<p id="webPauseRow" hidden><label><input id="webPause" type="checkbox"> 行ごとに止める</label></p>' +
-  '<p id="webBlankRow" hidden><label><input id="webBlank" type="checkbox"> 空のセルは入力しない（元の値を残す）</label></p>' +
-  '<p id="webOnwardRow" hidden><label><input id="webOnward" type="checkbox"> 要確認でも次の行へ進む（3行続いたら止まります）</label></p>' +
-  '<p id="webAgainRow" hidden><label><input id="webAgain" type="checkbox"> <span id="webAgainText"></span></label></p></div>' +
+  '<section id="webSheet" tabindex="-1" aria-labelledby="webSheetTitle" hidden><h2 id="webSheetTitle">実行する内容</h2><div id="webPreview" hidden></div>' +
+  '<div id="webOptions" role="group" aria-labelledby="webOptionsTitle" aria-describedby="webOptionsNote" hidden><h2 id="webOptionsTitle">実行のしかた</h2>' +
+  '<p id="webOptionsNote">選ばなくても、そのまま「開始」できます。</p>' +
+  [['webPause', '行ごとに止める', '1行終わるたびに止まり、「次の行へ」を押すと進みます。'],
+    ['webBlank', '空のセルは入力しない（元の値を残す）', '空のセルの欄には触れません。選ばなければ、欄を空にします。'],
+    ['webOnward', '要確認でも次の行へ進む', '途中で止まった行を「要確認」として残し、次の行へ進みます。3行続いたら止まります。'],
+    ['webAgain', '<span id="webAgainText"></span>', 'もう一度実行すると、二重に入力・送信されることがあります。選ばなければ、飛ばします。'],
+  ].map(([id, name, note]) => '<div id="' + id + 'Row" class="web-option" hidden><label><input id="' + id + '" type="checkbox" aria-describedby="' +
+    id + 'Note"><span>' + name + '</span></label><p id="' + id + 'Note">' + note + '</p></div>').join('') + '</div></section>' +
   // How to come back to the first page for the next row, asked only where it is needed.
   '<div id="webReturn" hidden><p id="webReturnText" role="status"></p><div class="web-row">' +
-  '<button id="webReturnPress">戻るボタンを押す（おすすめ）</button> <button id="webReturnOpen">最初のページを開き直す</button> ' +
-  '<button id="webReturnChange">戻り方を選び直す</button></div></div>' +
+  '<button id="webReturnPress">ページ内のボタンやリンクで戻る（おすすめ）</button> <button id="webReturnOpen">最初のページを開き直す</button> ' +
+  '<button id="webReturnChange">戻り方を選び直す</button> <button id="webReturnCancel" hidden>対象選択を取り消す</button></div></div>' +
   '<section data-workflow-root aria-label="手順の編集"></section>' +
   // The text that tells a success. Optional; kept only in this field.
   '<p id="webMarkRow" hidden><label>成功の目印（任意）：最後の手順の後に、ページに出る文字<input id="webMark" type="text" autocomplete="off"></label></p>' +
@@ -52,7 +59,7 @@ export async function buildCombinedCheck(root) {
   assert.deepEqual(fixed.optional_host_permissions, ['http://*/*', 'https://*/*']);
   manifest.permissions = fixed.permissions;
   manifest.optional_host_permissions = fixed.optional_host_permissions;
-  manifest.version = '0.1.9'; // Distinguishes this kit in exported diagnostics.
+  manifest.version = '0.1.10'; // Distinguishes this kit in exported diagnostics.
   manifest.name = 'csvbroin | Web転記と架空受付の私的検証';
   manifest.description = '通常Webの転記・操作とチュートリアル（架空デモ）を、練習画面と架空データで試す非配布キット。';
   await write('manifest.json', JSON.stringify(manifest, null, 2) + '\n');

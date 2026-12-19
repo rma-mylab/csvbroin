@@ -235,6 +235,7 @@ export function mountWorkflowUI(root, actions = {}, bar = null) {
       text.setAttribute('role', 'status');
       box.append(text);
       if (sequence.note) box.append(el('p', sequence.note));
+      box.append(el('p', '途中でやめるときは「選び終わる」か Esc。選んだ対象は残ります。', 'workflow-note'));
       const row = el('div', undefined, 'workflow-buttons');
       row.append(button('この列を飛ばす', () => command('skip'), sequence.command),
         button('1つ戻す', () => command('undo'), sequence.command || !sequence.history.length),
@@ -337,6 +338,8 @@ export function mountWorkflowUI(root, actions = {}, bar = null) {
       status.dataset.workflowPickStatus = '';
       item.append(status);
     }
+    if (model.pickingStepId === step.id && !sequence)
+      item.append(el('p', 'やめるときは「対象選択を取り消す」か Esc。', 'workflow-note'));
     if (step.kind === 'scroll')
       item.append(el('p', '移動先：選んだ要素が画面の中央に来るまで移動します。' +
         (step.targetLabel ? '' : '移動先にしたい要素を選んでください。'), 'workflow-note'));
@@ -426,8 +429,7 @@ export function mountWorkflowUI(root, actions = {}, bar = null) {
       body.append(rest);
     }
     if (idle() && steps.some(step => step.targetLabel))
-      body.append(el('p', 'ページ上の同じ番号の印が、選んだ要素です。選んだ直後は、透明な覆いがページへのクリックを受け止めます。' +
-        '外すには、ページをクリックして Esc を押します（対象は残ります）。', 'workflow-note'));
+      body.append(el('p', 'ページ上の同じ番号の印が、選んだ要素です。' + (picking() ? '' : 'ページは、そのまま操作できます。'), 'workflow-note'));
     root.replaceChildren(body);
     paintBar();
     if (!bar) root.append(barHost);

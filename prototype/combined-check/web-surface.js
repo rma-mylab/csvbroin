@@ -70,6 +70,7 @@
     try { s.port.postMessage({ kind, ...(m ? { id: m.id } : {}), ...extra }); } catch {}
   }
   function releasePick(s) {
+    clearTimeout(s.hold);
     s.pick?.abort();
     s.shield?.remove();
     s.pick = s.shield = null;
@@ -159,14 +160,21 @@
   // ---- Choosing a target ----
   function pointing(s, m) {
     if (!['input', 'click', 'scroll'].includes(m.role) || !(Number.isSafeInteger(m.mark) && m.mark > 0 && m.mark < 100)) throw Error('select');
-    s.checked = false;
     s.choice = m;
     cover(s);
   }
-  // One transparent layer takes every click on the page: while choosing, and after a
-  // choice (including the rest of that gesture).
+  // One transparent layer takes every click on the page while choosing, and the rest of the
+  // gesture that chose: the second half of a double click comes within Windows' longest
+  // double-click time (0.9 seconds between the two presses). Then it goes away by itself.
+  const holdTime = 800; // From the end of the first click.
   function cover(s) {
     releasePick(s);
+    let down = false;
+    const hold = () => {
+      clearTimeout(s.hold);
+      // Never in the middle of a press: its click would reach the page.
+      s.hold = setTimeout(() => { if (down) hold(); else releasePick(s); }, holdTime);
+    };
     const shield = document.createElement('div'), outline = document.createElement('div');
     s.shield = shield;
     s.pick = new AbortController();
@@ -186,6 +194,7 @@
     };
     const options = { capture: true, signal: s.pick.signal };
     window.addEventListener('pointermove', event => {
+      if (event.buttons === 0) down = false; // Let go outside the window.
       const selected = s.choice ? cluesOf(under(event), s.choice.role) : null;
       if (!selected) { outline.style.display = 'none'; return; }
       const r = selected.el.getBoundingClientRect();
@@ -196,12 +205,15 @@
       window.addEventListener(name, event => {
         event.preventDefault();
         event.stopImmediatePropagation();
-        if (!s.choice || name !== 'click' || !event.isTrusted || event.button !== 0 || event.target !== shield) return;
+        if (name === 'pointerdown') down = true;
+        if (name === 'pointerup') down = false;
+        // The second half of a double click chooses nothing for the step that comes next.
+        if (name !== 'click' || !event.isTrusted || event.button !== 0 || event.target !== shield || event.detail > 1) return;
+        if (!s.choice) return;
         const m = s.choice, chosen = cluesOf(under(event), m.role);
-        // After a choice or a refusal keep covering the page until the next
-        // selection, Escape or a run, including the rest of this click/double-click gesture.
         s.choice = null;
         quiet();
+        hold();
         // The same number is the target being replaced. A scroll may share its element.
         const taken = chosen && m.role !== 'scroll' && s.targets.some(other => other.mark !== m.mark &&
           other.role !== 'scroll' && resolve(other).el === chosen.el);
@@ -215,20 +227,16 @@
       if (event.key !== 'Escape') return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      const m = s.choice, checked = s.checked;
+      const m = s.choice;
       s.choice = null;
-      s.checked = false;
       releasePick(s);
-      // Between the check and the start, Escape only drops what was checked. Removing
-      // only the cover changes no setting, so nobody needs to hear of it.
       if (m) answer(s, m, 'pick-cancelled');
-      else if (checked) answer(s, null, 'reset');
     }, options);
   }
   // Back to the settings: after a run, a stop, or a check that is dropped.
   function reset(s) {
     s.job = s.choice = s.row = null;
-    s.checked = s.marksOff = false;
+    s.marksOff = false;
     s.written.clear();
     s.reshaped.clear();
     forgetMark(s);
@@ -304,7 +312,6 @@
       bad.push({ position: row + 1, step, ...(filled === step ? {} : { filled }) });
     }
     if (bad.length === m.rows && bad.every(x => x.filled !== 0)) return answer(s, m, 'refused', { code: 'value', ...bad[0] });
-    s.checked = true;
     answer(s, m, 'checked', { overwrite: holds.length, ...(holds.length ? { holds } : {}), later, blocked, ...(bad.length ? { bad } : {}), ...(away ? { away } : {}),
       ...(m.mark && showsText(m.mark) ? { shown: true } : {}) });
   }
@@ -327,7 +334,6 @@
       s.reshaped.clear();
     }
     s.marksOff = true;
-    s.checked = false;
     s.choice = null;
     s.drawn = [];
     clearMarks(s);
@@ -562,7 +568,7 @@
     }
     // The worker keeps one session per tab. A newer connection replaces one it gave up.
     if (live) dispose(live);
-    const s = { port, life: new AbortController(), targets: [], drawn: [], missing: null, choice: null, checked: false,
+    const s = { port, life: new AbortController(), targets: [], drawn: [], missing: null, choice: null, hold: 0,
       marksOff: false, job: null, row: null, written: new Map(), reshaped: new Set(), mark: null, timer: 0 };
     live = s;
     port.onDisconnect.addListener(() => { void chrome.runtime.lastError; dispose(s); });

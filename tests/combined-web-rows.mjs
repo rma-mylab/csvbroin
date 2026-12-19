@@ -1,5 +1,6 @@
 // Several rows in one go, in the unpacked ZIP (#51 B-2a). Each row must be sent exactly once.
 import assert from 'node:assert/strict';
+import { fits } from './combined-entry.mjs';
 
 function tools({ page, act, choose, until, sendFixture }) {
   const from = sendFixture.posts().length;
@@ -17,7 +18,7 @@ function tools({ page, act, choose, until, sendFixture }) {
     run: async name => { const shown = await prepare(name); await act('click', 'webStart'); return shown; },
     // Chooses the button or link that leads back.
     back: async selector => {
-      await act('click', 'webReturnPress');
+      if (!(await act()).back.includes('対象選択を取り消す')) await act('click', 'webReturnPress'); // It goes on after a refusal.
       await until(() => page.evaluate(() => [...document.documentElement.children].some(node => node.style?.cursor === 'crosshair')),
         'choosing the way back did not start');
       const box = await page.locator(selector).first().boundingBox();
@@ -31,7 +32,7 @@ function tools({ page, act, choose, until, sendFixture }) {
     } };
 }
 const sent = rows => rows.map(row => '/entry-done ' + row);
-const offered = ['戻るボタンを押す（おすすめ）', '最初のページを開き直す'];
+const offered = ['ページ内のボタンやリンクで戻る（おすすめ）', '最初のページを開き直す'];
 const path = page => new URL(page.url()).pathname;
 
 export async function verifyCombinedRows(scope) {
@@ -60,14 +61,14 @@ export async function verifyCombinedRows(scope) {
   // Without a way back the run stops after the first row, before anything of the next one.
   await act('click', 'webReturnChange');
   const shown = await run('最後まで実行');
-  assert.match(shown, /／3件[^]*値が欄に合わないため飛ばす行：1件（3行目）/);
+  assert.match(shown, /実行する行：3件[^]*飛ばす行\n値が欄に合わない行：1件（3行目）/);
   await says('4行目の前で止まりました');
   assert.deepEqual(names(), sent(['ROW-1', 'ROW-2']));
   assert.equal(path(page), '/entry-done');
   await back('a[href="/entry"]');
   await says('最初の対象が見つかりました');
   const rest = await run('最後まで実行');
-  assert.match(rest, /／2件[^]*次の行への戻り方：印\d+：リンク「続けて登録」を押す/);
+  assert.match(rest, /実行する行：2件[^]*次の行への戻り方：印\d+：リンク「続けて登録」を押す/);
   await says('最後の行まで終わりました。実行済み（未確認）2件。');
   await page.waitForTimeout(1500);
   assert.deepEqual(names(), sent(['ROW-1', 'ROW-2', 'ROW-4', 'ROW-5']), 'each row is sent exactly once, in order');
@@ -140,7 +141,7 @@ export async function verifyCombinedManyRows(scope) {
   assert.match(await table('add'), /25行/);
   await act('back');
   const shown = await prepare('最後まで実行');
-  assert.match(shown, /／1件\n[^]*25行目\n1列目: STAY-26[^]*実行済み（未確認）のため飛ばす行：24件[^]*実行した後に値を変えた行：1件（1行目）/);
+  assert.match(shown, /実行する行：1件（25行目から）\n[^]* ← STAY-26\n[^]*実行した後に値を変えた行：1件（1行目）[^]*実行済み（未確認）の行：24件/);
   await act('click', 'webStart');
   await says('最後の行まで終わりました。実行済み（未確認）1件。');
   await until(() => cases().length === 26, 'the added row was not sent');
@@ -185,7 +186,7 @@ export async function verifyCombinedMark(scope) {
 
   // The next row, and on after a row that needs a look.
   const shown = await prepare('次の行から続ける');
-  assert.match(shown, /／3件\n[^]*4行目\n1列目: NG-4/);
+  assert.match(shown, /実行する行：3件（4行目から）\n[^]* ← NG-4\n/);
   assert.match(shown, /目印の文字は、今のページにも出ています/);
   await act('configure', { webOnward: true });
   await act('click', 'webStart');
@@ -227,6 +228,102 @@ export async function verifyCombinedMarkMoves(scope) {
   assert.deepEqual(names(), ['SLOW-1', 'SLOW-2', 'SLOW-3'].map(row => '/slow-done ' + row), 'the way back must not take a send back');
   assert.match((await act()).result, /全体：成功3$/);
   console.log('COMBO_WEB_MARK_MOVE_PASS (' + how + '): a page that moves on late; the way back waits for the text, each row sent once');
+}
+
+// ---- How the screen looks in its main states (#51, the screens after B) ----
+// The content of the real side panel, drawn at a narrow width with the same styles, checked and kept as a picture.
+async function look({ view, panelUrl, context, origin, shots }, name) {
+  const html = await view.evaluate(url => {
+    const side = chrome.extension.getViews().find(entry => entry !== window && entry.location.href === url);
+    const body = side.document.body.cloneNode(true), live = side.document.body.querySelectorAll('input, option');
+    body.querySelectorAll('input, option').forEach((el, i) => {
+      if (el.type === 'checkbox') el.toggleAttribute('checked', live[i].checked);
+      else if (el.tagName === 'OPTION') el.toggleAttribute('selected', live[i].selected);
+      else if (el.type !== 'file') el.setAttribute('value', live[i].value);
+    });
+    return body.innerHTML;
+  }, panelUrl());
+  const page = await context.newPage();
+  try {
+    for (const width of [280, 360]) {
+      await page.setViewportSize({ width, height: 760 });
+      await page.goto(origin + 'panel-tab.html');
+      await page.evaluate(html => {
+        document.body.innerHTML = html; // Scripts in it do not run.
+        document.documentElement.style.setProperty('--web-bar', document.getElementById('webBar').offsetHeight + 'px');
+      }, html);
+      await fits(page, name + ' at ' + width);
+      const numbers = await page.evaluate(() => [...document.querySelectorAll('.web-plan li')].filter(item => item.getClientRects().length).map(item =>
+        [getComputedStyle(item, '::before').content, item.getBoundingClientRect().left - item.parentElement.getBoundingClientRect().left]));
+      assert(numbers.every(([content, left]) => content.includes('plan') && left === 0), 'the numbers of the steps are out of line: ' + numbers);
+      // As high as its content, so that the bar is at the end and hides nothing in the picture.
+      await page.setViewportSize({ width, height: await page.evaluate(() => document.documentElement.scrollHeight) });
+      shots.push({ name: name + ' / ' + width + 'px', width, data: (await page.screenshot()).toString('base64') });
+    }
+  } finally { await page.close(); }
+}
+// All pictures side by side in one file, so that it can be opened as it is.
+async function keepShots({ context, shots }, file) {
+  const page = await context.newPage();
+  try {
+    await page.setViewportSize({ width: shots.reduce((sum, { width }) => sum + width + 24, 24), height: 800 });
+    await page.setContent('<body style="margin:12px;background:#888;display:flex;align-items:flex-start;font:bold 14px sans-serif;color:#fff">' +
+      shots.map(({ name, width, data }) => '<div style="margin:12px;width:' + width + 'px">' + name + '<br><img src="data:image/png;base64,' + data + '"></div>').join('') + '</body>');
+    await page.evaluate(() => Promise.all([...document.images].map(image => image.decode())));
+    await page.screenshot({ path: file, fullPage: true });
+  } finally { await page.close(); }
+}
+export async function verifyCombinedLook(tested) {
+  const scope = { ...tested, shots: [] };
+  const { page, act, choose, until } = scope, { says, names, run, prepare } = tools(scope);
+  await choose(page, { index: 0, kind: 'fill', column: 'A' }, '#name', 1);
+  await act('step', { index: 1, kind: 'fill', column: 'B' });
+  await until(async () => (await act()).pickStatus.includes('青い枠'), 'choosing did not start');
+  await look(scope, '1-choosing');
+  await choose(page, { index: 1, kind: 'fill', column: 'B' }, '#kind', 2);
+  await act('wait', { mode: 'seconds', seconds: 1 });
+  await choose(page, { index: 3, kind: 'click' }, 'form button', 3);
+  await act('configure', { webMark: '受付しました' });
+  assert.match(await prepare('1行だけ試す'), new RegExp('実行する行：1行目だけ\\n入力｜印1：入力欄「氏名」 ← LOOK-1\\n入力｜印2：選択肢「区分」 ← N\\n待機｜1秒待つ\\nクリック｜印3：ボタン「登録する」\\n'));
+  assert.deepEqual([(await act()).boxes, (await act()).focus], [[], 'webSheet']);
+  await look(scope, '2-confirm-one-row');
+  await act('click', 'webStart');
+  await says('目印の文字を確認しました');
+  await until(async () => (await act()).back.join() === offered.join(), 'the way back was not asked for');
+  assert((await act()).seen.includes('webReturn'), 'the question is not on screen: ' + (await act()).size);
+  await look(scope, '3-way-back');
+  await act('click', 'webReturnPress');
+  await until(() => page.evaluate(() => [...document.documentElement.children].some(node => node.style?.cursor === 'crosshair')), 'choosing the way back did not start');
+  const { returnText, back } = await act();
+  assert.match(returnText, /^Webページの中の「続けて登録」「一覧へ戻る」などを、クリックしてください。/);
+  assert.deepEqual(back, ['対象選択を取り消す']);
+  await look(scope, '4-way-back-choosing');
+  await act('click', 'webReturnCancel');
+  await until(async () => (await act()).back.join() === offered.join(), 'giving up did not bring the question back');
+  await act('click', 'webReturnOpen');
+  await says('最初の対象が見つかりました');
+  // The button is gone: the row ends on the way.
+  await page.evaluate(() => document.querySelector('form button').remove());
+  await run('1行だけ試す');
+  await says('2行目の手順4で止まりました：対象が見つかりません');
+  assert.match((await act()).result, /^この行：要確認 \d+:\d+\n+手順4：対象が見つかりません。\n+全体：成功1・要確認1・未実行2$/);
+  assert((await act()).seen.includes('webRowResult'), 'the result is not on screen: ' + (await act()).size);
+  await look(scope, '5-needs-a-look');
+  await act('click', 'webRowPrev');
+  await page.reload();
+  await until(async () => (await act()).list.every(step => !step.includes('ありません')), 'the targets were not found again');
+  // All four boxes, each off, and nothing that must be chosen.
+  const shown = await prepare('最後まで実行'), state = await act();
+  assert.match(shown, /実行する行：1件（3行目から）[^]* ← （空欄：欄を空にします）[^]*飛ばす行\n値が欄に合わない行：1件（4行目）\n成功の行：1件（1行目）\n要確認の行：1件（2行目）/);
+  assert.deepEqual([state.boxes, state.start], [['webPause', 'webBlank', 'webOnward', 'webAgain'], true]);
+  await look(scope, '6-confirm-all-rows');
+  if (process.env.CSVBROIN_SHOTS) await keepShots(scope, process.env.CSVBROIN_SHOTS);
+  await act('configure', { webBlank: true, webAgain: true });
+  assert.match((await act()).preview, /実行する行：3件（1行目から）/);
+  await act('click', 'webCancel');
+  await says('中止しました');
+  assert.deepEqual(names(), sent(['LOOK-1']));
+  console.log('COMBO_WEB_LOOK_PASS: steps with their values, the result, the boxes and the way back; nothing runs over at 280 and 360 px');
 }
 
 // Choosing in the list sends the form to the same page at once.
@@ -275,9 +372,9 @@ export async function verifyCombinedLongTable(scope) {
 export async function verifyCombinedBlankCells(scope) {
   const { page, act, sendFixture } = scope, { says, prepare, setup } = tools(scope), from = sendFixture.posts().length;
   await setup();
-  assert.match(await prepare('最後まで実行'), /／1件\n[^]*値が欄に合わないため飛ばす行：1件（1行目）/);
+  assert.match(await prepare('最後まで実行'), /実行する行：1件（2行目から）\n[^]*値が欄に合わない行：1件（1行目）/);
   await act('configure', { webBlank: true });
-  assert.match((await act()).preview, /／2件\n[^]*2列目: （空欄：入力しません）/);
+  assert.match((await act()).preview, /実行する行：2件（1行目から）\n[^]* ← （空欄：入力しません。元の値を残します）/);
   await act('click', 'webStart');
   await says('最後の行まで終わりました。実行済み（未確認）2件。');
   await page.waitForTimeout(1000);

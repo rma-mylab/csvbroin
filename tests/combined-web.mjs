@@ -2,7 +2,7 @@ import { verifyCombinedToolbarEntry } from './combined-entry.mjs';
 import { openCombinedToolbar } from './combined-toolbar-scope.mjs';
 import { verifyCombinedPages } from './combined-web-pages.mjs';
 import { verifyCombinedNewTab, verifyCombinedRows, verifyCombinedReopen, verifyCombinedManyRows, verifyCombinedMark, verifyCombinedMarkMoves,
-  verifyCombinedSelfReload, verifyCombinedLongTable, verifyCombinedBlankCells } from './combined-web-rows.mjs';
+  verifyCombinedSelfReload, verifyCombinedLook, verifyCombinedLongTable, verifyCombinedBlankCells } from './combined-web-rows.mjs';
 import assert from 'node:assert/strict';
 import { verifyCombinedWorkflowUi, verifyCombinedReselection, verifyCombinedEscape, verifyCombinedStay, verifyCombinedLongForm, prepareCombinedInvalidCell, verifyCombinedStaleCellReturn,
   verifyCombinedWorkflowCellReturn, readPageMarks, expectPageMarks } from './combined-final-ui.mjs';
@@ -120,8 +120,14 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
       settings: el('webPane').querySelector('[data-workflow-column]') ? ['column'] : [],
       // The question how to come back to the first page, with the buttons that are shown.
       back: [...el('webReturn').querySelectorAll('button')].filter(node => node.getClientRects().length).map(node => node.textContent),
-      result: el('webRowResult').textContent,
-      preview: el('webPreview').hidden ? '' : el('webPreview').textContent,
+      result: (el('webRowResult').hidden ? '' : el('webRowResult').innerText + '\n') + el('webTotal').textContent,
+      preview: el('webPreview').hidden ? '' : el('webPreview').innerText.replace(/\n+/g, '\n'),
+      boxes: ['webPause', 'webBlank', 'webOnward', 'webAgain'].filter(id => el(id).getClientRects().length),
+      focus: panel.document.activeElement?.id ?? '',
+      // Which parts are on screen, above the bar.
+      seen: ['webRowResult', 'webReturn'].filter(id => { const r = el(id).getBoundingClientRect();
+        return r.height > 0 && r.top >= 0 && r.bottom <= el('webBar').getBoundingClientRect().top + 1; }),
+      size: panel.innerWidth + 'x' + panel.innerHeight, returnText: el('webReturn').hidden ? '' : el('webReturnText').textContent,
       start: !el('webStart').disabled, next: !el('webNext').disabled,
       pick: [...el('webPane').querySelectorAll('[data-workflow-pick]')].some(
         button => !button.disabled && button.getClientRects().length) };
@@ -236,8 +242,13 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   await a.mouse.dblclick(button.x + button.width / 2, button.y + button.height / 2);
   await waitStatus('対象外または重複');
   assert.deepEqual(await effects(a), [], 'a rejected password field must not receive click or dblclick');
-  assert((await act()).pick, 'the user can explicitly select again');
-  console.log('COMBO_WEB_GESTURE_PASS: a rejected password field gets no click or dblclick; explicit re-selection available');
+  // Choosing goes on by itself, so that the next click does not operate the page either.
+  await until(() => overlay(a), 'choosing did not go on after a refusal');
+  await a.mouse.click(button.x + button.width / 2, button.y + button.height / 2);
+  await a.waitForTimeout(1000);
+  assert.deepEqual(await effects(a), [], 'a second refused click reached the page');
+  assert(await overlay(a));
+  console.log('COMBO_WEB_GESTURE_PASS: a rejected password field gets no click or dblclick; choosing goes on without another press');
   await mapThree(a);
   assert.deepEqual(await effects(a), []);
   await act('click', 'webStart');
@@ -384,6 +395,8 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
     c=await newScope(c,comboSites[0]+'/slow-entry','name,kind\nSLOW-1,N\nSLOW-2,S\nSLOW-3,N\n');
     await verifyCombinedMarkMoves({...rowTools,page:c,how});
   }
+  c=await newScope(c,entry,'name,kind\nLOOK-1,N\nLOOK-2,S\n,N\nLOOK-4,OUTSIDE\n');
+  await verifyCombinedLook({...panelTools,page:c,context,origin:grantedOrigin});
   c=await newScope(c,comboSites[0]+'/depend','name,kind\nLOAD-1,N\nLOAD-2,S\n');
   await verifyCombinedSelfReload({...rowTools,page:c});
   c=await newScope(c,comboSites[0]+'/edit','name,kind\nEDIT-1,\n,N\n');

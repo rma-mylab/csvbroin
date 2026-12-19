@@ -7,10 +7,10 @@ const mainButtons = ['CSVを読み込む', '表を開く', '＋追加', '連続�
 const narrow = { width: 280, height: 700 };
 const widths = [280, 360, 400];
 
-async function fits(page, where) {
+export async function fits(page, where) {
   const over = await page.evaluate(() => {
     const width = document.documentElement.clientWidth;
-    const out = [...document.querySelectorAll('h1, p, a, button, summary, select, li, ol, input')]
+    const out = [...document.querySelectorAll('h1, h2, h3, p, a, button, summary, select, li, ol, ul, label, input, #webSheet, #webSheet *, #webRowResult, #webReturn')]
       .filter(el => !el.closest('.grid') && el.getClientRects().length)
       .filter(el => { const r = el.getBoundingClientRect(); return r.left < 0 || r.right > width + 0.5; })
       .map(el => el.id || el.textContent.slice(0, 20));
@@ -92,17 +92,39 @@ export async function verifyCombinedEntry({ context, origin }) {
     for (const width of widths) {
       await page.setViewportSize({ width, height: 700 });
       await fits(page, 'ordinary Web panel at ' + width);
+      // The bar keeps clear of the end of the screen, however high it is at this width.
+      await until(() => page.evaluate(() => {
+        scrollTo(0, document.documentElement.scrollHeight);
+        const last = [...document.querySelectorAll('footer, #tutorialEntry')].map(el => el.getBoundingClientRect().bottom);
+        return Math.max(...last) <= document.getElementById('webBar').getBoundingClientRect().top;
+      }), 'the bar hides the end of the screen at ' + width);
     }
     await page.setViewportSize(narrow);
     // What is shown before the start and between rows, with everything it can hold.
-    const parts = ['webSaveRow', 'webMarkRow', 'webSheet', 'webPauseRow', 'webBlankRow', 'webOnwardRow', 'webAgainRow', 'webReturn', 'webReturnPress', 'webReturnOpen', 'webReturnChange'];
+    const parts = ['webSaveRow', 'webMarkRow', 'webSheet', 'webPauseRow', 'webBlankRow', 'webOnwardRow', 'webAgainRow', 'webOptions', 'webRowResult', 'webReturn', 'webReturnPress', 'webReturnOpen', 'webReturnChange', 'webReturnCancel'];
     await page.evaluate(ids => {
       for (const id of ids) document.getElementById(id).hidden = false;
-      document.getElementById('webAgainText').textContent = '成功・実行済み・要確認の行（2000件）も実行する。もう一度実行すると、二重に入力・送信されることがあります。';
+      document.getElementById('webAgainText').textContent = '成功・実行済み・要確認の行（2000件）も実行する';
+      document.getElementById('webRowState').textContent = 'この行：実行済み（未確認）';
+      document.getElementById('webRowReason').textContent = '手順20：目印の文字は前から出ていたため、この行で出たものか見分けられません。';
+      document.getElementById('webRowResult').dataset.state = 'done';
       document.getElementById('webSaveNote').textContent = '結果はまだ保存していません。パネルを閉じるか、別の表に替えると消えます。';
     }, parts);
     for (const id of parts) assert(await page.locator('#' + id).isVisible(), id);
     await fits(page, 'the confirmation and the way back');
+    // Headings, names and explanations as a screen reader gets them; every box by keyboard.
+    for (const name of ['実行する内容', '実行のしかた']) assert.equal(await page.getByRole('heading', { name, exact: true }).count(), 1, name);
+    assert(await page.getByRole('region', { name: '実行する内容' }).isVisible());
+    for (const [id, name] of [['webPause', '行ごとに止める'], ['webBlank', '空のセルは入力しない（元の値を残す）'], ['webOnward', '要確認でも次の行へ進む'],
+      ['webAgain', '成功・実行済み・要確認の行（2000件）も実行する']]) {
+      const box = page.getByRole('checkbox', { name, exact: true });
+      assert.equal(await box.getAttribute('id'), id);
+      assert.equal(await box.getAttribute('aria-describedby'), id + 'Note');
+      assert((await page.locator('#' + id + 'Note').textContent()).length > 10);
+      assert.equal(await box.isChecked(), false);
+    }
+    const boxes = await tabStops(page, demoOnly);
+    for (const id of ['webPause', 'webBlank', 'webOnward', 'webAgain', 'webReturnPress', 'webReturnCancel']) assert(boxes.has(id), 'keyboard must reach ' + id);
     await page.evaluate(ids => { for (const id of ids) document.getElementById(id).hidden = true; }, parts);
     await button('表を開く').click();
     assert(await page.locator('#webPane').isHidden());
