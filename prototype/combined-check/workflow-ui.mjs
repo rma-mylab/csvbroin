@@ -70,6 +70,7 @@ export function mountWorkflowUI(root, actions = {}, bar = null) {
     if (picking()) return '対象の選択を終えると、実行できます。';
     if (!steps.length) return '手順がありません。「連続で選ぶ」か「追加」で作ります。';
     const column = numbers(step => requiresColumn(step.kind) && !columns().some(item => item.id === step.columnId));
+    if (column && !columns().length) return 'CSVを読み込むと、実行できます。';
     if (column) return 'CSVの列が未選択の手順：' + column + '。';
     const lost = numbers(step => !step.targetLabel && step.lost);
     if (lost) return '選び直しが必要な手順：' + lost + '。その行の「選ぶ」を押してください。';
@@ -444,8 +445,8 @@ export function mountWorkflowUI(root, actions = {}, bar = null) {
       model = next;
       if (Array.isArray(next.steps)) steps = next.steps.map(step => ({ ...step }));
       // Another table was loaded: the steps move to its columns, or all go.
-      if (next.clearSteps) {
-        steps = [];
+      if (next.clearSteps || next.replaceSteps) {
+        if (next.clearSteps) steps = [];
         open = sequence = null;
         adding = false;
         notice = '';
@@ -456,7 +457,7 @@ export function mountWorkflowUI(root, actions = {}, bar = null) {
       }
       reconcile();
       // Building the list anew would take the field away while the user types in it.
-      if (wasIdle && idle() && !picking() && !next.clearSteps && !next.remap && typing()) {
+      if (wasIdle && idle() && !picking() && !next.clearSteps && !next.replaceSteps && !next.remap && typing()) {
         stale = true;
         paintBar();
         return;

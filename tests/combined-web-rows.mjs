@@ -413,7 +413,7 @@ export async function verifyCombinedFields(scope) {
     '「部署」 ← 営業（表示文字で選びます）', '最大20秒待ちます', '値が欄に合わない行：1件（3行目）']) assert(shown.includes(line), line + ' / ' + shown);
   await look(scope, '7-confirm-fields');
   await act('click', 'webStart');
-  await until(async () => /^登録の結果を待っています。「受付番号」が出れば次へ進みます。あと\d+秒$/.test((await act()).wait), 'the wait was not shown');
+  await until(async () => /^登録の結果を待っています。「受付番号」が出れば次へ進みます。あと最大\d+秒$/.test((await act()).wait), 'the wait was not shown');
   await look(scope, '8-waiting-for-the-text');
   await says('最後の行まで終わりました。成功3件・飛ばした1件。');
   assert.equal((await act()).wait, '');
@@ -506,4 +506,94 @@ export async function verifyCombinedShiftingIds(scope) {
   assert.deepEqual(sendFixture.posts().slice(from).map(([path, body]) => [path, [...new URLSearchParams(body)].map(x => x.join('=')).join('&')]), [
     'name=SHIFT-1&opt=east&way=2&code=A1', 'name=SHIFT-2&opt=west&way=1&code=A2', 'name=SHIFT-3&opt=east&opt=west&way=2&code=A3'].map(x => ['/shift', x]), 'each row exactly once');
   console.log('COMBO_WEB_SHIFTING_IDS_PASS: every id is new with each load; three rows, each sent once with the right values');
+}
+
+// Saved steps (#51 C-2): they open with the panel, with another order of the columns, and from a file.
+const savedPlans = ({ view }) => view.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('csvbroin.web-plan.')).map(key => JSON.parse(localStorage.getItem(key)).plan));
+const savedAct = ({ view, panelUrl }, work, value) => view.evaluate(async ({ url, work, value }) => {
+  const side = chrome.extension.getViews().find(entry => entry !== window && entry.location.href === url), $ = id => side.document.getElementById(id);
+  $('webSaved').open = true;
+  const press = text => {
+    const button = [...$('webSaved').querySelectorAll('button')].find(x => x.textContent === text);
+    if (!button || button.disabled || !button.getClientRects().length) throw Error('unavailable: ' + text);
+    button.click();
+  };
+  let text = '';
+  if (work === 'press') press(value);
+  if (work === 'export') {
+    const { createObjectURL } = side.URL;
+    let blob;
+    side.URL.createObjectURL = made => { blob = made; return createObjectURL.call(side.URL, made); };
+    try { press('書き出す'); } finally { side.URL.createObjectURL = createObjectURL; }
+    text = await blob.text();
+  }
+  if (work === 'import') {
+    const files = new side.DataTransfer();
+    files.items.add(new side.File([value], 'steps.json', { type: 'application/json' }));
+    $('webSavedFile').files = files.files;
+    $('webSavedFile').dispatchEvent(new side.Event('change'));
+  }
+  return { text, title: $('webSavedTitle').textContent, rows: $('webSavedList').children.length, note: $('webSavedNote').textContent };
+}, { url: panelUrl(), work, value });
+
+export async function verifyCombinedSaved(scope) {
+  const { choose, act, until, sendFixture, reopen } = scope, { run, prepare, says } = tools(scope), from = sendFixture.posts().length;
+  for (const [index, name] of [...'abcdefgi'].entries()) await choose(scope.page, { index, kind: 'fill', column: String.fromCharCode(65 + index) }, '.main .' + name, index + 1);
+  await choose(scope.page, { index: 8, kind: 'click' }, '.main [type=submit]', 9);
+  const [plan, ...others] = await savedPlans(scope);
+  assert.deepEqual([others.length, plan.name, plan.path, plan.steps.length], [0, '手順1', '/old', 9]);
+  const kept = JSON.stringify(plan);
+  for (const word of ['OLD-1', 'memo-1', '急ぎ', '氏名※', '登録する', '架空']) assert(!kept.includes(word), 'saved although it must not be: ' + word);
+  const list = (await act()).list;
+
+  // Another tab, another panel, and no table yet.
+  let page = await reopen('/old', null);
+  await says('対象はすべて見つかりました。CSVを読み込むと、実行できます。');
+  assert.deepEqual((await act()).list, list, 'the same steps with the same names and marks');
+  await page.waitForTimeout(1000);
+  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.main [class]')].map(el => ['checkbox', 'radio'].includes(el.type) ? el.checked : el.value)),
+    ['', '', '', '', false, false, false, false, ''], 'opening writes nothing');
+  assert.equal(sendFixture.posts().length, from, 'and sends nothing');
+  const saved = { ...scope, page };
+  await savedAct(saved, 'state');
+  await look(saved, '10-saved-steps');
+  // The columns come in another order, and one has another name.
+  const rows = oldCsv.trim().split('\n').map(line => line.split(',').reverse());
+  rows[0][rows[0].indexOf('郵便')] = '郵便での連絡';
+  // Its number was 6; that place is now free for it only if no other name is there.
+  const at = rows[0].indexOf('郵便での連絡'), to = 5;
+  for (const row of rows) row.splice(to, 0, ...row.splice(at, 1));
+  await act('csv', rows.map(row => row.join(',')).join('\n') + '\n');
+  await until(async () => (await act()).data.includes('表を作成'), 'the table did not load');
+  await act('back');
+  const shown = await prepare('最後まで実行');
+  assert.match(shown, /列の番号で合わせました：手順6。/);
+  assert.match(shown, /入力欄「氏名※」 ← OLD-1/);
+  await act('click', 'webStart');
+  await says('最後の行まで終わりました。実行済み（未確認）4件。');
+  await page.waitForTimeout(1000);
+  assert.deepEqual(sendFixture.posts().slice(from).map(([path, body]) => path + ' ' + new URLSearchParams(body).get('all')),
+    ['OLD-1|N|03|0001|1|0|0|1|memo-1', 'OLD-2|S|06|0002|0|1|1|0|memo-2', 'OLD-3|S|052|0003|1|1|0|1|', 'OLD-4|N|011|0004|0|0|1|0|memo-4'].map(x => '/old ' + x));
+  await look(saved, '11-numbers-of-all-rows');
+  console.log('COMBO_WEB_SAVED_PASS: saved steps open with the panel, write nothing by themselves, and send four rows of a table with other columns, each once');
+
+  // Out to a file, deleted, and in again. The page has one field more: only what is found by its place is missing.
+  const file = (await savedAct(saved, 'export')).text;
+  assert.deepEqual(JSON.parse(file), (await savedPlans(scope))[0]);
+  await savedAct(saved, 'press', '削除');
+  assert.deepEqual([(await savedPlans(scope)).length, (await act()).list.length], [0, 0]);
+  page = await reopen('/old', oldCsv);
+  await page.waitForTimeout(500);
+  assert.equal((await act()).list.length, 0, 'nothing is left to open');
+  await page.evaluate(() => document.querySelector('.main tr:nth-child(3)').insertAdjacentHTML('beforebegin', '<tr><td>携帯</td><td colspan="3"><input class="new"></td></tr>'));
+  await savedAct({ ...scope, page }, 'import', file);
+  await says('手順3、4の対象は、このページにありません');
+  assert.equal((await act()).start, false);
+  for (const [index, name] of [[2, 'c'], [3, 'd']]) await choose(page, { index, kind: 'fill' }, '.main .' + name, 9);
+  await until(async () => (await act()).list.every(step => !step.includes('ありません')), 'choosing the two again was not enough');
+  assert.match(await prepare('1行だけ試す'), /入力欄（?.*← 03/);
+  await act('click', 'webCancel');
+  await says('中止しました');
+  assert.equal(sendFixture.posts().length, from + 4);
+  console.log('COMBO_WEB_SAVED_FILE_PASS: out to a file, deleted, in again; only the steps that were not found are chosen again');
 }

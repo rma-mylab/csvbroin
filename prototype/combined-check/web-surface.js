@@ -5,7 +5,8 @@
   // ---- Finding a target by its clues ----
   // The worker keeps the clues { role, type, id, name, label, form, heading, buttons, place } and
   // sends them with every command, so an element that was built again, or is on the next page, is
-  // found again. DESIGN.md tells what each one means, in which order they count, and what stops.
+  // found again. label and heading are numbers made from the words (wordsNumber), 0 for none.
+  // DESIGN.md tells what each one means, in which order they count, and what stops.
   function typeOf(el, role) {
     if (role === 'scroll') return el.tagName;
     // Links and buttons that send a form are ordinary click targets; reset buttons are not.
@@ -76,7 +77,7 @@
   // Buttons and links without an id: of the same kind, with exactly the same words. Those that
   // are not shown count too, so that another one is never taken for the chosen one.
   const worded = (type, label) => Array.from(document.querySelectorAll(type.split(':')[0].toLowerCase()))
-    .filter(el => typeOf(el, 'click') === type && captionOf(el) === label);
+    .filter(el => typeOf(el, 'click') === type && wordsNumber(captionOf(el)) === label);
   // One look at the page, for as many targets as are looked for at once. What it reads is read
   // only when a target needs it, and only once. Never kept after the page could have changed.
   function pageView() {
@@ -122,7 +123,7 @@
   function fieldAway({ type, id, name, heading, buttons, place }, view, others) {
     const theirs = el => Boolean(id) && others.some(other => other.id && other.id === el.id);
     const all = view.alike(type).filter(el => (!name || el.getAttribute('name') === name) && !theirs(el));
-    const called = el => view.reader().headingOf(el) === heading;
+    const called = el => wordsNumber(view.reader().headingOf(el)) === heading;
     if (heading) return among(name && type !== 'checkbox' ? all : all.filter(called), el => called(el) && view.buttonsOf(el) === buttons);
     const el = place && view.at(place, type);
     if (!el || !all.includes(el)) return { why: 'missing' };
@@ -150,7 +151,7 @@
     }
     if (found.length !== 1) return { why: found.length ? 'many' : 'missing' };
     const el = found[0];
-    if (typeOf(el, role) !== type || (role === 'click' && captionOf(el) !== label)) return { why: 'changed' };
+    if (typeOf(el, role) !== type || (role === 'click' && wordsNumber(captionOf(el)) !== label)) return { why: 'changed' };
     return usable(el, role) ? { el, ...extra } : { el, ...extra, why: 'blocked' };
   }
   // A field that is found by its place, after this page wrote into it: what the page shows
@@ -171,14 +172,14 @@
     }
     if (!(el instanceof HTMLElement)) return null;
     const type = typeOf(el, role), radio = type === 'radio', id = radio ? '' : el.id, name = role === 'input' ? el.getAttribute('name') ?? '' : '';
-    const label = role === 'click' ? captionOf(el) : '';
+    const label = role === 'click' ? wordsNumber(captionOf(el)) : 0;
     if (!type || (role === 'input' ? radio && !name : !id && !label)) return null;
     const clue = { role, type, id, name, label, ...(radio ? { form: formKey(el.form), buttons: view.buttonsOf(el) } : {}) };
     // A name that only one field has is enough, as is the text of a button without an id.
     const twice = type === 'checkbox' && !id && name && view.alike(type).filter(other => other.getAttribute('name') === name).length > 1;
     if (role === 'click' && id) clue.buttons = view.buttonsOf(el);
     if (role === 'input' && !radio && (id || !name || twice)) {
-      const heading = view.reader().headingOf(el);
+      const heading = wordsNumber(view.reader().headingOf(el));
       if (!heading && twice) return { why: 'many' };
       Object.assign(clue, { heading, buttons: view.buttonsOf(el) }, heading ? {} : { place: view.placeOf(el, type) });
     }
@@ -276,6 +277,11 @@
     };
     place();
   }
+  // How a target is called on screen. Never used to find it.
+  function shownAs(el, role, view) {
+    const { shape, name } = describeTarget(el, role), shown = name || (role === 'input' ? cleanTargetName(view.reader().headingOf(el)) : '');
+    return { shape, ...(shown ? { name: shown } : {}) };
+  }
   // Looks for every target again: the page may have built its elements anew. Draws the
   // marks on what is there, and tells which numbers are not on this page.
   function refresh(s) {
@@ -283,9 +289,11 @@
     const view = pageView(), found = s.targets.map(target => ({ mark: target.mark, placed: byPlace(target, {}), ...resolve(target, view) }));
     const marksOf = list => list.map(x => x.mark).sort((a, b) => a - b);
     const missing = marksOf(found.filter(x => x.why === 'missing' || x.why === 'changed' || x.loose)), placed = marksOf(found.filter(x => x.placed));
-    if (missing.join() + '/' + placed.join() !== s.told) {
+    // Saved targets come without a name. It is told once, when the element is here.
+    const named = s.unnamed.size ? found.filter(x => x.el && s.unnamed.delete(x.mark)).map(x => ({ mark: x.mark, ...shownAs(x.el, s.targets.find(target => target.mark === x.mark).role, view) })) : [];
+    if (missing.join() + '/' + placed.join() !== s.told || named.length) {
       s.told = missing.join() + '/' + placed.join();
-      answer(s, null, 'present', { missing, ...(placed.length ? { placed } : {}) });
+      answer(s, null, 'present', { missing, ...(placed.length ? { placed } : {}), ...(named.length ? { named } : {}) });
     }
     if (s.marksOff) return;
     const drawn = found.filter(x => x.el).map(x => ({ el: x.el, mark: x.mark, faces: facesOf(x) }));
@@ -375,10 +383,8 @@
           return el === chosen.el && !moved;
         });
         if (!chosen?.el || taken) return answer(s, m, 'rejected', chosen?.why ? { why: chosen.why } : {});
-        const shown = describeTarget(chosen.el, m.role);
-        if (!shown.name && m.role === 'input') shown.name = cleanTargetName(view.reader().headingOf(chosen.el));
         answer(s, m, 'mapped', { field: m.role === 'input' ? chosen.clue.type : m.role,
-          shape: shown.shape, ...(shown.name ? { name: shown.name } : {}), clue: chosen.clue });
+          ...shownAs(chosen.el, m.role, view), clue: chosen.clue });
       }, options);
     }
     window.addEventListener('keydown', event => {
@@ -601,17 +607,6 @@
   // the lines that showed the text already. Only numbers made from them leave the page, so that
   // the next page can compare too. New is a line that was not there, or not as often; or the
   // text written again into this page. What only stayed, or cannot be told apart, is not new.
-  function numberOf(line) {
-    let a = 0xdeadbeef, b = 0x41c6ce57;
-    for (let i = 0; i < line.length; i++) {
-      const code = line.charCodeAt(i);
-      a = Math.imul(a ^ code, 2654435761);
-      b = Math.imul(b ^ code, 1597334677);
-    }
-    a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
-    b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
-    return 4294967296 * (2097151 & b) + (a >>> 0);
-  }
   const markLines = text => linesWith(text).map(numberOf);
   function forgetMark(s) {
     s.mark?.observer.disconnect();
@@ -795,7 +790,7 @@
     }
     // The worker keeps one session per tab. A newer connection replaces one it gave up.
     if (live) dispose(live);
-    const s = { port, life: new AbortController(), targets: [], drawn: [], told: null, choice: null, hold: 0,
+    const s = { port, life: new AbortController(), targets: [], unnamed: new Set(), drawn: [], told: null, choice: null, hold: 0,
       marksOff: false, job: null, row: null, written: new Map(), reshaped: new Set(), mark: null, timer: 0 };
     live = s;
     port.onDisconnect.addListener(() => { void chrome.runtime.lastError; dispose(s); });
@@ -809,6 +804,7 @@
           case 'begin':
             s.marksOff = m.marks === false;
             s.targets = m.targets;
+            s.unnamed = new Set(m.unnamed ?? []);
             if (!s.timer) s.timer = setInterval(() => refresh(s), 500);
             return refresh(s);
           case 'targets': s.targets = m.targets; return refresh(s);

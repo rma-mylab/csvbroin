@@ -4,6 +4,9 @@ import { locateWebPreflightIssue, webCellReturnPosition } from './web-preflight.
 import { bareText, waitProblem } from './web-workflow.mjs';
 import { createRowResults, resultsFile } from './web-results.mjs';
 import { fitValue, foldText, switchValue } from './web-values.mjs';
+import { clueValid, freePlanName, makePlan, matchColumns } from './web-plans.mjs';
+import { createPlanStore } from './web-store.mjs';
+import { mountSavedPlans, newPlanId } from './web-saved.mjs';
 import { acceptTargetName, acceptTargetShape, targetNameAllowed } from './web-target-name.mjs';
 
 const $ = id => document.getElementById(id);
@@ -118,7 +121,7 @@ const noteResult=(id,result)=>{ results.record(id,result); unsaved=true; };
 const maxReviews=3; // In a row.
 const again='もう一度実行すると、二重に入力・送信されることがあります。';
 let live=null, nextSlot=1, preflightProblem=null, pickFeedback=null;
-// Steps shown in the workflow list. Their targets live only in live.entries.
+// Steps shown in the workflow list. Their targets live in live.entries, their clues in own.
 let listedSteps=[], reviewNotice='';
 // What the list has to change because another table was loaded. Reported once.
 let listEdit=null;
@@ -134,6 +137,154 @@ function refusePick(id, code) {
   state();
   return false;
 }
+// ---- The steps as they are kept (#51 C-2) ----
+// own: what is saved of the steps on screen. clues: by step, as the worker sent them; they stay
+// when the connection ends, so that the saved steps lose nothing. columns: the number and header
+// of the column a step had last. guessed: columns that only their number told. last: as saved.
+const blankPlan = () => ({ id:null, name:'', origin:null, path:null, home:null, clues:new Map(), columns:new Map(), guessed:new Map(), last:null, failed:false });
+let own=blankPlan();
+const planStore=createPlanStore((() => { try { return globalThis.localStorage; } catch { return null; } })());
+// The tab this panel was opened for, and the site it shows: { origin, ready }.
+const ownTab=/^\?webTab=(\d+)&/.exec(globalThis.location?.search ?? '')?.[1];
+let site=null, declined=false;
+// Steps opened before a table is there hold a column of their own until one is loaded.
+const pendingFrom=1e12;
+let nextPending=pendingFrom, replacing=false;
+const tableShape=table=>({ width:table.columns.length, names:table.header ? table.rows[0].values : null });
+function planNow() {
+  const table=scenarioTableView(), names=table?.header ? table.rows[0].values : null;
+  const target=id=>own.clues.get(id) ?? null;
+  return makePlan({ name:own.name, origin:own.origin, path:own.path, steps:listedSteps.map(step=>{
+    if (step.kind==='wait') return { kind:'wait', mode:step.mode, text:step.text, seconds:step.seconds };
+    if (step.kind!=='fill') return { kind:step.kind, target:target(step.id) };
+    const at=table ? table.columns.indexOf(step.columnId) : -1;
+    // A header that did not agree is not taken over before the user has seen the values.
+    if (at>=0 && own.guessed.get(step.id)!==step.columnId) own.columns.set(step.id,{ column:at+1, header:names ? names[at] : null });
+    else if (step.columnId===undefined) own.columns.delete(step.id);
+    return { kind:'fill', column:null, header:null, ...own.columns.get(step.id), target:target(step.id) };
+  }), success:{ text:$('webMark').value, seconds:markSeconds() },
+  home:own.home==='button' ? target(returnId) && { how:'button', target:target(returnId) } : own.home && { how:own.home } });
+}
+// Saved with every change, once a target was chosen: before that the site is not known.
+function keepPlan() {
+  if (!listedSteps.length) {
+    // Nothing is left on screen. What was saved last stays, and is not opened again by itself.
+    if (own.id) { own=blankPlan(); declined=true; }
+    return;
+  }
+  if (!own.origin) return;
+  if (!own.id) {
+    if (!listedSteps.some(step=>own.clues.has(step.id))) return;
+    own.id=newPlanId();
+    own.name=freePlanName('',planStore.list().filter(item=>item.plan.origin===own.origin).map(item=>item.plan.name));
+  }
+  const plan=planNow(), text=JSON.stringify(plan);
+  if (!plan || text===own.last) return;
+  own.failed=!planStore.save(own.id,plan);
+  if (!own.failed) own.last=text;
+}
+const saved=mountSavedPlans(document,planStore,{
+  state:()=>({ id:own.id, name:own.name, origin:site?.origin ?? (ownTab ? null : own.origin), busy:Boolean(live && live.stage!=='mapping'), live:Boolean(live), failed:own.failed }),
+  open:item=>openPlan(item),
+  clear:text=>dropAll(()=>{},text),
+  rename:name=>{ own.name=name; state(); },
+});
+// Puts saved steps on screen and looks for their targets. Nothing is run.
+function openPlan({ id, plan }) {
+  if (live && live.stage!=='mapping') return;
+  const former=live;
+  live=null;
+  try { former?.port?.disconnect(); } catch {}
+  marks.clear(); nextMark=1; nextSlot=1;
+  halted=null; preflightProblem=null; reviewNotice=''; pickFeedback=null;
+  own={ ...blankPlan(), id, name:plan.name, origin:plan.origin, path:plan.path, home:plan.home?.how ?? null };
+  $('webMark').value=plan.success?.text ?? '';
+  $('webMarkSeconds').value=String(plan.success?.seconds ?? 30);
+  const entries=[], targets=[];
+  const take=(stepId,kind,map,clue)=>{
+    const mark=nextMark++, shape=kind==='scroll' ? 'other' : kind==='click' ? clue.type==='A' ? 'link' : 'button' : ['textarea','select'].includes(clue.type) ? clue.type : 'input';
+    marks.set(stepId,mark);
+    own.clues.set(stepId,clue);
+    entries.push({ id:stepId, kind, map, mark, field:kind==='input' ? clue.type : kind, shape, name:'' });
+    targets.push({ role:kind, column:map, mark, clue });
+  };
+  listedSteps=plan.steps.map((step,i)=>{
+    const stepId='saved-'+(i+1);
+    if (step.kind==='wait') return { id:stepId, kind:'wait', mode:step.mode, ...(step.mode==='seconds' ? {} : { text:step.text }), seconds:step.seconds };
+    const columnId=step.kind==='fill' ? ++nextPending : undefined;
+    if (columnId) own.columns.set(stepId,{ column:step.column, header:step.header });
+    if (step.target) take(stepId,step.kind==='fill' ? 'input' : step.kind,columnId ?? String(nextSlot++),step.target);
+    return { id:stepId, kind:step.kind, ...(columnId ? { columnId } : {}) };
+  });
+  if (plan.home?.how==='button') take(returnId,'click',String(nextSlot++),plan.home.target);
+  // Nothing is connected yet: the columns go straight into what is sent.
+  for (const [from,to] of fitColumns()) {
+    for (const x of entries) if (x.map===from) x.map=to;
+    for (const x of targets) if (x.column===from) x.column=to;
+  }
+  own.last=JSON.stringify(planNow());
+  planStore.save(id,plan); // Now the one that was used last.
+  listEdit={ replaceSteps:true, steps:listedSteps.map(step=>step.kind!=='wait' ? step :
+    { text:'', ...step, limit:step.mode==='seconds' ? 30 : step.seconds, seconds:step.mode==='seconds' ? step.seconds : 3 }) };
+  if (!targets.length) {
+    say('保存した手順「'+own.name+'」を開きました。対象を選んでください。');
+    return state();
+  }
+  const s=live=connection({ entries, home:own.home, opened:true });
+  say('保存した手順「'+own.name+'」を開きました。対象を探しています。');
+  state();
+  connect(s,{ action:'restore', origin:own.origin, path:own.path, targets });
+}
+// Gives the steps that wait for a table the columns of the one that is there now. Returns
+// the pairs of the former and the new column.
+function fitColumns() {
+  const table=scenarioTableView(), waiting=table ? listedSteps.filter(step=>step.kind==='fill' && step.columnId>pendingFrom) : [];
+  if (!waiting.length) return [];
+  const taken=listedSteps.map(step=>table.columns.indexOf(step.columnId)).filter(at=>at>=0);
+  const found=matchColumns(waiting.map(step=>own.columns.get(step.id) ?? { column:null, header:null }),tableShape(table),taken);
+  const moved=waiting.flatMap((step,i)=>found[i] ? [[step.columnId,table.columns[found[i].at]]] : []), to=new Map(moved);
+  waiting.forEach((step,i)=>{ if (found[i] && !found[i].sure) own.guessed.set(step.id,to.get(step.columnId)); });
+  listedSteps=listedSteps.map(step=>to.has(step.columnId) ? { ...step, columnId:to.get(step.columnId) } : step);
+  return moved;
+}
+function settleColumns() {
+  if (replacing || (live && live.stage!=='mapping')) return;
+  const moved=fitColumns(), to=new Map(moved);
+  if (!moved.length) return;
+  for (const entry of live?.entries ?? []) {
+    if (entry.kind!=='input' || !to.has(entry.map)) continue;
+    const from=entry.map;
+    entry.map=to.get(from);
+    post(live,{ action:'move', from, to:entry.map });
+  }
+  listEdit={ ...listEdit, remap:[...(listEdit?.remap ?? []),...moved] };
+}
+// Steps whose column only its number told, and that still have it.
+const guessedSteps=()=>listedSteps.flatMap((step,i)=>own.guessed.has(step.id) && own.guessed.get(step.id)===step.columnId ? [i+1] : []);
+// What became of the targets that were looked for, said once.
+function opened(s) {
+  if (!s.opened || !s.looked || s.stage!=='mapping' || s.elsewhere) return;
+  s.opened=false;
+  const gone=listedSteps.flatMap((step,i)=>s.entries.some(x=>x.id===step.id && s.missing.includes(x.mark)) ? [i+1] : []);
+  say('保存した手順「'+own.name+'」を開きました。'+(gone.length ? '手順'+gone.join('、')+'の対象は、このページにありません。ほかのページの対象なら、そのままで使えます。そうでなければ、その手順だけ「選び直す」を押してください。' :
+    '対象はすべて見つかりました。')+(!scenarioTableView() && listedSteps.some(step=>step.kind==='fill') ? 'CSVを読み込むと、実行できます。' : ''));
+}
+// The site in the tab; its address can only be read where the user allowed it. If the list is empty, the steps used last on it are opened.
+async function lookAtSite() {
+  if (!ownTab) return;
+  let found=null;
+  try {
+    const tab=await chrome.tabs.get(Number(ownTab)), url=new URL(tab.url);
+    if (['http:','https:'].includes(url.protocol)) found={ origin:url.origin, ready:tab.status==='complete' && !tab.pendingUrl };
+  } catch {}
+  if (found && site && found.origin!==site.origin) declined=false;
+  site=found;
+  if (site?.ready && !live && !listedSteps.length && !declined && !$('webPane').hidden) {
+    const item=planStore.list().find(({ plan })=>plan.origin===found.origin);
+    if (item) return openPlan(item);
+  }
+  saved.draw();
+}
 const listeners=new Set(), emitted=()=> {
   const s=live, table=scenarioTableView();
   const problem = preflightProblem && preflightProblem.generation === table?.generation ?
@@ -144,7 +295,7 @@ const listeners=new Set(), emitted=()=> {
     settingProblem:markProblem(),
     halted:halted ? { next:webRowIds().at(-1)!==halted.id } : null,reviewNotice,
     stage:s?.stage??null,pickingStepId:s?.pickingId??null,problem,pickFeedback,...listEdit};
-  listEdit=null;
+  if (listeners.size) listEdit=null; // Kept until the list is there to hear it.
   for (const fn of listeners) { try { fn(snapshot); } catch {} }
 };
 // The seconds count only together with a text.
@@ -320,6 +471,7 @@ function preview(s) {
         ...(overwrite ? ['すでに値が入っている欄が'+overwrite+'件あります。上書きします。'] : []),
         ...group('実行した後に値を変えた行',s.rows.filter(x=>results.settled(x.id) && results.get(x.id).revision!==x.revision)),
         ...(s.placedSteps?.length ? [places('位置だけで探す対象：',s.placedSteps)+'。ID・名前・見出しでは決められない欄です。ページの印の場所が正しいか確かめてください。欄の数や並びが変わると止まります。'] : []),
+        ...(guessedSteps().length ? [places('CSVの見出し名が合わず、列の番号で合わせました：',guessedSteps())+'。入る値が正しいか確かめてください。'] : []),
         ...(s.shown ? ['目印の文字は、今のページにも出ています。最後の手順の後に新しく出たときだけ「成功」にします。'] : []),
       ],'web-facts web-facts-warn'),
       ...factList('飛ばす行',[...group('値が欄に合わない行',bad),...group('成功の行',inState('success')),
@@ -386,7 +538,7 @@ function tried(s, code) {
   const how=s.trying;
   s.stage='mapping';
   s.homeFailed=Boolean(code);
-  if (!code) s.home=how;
+  own.home=s.home=code ? null : how;
   say(!code ? '最初の対象が見つかりました。次の行から、この戻り方を使います。' :
     (homeProblems[code] ?? reasons[code] ?? reasons.unknown)+'。この戻り方は使えませんでした。もう一度選ぶか、もう一方を選んでください。');
   state();
@@ -424,6 +576,8 @@ function state() {
     $('webSheet').scrollIntoView?.({ block: 'start' });
   }
   shownStage = stage;
+  keepPlan();
+  saved.draw();
   emitted();
 }
 function finish(code, message) {
@@ -438,7 +592,8 @@ function finish(code, message) {
   if (!selecting) pickFeedback = null;
   const pickText = selecting ? pickNotice(s.pickingId, code) : null;
   state();
-  const idle = s?.stage === 'mapping' && Object.hasOwn(idleNotices, code) ? idleNotices[code] : null;
+  const idle = s?.opened && code !== 'cancel' ? '保存した手順「' + own.name + '」は開きましたが、ページにつながりませんでした。ページの読み込みが終わってから、「開く」をもう一度押してください。' :
+    s?.stage === 'mapping' && Object.hasOwn(idleNotices, code) ? idleNotices[code] : null;
   if (s) say(message ?? pickText ?? idle ?? (Object.hasOwn(notices, code) ? notices[code] : notices.unknown));
 }
 function post(s, command) {
@@ -497,6 +652,15 @@ function read(s, message) {
   // Cancelled, but the page had already answered: only the confirmed cancel counts.
   if (s.cancelling && s.stage === 'selecting' && message?.kind === 'mapped') return;
   if (message?.kind === 'bound' && s.stage === 'binding' && typeof message.origin === 'string') {
+    // Steps for another site are other steps. Those that were saved stay as they are.
+    if (own.origin !== message.origin) own = { ...blankPlan(), columns: own.columns, guessed: own.guessed, origin: message.origin, path: message.path ?? '/' };
+    if (s.opened) {
+      s.stage = 'mapping';
+      s.origin = message.origin;
+      settleColumns();
+      opened(s);
+      return state();
+    }
     s.stage = 'selecting';
     s.origin = message.origin;
     say(pickNotice(s.pickingId, 'selecting'));
@@ -523,6 +687,7 @@ function read(s, message) {
     marks.set(s.pickingId,s.mark);
     nextMark=Math.max(nextMark,s.mark+1);
     const entry={id:s.pickingId,kind:s.pickRole,map:message.column,...info};
+    if (clueValid(message.clue,s.pickRole)) own.clues.set(entry.id,message.clue); else own.clues.delete(entry.id);
     const at=s.entries.findIndex(x=>x.id===entry.id);
     if (at<0) s.entries.push(entry); else s.entries[at]=entry;
     pickNotice(s.pickingId, 'selected');
@@ -532,6 +697,7 @@ function read(s, message) {
     say('対象を指定しました。ほかの対象も指定するか、「実行」を押してください。');
   } else if (message?.kind === 'checked' && s.stage === 'preflight') {
     s.stage = 'ready';
+    if (typeof message.path === 'string') own.path = message.path;
     s.overwrite = Number.isSafeInteger(message.overwrite) ? message.overwrite : 0;
     s.later = message.later ?? []; s.blocked = message.blocked ?? [];
     s.bad = new Map((message.bad ?? []).map(({ position, step, filled=step })=>[position,{ step, filled }]));
@@ -606,11 +772,17 @@ function ended(s, result) {
   halted={id:row.id,mode:s.mode};
 }
 // Whether the starting site is shown, and which targets are not on the page now.
-function place(s, { at, missing, placed }) {
+function place(s, { at, missing, placed, named }) {
   const former=s.elsewhere;
   s.elsewhere=at==='page' ? null : at;
   s.missing=at==='page' && Array.isArray(missing) ? missing : [];
   if (at==='page') s.placed=Array.isArray(placed) ? placed : [];
+  for (const { mark, shape, name } of Array.isArray(named) ? named : []) {
+    const entry=s.entries.find(x=>x.mark===mark);
+    if (entry) Object.assign(entry,{ shape:acceptTargetShape(shape), name:targetNameAllowed(shape,entry.kind) ? acceptTargetName(name) : '' });
+  }
+  if (at==='page') s.looked=true;
+  opened(s);
   if (s.stage==='mapping') {
     // The result of the last row stays readable.
     if (s.elsewhere) say((s.result ? s.result+' ' : '')+reasons[s.elsewhere]+'。選んだ対象は残っています。');
@@ -638,7 +810,7 @@ function waitFor(s, op, { step, waiting, left }) {
   const text=marked ? '登録の結果を待っています。「'+shorten(s.mark)+'」が'+(waiting==='stale' ? '新しく' : '')+'出れば'+(next ? '次へ進みます。' : '完了です。') :
     op.kind!=='wait' || !['text','seconds'].includes(waiting) ? null : op.mode==='seconds' ? op.seconds+'秒待っています。' :
       '「'+shorten(op.text)+'」が'+(op.mode==='appear' ? '出る' : '消える')+'のを待っています。';
-  s.wait=text===null ? null : { step, text, seconds:left, left:left===undefined ? '' : 'あと'+left+'秒' };
+  s.wait=text===null ? null : { step, text, seconds:left, left:left===undefined ? '' : (op.kind==='wait' && op.mode==='seconds' && !marked ? 'あと' : 'あと最大')+left+'秒' };
   showWait(s);
 }
 function progress(s, { step, waiting, left }) {
@@ -724,10 +896,13 @@ async function pick(pickRole,id,columnId) {
     say(id===returnId ? '最初のページへ戻るボタンかリンクを、ページの中から選んでいます。' : text);
     return startPick(live,pickRole,id,column,repick,mark);
   }
-  const s={stage:'binding',column,pickRole,pickingId:id,repick:false,mark,position:1,entries:[],missing:[],placed:[],elsewhere:null,home:null,port:null};
-  live = s;
+  const s=live=connection({ column, pickRole, pickingId:id, repick:false, mark });
   say(pickNotice(id, 'checking'));
   state();
+  connect(s,{ action: 'bind', column, role:pickRole, mark });
+}
+const connection = rest => ({ stage:'binding', position:1, entries:[], missing:[], placed:[], elsewhere:null, home:null, port:null, ...rest });
+function connect(s, command) {
   try {
     s.port = chrome.runtime.connect({ name: 'combo-web-panel' });
     s.port.onDisconnect.addListener(() => {
@@ -735,7 +910,7 @@ async function pick(pickRole,id,columnId) {
       if (live === s) finish(inFlight(s) ? 'unknown' : s.pickingId != null ? 'connection' : 'context');
     });
     s.port.onMessage.addListener(message => read(s, message));
-    post(s, { action: 'bind', column, role:pickRole, mark });
+    post(s, command);
   } catch { if (live === s) finish('connection'); }
 }
 // The one check before a run: of the steps and settings here, then of every field and
@@ -828,9 +1003,11 @@ function edit() {
 function syncSteps(steps) {
   listedSteps=steps; reviewNotice=''; pickFeedback=null;
   if (live && ['binding','selecting','mapping'].includes(live.stage)) {
-    live.entries=live.entries.filter(x=>x.id===returnId ? steps.length : steps.some(y=>y.id===x.id &&
+    const before=live.entries;
+    live.entries=before.filter(x=>x.id===returnId ? steps.length : steps.some(y=>y.id===x.id &&
       (x.kind!=='input' || y.columnId===x.map)));
-    if (live.home==='button' && !returnEntry(live)) live.home=null;
+    for (const x of before) if (!live.entries.includes(x)) own.clues.delete(x.id);
+    if (live.home==='button' && !returnEntry(live)) own.home=live.home=null;
   }
   // With nothing listed, the numbers start again from 1.
   if (!steps.length) { marks.clear(); nextMark=1; }
@@ -848,7 +1025,8 @@ function cancelPick() {
 // map: for each former column, the place of its column in the new table, or null.
 // A step without one keeps its field and its former column, shown as "列を選択".
 function carryOver(former, map, install) {
-  install();
+  replacing=true;
+  try { install(); } finally { replacing=false; }
   const columns=scenarioTableView().columns;
   const moved=new Map(former.flatMap((id,i)=>map[i]===null?[]:[[id,columns[map[i]]]]));
   preflightProblem=null; reviewNotice=''; pickFeedback=null;
@@ -868,13 +1046,14 @@ function carryOver(former, map, install) {
     post(s,{action:'move',from,to:entry.map});
   }
   listEdit={remap:[...moved]};
+  settleColumns();
   state();
   return { count, unset };
 }
 // Every step, chosen target and mark goes.
-function dropAll(install) {
-  install();
-  const text='手順と、選んだ対象をすべて消しました。';
+function dropAll(install, text='手順と、選んだ対象をすべて消しました。') {
+  replacing=true;
+  try { install(); } finally { replacing=false; }
   listedSteps=[]; marks.clear(); nextMark=1;
   $('webMark').value='';
   $('webMarkSeconds').value='30';
@@ -941,7 +1120,11 @@ function startRow(s, position) {
   const onward=s.onward && s.streak<maxReviews-1 && nextPlace(s,position+1)>0;
   post(s,{action:'fill',position,...(onward?{onward}:{}),...(keepBlank()?{keepBlank:true}:{})});
 }
-$('webStart').onclick = () => { if (live?.stage==='ready') startRow(live,nextPlace(live,1,true)); };
+$('webStart').onclick = () => {
+  if (live?.stage!=='ready') return;
+  own.guessed.clear(); // The columns were shown with their values: from now on they are the right ones.
+  startRow(live,nextPlace(live,1,true));
+};
 $('webNext').onclick = () => { if (live?.stage==='next') startRow(live,live.position); };
 $('webMark').oninput = $('webMarkSeconds').oninput = state;
 $('webAgain').onchange = $('webBlank').onchange = state;
@@ -951,7 +1134,7 @@ $('webReturnOpen').onclick = () => chooseReturn('open');
 $('webReturnCancel').onclick = cancelPick;
 $('webReturnChange').onclick = () => {
   if (live?.stage!=='mapping') return;
-  live.home=null;
+  own.home=live.home=null;
   say('次の行への戻り方を取り消しました。次に必要になったときに選べます。');
   state();
 };
@@ -961,7 +1144,7 @@ $('webLoad').onclick=()=>$('sourceFile').click();
 $('webTable').onclick=()=>$('dataTab').onclick?.();
 $('webRowPrev').onclick=()=>{ if (!live || live.stage==='mapping') webMoveRow(-1); };
 $('webRowNext').onclick=()=>{ if (!live || live.stage==='mapping') webMoveRow(1); };
-document.addEventListener('csv-changed', state);
+document.addEventListener('csv-changed', () => { settleColumns(); state(); });
 // The page hears Escape only while it has the focus. After a press in the panel, the panel does.
 document.addEventListener('keydown', event => {
   if (event.key!=='Escape' || event.isComposing || !['binding','selecting'].includes(live?.stage)) return;
@@ -982,6 +1165,7 @@ $('webGrant').onclick = async () => {
   if (live) return;
   try { await chrome.permissions.request(scheme); } catch {}
   await permissionText();
+  await lookAtSite();
 };
 $('webRevoke').onclick = async () => {
   if (live) finish(inFlight(live) ? 'unknown' : 'permission');
@@ -992,7 +1176,9 @@ chrome.permissions.onRemoved.addListener(() => {
   if (live) finish(inFlight(live) ? 'unknown' : 'permission');
   void permissionText();
 });
+if (ownTab) chrome.tabs.onUpdated.addListener((id, change) => { if (id === Number(ownTab) && (change.status || change.url)) void lookAtSite(); });
 document.addEventListener('combo-web-show', state);
 window.addEventListener('pagehide', () => { if (live) finish('cancel'); });
 state();
 void permissionText();
+void lookAtSite();

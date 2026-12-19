@@ -180,6 +180,7 @@ export async function verifyCombinedToolbarEntry({ viewer, panelUrl }) {
     const d = panel.document;
     return {
       buttons: [...d.querySelectorAll('nav button, #webPane button')].filter(el => el.getClientRects().length &&
+        !el.closest('details:not([open])') && // Closed: not on screen, though it has a box.
         !['webGrant', 'webRevoke', 'webRelease'].includes(el.id)).map(el => el.textContent),
       demo: [...d.querySelectorAll(demoOnly)].filter(el => el.getClientRects().length).map(el => el.id),
     };

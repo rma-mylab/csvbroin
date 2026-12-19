@@ -1,0 +1,98 @@
+// How steps are saved and taken in again (#51 C-2): the make, files that are not ours, the
+// columns of another table, and the storage. No Chrome and no page.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { acceptPlan, cleanPlanName, freePlanName, makePlan, matchColumns, pageAddress } from '../prototype/combined-check/web-plans.mjs';
+import { createPlanStore } from '../prototype/combined-check/web-store.mjs';
+import { memory } from './memory-storage.mjs';
+import { wordsNumber } from '../prototype/combined-check/web-values.mjs';
+
+const field = { role: 'input', type: 'text', id: 'a1', name: '', label: 0, heading: 5, buttons: 6 }, button = { role: 'click', type: 'BUTTON:submit', id: '', name: '', label: 7 };
+const whole = () => ({ format: 'csvbroin-web-plan', version: 1, name: '申請', origin: 'https://a.invalid', path: '/entry', steps: [
+  { kind: 'fill', column: 2, header: '氏名', target: { ...field } }, { kind: 'wait', mode: 'appear', text: '完了', seconds: 20 },
+  { kind: 'click', target: { ...button } }], success: { text: '受付', seconds: 10 }, home: { how: 'button', target: { ...button, label: 8 } } });
+test('saved steps come back as they were, and nothing else with them', () => {
+  assert.deepEqual(acceptPlan(JSON.parse(JSON.stringify(whole()))).plan, whole());
+  const more = whole();
+  Object.assign(more, { cells: ['SECRET'], url: 'SECRET' });
+  Object.assign(more.steps[0], { value: 'SECRET' });
+  Object.assign(more.steps[0].target, { value: 'SECRET', heading2: 'SECRET' });
+  Object.assign(more.home, { url: 'SECRET' });
+  assert.deepEqual(acceptPlan(more).plan, whole());
+  const { format, version, ...parts } = whole();
+  assert.deepEqual(makePlan(parts), whole());
+  // No "place" or "heading" is made up where there is none: that has a meaning.
+  const bare = whole();
+  bare.steps[0].target = { role: 'input', type: 'text', id: '', name: 'n', label: 0 };
+  assert.deepEqual(Object.keys(acceptPlan(bare).plan.steps[0].target), ['role', 'type', 'id', 'name', 'label']);
+});
+test('a file of another make or version is refused as a whole', () => {
+  for (const raw of [null, 5, [], {}, { ...whole(), format: 'x' }]) assert.deepEqual(acceptPlan(raw), { why: 'format' });
+  for (const version of [0, 2, '1', undefined]) assert.deepEqual(acceptPlan({ ...whole(), version }), { why: 'version' });
+  const change = work => { const raw = whole(); work(raw); return raw; };
+  for (const raw of [change(x => { x.name = ' \n'; }), change(x => { x.steps = []; }), change(x => { x.steps = Array(21).fill(x.steps[1]); }),
+    change(x => { x.steps[0] = null; }), change(x => { x.steps[0].kind = 'constructor'; }), change(x => { x.steps[0].kind = 'script'; }), change(x => { x.steps[1].mode = 'x'; }),
+    change(x => { x.steps[0].target.heading = '氏名'; }), change(x => { x.steps[0].target.type = 'password'; }), change(x => { x.steps[2].target.type = '*'; }),
+    change(x => { x.steps[2].target = { ...field }; }), change(x => { x.home = { how: 'script' }; }), change(x => { x.home.target = null; }),
+    change(x => { x.origin = 'file://'; }), change(x => { x.origin = 'https://a.invalid/'; }), change(x => { x.path = '/entry?key=1'; }),
+    change(x => { x.path = '@b.invalid/'; })]) assert.deepEqual(acceptPlan(raw), { why: 'format' }, JSON.stringify(raw));
+});
+test('what is not finished yet is kept as such; two steps never share a column', () => {
+  const raw = whole();
+  raw.steps = [{ kind: 'fill', column: 2, header: 'A', target: null }, { kind: 'fill', column: 2, header: 'B', target: null }, { kind: 'wait', mode: 'appear', text: '', seconds: null },
+    { kind: 'wait', mode: 'seconds', seconds: 999 }];
+  Object.assign(raw, { success: { text: ' ', seconds: 5 }, home: null });
+  const { steps, success, home } = acceptPlan(raw).plan;
+  assert.deepEqual(steps, [{ kind: 'fill', column: 2, header: 'A', target: null }, { kind: 'fill', column: null, header: 'B', target: null },
+    { kind: 'wait', mode: 'appear', text: '', seconds: 30 }, { kind: 'wait', mode: 'seconds', seconds: 3 }]);
+  assert.deepEqual([success, home], [null, null]);
+});
+test('the first page is one of the same site, without "?"', () => {
+  assert.equal(pageAddress('https://a.invalid', '/entry'), 'https://a.invalid/entry');
+  for (const [origin, path] of [['https://a.invalid', '/x?y=1'], ['https://a.invalid', '/x#y'], ['https://a.invalid', '.b.invalid/'], ['https://a.invalid', ':99/'],
+    ['javascript:', '/x'], ['https://a.invalid', undefined]]) assert.equal(pageAddress(origin, path), null, origin + path);
+});
+test('names are short and clean, and not given twice', () => {
+  assert.equal(cleanPlanName('  a\n\u202e b '), 'a b');
+  assert.equal(cleanPlanName('あ'.repeat(60)).length, 40);
+  assert.equal(freePlanName('', ['手順1', '手順2']), '手順3');
+  assert.deepEqual([freePlanName('申請', []), freePlanName('申請', ['申請', '申請（2）'])], ['申請', '申請（3）']);
+});
+test('words become numbers that tell them apart; none is 0', () => {
+  assert.equal(wordsNumber(''), 0);
+  assert.equal(wordsNumber('氏名'), wordsNumber('氏名'));
+  assert.equal(new Set(['氏名', '氏名※', '名氏', '登録', '検索', ' '].map(wordsNumber)).size, 6);
+  // Saved steps hold these. If this changes, the version in web-plans.mjs must change too.
+  assert.equal(wordsNumber('氏名'), 716823340627205);
+});
+test('columns are matched by name, then by number, and what only the number tells is marked', () => {
+  const of = (...list) => list.map(([column, header]) => ({ column, header })), table = (...names) => ({ width: names.length, names });
+  const at = list => list.map(x => x && (x.sure ? '' : '?') + x.at);
+  assert.deepEqual(at(matchColumns(of([1, 'A'], [2, 'B']), table('A', 'B', 'C'))), ['0', '1']);
+  assert.deepEqual(at(matchColumns(of([1, 'A'], [2, 'B']), table('B', 'C', 'A'))), ['2', '0'], 'moved');
+  assert.deepEqual(at(matchColumns(of([1, 'A'], [2, 'B']), table('X', 'A'))), ['1', null], 'its number belongs to another one by name');
+  assert.deepEqual(at(matchColumns(of([1, 'A'], [2, 'B'], [9, 'C']), table('A', 'X'))), ['0', '?1', null]);
+  assert.deepEqual(at(matchColumns(of([1, 'A'], [2, 'A']), table('A', 'A'))), ['0', '1'], 'the same name twice, at the same places');
+  assert.deepEqual(at(matchColumns(of([3, 'A']), table('A', 'A', 'B'))), ['?2'], 'a name that is there twice is no guide');
+  assert.deepEqual(at(matchColumns(of([1, null], [2, null]), { width: 2, names: null })), ['0', '1'], 'no headers on either side');
+  assert.deepEqual(at(matchColumns(of([1, 'A']), { width: 2, names: null })), ['?0']);
+  assert.deepEqual(at(matchColumns(of([1, null]), table('A'))), ['?0']);
+  assert.deepEqual(at(matchColumns(of([1, 'A'], [null, 'B']), table('A', 'B'), [0])), [null, '1'], 'a column that another step has');
+});
+test('the storage keeps each list for itself, the last used first, and survives what it cannot read', () => {
+  const storage = memory(), store = createPlanStore(storage), { plan } = acceptPlan(whole());
+  storage.setItem('other', 'x');
+  assert(store.save('a', plan, 1) && store.save('b', { ...plan, name: 'B' }, 5) && store.save('c', { ...plan, name: 'C' }, 3));
+  storage.setItem('csvbroin.web-plan.bad', '{');
+  storage.setItem('csvbroin.web-plan.old', JSON.stringify({ used: 9, plan: { ...plan, version: 0 } }));
+  assert.deepEqual(store.list().map(x => x.id), ['b', 'c', 'a']);
+  assert.deepEqual(store.get('a'), { id: 'a', used: 1, plan });
+  store.remove('b');
+  assert.deepEqual(store.list().map(x => x.id), ['c', 'a']);
+  store.clear();
+  assert.deepEqual([...storage.map.keys()], ['other']);
+  const full = createPlanStore({ ...memory(), setItem() { throw Error('full'); } });
+  assert.equal(full.save('a', plan), false);
+  const none = createPlanStore(null);
+  assert.deepEqual([none.save('a', plan), none.list(), none.size()], [false, [], 0]);
+});

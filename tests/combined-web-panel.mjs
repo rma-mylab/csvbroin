@@ -6,26 +6,27 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
+import { memory } from './memory-storage.mjs';
 
 const kit = await mkdtemp(join(tmpdir(), 'csvbroin-web-panel-'));
 after(() => rm(kit, { recursive: true, force: true }));
 const prototype = new URL('../prototype/combined-check/', import.meta.url);
 for (const name of ['web-panel.mjs', 'web-preflight.mjs', 'web-target-name.mjs', 'web-reload.mjs', 'web-workflow.mjs', 'web-results.mjs',
-  'web-values.mjs', 'workflow-adapter.mjs', 'workflow-ui.mjs'])
+  'web-values.mjs', 'web-plans.mjs', 'web-store.mjs', 'web-saved.mjs', 'workflow-adapter.mjs', 'workflow-ui.mjs'])
   await copyFile(new URL(name, prototype), join(kit, name));
 await writeFile(join(kit, 'data.mjs'), `
 const table = () => globalThis.csvbroinTestTable;
 export const setWebReplace = handler => { globalThis.csvbroinTestReplace = handler; };
 export const setWebNote = note => { globalThis.csvbroinTestNote = note; };
-export const scenarioTableView = () => ({ generation: table().generation, header: table().header,
+export const scenarioTableView = () => table() && ({ generation: table().generation, header: table().header,
   columns: table().columns.slice(), rows: table().header ? [{ values: table().names.slice() }] : [] });
 // table().list: the data rows { id, values, revision }. table().at: the one in view.
 const show = at => { if (!table().list[at]) return false; table().at = at; globalThis.csvbroinTestChanged(); return true; };
 export const webRunRows = all => table().list.slice(table().at, all ? undefined : table().at + 1).map(({ id, values, revision = 0 }, i) =>
   ({ id, number: table().at + i + 1, revision, columns: table().columns.slice(), values: values.slice() }));
-export const webRowIds = () => table().list.map(row => row.id);
+export const webRowIds = () => (table()?.list ?? []).map(row => row.id);
 export const focusWebDataCell = () => true;
-export const webRowInfo = () => ({ id: table().list[table().at].id, row: table().at + 1, rows: table().list.length, values: table().list[table().at].values.slice() });
+export const webRowInfo = () => table() && ({ id: table().list[table().at].id, row: table().at + 1, rows: table().list.length, values: table().list[table().at].values.slice() });
 export const webMoveRow = by => show(table().at + by);
 export const webShowRow = id => { const at = table().list.findIndex(row => row.id === id); return at === table().at || show(at); };
 `);
@@ -60,7 +61,7 @@ function grid(document) {
   const node = new Element(document, 'table');
   let cells = [], of = null;
   node.querySelectorAll = () => {
-    const { list, at } = globalThis.csvbroinTestTable, from = Math.floor(at / 12) * 12, key = list.slice(from, from + 12).map(row => row.id).join();
+    const { list, at } = globalThis.csvbroinTestTable ?? { list: [], at: 0 }, from = Math.floor(at / 12) * 12, key = list.slice(from, from + 12).map(row => row.id).join();
     if (of !== key) {
       of = key;
       cells = ['900', ...key.split(',')].map(row => { // 900: the header row.
@@ -74,11 +75,16 @@ function grid(document) {
   };
   return node;
 }
-async function open(data = [['SAMPLE-A', 'SAMPLE-B']]) {
+// storage: what the browser kept. url: the page in the panel's own tab. table: false for none yet.
+async function open(data = [['SAMPLE-A', 'SAMPLE-B']], { storage = memory(), url = null, table = true } = {}) {
   const ids = new Map(), listeners = new Map();
   globalThis.csvbroinTestReplace = null;
   globalThis.csvbroinTestTable = { generation: 1, header: true, columns: [17, 21], names: ['品名', '地区'],
     at: 0, list: listOf(data) };
+  if (!table) globalThis.csvbroinTestTable = null;
+  Object.defineProperty(globalThis, 'localStorage', { value: storage, configurable: true, writable: true });
+  if (url) globalThis.location = { search: '?webTab=1&webWindow=5' }; else delete globalThis.location;
+  const tab = { id: 1, status: 'complete', url }, updated = [];
   globalThis.csvbroinTestChanged = () => listeners.get('csv-changed')?.();
   let nextColumn = 30;
   const document = {
@@ -100,6 +106,7 @@ async function open(data = [['SAMPLE-A', 'SAMPLE-B']]) {
     window: { addEventListener() {} },
     Option: class { constructor(textContent, value) { Object.assign(this, { textContent, value }); } },
     chrome: {
+      tabs: { get: async () => ({ ...tab }), onUpdated: { addListener: fn => updated.push(fn) } },
       permissions: { contains: async () => true, request: async () => true, remove: async () => true, onRemoved: event() },
       runtime: { connect: () => ({
         onDisconnect: event(), onMessage: { addListener(fn) { page.receive = fn; } }, disconnect() { page.closed = true; },
@@ -113,7 +120,11 @@ async function open(data = [['SAMPLE-A', 'SAMPLE-B']]) {
               }
             if (message.action !== 'keep') page.pending = message;
           }
-          if (message.action === 'bind') reply({ kind: 'bound', origin: 'https://combo-b.csvbroin.invalid' });
+          if (message.action === 'restore') for (const { role, column, mark, clue } of message.targets) {
+            slots(role).set(column, 'saved-' + (clue.id || clue.name));
+            page.marks.set((role === 'input' ? 'inputs' : 'actions') + ':' + column, { element: clue.id, mark });
+          }
+          if (['bind', 'restore'].includes(message.action) && !page.silent) reply({ kind: 'bound', origin: page.origin ?? 'https://combo-b.csvbroin.invalid', path: '/entry' });
           if (message.action === 'cancel-pick') { page.pending = null; reply({ kind: 'pick-cancelled' }); }
           if (message.action === 'reset') reply({ kind: 'reset' });
           if (message.action === 'halt' && page.halted) reply({ kind: 'stopped', ...page.halted });
@@ -133,6 +144,7 @@ async function open(data = [['SAMPLE-A', 'SAMPLE-B']]) {
   const { scenarioTableView, webRowInfo } = await import(pathToFileURL(join(kit, 'data.mjs')).href);
   const root = document.createElement('section');
   connectWorkflowUI(root, window.csvbroinComboWorkflow, { readContext: () => ({ table: scenarioTableView(), record: webRowInfo() }) });
+  await new Promise(done => setImmediate(done)); // The panel has looked at its tab.
 
   const all = () => descendants(root);
   const button = name => all().find(x => x.tagName === 'button' && x.textContent === name);
@@ -158,14 +170,16 @@ async function open(data = [['SAMPLE-A', 'SAMPLE-B']]) {
   let current = 0; // The row the next action is about.
   const asked = [];
   const ui = {
+    storage, tab, go: async next => { Object.assign(tab, next); for (const fn of updated) fn(1, { status: tab.status }); await new Promise(done => setImmediate(done)); },
     asked, keydown: event => listeners.get('keydown')(event),
     // Another table replaces the one on screen, as the data screen does it: new column ids.
     load(rows, { header = true, edited = false } = {}) {
       const install = () => {
-        globalThis.csvbroinTestTable = { generation: globalThis.csvbroinTestTable.generation + 1, header,
+        globalThis.csvbroinTestTable = { generation: (globalThis.csvbroinTestTable?.generation ?? 0) + 1, header,
           columns: rows[0].map(() => ++nextColumn), names: rows[0], at: 0, list: listOf(rows.slice(header ? 1 : 0)) };
         listeners.get('csv-changed')();
       };
+      if (!globalThis.csvbroinTestTable) return install(); // As the data screen does it.
       (globalThis.csvbroinTestReplace ?? (next => next.install()))({ values: rows, header, edited, install,
         ask: action => asked.push(action) });
     },
@@ -1637,14 +1651,14 @@ test('while the text that tells a success is waited for, it and the seconds left
   let text = status.textContent;
   Object.defineProperty(status, 'textContent', { get: () => text, set: next => { text = next; spoken.push(next); } });
   for (const left of [18, 17, 16]) ui.reply({ kind: 'progress', step: 2, waiting: 'mark', left });
-  assert.equal(waiting(ui), '登録の結果を待っています。「受付番号」が出れば次へ進みます。｜あと16秒');
+  assert.equal(waiting(ui), '登録の結果を待っています。「受付番号」が出れば次へ進みます。｜あと最大16秒');
   assert.equal(spoken.length, 1);
   ui.reply({ kind: 'progress', step: 2, waiting: 'load' });
   assert.equal(waiting(ui), '登録の結果を待っています。「受付番号」が出れば次へ進みます。｜ページの読み込み中です（残り16秒。この間は数えません）');
   ui.reply({ kind: 'progress', step: 2, waiting: 'page' });
   assert.match(waiting(ui), /ページの応答を待っています（残り16秒/);
   ui.reply({ kind: 'progress', step: 2, waiting: 'stale', left: 15 });
-  assert.match(waiting(ui), /が新しく出れば次へ進みます。｜あと15秒$/);
+  assert.match(waiting(ui), /が新しく出れば次へ進みます。｜あと最大15秒$/);
   ui.reply({ kind: 'filled', position: 1, changed: 0, success: true });
   assert.equal(waiting(ui), '', 'gone as soon as the next row begins');
   ui.reply({ kind: 'progress', step: 2, waiting: 'mark', left: 30 });
@@ -1671,7 +1685,7 @@ test('a wait step shows what it waits for in the same place', async () => {
   review(ui);
   ui.$('webStart').onclick();
   ui.reply({ kind: 'progress', step: 2, waiting: 'text', left: 12 });
-  assert.equal(waiting(ui), '「完了」が出るのを待っています。｜あと12秒');
+  assert.equal(waiting(ui), '「完了」が出るのを待っています。｜あと最大12秒');
   ui.reply({ kind: 'progress', step: 3, waiting: 'load' });
   assert.equal(waiting(ui), '', 'another step that only waits for the page');
   ui.reply({ kind: 'progress', step: 3, waiting: 'seconds', left: 3 });
@@ -1723,4 +1737,186 @@ test('a double is refused with its reason', async () => {
   assert.match(ui.status(), /1つに決められません/);
   ui.choose('field');
   assert.equal(ui.list().length, 1);
+});
+
+// ---- Saved steps (#51 C-2) ----
+const site = 'https://combo-b.csvbroin.invalid';
+const clueFor = (role, id) => ({ role, type: role === 'input' ? 'text' : 'BUTTON:submit', id, name: '', label: role === 'input' ? 0 : 5 });
+const kept = storage => [...storage.map].map(([key, text]) => ({ key, ...JSON.parse(text) }));
+const savedRows = ui => ui.$('webSavedList').children.map(item => ({ name: item.children[0].textContent.replace(/　.*/, ''),
+  press: text => { const found = item.children[1].children.find(x => x.textContent === text); assert.equal(found.disabled, false, text); found.onclick(); } }));
+const wait = () => new Promise(done => setImmediate(done));
+// Two inputs, a wait and a button, with a text for a success.
+async function build(storage = memory(), data) {
+  const ui = await open(data, { storage });
+  ui.add('fill', 0);
+  ui.choose('a', 'text', { clue: clueFor('input', 'a') });
+  ui.add('fill', 1);
+  ui.choose('b', 'text', { clue: clueFor('input', 'b') });
+  ui.add('click');
+  ui.choose('go', undefined, { shape: 'button', name: '登録する', clue: clueFor('click', 'go') });
+  ui.$('webMark').value = '受付';
+  ui.$('webMark').oninput();
+  return ui;
+}
+test('steps are saved with every change, without values or the names shown on screen', async () => {
+  const ui = await open();
+  ui.add('fill', 0);
+  assert.equal(ui.storage.map.size, 0, 'nothing before a target is chosen');
+  const full = await build(), [{ plan }] = kept(full.storage);
+  assert.equal(full.storage.map.size, 1, 'one entry, changed in place');
+  assert.deepEqual(plan, { format: 'csvbroin-web-plan', version: 1, name: '手順1', origin: site, path: '/entry', steps: [
+    { kind: 'fill', column: 1, header: '品名', target: clueFor('input', 'a') }, { kind: 'fill', column: 2, header: '地区', target: clueFor('input', 'b') },
+    { kind: 'click', target: clueFor('click', 'go') }], success: { text: '受付', seconds: 30 }, home: null });
+  assert(!/SAMPLE|登録する/.test([...full.storage.map.values()].join()));
+  assert.match(full.$('webSavedTitle').textContent, /^手順「手順1」（自動で保存しています）$/);
+  full.select(1);
+  full.column(0); // The two swap.
+  assert.deepEqual(kept(full.storage)[0].plan.steps.map(x => x.header), ['地区', '品名', undefined]);
+  full.remove();
+  assert.equal(kept(full.storage)[0].plan.steps.length, 2);
+  full.$('webSavedName').value = ' 申請の登録 ';
+  full.$('webSavedName').oninput();
+  assert.equal(kept(full.storage)[0].plan.name, '申請の登録');
+  // Losing the page loses nothing that is saved.
+  const before = kept(full.storage)[0].plan;
+  full.reply({ kind: 'end', code: 'context' });
+  assert.deepEqual(kept(full.storage)[0].plan, before);
+});
+test('the steps used last open with the panel, before any table; nothing runs, and only what is missing needs a choice', async () => {
+  const { storage } = await build(), ui = await open(undefined, { storage, url: site + '/entry?key=SECRET', table: false });
+  assert.deepEqual(ui.page.sent, [{ action: 'restore', origin: site, path: '/entry', targets: ui.page.sent[0].targets }]);
+  assert.deepEqual(ui.page.sent[0].targets.map(({ role, mark, clue }) => [role, mark, clue.id]), [['input', 1, 'a'], ['input', 2, 'b'], ['click', 3, 'go']]);
+  ui.reply({ kind: 'place', at: 'page', missing: [2], named: [{ mark: 1, shape: 'input', name: '氏名' }, { mark: 3, shape: 'button', name: '登録する' }] });
+  assert.match(ui.status(), /^保存した手順「手順1」を開きました。手順2の対象は、このページにありません。.*CSVを読み込むと、実行できます。$/);
+  assert.deepEqual(ui.list(), ['入力｜印1：入力欄「氏名」 ← 列を選択', '入力｜印2：入力欄（このページにはありません） ← 列を選択', 'クリック｜印3：ボタン「登録する」']);
+  assert.equal(ui.$('webMark').value, '受付');
+  assert.match(ui.text(), /CSVを読み込むと、実行できます。/);
+  // The columns are in another order. They are found by their names.
+  ui.load([['地区', 'ほか', '品名'], ['X', 'Y', 'Z']]);
+  assert.deepEqual(ui.list().map(x => x.split(' ← ')[1]), ['C列：品名', 'A列：地区', undefined]);
+  ui.reply({ kind: 'place', at: 'page', missing: [] });
+  review(ui);
+  assert.deepEqual(ui.prepared(), ['saved-a=Z', 'saved-b=X', 'click:saved-go']);
+  assert.doesNotMatch(sheet(ui), /番号で合わせました/);
+  assert(!ui.page.sent.some(x => x.action === 'fill'), 'never started by itself');
+  assert.equal(storage.map.size, 1);
+  assert.deepEqual(kept(storage)[0].plan.steps.map(x => x.column), [3, 1, undefined]);
+});
+test('a column found only by its number is told before the run, and becomes the right one with the start', async () => {
+  const { storage } = await build(), ui = await open([['P', 'Q']], { storage, url: site + '/entry', table: false });
+  ui.load([['品名', '別の見出し'], ['P', 'Q']]);
+  review(ui);
+  assert.match(sheet(ui), /CSVの見出し名が合わず、列の番号で合わせました：手順2。入る値が正しいか確かめてください。/);
+  assert.equal(kept(storage)[0].plan.steps[1].header, '地区', 'not taken over by only loading a table');
+  ui.$('webStart').onclick();
+  ui.reply({ kind: 'filled', position: 1, changed: 0 });
+  assert.equal(kept(storage)[0].plan.steps[1].header, '別の見出し');
+  // Too few columns: that step waits for a choice. The next table may have it again.
+  const few = await open(undefined, { storage: (await build()).storage, url: site + '/entry', table: false });
+  few.load([['品名'], ['P']]);
+  assert.deepEqual(few.list().map(x => x.split(' ← ')[1]), ['A列：品名', '列を選択', undefined]);
+  few.load([['品名', '地区'], ['P', 'Q']]);
+  few.answer('Keep');
+  assert.deepEqual(few.list().map(x => x.split(' ← ')[1]), ['A列：品名', 'B列：地区', undefined]);
+});
+test('other sites, a list that is begun, and steps that were put away are left alone', async () => {
+  const { storage } = await build();
+  const other = await open(undefined, { storage, url: 'https://other.invalid/' });
+  assert.deepEqual(other.page.sent, []);
+  assert.equal(savedRows(other).length, 0);
+  assert.match(other.$('webSavedRest').textContent, /ほかのサイトの手順：1件/);
+  await other.go({ url: site + '/entry', status: 'loading' });
+  assert.deepEqual(other.page.sent, [], 'not while it loads');
+  await other.go({ status: 'complete' });
+  assert.equal(other.page.sent[0].action, 'restore', 'the tab came to the site');
+  other.$('webSavedNew').onclick();
+  assert.deepEqual(other.list(), []);
+  assert.equal(other.$('webMark').value, '');
+  await other.go({});
+  assert.equal(other.page.sent.filter(x => x.action === 'restore').length, 1, 'put away: not opened again by itself');
+  assert.equal(kept(storage)[0].plan.steps.length, 3, 'and still saved');
+  other.load([['品名', '地区'], ['1', '2']]);
+  other.add('fill');
+  other.choose('new', 'text', { clue: clueFor('input', 'new') });
+  assert.deepEqual(kept(storage).map(x => [x.plan.name, x.plan.steps.length]), [['手順1', 3], ['手順2', 1]]);
+  savedRows(other).find(x => x.name === '手順1').press('開く');
+  assert.equal(other.list().length, 3, 'another one can be opened over it');
+  assert.equal(kept(storage).find(x => x.plan.name === '手順2').plan.steps.length, 1);
+  const begun = await open(undefined, { storage });
+  begun.add('click');
+  assert.equal(begun.rows().length, 1);
+});
+test('steps of one site are never saved over those of another', async () => {
+  const ui = await build();
+  ui.reply({ kind: 'end', code: 'context' });
+  ui.page.origin = 'https://other.invalid';
+  ui.select(0);
+  ui.press(ui.rows()[0].pick);
+  ui.point('x', 'text', { clue: clueFor('input', 'x') });
+  const plans = kept(ui.storage).map(x => x.plan);
+  assert.deepEqual(plans.map(x => [x.origin, x.steps.map(step => step.target?.id ?? null)]), [[site, ['a', 'b', 'go']], ['https://other.invalid', ['x', null, null]]]);
+});
+test('one or all can be deleted, and put back', async () => {
+  const ui = await build(), before = kept(ui.storage);
+  ui.reply({ kind: 'end', code: 'context' });
+  savedRows(ui)[0].press('削除');
+  assert.equal(ui.storage.map.size, 0);
+  assert.deepEqual(ui.list(), [], 'steps on screen would be saved again');
+  assert.equal(ui.$('webSavedUndo').hidden, false);
+  ui.$('webSavedUndo').onclick();
+  assert.deepEqual(kept(ui.storage), before);
+  ui.storage.setItem('csvbroin.web-plan.broken', '{');
+  ui.$('webSavedClear').onclick();
+  assert.equal(ui.storage.map.size, 0);
+  assert.match(ui.$('webSavedNote').textContent, /1件の手順|削除しました/);
+});
+test('a file brings the same steps back; a bad one changes nothing', async () => {
+  const ui = await build(), files = [];
+  ui.reply({ kind: 'end', code: 'context' });
+  const { createObjectURL } = URL;
+  URL.createObjectURL = blob => { files.push(blob); return 'blob:x'; };
+  const { createElement } = document;
+  document.createElement = tag => Object.assign(createElement(tag), { click() {} });
+  try { savedRows(ui)[0].press('書き出す'); } finally { URL.createObjectURL = createObjectURL; document.createElement = createElement; }
+  assert.match(ui.$('webSavedNote').textContent, /CSVの値は入りません/);
+  const text = await files[0].text();
+  assert.deepEqual(JSON.parse(text), kept(ui.storage)[0].plan);
+  const next = await open(undefined, { url: site + '/entry' });
+  const give = async body => { await next.$('webSavedFile').onchange({ target: { files: [{ size: body.length, text: async () => body }], value: 'x' } }); await wait(); };
+  for (const bad of ['', '{', 'null', text.replace('"fill"', '"script"')]) {
+    await give(bad);
+    assert.match(next.$('webSavedNote').textContent, /読み込めません/);
+  }
+  await give(text.replace('"version": 1', '"version": 2'));
+  assert.match(next.$('webSavedNote').textContent, /使えない形式/);
+  assert.deepEqual([next.storage.map.size, next.page.sent.length], [0, 0]);
+  await give(text);
+  assert.equal(next.page.sent[0].action, 'restore');
+  assert.deepEqual(next.list().length, 3);
+  assert(!next.page.sent.some(x => ['workflow', 'fill'].includes(x.action)), 'never run by itself');
+  await give(text.replaceAll(site, 'https://other.invalid'));
+  assert.match(next.$('webSavedNote').textContent, /別のサイトの手順です/);
+  assert.equal(next.storage.map.size, 2);
+});
+test('the way back is saved and used again; a page that cannot be reached keeps the steps', async () => {
+  const ui = await build(memory(), [['1', '2'], ['3', '4']]);
+  review(ui);
+  ui.$('webStart').onclick();
+  ui.reply({ kind: 'filled', position: 1, changed: 0, success: true });
+  ui.reply({ kind: 'place', at: 'page', missing: [1, 2] });
+  ui.$('webReturnOpen').onclick();
+  ui.reply({ kind: 'home' });
+  assert.deepEqual(kept(ui.storage)[0].plan.home, { how: 'open' });
+  const next = await open(undefined, { storage: ui.storage, url: site + '/entry' });
+  next.reply({ kind: 'place', at: 'page', missing: [] });
+  review(next);
+  assert.deepEqual(next.page.sent.findLast(x => x.action === 'workflow').home, { how: 'open' });
+  const lost = await open(undefined, { storage: ui.storage, url: 'https://other.invalid/' });
+  lost.page.silent = true;
+  await lost.go({ url: site + '/entry' });
+  lost.reply({ kind: 'end', code: 'connection' });
+  assert.match(lost.status(), /は開きましたが、ページにつながりませんでした/);
+  assert.equal(lost.list().length, 3);
+  assert.equal(kept(lost.storage)[0].plan.steps.filter(x => x.target).length, 3);
 });
