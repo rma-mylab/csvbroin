@@ -26,9 +26,9 @@ test('other fields take the text as it is; the judgement is left to the site', (
 });
 
 test('only the listed words turn a checkbox on or off', () => {
-  for (const text of ['1', '１', 'はい', '○', '〇', '◯', ' 1 ']) assert.equal(switchValue(text), true, text);
-  for (const text of ['0', '０', 'いいえ', '']) assert.equal(switchValue(text), false, text);
-  for (const text of ['×', '✓', '●', 'ON', 'TRUE', 'true', 'yes', 'ハイ', 'あり', '2', '01', ' ', '\u3000']) assert.equal(switchValue(text), null, text);
+  for (const text of ['1', '１', 'はい', '○', '〇', '◯', ' 1 ', 'TRUE', 'true', 'True', 'ＴＲＵＥ', ' ｔｒｕｅ ']) assert.equal(switchValue(text), true, text);
+  for (const text of ['0', '０', 'いいえ', '', 'FALSE', 'false', 'False', 'ＦＡＬＳＥ']) assert.equal(switchValue(text), false, text);
+  for (const text of ['×', '✓', '●', 'ON', 'T', 'TRUE1', 'yes', 'ハイ', 'あり', '2', '01', ' ', '\u3000']) assert.equal(switchValue(text), null, text);
 });
 
 test('the value inside comes first, then the words; what is there twice is not chosen', () => {

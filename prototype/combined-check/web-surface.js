@@ -3,8 +3,9 @@
   globalThis.csvbroinComboWebSurface = true;
   /* COMBO_PURE_MODULES */
   // ---- Finding a target by its clues ----
-  // The worker keeps the clues { role, type, id, name, label, form } and sends them with every
-  // command, so an element that was built again, or is on the next page, is found again.
+  // The worker keeps the clues { role, type, id, name, label, form, heading, buttons, place } and
+  // sends them with every command, so an element that was built again, or is on the next page, is
+  // found again. DESIGN.md tells what each one means, in which order they count, and what stops.
   function typeOf(el, role) {
     if (role === 'scroll') return el.tagName;
     // Links and buttons that send a form are ordinary click targets; reset buttons are not.
@@ -47,40 +48,122 @@
   // its own, so ids are not used. Its first button stands for the group.
   const formKey = form => !form ? '' : form.getAttribute('id') ? '#' + form.getAttribute('id') :
     form.getAttribute('name') ? '@' + form.getAttribute('name') : '?';
-  function groupOf({ name, form }) {
+  function groupOf({ name, form, buttons }, view, others) {
     const groups = new Map();
-    for (const el of document.getElementsByName(name)) if (typeOf(el, 'input') === 'radio' && formKey(el.form) === form)
-      groups.set(el.form, [...(groups.get(el.form) ?? []), el]);
-    if (groups.size !== 1) return { why: groups.size ? 'many' : 'missing' };
-    const [options] = groups.values(), found = { el: options[0], options };
+    for (const el of document.getElementsByName(name)) if (typeOf(el, 'input') === 'radio') groups.set(el.form, [...(groups.get(el.form) ?? []), el]);
+    const all = [...groups.values()], keyOf = options => formKey(options[0].form);
+    let own = all.filter(options => keyOf(options) === form), moved = false;
+    if (!own.length && form.startsWith('#')) {
+      // The form may have got another id. Then no other group of this name may be on the page.
+      const rest = all.filter(options => !others.some(other => other.type === 'radio' && other.name === name && other.form === keyOf(options)));
+      if (rest.some(options => keyOf(options).startsWith('#') && view.buttonsOf(options[0]) === buttons)) own = rest;
+      moved = true;
+    }
+    if (own.length !== 1) return { why: own.length ? 'many' : 'missing' };
+    const [options] = own, found = { el: options[0], options, words: wordsOf(options, view), moved };
     return options.some(option => usable(option, 'input')) ? found : { ...found, why: 'blocked' };
   }
-  // What is written beside a radio button: its label. Text that is only near it is not taken,
-  // because it cannot be told to which of two buttons it belongs.
-  function wordsOf(option) {
-    const all = Array.from(option.labels ?? [], label => foldText(plainText(label).join(''))).filter(Boolean);
-    return new Set(all).size === 1 ? all[0] : '';
+  // What is written beside each radio button of a group: its label. Where no button has one, the
+  // text next to it, if the same rule tells for the whole group which text belongs to which.
+  function wordsOf(options, view) {
+    const bound = new Map(options.map(option => {
+      const all = new Set(Array.from(option.labels ?? [], label => foldText(plainText(label).join(''))).filter(Boolean));
+      return [option, all.size === 1 ? [...all][0] : all.size ? null : ''];
+    }));
+    const own = [...bound.values()].some(words => words !== '') ? bound : view.reader().wordsBeside(options) ?? bound;
+    return option => own.get(option) ?? '';
   }
   // Buttons and links without an id: of the same kind, with exactly the same words. Those that
   // are not shown count too, so that another one is never taken for the chosen one.
   const worded = (type, label) => Array.from(document.querySelectorAll(type.split(':')[0].toLowerCase()))
     .filter(el => typeOf(el, 'click') === type && captionOf(el) === label);
-  // One element, or why there is none. Never a guess by place or likeness.
-  // For a group of radio buttons also its options.
-  function resolve(clue) {
-    const { role, type, id, name, label } = clue;
-    if (type === 'radio') return groupOf(clue);
-    const found = id ? document.querySelectorAll('#' + CSS.escape(id)) : name ?
+  // One look at the page, for as many targets as are looked for at once. What it reads is read
+  // only when a target needs it, and only once. Never kept after the page could have changed.
+  function pageView() {
+    const once = make => { let made; return () => (made ??= { it: make() }).it; };
+    const fields = once(() => Array.from(document.querySelectorAll('input,select,textarea')).filter(isField));
+    const reader = once(() => createPageReader(fields(), id => document.getElementById(id)));
+    const pressable = once(() => Array.from(document.querySelectorAll('button,input')).filter(el => typeOf(el, 'click')));
+    const groups = once(() => {
+      const all = new Map();
+      for (const el of pressable()) {
+        const form = el.form ?? null;
+        if (all.has(form)) all.get(form).push(el); else all.set(form, [el]);
+      }
+      return new Map([...all].map(([form, list]) => {
+        const sends = list.filter(el => el.type === 'submit');
+        return [form, numberOf([...new Set((sends.length ? sends : list).map(captionOf))].sort().join('\n'))];
+      }));
+    });
+    const page = once(() => numberOf([document.title ?? '', pressable().filter(el => el.type === 'submit').map(captionOf).join('\n'),
+      reader().makeOf(document.body)].join('\n\n')));
+    const alike = type => fields().filter(el => typeOf(el, 'input') === type);
+    return { reader, alike,
+      // What the buttons of the same form say, as a number: those that send it, or else all. It
+      // tells a form to search from one to register where the fields are called the same.
+      buttonsOf: el => groups().get(el.form ?? null) ?? 0,
+      placeOf(el, type) {
+        const all = alike(type);
+        return { at: all.indexOf(el) + 1, of: all.length, page: page() };
+      },
+      // Only while every field of the page, and what is written between them, is as it was.
+      at(place, type) {
+        const all = alike(type);
+        return all.length === place.of && page() === place.page ? all[place.at - 1] : undefined;
+      } };
+  }
+  const among = (all, fits) => {
+    const good = all.filter(fits);
+    return good.length ? all.length > 1 ? { why: 'many' } : { el: good[0] } : { why: 'missing' };
+  };
+  // A field that is not found by its id: by the same name if it has one, and by its heading, or
+  // else its place. Another page may have a field that is called the same, so that the buttons
+  // of its form must be the same too.
+  function fieldAway({ type, id, name, heading, buttons, place }, view, others) {
+    const theirs = el => Boolean(id) && others.some(other => other.id && other.id === el.id);
+    const all = view.alike(type).filter(el => (!name || el.getAttribute('name') === name) && !theirs(el));
+    const called = el => view.reader().headingOf(el) === heading;
+    if (heading) return among(name && type !== 'checkbox' ? all : all.filter(called), el => called(el) && view.buttonsOf(el) === buttons);
+    const el = place && view.at(place, type);
+    if (!el || !all.includes(el)) return { why: 'missing' };
+    return name && all.length > 1 ? { why: 'many' } : { el, placed: !name };
+  }
+  // A button or link with an id that is not there: the same kind and words, beside the same buttons.
+  function buttonAway({ type, label, buttons }, view, others) {
+    const found = among(worded(type, label).filter(el => !others.some(other => other.id && other.id === el.id)), el => view.buttonsOf(el) === buttons);
+    return found.why === 'many' ? { ...found, loose: true } : found; // They may be on another page than the target.
+  }
+  // One element, or why there is none. Never a guess by likeness. For a group of radio buttons
+  // also its options and their words. moved: it has another id now. placed: by its place only.
+  function resolve(clue, view = pageView()) {
+    const { role, type, id, name, label } = clue, others = live?.targets.filter(other => other.mark !== clue.mark) ?? [];
+    if (role === 'input' && type === 'radio') return groupOf(clue, view, others);
+    let found = id ? document.querySelectorAll('#' + CSS.escape(id)) : name && !clue.heading ?
       // Many sites put a hidden field of the same name beside a checkbox.
       type === 'checkbox' ? Array.from(document.getElementsByName(name)).filter(el => typeOf(el, role) === type) : document.getElementsByName(name) :
-      role === 'click' && label ? worded(type, label) : [];
+      role === 'click' && label ? worded(type, label) : [], extra = {};
+    if (!found.length && (role === 'input' ? id || !name || clue.heading : role === 'click' && id && label)) {
+      const { el, placed, ...none } = (role === 'input' ? fieldAway : buttonAway)(clue, view, others);
+      if (!el) return none;
+      found = [el];
+      extra = { ...(id ? { moved: true } : {}), ...(placed ? { placed } : {}) };
+    }
     if (found.length !== 1) return { why: found.length ? 'many' : 'missing' };
     const el = found[0];
     if (typeOf(el, role) !== type || (role === 'click' && captionOf(el) !== label)) return { why: 'changed' };
-    return usable(el, role) ? { el } : { el, why: 'blocked' };
+    return usable(el, role) ? { el, ...extra } : { el, ...extra, why: 'blocked' };
   }
-  // The clues of an element the user points at, or null if it cannot be a target.
-  function cluesOf(node, role) {
+  // A field that is found by its place, after this page wrote into it: what the page shows
+  // beside it may be different now. It is still the same one as long as it is in the page.
+  function again(clue, el) {
+    const found = resolve(clue);
+    return found.why === 'missing' && clue.place && el?.isConnected && typeOf(el, 'input') === clue.type ? { el } : found;
+  }
+  // Whether a target is looked for by its place only, here or wherever it is.
+  const byPlace = (clue, found) => Boolean(found.placed || (clue?.place && !clue.id && !clue.name));
+  // The clues of an element the user points at, null if it cannot be a target, or only why if
+  // there are several that cannot be told apart.
+  function cluesOf(node, role, view = pageView()) {
     let el = role === 'click' ? node?.closest('button,input[type=button],input[type=submit],a') : node;
     if (role === 'input' && node && !typeOf(node, role)) {
       const { control } = node.closest('label') ?? {};
@@ -89,10 +172,19 @@
     if (!(el instanceof HTMLElement)) return null;
     const type = typeOf(el, role), radio = type === 'radio', id = radio ? '' : el.id, name = role === 'input' ? el.getAttribute('name') ?? '' : '';
     const label = role === 'click' ? captionOf(el) : '';
-    if (!type || (!id && !name && !label)) return null;
-    const clue = { role, type, id, name, label, ...(radio ? { form: formKey(el.form) } : {}) };
-    const now = resolve(clue);
-    if (now.why || (radio ? !now.options.includes(el) || !now.options.some(wordsOf) : now.el !== el)) return null;
+    if (!type || (role === 'input' ? radio && !name : !id && !label)) return null;
+    const clue = { role, type, id, name, label, ...(radio ? { form: formKey(el.form), buttons: view.buttonsOf(el) } : {}) };
+    // A name that only one field has is enough, as is the text of a button without an id.
+    const twice = type === 'checkbox' && !id && name && view.alike(type).filter(other => other.getAttribute('name') === name).length > 1;
+    if (role === 'click' && id) clue.buttons = view.buttonsOf(el);
+    if (role === 'input' && !radio && (id || !name || twice)) {
+      const heading = view.reader().headingOf(el);
+      if (!heading && twice) return { why: 'many' };
+      Object.assign(clue, { heading, buttons: view.buttonsOf(el) }, heading ? {} : { place: view.placeOf(el, type) });
+    }
+    const now = resolve(clue, view);
+    if (now.why === 'many') return { why: 'many' };
+    if (now.why || (radio ? !now.options.includes(el) || !now.options.some(now.words) : now.el !== el)) return null;
     return { el: now.el, faces: facesOf(now), clue };
   }
   // Where a target is seen on the page: for a group of radio buttons, all of them.
@@ -188,11 +280,12 @@
   // marks on what is there, and tells which numbers are not on this page.
   function refresh(s) {
     if (s !== live) return;
-    const found = s.targets.map(target => ({ mark: target.mark, ...resolve(target) }));
-    const missing = found.filter(x => x.why === 'missing' || x.why === 'changed').map(x => x.mark).sort((a, b) => a - b);
-    if (missing.join() !== s.missing) {
-      s.missing = missing.join();
-      answer(s, null, 'present', { missing });
+    const view = pageView(), found = s.targets.map(target => ({ mark: target.mark, placed: byPlace(target, {}), ...resolve(target, view) }));
+    const marksOf = list => list.map(x => x.mark).sort((a, b) => a - b);
+    const missing = marksOf(found.filter(x => x.why === 'missing' || x.why === 'changed' || x.loose)), placed = marksOf(found.filter(x => x.placed));
+    if (missing.join() + '/' + placed.join() !== s.told) {
+      s.told = missing.join() + '/' + placed.join();
+      answer(s, null, 'present', { missing, ...(placed.length ? { placed } : {}) });
     }
     if (s.marksOff) return;
     const drawn = found.filter(x => x.el).map(x => ({ el: x.el, mark: x.mark, faces: facesOf(x) }));
@@ -249,10 +342,14 @@
       finally { shield.style.pointerEvents = 'auto'; }
     };
     const options = { capture: true, signal: s.pick.signal };
+    // Moving over one element asks for it once; the click itself always looks again.
+    let over = { node: null, role: null, at: 0, selected: null };
     window.addEventListener('pointermove', event => {
       if (event.buttons === 0) down = false; // Let go outside the window.
-      const selected = s.choice ? cluesOf(under(event), s.choice.role) : null;
-      if (!selected) { outline.style.display = 'none'; return; }
+      const node = s.choice ? under(event) : null, role = s.choice?.role, now = performance.now();
+      if (node !== over.node || role !== over.role || now - over.at > 500) over = { node, role, at: now, selected: node && cluesOf(node, role) };
+      const { selected } = over;
+      if (!selected?.el) { outline.style.display = 'none'; return; }
       const r = areaOf(selected.faces);
       Object.assign(outline.style, { display: 'block', left: r.left + 'px', top: r.top + 'px',
         width: r.width + 'px', height: r.height + 'px' });
@@ -266,15 +363,20 @@
         // The second half of a double click chooses nothing for the step that comes next.
         if (name !== 'click' || !event.isTrusted || event.button !== 0 || event.target !== shield || event.detail > 1) return;
         if (!s.choice) return;
-        const m = s.choice, chosen = cluesOf(under(event), m.role);
+        const m = s.choice, view = pageView(), chosen = cluesOf(under(event), m.role, view);
         s.choice = null;
         quiet();
         hold();
         // The same number is the target being replaced. A scroll may share its element.
-        const taken = chosen && m.role !== 'scroll' && s.targets.some(other => other.mark !== m.mark &&
-          other.role !== 'scroll' && resolve(other).el === chosen.el);
-        if (!chosen || taken) return answer(s, m, 'rejected');
+        // One of another page that is only called the same is not this one.
+        const taken = chosen?.el && m.role !== 'scroll' && s.targets.some(other => {
+          if (other.mark === m.mark || other.role === 'scroll') return false;
+          const { el, moved } = resolve(other, view);
+          return el === chosen.el && !moved;
+        });
+        if (!chosen?.el || taken) return answer(s, m, 'rejected', chosen?.why ? { why: chosen.why } : {});
         const shown = describeTarget(chosen.el, m.role);
+        if (!shown.name && m.role === 'input') shown.name = cleanTargetName(view.reader().headingOf(chosen.el));
         answer(s, m, 'mapped', { field: m.role === 'input' ? chosen.clue.type : m.role,
           shape: shown.shape, ...(shown.name ? { name: shown.name } : {}), clue: chosen.clue });
       }, options);
@@ -303,10 +405,10 @@
   }
   // ---- Values ----
   // Finds the choice a cell means among those that are offered now. Null for other fields.
-  function finderOf({ el, options }, type) {
+  function finderOf({ el, options, words }, type) {
     const open = option => !option.matches(':disabled');
     return type === 'select' ? choiceFinder(Array.from(el.options).filter(open).map(option => ({ option, value: option.value, words: foldText(option.label) }))) :
-      type === 'radio' ? choiceFinder(options.filter(open).map(option => ({ option, words: wordsOf(option) }))) : null;
+      type === 'radio' ? choiceFinder(options.filter(open).map(option => ({ option, words: words(option) }))) : null;
   }
   // What a field of this kind makes of a text. The browser empties it if it does not take it.
   let sample = null;
@@ -339,18 +441,18 @@
   // What a field holds, as one text. Two choices of a list may have the same value inside.
   const choiceState = (el, option) => Array.from(el.options).filter(other => other.value === option.value).length > 1 ?
     option.value + '\n' + foldText(option.label) : option.value;
-  function stateOf({ el, options }, type) {
+  function stateOf({ el, options, words }, type) {
     if (type === 'checkbox') return el.checked ? 'on' : '';
     if (type === 'radio') {
       const on = options.find(option => option.checked);
-      return on ? 'on:' + wordsOf(on) : '';
+      return on ? 'on:' + words(on) : '';
     }
     const chosen = type === 'select' ? el.options[el.selectedIndex] : null;
     return chosen ? choiceState(el, chosen) : el.value;
   }
   // What it will hold once it has what is aimed at.
-  const goalOf = ({ el }, type, { text, on, option }) => type === 'checkbox' ? (on ? 'on' : '') :
-    type === 'radio' ? 'on:' + wordsOf(option) : type === 'select' ? choiceState(el, option) : text;
+  const goalOf = ({ el, words }, type, { text, on, option }) => type === 'checkbox' ? (on ? 'on' : '') :
+    type === 'radio' ? 'on:' + words(option) : type === 'select' ? choiceState(el, option) : text;
   function goalFor(found, type, value) {
     const aimed = aim(found, type, value);
     return aimed && goalOf(found, type, aimed);
@@ -373,7 +475,7 @@
   // something else now) is not judged. After a click the page may empty its form.
   function intact(s) {
     for (const [mark, entry] of s.written) {
-      const found = resolve(entry.target), { type } = entry.target;
+      const found = again(entry.target, entry.el), { type } = entry.target;
       if (!found.el) continue;
       // Written on a former page, and not on this one until now.
       if (entry.value === undefined) entry.value = entry.before = goalFor(found, type, entry.raw);
@@ -390,13 +492,14 @@
   // told: filled is the step that does not fit when they are (0: none), if it differs.
   // worded: the rows for which a choice of a list is found by its words, by place only.
   function check(s, m) {
-    const later = [], blocked = [], here = [], bad = [], holds = [];
+    const later = [], blocked = [], here = [], bad = [], holds = [], placed = [], view = pageView();
     let first = true, away = false;
     for (const [index, op] of m.steps.entries()) {
       if (!op.target) continue;
-      const step = index + 1, { target: { type } } = op, found = resolve(op.target), { why } = found;
-      const absent = why === 'missing' || why === 'changed';
-      if (why === 'many' || (first && absent && !m.home)) return answer(s, m, 'refused', { code: 'target', step, why });
+      const step = index + 1, { target: { type } } = op, found = resolve(op.target, view), { why } = found;
+      const absent = why === 'missing' || why === 'changed' || (Boolean(found.loose) && !first);
+      if (byPlace(op.target, found)) placed.push(step);
+      if ((why === 'many' && !absent) || (first && absent && !m.home)) return answer(s, m, 'refused', { code: 'target', step, why });
       away ||= first && absent;
       first = false;
       if (why === 'blocked') blocked.push(step);
@@ -424,7 +527,7 @@
     }
     if (bad.length === m.rows && bad.every(x => x.filled !== 0)) return answer(s, m, 'refused', { code: 'value', ...bad[0] });
     const worded = here.filter(({ rows }) => rows.length).map(({ step, rows }) => ({ step, rows }));
-    answer(s, m, 'checked', { overwrite: holds.length, ...(holds.length ? { holds } : {}), later, blocked, ...(bad.length ? { bad } : {}), ...(away ? { away } : {}), ...(worded.length ? { worded } : {}),
+    answer(s, m, 'checked', { overwrite: holds.length, ...(holds.length ? { holds } : {}), later, blocked, ...(bad.length ? { bad } : {}), ...(away ? { away } : {}), ...(worded.length ? { worded } : {}), ...(placed.length ? { placed } : {}),
       ...(m.mark && showsText(m.mark) ? { shown: true } : {}) });
   }
   // Lets queued page work run. Chrome runs the timers of a background tab at most once a
@@ -562,8 +665,8 @@
   function heldWait(s, { fields, must }) {
     let off = null;
     return spent => {
-      const found = fields.map(field => {
-        const { target: { type }, value } = field, now = resolve(field.target), el = now.el;
+      const view = pageView(), found = fields.map(field => {
+        const { target: { type }, value } = field, now = resolve(field.target, view), el = now.el;
         const goal = el ? goalFor(now, type, value) : undefined, state = el ? stateOf(now, type) : undefined;
         return { ...field, el, goal, off: state !== goal && (goal === null || isPressed(type) || unformatted(state) !== unformatted(goal)) };
       });
@@ -660,7 +763,7 @@
       } finally { watch.abort(); }
       return done();
     }
-    const entry = { target, value: goalOf(found, type, aimed), before: stateOf(found, type) };
+    const entry = { target, el, value: goalOf(found, type, aimed), before: stateOf(found, type) };
     s.written.set(target.mark, entry);
     if (isPressed(type)) {
       // As the user does it: one press, with every event that belongs to it. Not if it is so already.
@@ -671,7 +774,7 @@
       Object.getOwnPropertyDescriptor(prototype, key).set.call(el, next);
       el.dispatchEvent(new Event('input', { bubbles: true }));
       // The page may have built the field again because of it.
-      const now = resolve(target);
+      const now = again(target, el);
       if (now.el && !lost(now, entry)) now.el.dispatchEvent(new Event('change', { bubbles: true }));
     }
     await arm();
@@ -679,9 +782,9 @@
     await rest(20);
     watch.abort();
     if (leaving) return answer(s, m, 'leaving'); // The next page tells whether the value arrived.
-    for (let tries = 0; tries < 20 && resolve(target).why === 'missing'; tries++) await rest(50);
+    for (let tries = 0; tries < 20 && again(target, el).why === 'missing'; tries++) await rest(50);
     if (s !== live || s.job !== m.id) return;
-    const after = resolve(target);
+    const after = again(target, el);
     if (!after.el || lost(after, entry) || !intact(s)) return answer(s, m, 'reverted');
     done();
   }
@@ -692,7 +795,7 @@
     }
     // The worker keeps one session per tab. A newer connection replaces one it gave up.
     if (live) dispose(live);
-    const s = { port, life: new AbortController(), targets: [], drawn: [], missing: null, choice: null, hold: 0,
+    const s = { port, life: new AbortController(), targets: [], drawn: [], told: null, choice: null, hold: 0,
       marksOff: false, job: null, row: null, written: new Map(), reshaped: new Set(), mark: null, timer: 0 };
     live = s;
     port.onDisconnect.addListener(() => { void chrome.runtime.lastError; dispose(s); });

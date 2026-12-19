@@ -2,7 +2,7 @@
 // All requests are fulfilled from memory or blocked. Never put this file in an extension ZIP.
 export const sendSites = ['http://combo-a.csvbroin.invalid', 'https://combo-b.csvbroin.invalid'];
 export const sendPaths = ['/fictional-demo', '/mock-accept', '/fictional-send', '/mock-send', '/wizard-1', '/wizard-2', '/wizard-done', '/wizard-away',
-  '/entry', '/entry-done', '/entry-menu', '/slow-entry', '/slow-done', '/depend', '/depend-lost', '/edit', '/fields'];
+  '/entry', '/entry-done', '/entry-menu', '/slow-entry', '/slow-done', '/depend', '/depend-lost', '/edit', '/fields', '/old', '/shift'];
 const head = '<!doctype html><html lang="ja"><meta charset="utf-8"><link rel="icon" href="data:,"><title>架空受付</title>';
 // The page handles the send itself and stays. It writes its words again without taking the
 // former ones away; they stay as they are for 202, and go for an error.
@@ -51,7 +51,29 @@ const fields = body => `<style>form{display:grid;grid-template-columns:repeat(3,
   const form = document.querySelector('form');
   form.addEventListener('change', ev => { window.changes.push(ev.target.id || ev.target.name); form.elements.changes.value = window.changes.join(' '); });
   ${body ? `setTimeout(() => { document.getElementById('receipt').textContent = '受付番号 ${++receipts}'; }, 1500);` : ''}</script>`;
+// An old form laid out in tables: no field has an id, and only the radio buttons have a name. What
+// was typed is put together when it is sent. The other form has a field without a heading.
+const old = body => `<form><input name="q"><button>検索</button></form><hr>${body ? '<p>受け付けました</p>' : ''}
+<form class="main" action="/old" method="post"><table border="1"><tr><th colspan="4">架空の申請</th></tr>
+<tr><td>氏名<font color="red">※</font></td><td><input class="a"></td><td>区分</td><td><select class="b"><option value="">-</option><option value="N">北</option><option value="S">南</option></select></td></tr>
+<tr><td>電話</td><td colspan="3"><input class="c" size="4">-<input class="d" size="8"></td></tr>
+<tr><td>連絡</td><td colspan="3"><input type="checkbox" class="e">メール <input type="checkbox" class="f">郵便</td></tr>
+<tr><td>配送</td><td colspan="3"><input type="radio" name="way" class="g" value="1">標準　<input type="radio" name="way" class="h" value="2">急ぎ</td></tr>
+<tr><td>備考</td><td colspan="3"><textarea class="i"></textarea></td></tr></table>
+<input type="hidden" name="all"><input type="submit" value="登録する"></form><script>
+  const form = document.querySelector('.main');
+  form.onsubmit = () => { form.elements.all.value = [...form.querySelectorAll('[class]')].map(el => ['checkbox', 'radio'].includes(el.type) ? Number(el.checked) : el.value).join('|'); };
+</script>`;
+// Every id is another one each time the page is loaded.
+let loads = 0;
+const shift = body => { const id = n => 'ctl' + (1000 * ++loads + n); return `${body ? '<p>受け付けました</p>' : ''}<form id="${id(0)}" class="main" action="/shift" method="post">
+<p><label>氏名 <input id="${id(1)}" name="name"></label></p><p>番号 <input id="${id(2)}" class="b"></p>
+<p><label><input type="checkbox" id="${id(3)}" name="opt" value="east">東</label> <label><input type="checkbox" id="${id(4)}" name="opt" value="west">西</label></p>
+<p><input type="radio" id="${id(5)}" name="way" value="1">標準 <input type="radio" id="${id(6)}" name="way" value="2">急ぎ</p>
+<input type="hidden" name="code"><button id="${id(7)}" onclick="this.form.elements.code.value=document.querySelector('.b').value">登録する</button></form>`; };
 const wizard = {
+  '/old': old,
+  '/shift': shift,
   '/fields': fields,
   '/depend': depend('/depend', true),
   '/depend-lost': depend('/depend-lost', false),

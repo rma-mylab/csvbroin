@@ -44,9 +44,9 @@ export function fitValue(type, text) {
   return text;
 }
 // Whether a checkbox is to be on (true) or off (false); null for any other word.
-const switches = new Map([['1', true], ['はい', true], ['○', true], ['〇', true], ['◯', true], ['0', false], ['いいえ', false]]);
+const switches = new Map([['1', true], ['はい', true], ['○', true], ['〇', true], ['◯', true], ['TRUE', true], ['0', false], ['いいえ', false], ['FALSE', false]]);
 export function switchValue(text) {
-  return text === '' ? false : switches.get(text.normalize('NFKC').trim()) ?? null;
+  return text === '' ? false : switches.get(text.normalize('NFKC').trim().toUpperCase()) ?? null;
 }
 // list: the choices on offer, each { value, words }; value is left out where only the words
 // count. Returns a function that finds the one choice a cell means, as { item, worded }, or null.

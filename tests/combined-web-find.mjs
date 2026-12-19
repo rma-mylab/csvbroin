@@ -1,0 +1,341 @@
+// How a field without an id or name, or with an id that changes, is found again (#51 C-1b), with
+// the real page script over pages made from HTML. The worst that may happen is that the wrong
+// field is written: every case also looks at all other fields.
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
+import { buildCombinedCheck } from './combined-check-kit.mjs';
+import { openPage } from './mini-page.mjs';
+
+const root = await mkdtemp(join(tmpdir(), 'csvbroin-web-find-'));
+after(() => rm(root, { recursive: true, force: true }));
+const { extension } = await buildCombinedCheck(root);
+const code = await readFile(join(extension, 'combo-web-surface.js'), 'utf8');
+const fieldsOf = page => page.find('input,select,textarea').filter(x => !['hidden', 'submit', 'button'].includes(x.type));
+const touched = page => fieldsOf(page).filter(x => x.events.length || x.clicks);
+// Chooses the field marked with "me" on the first page and writes into it on the second one.
+// Returns the place of the field that was written there, or why none was.
+async function moved(first, second = first, { value = 'X', title = ['', ''] } = {}) {
+  const page = openPage(code);
+  page.show(first, title[0]);
+  const chosen = page.choose(1, page.find('[me]')[0]);
+  assert.equal(chosen.kind, 'mapped', JSON.stringify(chosen) + first);
+  page.show(second, title[1]);
+  const result = await page.step(1, value), all = fieldsOf(page), changed = touched(page);
+  if (result !== 'done') {
+    assert.deepEqual(changed, [], 'nothing may be written where it stops');
+    return result;
+  }
+  assert.equal(changed.length, 1);
+  return all.indexOf(changed[0]);
+}
+const clueOf = (html, role = 'input') => {
+  const page = openPage(code);
+  page.show(html);
+  const answer = page.choose(1, page.find('[me]')[0], role);
+  return page.targets.get(1) ?? answer;
+};
+const heading = html => clueOf(html).heading;
+const form = (inner, button = '登録') => '<form>' + inner + '<button>' + button + '</button></form>';
+const table = (...rows) => '<table><tbody>' + rows.map(cells => '<tr>' + cells.map(cell => cell.startsWith('<t') && !cell.startsWith('<te') ? cell : '<td>' + cell + '</td>').join('') + '</tr>').join('') + '</tbody></table>';
+
+// ---- Headings ----
+test('each form of heading that is clear gives the heading; the field is written on the next page', async () => {
+  const cases = [
+    ['<label>氏名 <input me></label>', '氏名'],
+    ['<label>区分 <select me><option>北</option><option>南</option></select></label>', '区分'],
+    ['<input me aria-label="氏名">', '氏名'],
+    ['<span id="a">氏名</span><b id="b">（漢字）</b><input me aria-labelledby="a b">', '氏名 （漢字）'],
+    ['氏名： <input me>', '氏名：'],
+    ['<p><span>氏<b>名</b></span> <font>（必須）</font><input me> 全角で入力</p>', '氏名 （必須）'],
+    ['<label>氏名</label><input me>', '氏名'], // A label without "for".
+    ['氏名 <input><br>住所 <input me><br>', '住所'],
+    ['開始 <input> 終了 <input me>', '終了'],
+    ['<dl><dt>氏名</dt><dd><input></dd><dt>住所</dt><dd><input me></dd></dl>', '住所'],
+    [table(['氏名', '<input>'], ['住所', '<input me> 番地まで']), '住所'],
+    [table(['氏名', '<input>', '電話', '<input me>']), '電話'],
+    [table(['氏名', '<select><option>山</option></select>', '備考', '<textarea me></textarea>']), '備考'],
+    [table(['<th>氏名</th>', '<input me type=tel>']), '氏名'],
+    [table(['品名', '数量'], ['<input>', '<input me>']), '数量'],
+    [table(['<th>品名</th>', '<th>数量</th>'], ['1', '<input me>']), '数量'],
+    [table(['同意', '<input type=checkbox me>']), '同意'],
+    ['<label><input type=checkbox me> 同意する</label>', '同意する'],
+    ['<input type=checkbox> 東 <input type=checkbox me> 西', '西'],
+    ['東 <input type=checkbox> 西 <input type=checkbox me>', '西'],
+    [table(['<input type=checkbox>', '東', '<input type=checkbox me>', '西']), '西'],
+  ];
+  for (const [html, expected] of cases) {
+    assert.equal(heading(html), expected, html);
+    const clue = clueOf(html), at = await moved(form('前 <input placeholder=x><hr>') + form(html), form('前 <input placeholder=x><hr>') + form(html + '<hr>新しい欄 <input>'), { value: html.includes('checkbox') ? '1' : html.includes('select me') ? '南' : 'X' });
+    assert(Number.isSafeInteger(at) && at > 0, html + ' ' + at);
+    assert.equal(clue.place, undefined);
+  }
+});
+
+test('words that could belong to another field are no heading; then the place is used', () => {
+  for (const html of [
+    '電話 <input>-<input me>-<input>', '<input>年<input me>月<input>日', '期間 <input me> から <input> まで', '<input me> 円',
+    '<p>説明の文です</p><input me>', '氏名<br><input me>', '<div>氏名</div><div><input me></div>',
+    '<h2>申請者</h2><input me>', '<input me placeholder="氏名" title="氏名" value="氏名">', '10 <input me>', '〒 <input me>',
+    '<button type=button>検索</button><input me>', 'あ'.repeat(201) + ' <input me>',
+    '<label for=b>氏名</label><input me><input id=b aria-label=ほか>', // The label is another field's.
+    table(['電話', '<input me>-<input>']), table(['氏名', '<input>', '<input me>']), table(['山田', '<input me>', '<input>'], ['', '<input>', '<input>']),
+    table(['<td colspan=2>申請の内容</td>'], ['<input me>', '<input>']), '<img alt="氏名"><input me>',
+    table(['東', '<input type=checkbox me>', '西']), '東 <input type=checkbox me> 西',
+  ]) {
+    const { heading, place } = clueOf(html);
+    assert.equal(heading, '', html);
+    assert(place.at >= 1 && place.at <= place.of && Number.isSafeInteger(place.page), html);
+  }
+});
+
+test('values, choices and what was typed are in no clue', () => {
+  const page = openPage(code);
+  page.show(form(table(['<select><option selected>SECRET1</option></select><textarea>SECRET2</textarea>', '<input me value="SECRET3">'], ['<output>SECRET4</output><span contenteditable>SECRET5</span>', '<input class=b>'])));
+  for (const x of fieldsOf(page)) x.current = 'SECRET6';
+  for (const selector of ['[me]', '[class=b]']) page.choose(1, page.find(selector)[0]);
+  const before = JSON.stringify([...page.targets.values()]);
+  assert(!JSON.stringify(page.port.sent).includes('SECRET'));
+  for (const x of fieldsOf(page)) x.current = 'OTHER';
+  page.choose(1, page.find('[class=b]')[0]);
+  assert.equal(JSON.stringify([...page.targets.values()]), before, 'they change nothing either');
+});
+
+test('two fields of one kind with one heading: neither can be chosen, and a double that comes later stops', async () => {
+  const page = openPage(code), twin = form('氏名 <input me><br>氏名 <input><br>');
+  for (const html of [twin, '<label>氏名 <input me></label>' + form(table(['氏名', '<input>'])),
+    table(['<th>品名</th>', '<th>数量</th>'], ['<input>', '<input me>'], ['<input>', '<input>']),
+    table(['<td rowspan=2>住所</td>', '<input me>'], ['<input>']), '<p>氏名 <input me></p><p hidden>氏名 <input></p>']) {
+    page.show(html);
+    const answer = page.choose(1, page.find('[me]')[0]);
+    assert.deepEqual([answer.kind, answer.why], ['rejected', 'many'], html);
+  }
+  assert.equal(await moved(form('氏名 <input me>'), twin), 'many');
+  assert.equal(await moved(form('氏名 <input me>'), form('氏名 <select><option>X</option></select><br>氏名 <input>')), 1, 'another kind is another field');
+  assert.equal(await moved(form('氏名 <input me>'), form('住所 <input>')), 'missing');
+  assert.equal(await moved(form('氏名 <input me>'), form('氏名 <input type=tel>')), 'missing');
+});
+
+test('a field without a name is refused while several have the same one; only checkboxes are told apart by their words', () => {
+  const page = openPage(code);
+  page.show('甲 <input name=a me><br>乙 <input name=a>');
+  assert.equal(page.choose(1, page.find('[me]')[0]).why, 'many');
+  page.show('甲 <input name=a me>');
+  page.choose(1, page.find('[me]')[0]);
+  assert.deepEqual(page.targets.get(1), { role: 'input', type: 'text', id: '', name: 'a', label: '', mark: 1 }, 'one name alone is enough, as before');
+});
+
+// ---- Place ----
+test('a field that only its place tells is found while the page is the same, and stops after any change', async () => {
+  const row = (text, field) => '<tr><td>' + text + '</td><td>' + field + '</td></tr>';
+  const make = (...rows) => form('<table><tbody>' + rows.join('') + '</tbody></table>');
+  const a = row('電話', '<input me>-<input>'), b = row('氏名', '<input name=n>'), c = row('', '<input name=c>'), d = row('', '<input name=d>');
+  const first = make(a, b, c, d);
+  assert.equal(await moved(first), 0);
+  assert.equal(await moved(first, '<p>登録しました 12:34</p>' + first + '<p>合計 3件</p>'), 0, 'a message before or after the fields does not matter');
+  const search = '<form><input name=q></form>';
+  assert.equal(await moved(search + first, search + '<p>受け付けました</p>' + first), 1, 'nor does one between two forms');
+  for (const [what, second] of Object.entries({
+    more: make(a, b, c, d, row('', '<input>')), before: make(row('', '<input>'), a, b, c, d), fewer: make(a, b, c), 'fewer inside': make(row('電話', '<input me>'), b, c, d),
+    order: make(b, a, c, d), 'order of others': make(a, b, d, c), words: make(row('FAX', '<input me>-<input>'), b, c, d), kind: make(row('電話', '<input type=tel>-<input>'), b, c, d),
+    'kind of another': make(a, b, c, row('', '<input name=d type=date>')), 'another kind more': make(a, b, c, d, row('', '<select><option>X</option></select>')),
+    layout: form('電話<input>-<input>' + make(b, c, d)), button: make(a, b, c, d).replace('登録', '検索'),
+    'words between': make(a, '<tr><td>保護者</td></tr>', b, c, d),
+  })) assert.equal(await moved(first, second), 'missing', what);
+  assert.equal(await moved(first, first, { title: ['入力', '検索'] }), 'missing', 'another page with the same fields');
+  const people = names => make(...names.map(name => row(name, '<input' + (name === '山田' ? ' me' : '') + '> <input>')));
+  assert.equal(await moved(people(['山田', '佐藤']), people(['佐藤', '山田'])), 'missing', 'the rows changed places');
+  const images = (...names) => form(names.map(name => '<p><img alt="' + name + '"><input' + (name === '氏名' ? ' me' : '') + '></p>').join(''));
+  assert.equal(await moved(images('住所', '氏名')), 1);
+  assert.equal(await moved(images('住所', '氏名'), images('氏名', '住所')), 'missing');
+});
+
+test('targets found by place are told to the panel, on the page and before the run', async () => {
+  const page = openPage(code);
+  page.show(form('<input me><br>住所 <input class=b>'));
+  page.choose(1, page.find('[me]')[0]);
+  page.choose(2, page.find('[class=b]')[0]);
+  assert.deepEqual(page.look(), { kind: 'present', missing: [], placed: [1] });
+  assert.deepEqual(page.check([2, 1], ['X', 'X']).placed, [2], 'the number of the step');
+  page.show(form('住所 <input>'));
+  assert.deepEqual(page.look(), { kind: 'present', missing: [1], placed: [1] });
+  assert.deepEqual([page.check([2, 1]).later, page.check([2, 1]).placed], [[2], [2]], 'also when it is on a later page');
+  page.forget();
+  page.show('<input me id=x1>');
+  page.choose(1, page.find('[me]')[0]);
+  assert.equal(page.check([1]).placed, undefined, 'its id finds it');
+  page.show('<input id=x2>');
+  assert.deepEqual(page.check([1]).placed, [1], 'the id is another one now');
+});
+
+test('what the page writes beside a field while it is filled does not matter for that field', async () => {
+  const page = openPage(code);
+  page.show(form('<input me> <span>残り10文字</span> <input>'));
+  const [el] = page.find('[me]'), [count] = page.find('span');
+  page.choose(1, el);
+  el.effect = () => { count.textContent = '残り9文字'; };
+  assert.equal(await page.step(1, 'X'), 'done');
+  assert.deepEqual([el.value, el.events], ['X', ['input', 'change']]);
+  assert.equal((await page.ask('ready', 1, { value: 'X' })).why, 'missing', 'but the next row does not start on a page that is different');
+});
+
+// ---- Ids that change ----
+test('with an id the id decides alone; when it is gone, name, kind, heading and buttons must agree', async () => {
+  const one = (id, name = ' name=n', words = '氏名', type = 'text', button = '登録') => form(words + ' <input me id=' + id + name + ' type=' + type + '>', button);
+  assert.equal(await moved(one('a1'), '氏名 <input name=n><br>' + one('a1', '', '別名', 'text', '検索')), 1, 'the id alone, whatever else changed');
+  assert.equal(await moved(one('a1'), one('b7')), 0);
+  assert.equal(await moved(one('a1'), form('氏名 <input id=b1 name=x><br>氏名 <input id=b2 name=n>')), 1, 'the name decides, not the heading');
+  for (const [second, why] of [[one('b7', ' name=n', '住所'), 'missing'], [one('b7', ' name=n', '氏名', 'tel'), 'missing'], [one('b7', ' name=m'), 'missing'],
+    [one('b7', ' name=n', '氏名', 'text', '検索'), 'missing'], [form('氏名 <input id=b1 name=n><br>住所 <input id=b2 name=n>'), 'many']]) assert.equal(await moved(one('a1'), second), why, second);
+  // Without a name: the heading. Without both: the place.
+  const bare = id => one(id, '');
+  assert.equal(await moved(bare('a1'), bare('b7')), 0);
+  assert.equal(await moved(bare('a1'), form('氏名 <input id=b1><br>氏名 <input id=b2>')), 'many');
+  assert.equal(await moved(one('a1', '', ''), one('b7', '', '')), 0);
+  assert.equal(await moved(one('a1', ' name=n', ''), one('b7', ' name=n', '')), 0);
+  assert.equal(await moved(one('a1', ' name=n', ''), form('<input id=b7 name=n><input>')), 'missing');
+});
+
+test('a field of another page that is called the same is neither taken for the target nor refused as chosen', async () => {
+  const wizard = (id, words = '氏名') => form(words + ' <input me id=' + id + ' name=n>', '次へ'), page = openPage(code);
+  page.show(wizard('p1'));
+  page.choose(1, page.find('input')[0]);
+  page.show(wizard('p2')); // Cannot be told from the first one with another id, until it is chosen too.
+  assert.equal(page.choose(2, page.find('input')[0]).kind, 'mapped');
+  assert.deepEqual(page.look().missing, [1]);
+  page.show(wizard('p1'));
+  assert.deepEqual(page.look().missing, [2]);
+  assert.equal(await page.step(2, 'X'), 'missing');
+  assert.deepEqual(page.check([1, 2]).later, [2]);
+  // The search on the list that follows.
+  assert.equal(await moved(wizard('a'), form('氏名 <input id=q name=n>', '検索')), 'missing');
+  // Two that would do on the page before do not stop the check.
+  page.show(form('氏名 <input id=x name=n><br>氏名 <input id=y name=n>', '検索') + '<input id=first>');
+  page.choose(3, page.find('#first')[0]);
+  assert.deepEqual(page.check([3, 2]).later, [2]);
+});
+
+test('a button or link with an id that changes is found by its words beside the same buttons', async () => {
+  const page = openPage(code), step = async html => { page.show(html); const why = await page.step(1); return [why, page.find('button,a,input').map(x => x.clicks)]; };
+  const two = (a, b) => form('<button type=button id=' + a + '>検索</button><input type=submit value=保存 id=' + b + '>');
+  for (const [html, clicks] of [[two('a1', 'b1'), [0, 1, 0]], ['<a id=a1>開く</a><a id=b1>閉じる</a>', [0, 1]]]) {
+    page.forget();
+    page.show(html);
+    page.choose(1, page.find('#b1')[0], 'click');
+    assert.deepEqual(await step(html.replace('a1', 'x8').replace('b1', 'x9')), ['done', clicks], html);
+  }
+  page.forget();
+  page.show(two('a1', 'b1'));
+  page.choose(1, page.find('input')[0], 'click');
+  for (const [html, why] of [[two('a1', 'x') + two('y', 'z'), 'many'], [two('a1', 'x').replace('保存', '登録'), 'missing'], [form('<input type=submit value=保存 id=x><input type=submit value=戻る>'), 'missing'],
+    [two('a1', 'x').replace('type=submit', 'type=button'), 'missing'], [two('a1', 'b1').replace('保存', '登録'), 'changed']]) {
+    const [found, clicks] = await step(html);
+    assert.equal(found, why, html);
+    assert(clicks.every(x => !x));
+  }
+});
+
+test('the next button of the page before is not pressed for the one that is waited for', async () => {
+  const page = openPage(code), wizard = id => form('<button id=' + id + '>次へ</button>');
+  page.show(wizard('next1'));
+  page.choose(1, page.find('button')[0], 'click');
+  page.show(wizard('next2'));
+  assert.equal(page.choose(2, page.find('button')[0], 'click').kind, 'mapped');
+  page.show(wizard('next1')); // Not gone yet after the press.
+  assert.equal(await page.step(2), 'missing');
+  assert.equal(page.find('button')[0].clicks, 0);
+  // Several of the same words on a page before do not stop the check either.
+  page.show('<a id=first>始める</a>' + form('<button id=x>次へ</button><button id=y>次へ</button>'));
+  page.choose(3, page.find('a')[0], 'click');
+  assert.deepEqual(page.check([3, 2]).later, [2]);
+});
+
+// ---- Checkboxes of one name ----
+test('checkboxes of one name are told apart by their words', async () => {
+  const list = (...names) => form(names.map(x => '<label><input type=checkbox name=opt' + (x === '西' ? ' me' : '') + '> ' + x + '</label>').join(''));
+  const { name, heading } = clueOf(list('東', '西', '南'));
+  assert.deepEqual([name, heading], ['opt', '西']);
+  assert.equal(await moved(list('東', '西', '南'), list('南', '北', '西'), { value: 'TRUE' }), 2);
+  assert.equal(await moved(list('東', '西'), list('西'), { value: '1' }), 0);
+  for (const [second, why] of [[list('東', '南'), 'missing'], [list('東'), 'missing'], [list('西', '西'), 'many'], [list('西').replace('opt', 'other'), 'missing']])
+    assert.equal(await moved(list('東', '西'), second, { value: '1' }), why);
+  assert.equal(await moved(list('東', '西').replace('name', 'id=a1 name').replace(/name(?==opt me)/, 'id=a2 name'), list('南', '西').replace('name', 'id=b1 name').replace(/name(?==opt me)/, 'id=b2 name'), { value: '1' }), 1, 'also when their ids change');
+  const page = openPage(code);
+  for (const html of [list('西', '西'), '<input type=checkbox name=opt me><input type=checkbox name=opt>', '甲 <input type=checkbox name=opt me> 乙 <input type=checkbox name=opt> 丙']) {
+    page.show(html);
+    assert.equal(page.choose(1, page.find('[me]')[0]).why, 'many', html);
+  }
+});
+
+// ---- Radio buttons ----
+const radio = '<input type=radio name=sex>';
+test('words only beside radio buttons count where one rule tells them apart for the whole group', async () => {
+  const good = [
+    radio + ' 男　' + radio + ' 女', '男 ' + radio + '　女 ' + radio, radio + '男<br>' + radio + '<span>女</span><br>',
+    '<p>' + radio + '男</p><p>' + radio + '女</p>', '<label>' + radio + '</label>男 <label>' + radio + '</label>女',
+    table(['性別', radio + '男 ' + radio + '女']), table([radio, '男', radio, '女']), table([radio, '男'], [radio, '女']), table(['男', radio, '女', radio]),
+    radio + '男 ' + radio + '女 <input name=other>',
+  ];
+  for (const html of good) {
+    const page = openPage(code);
+    page.show(form(html));
+    const all = page.find('[name=sex]');
+    assert.equal(page.choose(1, all[0]).kind, 'mapped', html);
+    assert.equal(await page.step(1, '女'), 'done', html);
+    assert.deepEqual(all.map(x => x.checked), [false, true], html);
+    assert.equal(page.check([1], ['男女']).code, 'value');
+  }
+});
+
+test('where it is not clear for every button, the group is not chosen', () => {
+  const page = openPage(code);
+  for (const html of [
+    '性別 ' + radio + '男 ' + radio + '女', radio + '男 ' + radio, radio + ' ' + radio + ' 女', '男 ' + radio + ' 女 ' + radio + ' 不明', radio + '<br>男<br>' + radio + '<br>女',
+    '男 ' + radio + '<br>' + radio + ' 女', table(['性別', radio, '男', radio, '女']), table([radio, '', '男', radio, '', '女']), table([radio, '男', '備考', radio, '女', '備考']),
+    radio + radio,
+  ]) {
+    page.show(form(html));
+    for (const el of page.find('[name=sex]')) assert.equal(page.choose(1, el).kind, 'rejected', html);
+  }
+  // Where one button has a label, only labels count: the others have no words to choose by.
+  page.show(form('<label>' + radio + ' 甲</label>' + radio + ' 乙'));
+  assert.equal(page.choose(1, page.find('[name=sex]')[0]).kind, 'mapped');
+  assert.equal(page.check([1], ['乙']).code, 'value');
+  assert.equal(page.check([1], ['甲']).kind, 'checked');
+  // Without a name they are no group.
+  page.show(form('<input type=radio> 男 <input type=radio> 女'));
+  assert.equal(page.choose(2, page.find('input')[0]).kind, 'rejected');
+});
+
+test('a group is found when the id of its form changes, if it is the only one of its name', async () => {
+  const group = (attrs, button = '登録') => '<form ' + attrs + '>' + radio + '男 ' + radio + '女<button>' + button + '</button></form>';
+  const go = async second => {
+    const page = openPage(code);
+    page.show(group('id=f1'));
+    page.choose(1, page.find('[name=sex]')[0]);
+    page.show(second);
+    const why = await page.step(1, '女');
+    return [why, page.find('[name=sex]').map(x => x.checked).join()];
+  };
+  assert.deepEqual(await go(group('id=f1') + group('id=f2')), ['done', 'false,true,false,false'], 'its own id decides first');
+  assert.deepEqual(await go(group('id=f2')), ['done', 'false,true']);
+  for (const [second, why] of [[group('id=f2') + group('id=f3'), 'many'], [group('id=f2') + group('name=g'), 'many'], [group('name=g'), 'missing'], [group(''), 'missing'],
+    [group('id=f2', '検索'), 'missing'], ['<form id=f2><button>登録</button></form>', 'missing']]) assert.equal((await go(second))[0], why, second);
+});
+
+// ---- Many fields ----
+test('a page with thousands of fields is looked at in a moment', async () => {
+  const page = openPage(code), rows = Array.from({ length: 1500 }, (_, i) => ['項目' + i, '<input>', '備考' + i, '<input type=checkbox>' + (i % 2 ? '' : ' 済')]);
+  page.show(form(table(...rows, ['', '<input me>-<input class=b>'])) + form(table(['品名', '数量'], ...Array.from({ length: 1500 }, () => ['<input>', '<input>']))));
+  page.document.labelsOf = () => []; // Slow only in this small page.
+  const from = performance.now();
+  page.choose(1, page.find('[me]')[0]);
+  page.choose(2, page.find('input')[0]);
+  const marks = [1, 2];
+  for (let i = 0; i < 5; i++) { page.look(); assert.equal(page.check(marks, ['X', 'X']).kind, 'checked'); }
+  const ms = performance.now() - from;
+  assert(ms < 6000, 'slow: ' + ms);
+  console.log('# 7502 fields, 12 looks: ' + Math.round(ms) + ' ms');
+});

@@ -1695,3 +1695,32 @@ test('a number of seconds for the text that cannot be used is told before the ru
   review(ui);
   assert.equal(ui.page.sent.at(-1).mark, undefined);
 });
+
+// ---- Targets that only their place tells (#51 C-1b) ----
+test('targets looked for by place are marked in the list and in the confirmation, without another question', async () => {
+  const ui = await open([['A', 'B']]);
+  ui.add('fill', 0);
+  ui.choose('field');
+  ui.add('fill', 1);
+  ui.choose('other');
+  ui.reply({ kind: 'place', at: 'page', missing: [], placed: [2] });
+  assert.deepEqual(ui.list().map(text => text.includes('（位置で探します）')), [false, true]);
+  ui.press(ui.runName());
+  ui.reply({ kind: 'checked', overwrite: 0, placed: [2] });
+  assert.match(sheet(ui), /注意\n位置だけで探す対象：手順2。/);
+  assert.equal(ui.$('webStart').disabled, false);
+  ui.press('やめる');
+  review(ui);
+  assert.doesNotMatch(sheet(ui), /位置だけで/);
+});
+
+test('a double is refused with its reason', async () => {
+  const ui = await open([['A']]);
+  ui.add('fill');
+  const { column } = ui.page.pending;
+  ui.reply({ kind: 'rejected', column, why: 'many' });
+  assert.match(ui.text(), /同じ名前・見出し・文字のものがほかにもあり、1つに決められないため選べません。/);
+  assert.match(ui.status(), /1つに決められません/);
+  ui.choose('field');
+  assert.equal(ui.list().length, 1);
+});

@@ -69,6 +69,7 @@ const pickNotices = Object.freeze({
   selecting: 'このパネルを開いたタブのページで、青い枠が出る要素をクリックしてください。',
   selected: '対象を選びました。',
   rejected: 'この要素は対象外または選択済みです。続けて、青い枠が出る別の要素をクリックしてください。',
+  'rejected-many': '同じ名前・見出し・文字のものがほかにもあり、1つに決められないため選べません。続けて、青い枠が出る別の要素をクリックしてください。',
   cancel: '対象の選択を取り消しました。選んだ対象は残っています。',
   'rejected-kept': 'この要素は対象外または選択済みです。以前に選んだ対象のままです。変える場合は、続けて、青い枠が出る別の要素をクリックしてください。',
   'cancel-kept': '対象の選び直しを取り消しました。以前に選んだ対象のままです。',
@@ -139,7 +140,7 @@ const listeners=new Set(), emitted=()=> {
     { ...preflightProblem, message: (preflightProblem.why ? reasons[preflightProblem.why]+'。' : '')+problems[preflightProblem.code] } : null;
   const snapshot={mappings:s?.entries?.map(x=>({id:x.id,kind:x.kind==='input'?'fill':x.kind,
     columnId:x.kind==='input'?x.map:undefined,label:targetText(x),
-    absent:Boolean(s.elsewhere || s.missing.includes(x.mark))}))??[],
+    absent:Boolean(s.elsewhere || s.missing.includes(x.mark)),placed:s.placed.includes(x.mark)}))??[],
     settingProblem:markProblem(),
     halted:halted ? { next:webRowIds().at(-1)!==halted.id } : null,reviewNotice,
     stage:s?.stage??null,pickingStepId:s?.pickingId??null,problem,pickFeedback,...listEdit};
@@ -318,6 +319,7 @@ function preview(s) {
         ...(own && results.settled(row.id) ? ['この行は'+names[own.state]+'です。'+again] : []),
         ...(overwrite ? ['すでに値が入っている欄が'+overwrite+'件あります。上書きします。'] : []),
         ...group('実行した後に値を変えた行',s.rows.filter(x=>results.settled(x.id) && results.get(x.id).revision!==x.revision)),
+        ...(s.placedSteps?.length ? [places('位置だけで探す対象：',s.placedSteps)+'。ID・名前・見出しでは決められない欄です。ページの印の場所が正しいか確かめてください。欄の数や並びが変わると止まります。'] : []),
         ...(s.shown ? ['目印の文字は、今のページにも出ています。最後の手順の後に新しく出たときだけ「成功」にします。'] : []),
       ],'web-facts web-facts-warn'),
       ...factList('飛ばす行',[...group('値が欄に合わない行',bad),...group('成功の行',inState('success')),
@@ -502,11 +504,11 @@ function read(s, message) {
     say(pickNotice(s.pickingId, ['moved','elsewhere','loading'].includes(message.why) ? message.why : s.repick ? 'cancel-kept' : 'cancel'));
     s.stage='mapping'; s.pickingId=null; s.cancelling=false;
   } else if (message?.kind === 'rejected' && s.stage === 'selecting' && message.column === s.column) {
-    pickNotice(s.pickingId, s.repick ? 'rejected-kept' : 'rejected');
+    pickNotice(s.pickingId, message.why==='many' ? 'rejected-many' : s.repick ? 'rejected-kept' : 'rejected');
     s.stage = 'mapping';
     const { pickingId:id, pickRole, column, cancelling }=s, feedback=pickFeedback;
     s.pickingId=null; s.cancelling=false;
-    say('この要素は対象外または重複です。続けて別の要素をクリックするか、取り消してください。');
+    say((message.why==='many' ? '同じ名前・見出し・文字のものがほかにもあり、1つに決められません。' : 'この要素は対象外または重複です。')+'続けて別の要素をクリックするか、取り消してください。');
     state(); // Choosing one after another goes on by itself here.
     if (live!==s || s.stage!=='mapping' || cancelling) return;
     // Choosing is not over: the next click on the page must not operate it.
@@ -534,6 +536,7 @@ function read(s, message) {
     s.later = message.later ?? []; s.blocked = message.blocked ?? [];
     s.bad = new Map((message.bad ?? []).map(({ position, step, filled=step })=>[position,{ step, filled }]));
     s.holds = message.holds ?? [];
+    s.placedSteps = message.placed ?? [];
     s.worded = new Map((message.worded ?? []).map(({ step, rows })=>[step,new Set(rows)]));
     s.away = message.away === true;
     s.shown = message.shown === true;
@@ -603,10 +606,11 @@ function ended(s, result) {
   halted={id:row.id,mode:s.mode};
 }
 // Whether the starting site is shown, and which targets are not on the page now.
-function place(s, { at, missing }) {
+function place(s, { at, missing, placed }) {
   const former=s.elsewhere;
   s.elsewhere=at==='page' ? null : at;
   s.missing=at==='page' && Array.isArray(missing) ? missing : [];
+  if (at==='page') s.placed=Array.isArray(placed) ? placed : [];
   if (s.stage==='mapping') {
     // The result of the last row stays readable.
     if (s.elsewhere) say((s.result ? s.result+' ' : '')+reasons[s.elsewhere]+'。選んだ対象は残っています。');
@@ -720,7 +724,7 @@ async function pick(pickRole,id,columnId) {
     say(id===returnId ? '最初のページへ戻るボタンかリンクを、ページの中から選んでいます。' : text);
     return startPick(live,pickRole,id,column,repick,mark);
   }
-  const s={stage:'binding',column,pickRole,pickingId:id,repick:false,mark,position:1,entries:[],missing:[],elsewhere:null,home:null,port:null};
+  const s={stage:'binding',column,pickRole,pickingId:id,repick:false,mark,position:1,entries:[],missing:[],placed:[],elsewhere:null,home:null,port:null};
   live = s;
   say(pickNotice(id, 'checking'));
   state();

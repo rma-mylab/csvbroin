@@ -1040,7 +1040,7 @@ test('a checkbox is pressed once, and only when it is not so already', async () 
       assert.deepEqual([field.checked, field.events], [on, on === before ? [] : ['click', 'input', 'change']], data + ' from ' + before);
       close(port);
     }
-  for (const data of ['×', 'TRUE', 'on', 'yes', '2', '済', ' ']) {
+  for (const data of ['×', 'T', 'on', 'yes', '2', '済', ' ']) {
     const field = tick1('b', true), port = fields(field);
     assert.equal(port.check([1], [[data]]).code, 'value', data);
     assert.equal((await port.ask('act', { ...first1(port), value: data })).kind, 'notyet');
@@ -1109,7 +1109,7 @@ test('radio buttons of one name are one target, chosen by the words beside them'
   onPage = options;
   const chosen = port.choose(1, 'input', options[2]);
   assert.deepEqual([chosen.kind, chosen.field, options[2].checked], ['mapped', 'radio', false]);
-  assert.deepEqual(port.targets.get(1), { role: 'input', type: 'radio', id: '', name: 'plan', label: '', form: '', mark: 1 });
+  assert.deepEqual(port.targets.get(1), { role: 'input', type: 'radio', id: '', name: 'plan', label: '', form: '', buttons: 0, mark: 1 });
   for (const other of [options[0], options[1].labels[0]]) assert.equal(port.choose(2, 'input', other).kind, 'rejected', 'the same group for another step');
   assert.deepEqual(port.check([1], [['標準'], ['なし'], [''], ['急ぎ 便']]), { kind: 'checked', overwrite: 0, later: [], blocked: [],
     bad: [{ position: 2, step: 1 }, { position: 3, step: 1, filled: 0 }] });
