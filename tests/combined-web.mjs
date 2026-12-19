@@ -356,7 +356,7 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   assert.deepEqual(sendFixture.counts(),{attempts:2,sends:2,blocked:0});
   console.log('COMBO_WEB_SEND_MOVE_PASS: the page moved on after the send; the row is not sent again, the next one runs on the form');
 
-  c=await newScope(c,comboSites[1]+'/wizard-1','氏名,メモ,番号\nSAMPLE-101,memo-1,code-1\nSAMPLE-102,memo-2,code-2\nSAMPLE-103,memo-3,code-3\n');
+  c=await newScope(c,comboSites[0]+'/wizard-1','氏名,メモ,番号\nSAMPLE-101,memo-1,code-1\nSAMPLE-102,memo-2,code-2\nSAMPLE-103,memo-3,code-3\n');
   await verifyCombinedPages({page:c,act,choose,until,sendFixture,sites:comboSites});
 
   let generic;

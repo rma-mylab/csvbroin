@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { expectPageMarks, readPageMarks } from './combined-final-ui.mjs';
 
 export async function verifyCombinedPages({ page, act, choose, until, sendFixture, sites }) {
-  const site = sites[1], status = async () => (await act())?.status ?? '';
+  // From HTTP to HTTPS: the other way round Chrome puts its own warning in place of the page.
+  const [site, other] = sites, status = async () => (await act())?.status ?? '';
   const says = text => until(async () => (await status()).includes(text), 'the panel did not say: ' + text, 30000)
     .catch(async error => { throw Error(error.message + ' / ' + await status()); });
   const posts = () => sendFixture.posts();
@@ -59,10 +60,11 @@ export async function verifyCombinedPages({ page, act, choose, until, sendFixtur
 
   // The site leads to another one. A field with the same name is there; it stays empty.
   await page.goto(site + '/wizard-1');
-  await page.evaluate(url => { document.querySelector('form').action = url; }, sites[0] + '/wizard-away');
+  await page.evaluate(url => { document.querySelector('form').action = url; }, other + '/wizard-away');
   await start();
   await says('別のサイトへ移動しました');
-  assert.equal(new URL(page.url()).origin, sites[0]);
+  assert.equal(page.url(), other + '/wizard-away');
+  assert(await page.locator('#memo').isVisible(), 'the page of the other site did not open');
   await page.waitForTimeout(1500);
   assert.equal(await page.locator('#memo').inputValue(), '');
   assert.deepEqual(await page.evaluate(() => window.seen), [], 'the other site was operated');
