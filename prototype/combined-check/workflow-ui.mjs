@@ -373,6 +373,17 @@ export function mountWorkflowUI(root, actions = {}, bar = null) {
     render(next) {
       model = next;
       if (Array.isArray(next.steps)) steps = next.steps.map(step => ({ ...step }));
+      // Another table was loaded: the steps move to its columns, or all go.
+      if (next.clearSteps) {
+        steps = [];
+        open = sequence = null;
+        adding = false;
+        notice = '';
+      }
+      if (next.remap) {
+        const moved = new Map(next.remap);
+        for (const step of steps) if (moved.has(step.columnId)) step.columnId = moved.get(step.columnId);
+      }
       reconcile();
       paint();
       advance();

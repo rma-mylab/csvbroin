@@ -87,6 +87,19 @@ export async function verifyCombinedEntry({ context, origin }) {
     await fits(page, 'table screen');
     await button('手順に戻る').click();
     assert(await page.locator('#dataPane').isHidden() && await button('実行').isVisible());
+    // Another kind of table over these steps: one question, by keyboard, within the narrow panel.
+    await page.locator('#sourceFile').setInputFiles({ name: 'other.csv', mimeType: 'text/csv',
+      buffer: Buffer.from('別の長い見出しの列,もう一つの列\nSAMPLE-009,架空\n') });
+    const question = page.locator('#webReplace');
+    await until(async () => question.isVisible(), 'no question before replacing the table');
+    await fits(page, 'question before replacing the table');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'webReplaceCancel');
+    const reached = await tabStops(page, demoOnly);
+    for (const id of ['webReplaceKeep', 'webReplaceClear', 'webReplaceCancel'])
+      assert(reached.has(id), 'keyboard must reach ' + id);
+    await page.keyboard.press('Escape');
+    await until(async () => question.isHidden(), 'Escape did not close the question');
+    assert(!(await page.locator('#webRowValues').textContent()).includes('SAMPLE-009'));
 
     await page.goto(origin + 'panel.html');
     const banner = page.getByRole('region', { name: 'チュートリアル（架空デモ）' });

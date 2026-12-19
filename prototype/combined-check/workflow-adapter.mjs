@@ -41,11 +41,12 @@ export function connectWorkflowUI(root, bridge, { readContext, onReturnToCell, b
     const first = !initialized || current.replaceSteps === true;
     initialized = true;
     const steps = current.steps ?? [];
-    current = { ...current, replaceSteps: false };
+    const { remap, clearSteps } = current;
+    current = { ...current, replaceSteps: false, remap: undefined, clearSteps: false };
     // Last: the view may start the next selection, which calls back into this function.
     view.render({ problem, stage: current.stage, halted: current.halted, mappings: current.mappings,
       reviewNotice: current.reviewNotice, pickingStepId: current.pickingStepId,
-      pickFeedback: current.pickFeedback,
+      pickFeedback: current.pickFeedback, remap, clearSteps,
       columns: workflowColumns(context.table, context.record),
       ...(first ? { steps } : {}),
     });
