@@ -476,16 +476,25 @@ export async function verifyCombinedOldForm(scope) {
     window.held = [];
     new PerformanceObserver(list => window.held.push(...list.getEntries().map(x => x.duration))).observe({ type: 'longtask' });
   });
-  await page.waitForTimeout(4000); // Looks by itself twice a second.
+  await page.waitForTimeout(1500); // Laid out.
+  // Chosen again here, so that the whole page is compared for its place: that takes the longest.
+  await page.evaluate(() => { window.held = []; });
+  await act('step', { index: 2, kind: 'fill', column: 'C' });
+  await act('pick');
+  await until(() => page.evaluate(() => [...document.documentElement.children].some(node => node.style?.cursor === 'crosshair')), 'choosing did not start');
+  const box = await page.locator('.main .c').boundingBox();
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await until(async () => !(await act()).list[2].includes('このページにはありません'), 'the target was not chosen again');
+  await page.waitForTimeout(3000); // Looks by itself twice a second.
   const held = await page.evaluate(() => window.held.map(Math.round));
-  console.log('COMBO_WEB_MANY_FIELDS: 6009 fields; the page was held up at most ' + Math.max(0, ...held) + ' ms at a time, ' + held.length + ' times over 50 ms in 4 s');
-  assert(held.every(ms => ms < 1500), 'looking for the targets holds up the page: ' + held);
+  console.log('COMBO_WEB_MANY_FIELDS: 6009 fields; the page was held up for (ms, where over 50): ' + held.join(' '));
+  assert(held.every(ms => ms < 1000), 'looking for the targets holds up the page: ' + held);
 }
 
 export const shiftCsv = '氏名,番号,東,西,配送\nSHIFT-1,A1,TRUE,FALSE,急ぎ\nSHIFT-2,A2,,1,標準\nSHIFT-3,A3,○,○,急ぎ\n';
 export async function verifyCombinedShiftingIds(scope) {
   const { page, act, choose, sendFixture } = scope, { says, run } = tools(scope), from = sendFixture.posts().length;
-  for (const [index, selector] of ['[name=name]', '.b', '[value=east]', '[value=west]', '[name=way]'].entries())
+  for (const [index, selector] of ['[name=name]', '.b', '[value=east]', '[value=west]', '[name=way][value="2"]'].entries())
     await choose(page, { index, kind: 'fill', column: String.fromCharCode(65 + index) }, selector, index + 1);
   await choose(page, { index: 5, kind: 'click' }, '.main button', 6);
   const id = await page.locator('.b').getAttribute('id');

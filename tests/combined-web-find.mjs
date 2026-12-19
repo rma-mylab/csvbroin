@@ -329,7 +329,6 @@ test('a group is found when the id of its form changes, if it is the only one of
 test('a page with thousands of fields is looked at in a moment', async () => {
   const page = openPage(code), rows = Array.from({ length: 1500 }, (_, i) => ['項目' + i, '<input>', '備考' + i, '<input type=checkbox>' + (i % 2 ? '' : ' 済')]);
   page.show(form(table(...rows, ['', '<input me>-<input class=b>'])) + form(table(['品名', '数量'], ...Array.from({ length: 1500 }, () => ['<input>', '<input>']))));
-  page.document.labelsOf = () => []; // Slow only in this small page.
   const from = performance.now();
   page.choose(1, page.find('[me]')[0]);
   page.choose(2, page.find('input')[0]);

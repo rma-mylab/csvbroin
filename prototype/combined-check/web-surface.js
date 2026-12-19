@@ -82,7 +82,7 @@
   function pageView() {
     const once = make => { let made; return () => (made ??= { it: make() }).it; };
     const fields = once(() => Array.from(document.querySelectorAll('input,select,textarea')).filter(isField));
-    const reader = once(() => createPageReader(fields(), id => document.getElementById(id)));
+    const reader = once(() => createPageReader(fields(), id => document.getElementById(id), document.querySelectorAll('label')));
     const pressable = once(() => Array.from(document.querySelectorAll('button,input')).filter(el => typeOf(el, 'click')));
     const groups = once(() => {
       const all = new Map();

@@ -21,8 +21,11 @@ export function isField(el) {
 }
 
 // fields: all fields of the page in their order. byId: finds an element by its id.
+// labels: all labels of the page; asking each field for its own reads the whole page every time.
 // One reader is used for one look at the page only; what it found out is kept for that long.
-export function createPageReader(fields, byId) {
+export function createPageReader(fields, byId, labels) {
+  const labelled = new Map();
+  for (const label of labels) if (label.control) labelled.set(label.control, [...(labelled.get(label.control) ?? []), label]);
   const lines = new Map(), read = new Set(), said = new Map(), tables = new Map(), above = new Map(), sets = new Map();
   let boxes = null;
 
@@ -231,7 +234,7 @@ export function createPageReader(fields, byId) {
     const named = headingAttr(el, 'aria-labelledby').split(/\s+/).filter(Boolean).map(id => byId(id)).filter(Boolean);
     const words = foldText(named.map(wordsIn).join(' ')) || foldText(headingAttr(el, 'aria-label'));
     if (words) return words.length > headingLimit ? '' : words;
-    const all = new Set(Array.from(el.labels ?? [], wordsIn).filter(Boolean));
+    const all = new Set((labelled.get(el) ?? []).map(wordsIn).filter(Boolean));
     return all.size === 1 ? [...all][0] : '';
   }
   const found = new Map();
