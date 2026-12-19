@@ -253,7 +253,12 @@ async function look({ view, panelUrl, context, origin, shots }, name) {
         document.documentElement.style.setProperty('--web-bar', document.getElementById('webBar').offsetHeight + 'px');
       }, html);
       await fits(page, name + ' at ' + width);
-      shots.push({ name: name + ' / ' + width + 'px', width, data: (await page.screenshot({ fullPage: true })).toString('base64') });
+      const numbers = await page.evaluate(() => [...document.querySelectorAll('.web-plan li')].filter(item => item.getClientRects().length).map(item =>
+        [getComputedStyle(item, '::before').content, item.getBoundingClientRect().left - item.parentElement.getBoundingClientRect().left]));
+      assert(numbers.every(([content, left]) => content.includes('plan') && left === 0), 'the numbers of the steps are out of line: ' + numbers);
+      // As high as its content, so that the bar is at the end and hides nothing in the picture.
+      await page.setViewportSize({ width, height: await page.evaluate(() => document.documentElement.scrollHeight) });
+      shots.push({ name: name + ' / ' + width + 'px', width, data: (await page.screenshot()).toString('base64') });
     }
   } finally { await page.close(); }
 }
@@ -285,6 +290,7 @@ export async function verifyCombinedLook(tested) {
   await act('click', 'webStart');
   await says('目印の文字を確認しました');
   await until(async () => (await act()).back.join() === offered.join(), 'the way back was not asked for');
+  assert((await act()).seen.includes('webReturn'), 'the question is not on screen: ' + (await act()).size);
   await look(scope, '3-way-back');
   await act('click', 'webReturnPress');
   await until(() => page.evaluate(() => [...document.documentElement.children].some(node => node.style?.cursor === 'crosshair')), 'choosing the way back did not start');
@@ -301,6 +307,7 @@ export async function verifyCombinedLook(tested) {
   await run('1行だけ試す');
   await says('2行目の手順4で止まりました：対象が見つかりません');
   assert.match((await act()).result, /^この行：要確認 \d+:\d+\n+手順4：対象が見つかりません。\n+全体：成功1・要確認1・未実行2$/);
+  assert((await act()).seen.includes('webRowResult'), 'the result is not on screen: ' + (await act()).size);
   await look(scope, '5-needs-a-look');
   await act('click', 'webRowPrev');
   await page.reload();

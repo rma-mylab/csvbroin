@@ -324,6 +324,7 @@ function showReturn(s) {
   const choose=needed && (!s.home || s.homeFailed), shown=Boolean(first && (choose || s.home));
   // Until the button or link is clicked on the page, the same place says so.
   const picking=s?.stage==='selecting' && s.pickingId===returnId;
+  const appears=$('webReturn').hidden && choose;
   $('webReturn').hidden=!shown && !picking;
   $('webReturn').dataset.picking=String(picking);
   $('webReturnCancel').hidden=!picking;
@@ -334,6 +335,7 @@ function showReturn(s) {
     '次の行の最初の対象が、このページにありません。次の行への戻り方を選んでください。選ぶと、その場で試します。' :
     '次の行への戻り方：'+homeText(s);
   if ($('webReturnText').textContent!==text) $('webReturnText').textContent=text; // Read aloud once.
+  if (appears) $('webReturn').scrollIntoView?.({ block: 'nearest' });
 }
 function chooseReturn(how) {
   const s=live;
@@ -392,6 +394,8 @@ function state() {
   $('webMark').disabled = Boolean(s && stage !== 'mapping');
   $('webAgainText').textContent = settled ? '成功・実行済み・要確認の行（'+settled+'件）も実行する' : '';
   $('webOptions').hidden = ['webPauseRow', 'webBlankRow', 'webOnwardRow', 'webAgainRow'].every(id => $(id).hidden);
+  // After a run the result is at the top, while the screen may still be where the confirmation was.
+  if (['applying', 'stopping'].includes(shownStage) && !['applying', 'stopping', 'next'].includes(stage)) $('webTop').scrollIntoView?.({ block: 'start' });
   showReturn(s);
   // What is to be confirmed, or what was found wrong, is brought into view.
   if (stage === 'ready' && shownStage !== 'ready') {

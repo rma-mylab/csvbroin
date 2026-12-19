@@ -123,7 +123,11 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
       result: (el('webRowResult').hidden ? '' : el('webRowResult').innerText + '\n') + el('webTotal').textContent,
       preview: el('webPreview').hidden ? '' : el('webPreview').innerText.replace(/\n+/g, '\n'),
       boxes: ['webPause', 'webBlank', 'webOnward', 'webAgain'].filter(id => el(id).getClientRects().length),
-      focus: panel.document.activeElement?.id ?? '', returnText: el('webReturn').hidden ? '' : el('webReturnText').textContent,
+      focus: panel.document.activeElement?.id ?? '',
+      // Which parts are on screen, above the bar.
+      seen: ['webRowResult', 'webReturn'].filter(id => { const r = el(id).getBoundingClientRect();
+        return r.height > 0 && r.top >= 0 && r.bottom <= el('webBar').getBoundingClientRect().top + 1; }),
+      size: panel.innerWidth + 'x' + panel.innerHeight, returnText: el('webReturn').hidden ? '' : el('webReturnText').textContent,
       start: !el('webStart').disabled, next: !el('webNext').disabled,
       pick: [...el('webPane').querySelectorAll('[data-workflow-pick]')].some(
         button => !button.disabled && button.getClientRects().length) };

@@ -35,10 +35,10 @@ body.web-screen #webSheet h3{margin:0;font-size:15px}
 body.web-screen #webSheet p{margin:4px 0 0}
 body.web-screen #webSheet .web-plan-rows{font-weight:bold}
 body.web-screen #webSheet .web-plan-caption{margin-top:8px}
-body.web-screen .web-plan{margin:6px 0;padding:0 0 0 1.9em;border-block:1px solid #9fb0b9}
-body.web-screen .web-plan li{padding:6px 0;white-space:pre-wrap}
-body.web-screen .web-plan li+li{border-top:1px solid #9fb0b9;margin-left:-1.9em;padding-left:1.9em}
-body.web-screen .web-plan li::marker{font-weight:bold;color:var(--accent)}
+body.web-screen .web-plan{margin:6px 0;padding:0;list-style:none;counter-reset:plan;border-block:1px solid #9fb0b9}
+body.web-screen .web-plan li{position:relative;padding:6px 0 6px 2em;white-space:pre-wrap;counter-increment:plan}
+body.web-screen .web-plan li+li{border-top:1px solid #9fb0b9}
+body.web-screen .web-plan li::before{content:counter(plan);position:absolute;left:0;width:1.6em;text-align:center;font-weight:bold;color:var(--accent)}
 body.web-screen .web-plan-value{font-weight:bold}
 body.web-screen .web-plan-note{color:var(--muted)}
 body.web-screen .web-facts{margin-top:8px}
@@ -83,7 +83,7 @@ body.web-screen #webCancel{color:#8a3b12;border-color:#8a3b12;font-weight:bold}
 .workflow-ui button,.workflow-ui select{max-width:100%;min-width:0}
 .workflow-ui :focus-visible{outline:3px solid #0b6777;outline-offset:2px}
 .workflow-actions{display:block}
-.workflow-actions .workflow-buttons{margin-bottom:6px}
+.workflow-actions .workflow-buttons,.workflow-actions>button{margin-bottom:6px}
 .workflow-actions .workflow-buttons button{flex:1 1 0}
 .workflow-reason{margin:0 0 6px;font-size:15px;line-height:1.5;color:#51626d;max-height:4.5em;overflow-y:auto}
 .workflow-reason:empty{display:none}
