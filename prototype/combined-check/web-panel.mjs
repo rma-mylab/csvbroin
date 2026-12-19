@@ -59,16 +59,16 @@ const problems = Object.freeze({
 // Why the next row could not begin. Nothing of it was done.
 const homeProblems = Object.freeze({
   lost: '次の行の最初の対象が見つかりません',
-  back: '戻るボタンが見つからないか、押せません',
+  back: 'ページ内の戻るボタンかリンクが、見つからないか、押せません',
 });
 const labels = { text: '入力欄', textarea: '複数行入力欄', select: '選択肢', click:'クリック', scroll:'スクロール' };
 const pickNotices = Object.freeze({
   checking: '対象のタブ・ページを確認しています。',
   selecting: 'このパネルを開いたタブのページで、青い枠が出る要素をクリックしてください。',
   selected: '対象を選びました。',
-  rejected: 'この要素は対象外または選択済みです。別の要素を選び直してください。',
+  rejected: 'この要素は対象外または選択済みです。続けて、青い枠が出る別の要素をクリックしてください。',
   cancel: '対象の選択を取り消しました。選んだ対象は残っています。',
-  'rejected-kept': 'この要素は対象外または選択済みです。以前に選んだ対象のままです。変える場合は別の要素を選び直してください。',
+  'rejected-kept': 'この要素は対象外または選択済みです。以前に選んだ対象のままです。変える場合は、続けて、青い枠が出る別の要素をクリックしてください。',
   'cancel-kept': '対象の選び直しを取り消しました。以前に選んだ対象のままです。',
   permission: '対象はHTTP(S)のWebページです。Chromeのサイト許可を確認してください。',
   panel: 'サイドパネルの情報をChromeから取得できませんでした。',
@@ -159,10 +159,15 @@ const names = Object.freeze({ success:'成功', done:'実行済み（未確認�
 const clock = at => new Date(at).toLocaleTimeString('ja-JP', { hour:'2-digit', minute:'2-digit' });
 // The rows that are gone take their results with them. The row in view, then all of them.
 function showResults(info) {
-  if (!results.size()) return '';
-  const ids=webRowIds(), own=info && results.get(info.id), sum=results.count(ids);
-  return (own ? 'この行：'+names[own.state]+(own.step || own.code ? '（'+[own.step ? stepName(own.step) : '', reasons[own.code] ?? ''].filter(Boolean).join('・')+'）' : '')+
-    ' '+clock(own.at)+'｜' : '')+'全体：'+Object.entries(names).filter(([key])=>sum[key]).map(([key,text])=>text+sum[key]).join('・');
+  const own=results.size() && info ? results.get(info.id) : null, sum=results.size() ? results.count(webRowIds()) : null;
+  const total=sum ? '全体：'+Object.entries(names).filter(([key])=>sum[key]).map(([key,text])=>text+sum[key]).join('・') : '';
+  $('webRowResult').hidden=!own;
+  $('webRowResult').dataset.state=own?.state ?? '';
+  $('webRowState').textContent=own ? 'この行：'+names[own.state] : '';
+  $('webRowTime').textContent=own ? clock(own.at) : '';
+  $('webRowReason').textContent=own && (own.step || own.code) ? [own.step ? stepName(own.step) : '', reasons[own.code] ?? ''].filter(Boolean).join('：')+'。' : '';
+  $('webTotal').textContent=total;
+  if ($('webTableResult')) $('webTableResult').textContent=total; // Not in the panel of the demo.
 }
 // The rows of the table that are on screen, each with its result in words. No more than one
 // page of them exists at a time, whatever the length of the table.
@@ -215,9 +220,7 @@ function showRow(busy) {
     if (halted && halted.id!==info?.id) halted=null; // Another row was chosen.
   }
   if (!results.size()) unsaved=false;
-  $('webRowResult').textContent = showResults(info);
-  const total = $('webTableResult'); // Not in the panel of the demo.
-  if (total) total.textContent = results.size() ? $('webRowResult').textContent.split('｜').at(-1) : '';
+  showResults(info);
   paintRows(results.size() ? webRowIds() : []);
   showSave(busy);
   $('webRowValues').textContent = info ? info.values.join('／') : '';
@@ -249,30 +252,66 @@ function skip(s, row, step) {
   ++s.sum.skipped;
   if (row.id!==null && !results.settled(row.id)) noteResult(row.id,{state:'skipped',step,code:'value',at:Date.now(),revision:row.revision});
 }
-// What is about to happen, for the user to look at before the start.
+// What is about to happen, for the user to look at before the start. Everything from the page
+// or the table is set as text.
+function node(tag, text, cls) {
+  const made=document.createElement(tag);
+  if (text!==undefined) made.textContent=text;
+  if (cls) made.className=cls;
+  return made;
+}
+// One step on one line: what is done, to what, and the value that goes in.
+function planLine(s, op, row) {
+  const line=node('li');
+  line.append(node('strong',kindWords[op.kind]),node('span','｜'+(op.kind==='wait' ? waitText(op) : targetText(s.entries.find(x=>x.map===(op.column ?? op.target))))));
+  if (op.kind!=='input' || !row) return line;
+  const value=row.cells.find(([col])=>col===op.column)[1];
+  const note=value==='' ? keepBlank() ? '（空欄：入力しません。元の値を残します）' : '（空欄：欄を空にします）' : value.trim()==='' ? '（空白だけの値）' : '';
+  line.append(node('span',' ← '),node('span',note || value,note ? 'web-plan-note' : 'web-plan-value'));
+  return line;
+}
+function factList(title, facts, cls) {
+  if (!facts.length) return [];
+  const box=node('div',undefined,cls), list=node('ul');
+  list.append(...facts.map(text=>node('li',text)));
+  box.append(node('h3',title),list);
+  return [box];
+}
 function preview(s) {
-  const stage=s.stage, cols=scenarioTableView()?.columns ?? [], all=s.mode==='all';
-  const at=stage==='ready' ? nextPlace(s,1) : s.position, row=s.rows[at-1];
+  const ready=s.stage==='ready', all=s.mode==='all';
+  const at=ready ? nextPlace(s,1) : s.position, row=s.rows[at-1];
   const bad=s.rows.filter((x,i)=>badStep(s,i+1) && !passed(s,x)), left=s.rows.filter(x=>passed(s,x));
-  const group=(text,rows)=>rows.length ? '\n'+text+rowList(rows) : '';
   const own=row && (!all || row.id===s.force) ? results.get(row.id) : null;
   // Fields that hold something and that a row to run writes.
   const overwrite=!keepBlank() ? s.overwrite : s.holds.filter(step=>s.rows.some((x,i)=>!badStep(s,i+1) && !passed(s,x) &&
     x.cells.find(([col])=>col===s.plan[step-1]?.column)?.[1]!=='')).length;
+  const group=(text,rows)=>rows.length ? [text+'：'+rowList(rows)] : [];
   const inState=state=>left.filter(x=>results.get(x.id).state===state);
-  return '対象: '+s.origin+'／'+(all ? s.rows.length-bad.length-left.length : row ? 1 : 0)+'件\n'+
-    s.plan.map(x=>x.kind==='wait' ? '待機'+waitText(x) : targetText(s.entries.find(y=>y.map===(x.column ?? x.target)))).join(' → ')+'\n'+
-    (s.mark ? '成功の目印：「'+s.mark+'」（最後の手順の後、最大30秒待ちます）\n' : '')+
-    (!row ? '実行する行がありません。' : (all ? row.number+'行目\n' : '')+
-      row.cells.map(([col,value])=>(cols.indexOf(col)+1)+'列目: '+(value||(keepBlank() ? '（空欄：入力しません）' : '（空欄）'))).join('\n'))+
-    (stage!=='ready' ? '' : group('値が欄に合わないため飛ばす行：',bad)+group('成功のため飛ばす行：',inState('success'))+group('実行済み（未確認）のため飛ばす行：',inState('done'))+
-      group('要確認のため飛ばす行：',inState('review'))+
-      group('実行した後に値を変えた行：',s.rows.filter(x=>results.settled(x.id) && results.get(x.id).revision!==x.revision))+
-      (own && results.settled(row.id) ? '\nこの行は'+names[own.state]+'です。'+again : '')+
-      (s.shown ? '\n目印の文字は、今のページにも出ています。最後の手順の後に新しく出たときだけ「成功」にします。' : '')+
-      (s.home && all ? '\n次の行への戻り方：'+homeText(s) : '')+(s.away ? '\n開始すると、先に最初のページへ戻ります（'+homeText(s)+'）。' : '')+
-      places('\nあとのページで探す対象：', s.later)+places('\nまだ操作できない対象（使えるまで待ちます）：', s.blocked)+
-      (overwrite ? '\nすでに値が入っている欄が'+overwrite+'件あります。上書きします。' : ''));
+  const which=!row ? '' : row.id===null ? '1回（表は使いません）' : !ready ? row.number+'行目（次の行）' :
+    all ? s.rows.length-bad.length-left.length+'件（'+row.number+'行目から）' : row.number+'行目だけ';
+  const plan=node('ol',undefined,'web-plan');
+  plan.setAttribute('aria-label','実行する手順');
+  plan.append(...s.plan.map(op=>planLine(s,op,row)));
+  return [node('p','対象のサイト：'+s.origin),
+    which ? node('p','実行する行：'+which,'web-plan-rows') : node('p','実行する行がありません。','web-plan-rows'),
+    ...(row && row.id!==null && all ? [node('p',row.number+'行目の手順と、入力する値','web-plan-caption')] : []),plan,
+    ...(!ready ? [] : [
+      ...factList('注意',[
+        ...(own && results.settled(row.id) ? ['この行は'+names[own.state]+'です。'+again] : []),
+        ...(overwrite ? ['すでに値が入っている欄が'+overwrite+'件あります。上書きします。'] : []),
+        ...group('実行した後に値を変えた行',s.rows.filter(x=>results.settled(x.id) && results.get(x.id).revision!==x.revision)),
+        ...(s.shown ? ['目印の文字は、今のページにも出ています。最後の手順の後に新しく出たときだけ「成功」にします。'] : []),
+      ],'web-facts web-facts-warn'),
+      ...factList('飛ばす行',[...group('値が欄に合わない行',bad),...group('成功の行',inState('success')),
+        ...group('実行済み（未確認）の行',inState('done')),...group('要確認の行',inState('review'))],'web-facts'),
+    ]),
+    ...factList('進み方',[
+      ...(ready && s.away ? ['開始すると、先に最初のページへ戻ります（'+homeText(s)+'）。'] : []),
+      ...(ready && s.later?.length ? [places('あとのページで探す対象：',s.later)] : []),
+      ...(ready && s.blocked?.length ? [places('まだ操作できない対象（使えるまで待ちます）：',s.blocked)] : []),
+      ...(s.mark ? ['成功の目印：「'+s.mark+'」（最後の手順の後、最大30秒待ちます）'] : []),
+      ...(ready && s.home && all ? ['次の行への戻り方：'+homeText(s)] : []),
+    ],'web-facts')];
 }
 // ---- The way back to the first page, for the next row ----
 const returnEntry = s => s.entries.find(x=>x.id===returnId);
@@ -283,17 +322,31 @@ function showReturn(s) {
   const first=s?.stage==='mapping' && firstEntry(s), info=webRowInfo();
   const needed=Boolean(first && s.ran && listedSteps.some(x=>x.kind==='fill') && info && !s.elsewhere && s.missing.includes(first.mark) && (halted || !results.settled(info.id)));
   const choose=needed && (!s.home || s.homeFailed), shown=Boolean(first && (choose || s.home));
-  $('webReturn').hidden=!shown;
+  // Until the button or link is clicked on the page, the same place says so.
+  const picking=s?.stage==='selecting' && s.pickingId===returnId;
+  $('webReturn').hidden=!shown && !picking;
+  $('webReturn').dataset.picking=String(picking);
+  $('webReturnCancel').hidden=!picking;
   $('webReturnPress').hidden=$('webReturnOpen').hidden=!choose;
   $('webReturnChange').hidden=!shown || choose;
-  $('webReturnText').textContent=!shown ? '' : choose ?
+  const text=picking ? (pickFeedback?.code.startsWith('rejected') ? 'この要素は使えません。' : '')+
+    'Webページの中の「続けて登録」「一覧へ戻る」などを、クリックしてください。このパネルの中ではありません。' : !shown ? '' : choose ?
     '次の行の最初の対象が、このページにありません。次の行への戻り方を選んでください。選ぶと、その場で試します。' :
     '次の行への戻り方：'+homeText(s);
+  if ($('webReturnText').textContent!==text) $('webReturnText').textContent=text; // Read aloud once.
 }
 function chooseReturn(how) {
   const s=live;
   if (s?.stage!=='mapping') return;
-  if (how==='button') return void pick('click',returnId);
+  if (how==='button') {
+    void pick('click',returnId);
+    // The pressed button is gone. The keyboard goes on from what can be done now.
+    if (live?.pickingId===returnId) {
+      $('webReturnCancel').focus?.();
+      $('webReturn').scrollIntoView?.({ block: 'nearest' });
+    }
+    return;
+  }
   tryReturn(s,'open');
 }
 function tryReturn(s, how) {
@@ -329,7 +382,7 @@ function state() {
   $('webRelease').disabled = !s || stage !== 'mapping';
   $('webPreview').hidden = stage !== 'ready' && stage !== 'next';
   $('webSheet').hidden = $('webPreview').hidden;
-  $('webPreview').textContent = $('webPreview').hidden ? '' : preview(s);
+  $('webPreview').replaceChildren(...($('webPreview').hidden ? [] : preview(s)));
   const settled = stage === 'ready' && s.mode === 'all' ? s.rows.filter(row => row.id !== s.force && results.settled(row.id)).length : 0;
   $('webPauseRow').hidden = stage !== 'ready' || s.mode !== 'all';
   $('webAgainRow').hidden = !settled;
@@ -337,10 +390,14 @@ function state() {
   $('webBlankRow').hidden = stage !== 'ready' || !s.rows.some(row => row.cells.some(([, value]) => value === ''));
   $('webMarkRow').hidden = !listedSteps.length;
   $('webMark').disabled = Boolean(s && stage !== 'mapping');
-  $('webAgainText').textContent = settled ? '成功・実行済み・要確認の行（'+settled+'件）も実行する。'+again : '';
+  $('webAgainText').textContent = settled ? '成功・実行済み・要確認の行（'+settled+'件）も実行する' : '';
+  $('webOptions').hidden = ['webPauseRow', 'webBlankRow', 'webOnwardRow', 'webAgainRow'].every(id => $(id).hidden);
   showReturn(s);
   // What is to be confirmed, or what was found wrong, is brought into view.
-  if (stage === 'ready' && shownStage !== 'ready') $('webSheet').scrollIntoView?.({ block: 'nearest' });
+  if (stage === 'ready' && shownStage !== 'ready') {
+    $('webSheet').focus?.({ preventScroll: true });
+    $('webSheet').scrollIntoView?.({ block: 'start' });
+  }
   shownStage = stage;
   emitted();
 }
@@ -424,8 +481,15 @@ function read(s, message) {
   } else if (message?.kind === 'rejected' && s.stage === 'selecting' && message.column === s.column) {
     pickNotice(s.pickingId, s.repick ? 'rejected-kept' : 'rejected');
     s.stage = 'mapping';
+    const { pickingId:id, pickRole, column, cancelling }=s, feedback=pickFeedback;
     s.pickingId=null; s.cancelling=false;
-    say('この要素は対象外または重複です。選び直すか取り消してください。');
+    say('この要素は対象外または重複です。続けて別の要素をクリックするか、取り消してください。');
+    state(); // Choosing one after another goes on by itself here.
+    if (live!==s || s.stage!=='mapping' || cancelling) return;
+    // Choosing is not over: the next click on the page must not operate it.
+    startPick(s,pickRole,id,column,s.repick,s.mark);
+    pickFeedback=feedback;
+    return state();
   } else if (message?.kind === 'mapped' && s.stage === 'selecting' && message.column === s.column &&
       Object.hasOwn(labels, message.field)) {
     // Page text is checked again here; a name that is not exactly a short clean one is dropped.
@@ -580,6 +644,12 @@ function keepSet(s) {
   const actions=s.entries.filter(x=>x.kind!=='input').map(x=>x.map);
   return { inputs, actions };
 }
+function startPick(s, pickRole, id, column, repick, mark) {
+  Object.assign(s,{stage:'selecting',column,pickRole,pickingId:id,repick,mark});
+  state();
+  // The page releases every mapping that is no longer used here.
+  post(s,{action:'select',column,role:pickRole,repick,mark,keep:keepSet(s)});
+}
 async function pick(pickRole,id,columnId) {
   // Only for a step in the list.
   const known=id===returnId ? live?.stage==='mapping' : listedSteps.some(x=>x.id===id && x.kind===(pickRole==='input'?'fill':pickRole));
@@ -599,12 +669,9 @@ async function pick(pickRole,id,columnId) {
   reviewNotice=''; preflightProblem=null;
   if (live) {
     live.result=null;
-    live.stage = 'selecting';
-    live.column = column; live.pickRole=pickRole; live.pickingId=id; live.repick=repick; live.mark=mark;
-    say(pickNotice(id, 'selecting')+(id===returnId ? '「続けて登録」「一覧へ戻る」など、最初のページへ戻るボタンかリンクを選びます。' : ''));
-    state();
-    // The page releases every mapping that is no longer used here.
-    return post(live, { action: 'select', column, role:pickRole, repick, mark, keep:keepSet(live) });
+    const text=pickNotice(id,'selecting');
+    say(id===returnId ? '最初のページへ戻るボタンかリンクを、ページの中から選んでいます。' : text);
+    return startPick(live,pickRole,id,column,repick,mark);
   }
   const s={stage:'binding',column,pickRole,pickingId:id,repick:false,mark,position:1,entries:[],missing:[],elsewhere:null,home:null,port:null};
   live = s;
@@ -826,6 +893,7 @@ $('webAgain').onchange = $('webBlank').onchange = state;
 $('webSave').onclick = saveResults;
 $('webReturnPress').onclick = () => chooseReturn('button');
 $('webReturnOpen').onclick = () => chooseReturn('open');
+$('webReturnCancel').onclick = cancelPick;
 $('webReturnChange').onclick = () => {
   if (live?.stage!=='mapping') return;
   live.home=null;
@@ -839,6 +907,15 @@ $('webTable').onclick=()=>$('dataTab').onclick?.();
 $('webRowPrev').onclick=()=>{ if (!live || live.stage==='mapping') webMoveRow(-1); };
 $('webRowNext').onclick=()=>{ if (!live || live.stage==='mapping') webMoveRow(1); };
 document.addEventListener('csv-changed', state);
+// The page hears Escape only while it has the focus. After a press in the panel, the panel does.
+document.addEventListener('keydown', event => {
+  if (event.key!=='Escape' || event.isComposing || !['binding','selecting'].includes(live?.stage)) return;
+  event.preventDefault();
+  cancelPick();
+});
+// The bar never hides the end of the screen, however high it is.
+if (globalThis.ResizeObserver) new ResizeObserver(() =>
+  document.documentElement.style.setProperty('--web-bar', $('webBar').offsetHeight+'px')).observe($('webBar'));
 async function permissionText() {
   try {
     const granted = await chrome.permissions.contains(scheme);

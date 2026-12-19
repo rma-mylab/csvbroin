@@ -174,12 +174,12 @@ const boxes = () => marksOnPage().flatMap(host => host.shadow.children);
 const close = port => port.disconnects.forEach(fn => fn());
 const escape = () => fire('keydown', { key: 'Escape', preventDefault() {}, stopImmediatePropagation() {} });
 // One whole mouse click. Returns how many of its events would have reached the page.
-function gesture() {
+function gesture(detail = 1) {
   let reached = 0, cancelled = false;
   for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
     if (cancelled && type.startsWith('mouse')) continue; // As in Chrome, after a cancelled pointerdown.
     let stopped = false;
-    fire(type, { isTrusted: true, button: 0, target: cover(), clientX: 5, clientY: 5,
+    fire(type, { isTrusted: true, button: 0, detail: type.startsWith('pointer') ? 0 : detail, target: cover(), clientX: 5, clientY: 5,
       preventDefault() { if (type === 'pointerdown') cancelled = true; }, stopImmediatePropagation() { stopped = true; } });
     if (!stopped) reached++;
   }
@@ -292,11 +292,66 @@ test('Escape while choosing cancels only that selection; the former target stays
   close(port);
 });
 
-test('Escape after a choice removes only the cover and tells nobody; after the check it drops the check', () => {
+const later = ms => new Promise(done => setTimeout(done, ms));
+test('after a choice the cover takes the rest of a double click, then goes away by itself', async () => {
+  for (const refused of [false, true]) {
+    const port = connect();
+    if (refused) { // Not an element of the page.
+      const { elementFromPoint } = document;
+      document.elementFromPoint = () => null;
+      port.pick(1, 'scroll');
+      gesture();
+      document.elementFromPoint = elementFromPoint;
+      assert.equal(port.last().kind, 'rejected');
+    } else port.choose(1, 'scroll');
+    const sent = port.sent.length;
+    await later(500);
+    assert.equal(gesture(2), 0, 'the second half of a slow double click');
+    assert.equal(port.sent.length, sent);
+    await later(600);
+    assert.equal(cover(), undefined, 'a later click of that gesture does not hold it longer');
+    assert.equal(gesture(), 5, 'the page can be used without Escape');
+    assert.equal(port.sent.length, sent, 'nobody needs to hear of it');
+    close(port);
+  }
+});
+
+test('a press that is still down when the time is over is taken to its end', async () => {
   const port = connect();
   port.choose(1, 'scroll');
-  assert(cover(), 'the page stays covered after a choice');
-  assert.equal(gesture(), 0);
+  let reached = 0;
+  const part = type => { let stopped = false; fire(type, { isTrusted: true, button: 0, buttons: 1, detail: 2, target: cover(), clientX: 5, clientY: 5,
+    preventDefault() {}, stopImmediatePropagation() { stopped = true; } }); if (!stopped) reached++; };
+  await later(400);
+  part('pointerdown');
+  await later(700);
+  assert(cover());
+  for (const type of ['pointerup', 'click', 'dblclick']) part(type);
+  assert.equal(reached, 0);
+  await later(1000);
+  assert.equal(cover(), undefined);
+  close(port);
+});
+
+test('choosing one after another: the second half of a double click chooses nothing, and the cover stays for the next', async () => {
+  const port = connect();
+  port.choose(1, 'scroll');
+  port.pick(2, 'click');
+  const sent = port.sent.length;
+  assert.equal(gesture(2), 0);
+  assert.equal(port.sent.length, sent, 'it is neither taken nor refused');
+  await later(1000);
+  assert.equal(cover().style.cursor, 'crosshair', 'the time of the former choice does not end the next one');
+  gesture();
+  assert.equal(port.last().kind, 'rejected');
+  close(port);
+});
+
+test('Escape right after a choice removes only the cover and tells nobody; after the check it does nothing', () => {
+  const port = connect();
+  port.choose(1, 'scroll');
+  assert(cover(), 'the rest of the gesture is still taken');
+  assert.equal(gesture(2), 0);
   const sent = port.sent.length;
   escape();
   assert.equal(cover(), undefined);
@@ -306,7 +361,7 @@ test('Escape after a choice removes only the cover and tells nobody; after the c
   port.choose(1, 'scroll');
   port.check([1]);
   escape();
-  assert.deepEqual(port.last(), { kind: 'reset' });
+  assert.equal(port.last().kind, 'checked');
   assert.equal(marksOnPage().length, 1);
   close(port);
 });

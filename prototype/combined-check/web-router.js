@@ -164,8 +164,6 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
       const known = [...s.targets.values()].map(x => x.mark);
       return tell(s, { kind: 'place', at: 'page', missing: Array.isArray(m.missing) ? m.missing.filter(x => known.includes(x)) : [] });
     }
-    // Escape on the page after the check.
-    if (m?.kind === 'reset' && s.stage === 'ready') { settings(s); return tell(s, { kind: 'reset' }); }
     if (s.asked && m?.id === s.asked.id) {
       if (m.kind === 'waiting') {
         listen(s);

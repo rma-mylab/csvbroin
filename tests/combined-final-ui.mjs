@@ -136,13 +136,13 @@ export async function verifyCombinedWorkflowUi({ viewer, panelUrl, page, until, 
   const rejected = await page.locator(rejectedSelector).boundingBox();
   assert(rejected, 'the synthetic submit button must be visible');
   await page.mouse.dblclick(rejected.x + rejected.width / 2, rejected.y + rejected.height / 2);
-  await until(async () => { const state = await get(); return state?.canPick && state.pickStatus.includes('対象外'); },
-    'native workflow rejected target did not explain and re-enable selection');
+  await until(async () => { const state = await get(); return state?.waiting && state.pickStatus.includes('対象外'); },
+    'native workflow rejected target did not explain and go on choosing');
   assert.deepEqual(await readEffects(), [], 'a rejected selection must not activate the submit button');
   const targetBefore = await page.locator(buttonSelector).evaluate(el => el.outerHTML);
   await choose(buttonSelector);
   assert.match((await get()).pickStatus, /対象を選びました/);
-  console.log('COMBO_WEB_PICK_UI_PASS: inline progress, rejected submit without effects, reselect on the same step');
+  console.log('COMBO_WEB_PICK_UI_PASS: inline progress, rejected submit without effects, choosing goes on for the same step');
   const first = (await get()).list[0];
   assert.match(first, /クリック/);
   assert.doesNotMatch(first, /対象は未選択/);
@@ -216,6 +216,9 @@ export async function verifyCombinedWorkflowUi({ viewer, panelUrl, page, until, 
   assert.equal((await get()).list[0], first);
   await expectPageMarks(page, until, { [buttonSelector]: '1', [scrollSelector]: '2' }, 'a refused selection changed the marks');
   assert.deepEqual(await readEffects(), [], 'a refused re-selection must not activate the submit button');
+  await click('対象選択を取り消す');
+  await until(async () => !(await get())?.waiting, 'choosing did not end');
+  assert.equal((await get()).list[0], first);
   await click('実行');
   await until(async () => (await get())?.active === '実行前確認', 'configured steps did not reach explicit review');
   assert.deepEqual(await readEffects(), [], 'review without an explicit start must not operate the page');
@@ -376,17 +379,23 @@ export async function verifyCombinedEscape(scope) {
   await startSelection(scope);
   await page.keyboard.press('Escape');
   await until(async () => (await get())?.pickStatus.includes('対象の選択を取り消しました') && !await covered(), 'Escape did not cancel the selection');
-  await selectTarget(scope, '#next');
+  // A slow double click on a button of the page. Nothing of it arrives, and nobody presses Escape.
+  await startSelection(scope);
+  await page.mouse.move(...await centre('#next'));
+  await page.mouse.down(); await page.mouse.up();
+  await page.waitForTimeout(350);
+  await page.mouse.down({ clickCount: 2 }); await page.mouse.up({ clickCount: 2 });
+  await until(async () => (await get())?.pickStatus.includes('対象を選びました'), 'the double click did not choose');
+  await until(async () => !await covered(), 'the cover did not go away by itself', 3000);
+  assert.deepEqual(await clicks(), [], 'the click that chose, or the rest of it, reached the page');
+  assert.equal(await page.locator('#details').textContent(), '');
   const chosen = (await get()).list[0];
   assert.equal(chosen, 'クリック｜印1：ボタン「詳細を表示」');
-  assert.match((await get()).text, /透明な覆い.*Esc/);
-  assert(await covered());
+  assert.match((await get()).text, /ページは、そのまま操作できます/);
+  await page.mouse.click(...await centre('#next'));
   await page.mouse.click(...await centre('#case'));
-  assert.deepEqual(await clicks(), [], 'the cover must take the click');
-  await page.keyboard.press('Escape');
-  await until(async () => !await covered(), 'Escape did not remove the cover');
-  await page.mouse.click(...await centre('#case'));
-  assert.deepEqual(await clicks(), ['case'], 'the page must be usable after Escape');
+  assert.deepEqual(await clicks(), ['next', 'case'], 'the page must be usable without Escape');
+  assert.equal(await page.locator('#details').textContent(), '詳細');
   assert.deepEqual((await get()).list, [chosen]);
   assert((await get()).canReview);
   await expectPageMarks(page, until, { '#next': '1' }, 'Escape must keep the chosen target and its mark');
@@ -394,7 +403,15 @@ export async function verifyCombinedEscape(scope) {
   await page.keyboard.press('Escape');
   await until(async () => (await get())?.pickStatus.includes('以前に選んだ対象のまま'), 'Escape did not keep the former target');
   assert.deepEqual((await get()).list, [chosen]);
-  console.log('COMBO_ESCAPE_PASS: Escape cancels one selection or only the cover; chosen targets stay');
+  // The same from the panel, where the button was pressed.
+  await startSelection(scope);
+  await viewer.evaluate(url => {
+    const side = chrome.extension.getViews().find(entry => entry !== window && entry.location.href === url);
+    side.document.body.dispatchEvent(new side.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  }, panelUrl);
+  await until(async () => !(await get())?.waiting && !await covered(), 'Escape in the panel did not cancel the selection');
+  assert.deepEqual((await get()).list, [chosen]);
+  console.log('COMBO_ESCAPE_PASS: after a choice the page works without Escape, nothing of a double click arrives; Escape cancels one selection');
 }
 
 // A form longer than the screen, with fields that already hold something.
@@ -422,7 +439,7 @@ export async function verifyCombinedLongForm({ until, act, choose, values, page,
   await until(async () => (await act()).start, 'a form longer than the screen did not pass the check');
   const { preview } = await act();
   assert.match(preview, /SAMPLE-001/);
-  assert.match(preview, /3列目: （空欄）/);
+  assert.match(preview, /選択肢「地区」 ← （空欄：欄を空にします）/);
   assert.match(preview, /すでに値が入っている欄が3件あります。上書きします。/);
   assert.doesNotMatch(preview, /OLD-/, 'a value of the page reached the panel');
   assert.deepEqual(await values(page), ['OLD-ITEM', 'OLD-NOTE', 'S'], 'the check must not write');
