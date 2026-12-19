@@ -7,8 +7,8 @@
   // command, so an element that was built again, or is on the next page, is found again.
   function typeOf(el, role) {
     if (role === 'scroll') return el.tagName;
-    // Buttons that send a form are ordinary click targets; reset buttons are not.
-    if (role === 'click') return ['BUTTON', 'INPUT'].includes(el.tagName) && ['button', 'submit'].includes(el.type) ?
+    // Links and buttons that send a form are ordinary click targets; reset buttons are not.
+    if (role === 'click') return el.tagName === 'A' ? 'A' : ['BUTTON', 'INPUT'].includes(el.tagName) && ['button', 'submit'].includes(el.type) ?
       el.tagName + ':' + el.type : null;
     if (el instanceof HTMLInputElement && el.type === 'text') return 'text';
     if (el instanceof HTMLTextAreaElement) return 'textarea';
@@ -30,9 +30,14 @@
     const rect = el.getBoundingClientRect();
     return rect.width > 0 && rect.height > 0;
   }
+  // Buttons and links without an id: of the same kind, with exactly the same words. Those that
+  // are not shown count too, so that another one is never taken for the chosen one.
+  const worded = (type, label) => Array.from(document.querySelectorAll(type.split(':')[0].toLowerCase()))
+    .filter(el => typeOf(el, 'click') === type && captionOf(el) === label);
   // One element, or why there is none. Never a guess by place or likeness.
   function resolve({ role, type, id, name, label }) {
-    const found = id ? document.querySelectorAll('#' + CSS.escape(id)) : name ? document.getElementsByName(name) : [];
+    const found = id ? document.querySelectorAll('#' + CSS.escape(id)) : name ? document.getElementsByName(name) :
+      role === 'click' && label ? worded(type, label) : [];
     if (found.length !== 1) return { why: found.length ? 'many' : 'missing' };
     const el = found[0];
     if (typeOf(el, role) !== type || (role === 'click' && captionOf(el) !== label)) return { why: 'changed' };
@@ -40,11 +45,12 @@
   }
   // The clues of an element the user points at, or null if it cannot be a target.
   function cluesOf(node, role) {
-    const el = role === 'click' ? node?.closest('button,input[type=button],input[type=submit]') : node;
+    const el = role === 'click' ? node?.closest('button,input[type=button],input[type=submit],a') : node;
     if (!(el instanceof HTMLElement)) return null;
     const type = typeOf(el, role), id = el.id, name = role === 'input' ? el.getAttribute('name') ?? '' : '';
-    if (!type || (!id && !name)) return null;
-    const clue = { role, type, id, name, label: role === 'click' ? captionOf(el) : '' };
+    const label = role === 'click' ? captionOf(el) : '';
+    if (!type || (!id && !name && !label)) return null;
+    const clue = { role, type, id, name, label };
     const now = resolve(clue);
     return now.el === el && !now.why ? { el, clue } : null;
   }
@@ -230,13 +236,19 @@
     refresh(s);
   }
   // ---- Values ----
-  function valueAllowed(el, type, value) {
+  // The values a list offers now, each with how often it does.
+  function choicesOf(el) {
+    const found = new Map();
+    for (const option of Array.from(el.options)) if (!option.matches(':disabled')) found.set(option.value, (found.get(option.value) ?? 0) + 1);
+    return found;
+  }
+  // choices: from choicesOf, when many values are looked at.
+  function valueAllowed(el, type, value, choices) {
     if (typeof value !== 'string' || value.includes('\r') ||
         /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\ud800-\udfff]/u.test(value) ||
         (type !== 'textarea' && value.includes('\n')) ||
         (type !== 'select' && el.maxLength >= 0 && value.length > el.maxLength)) return false;
-    return type !== 'select' || Array.from(el.options).filter(option =>
-      option.value === value && !option.matches(':disabled')).length === 1;
+    return type !== 'select' || (choices ?? choicesOf(el)).get(value) === 1;
   }
   // A value without the marks a site adds or removes when it formats: width, spaces,
   // digit grouping and date separators. A decimal point and a minus sign stay.
@@ -262,26 +274,32 @@
   }
   // ---- One command at a time ----
   // The check before a run. Nothing is written. A target that is not on this page is no
-  // defect, except the one that is operated first.
+  // defect, except the one that is operated first, unless the way back to it is known. Rows
+  // whose values do not fit are told by place only; it is a refusal when no row is left.
   function check(s, m) {
-    const later = [], blocked = [], here = [];
-    let overwrite = 0, first = true;
+    const later = [], blocked = [], here = [], bad = [];
+    let overwrite = 0, first = true, away = false;
     for (const [index, op] of m.steps.entries()) {
       if (!op.target) continue;
       const step = index + 1, { el, why } = resolve(op.target);
-      if (why === 'many' || (first && why && why !== 'blocked')) return answer(s, m, 'refused', { code: 'target', step, why });
+      const absent = why === 'missing' || why === 'changed';
+      if (why === 'many' || (first && absent && !m.home)) return answer(s, m, 'refused', { code: 'target', step, why });
+      away ||= first && absent;
       first = false;
       if (why === 'blocked') blocked.push(step);
       else if (why) later.push(step);
       else if (op.values) {
-        here.push({ step, el, type: op.target.type, values: op.values });
+        here.push({ step, el, type: op.target.type, values: op.values, choices: op.target.type === 'select' ? choicesOf(el) : null });
         if (el.value !== '') ++overwrite; // Only the number leaves the page.
       }
     }
-    for (let row = 0; row < m.rows; row++) for (const { step, el, type, values } of here)
-      if (!valueAllowed(el, type, values[row])) return answer(s, m, 'refused', { code: 'value', step, position: row + 1 });
+    for (let row = 0; row < m.rows; row++) {
+      const unfit = here.find(({ el, type, values, choices }) => !valueAllowed(el, type, values[row], choices));
+      if (unfit) bad.push({ position: row + 1, step: unfit.step });
+    }
+    if (bad.length === m.rows) return answer(s, m, 'refused', { code: 'value', ...bad[0] });
     s.checked = true;
-    answer(s, m, 'checked', { overwrite, later, blocked });
+    answer(s, m, 'checked', { overwrite, later, blocked, ...(bad.length ? { bad } : {}), ...(away ? { away } : {}) });
   }
   // Lets queued page work run. Chrome runs the timers of a background tab at most once a
   // second, and chained ones (no task in between) only once a minute after a while.
@@ -311,8 +329,8 @@
     s.job = m.id;
     let spent = 0, told = -1000, last = performance.now();
     for (;;) {
-      const { why, final } = check(spent);
-      if (!why) return answer(s, m, 'ready');
+      const { why, final, at } = check(spent);
+      if (!why) return answer(s, m, 'ready', at ? { at } : {});
       if (final || spent >= m.limit) return answer(s, m, 'stuck', { why });
       if (spent - told >= 1000) { told = spent; answer(s, m, 'waiting', { why }); }
       await rest(every);
@@ -354,6 +372,24 @@
       const shown = showsText(text);
       seen ||= shown;
       return { why: (mode === 'appear' ? shown : !shown && (seen || spent >= 800)) ? null : 'text' };
+    };
+  }
+  // Between two rows: whether the first target can be used here, or else the button that leads
+  // back to it. stay: how long the first one must be there, when the page is known to move on
+  // after a row; it may just not have done so yet. patience: how long it may be missing.
+  function homeWait({ first, back, stay, patience }) {
+    let there = null, gone = null;
+    return spent => {
+      const { why } = resolve(first);
+      if (!why) {
+        there ??= spent;
+        gone = null;
+        return spent - there >= stay ? { at: 'first' } : { why: 'missing' };
+      }
+      there = null;
+      gone ??= spent;
+      if (back && !resolve(back).why) return { at: 'back' };
+      return { why, final: spent - gone >= patience };
     };
   }
   // Why the step cannot be done now. Nothing is written; a field is brought into view.
@@ -444,6 +480,7 @@
           case 'cancel-pick': s.choice = null; return releasePick(s);
           case 'check': return check(s, m);
           case 'ready': operate(s, m); return void wait(s, m, 100, () => hindrance(m)).catch(failed);
+          case 'home': operate(s, m); return void wait(s, m, 100, homeWait(m)).catch(failed);
           case 'watch': operate(s, m); return void wait(s, m, 200, textWait(m)).catch(failed);
           case 'act': operate(s, m); return void act(s, m).catch(failed);
           case 'reset': return reset(s);

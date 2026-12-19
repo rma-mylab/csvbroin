@@ -14,13 +14,18 @@ function swap(text, before, after) {
 const web = '<section id="webPane" hidden aria-label="通常Web転記">' +
   '<div id="webTop"><div class="web-row"><button id="webLoad">CSVを読み込む</button> <button id="webTable">表を開く</button></div>' +
   '<div class="web-row" id="webRowNav" hidden><button id="webRowPrev" aria-label="前の行">◀</button> <strong id="webRowLabel"></strong> ' +
-  '<button id="webRowNext" aria-label="次の行">▶</button></div><p id="webRowValues"></p><p id="webCsvStatus" role="status"></p></div>' +
+  '<button id="webRowNext" aria-label="次の行">▶</button></div><p id="webRowValues"></p><p id="webRowResult"></p><p id="webCsvStatus" role="status"></p></div>' +
   '<p class="note">架空値と練習画面だけ。入力欄の値は上書きします。</p>' +
   '<p><button id="webGrant">ChromeでHTTP(S)を許可</button></p>' +
   // What is about to be written, shown after the check.
-  '<div id="webSheet" hidden><pre id="webPreview" hidden></pre></div>' +
+  '<div id="webSheet" hidden><pre id="webPreview" hidden></pre>' +
+  '<p id="webPauseRow" hidden><label><input id="webPause" type="checkbox"> 行ごとに止める</label></p>' +
+  '<p id="webAgainRow" hidden><label><input id="webAgain" type="checkbox"> <span id="webAgainText"></span></label></p></div>' +
+  // How to come back to the first page for the next row, asked only where it is needed.
+  '<div id="webReturn" hidden><p id="webReturnText" role="status"></p><div class="web-row">' +
+  '<button id="webReturnPress">戻るボタンを押す（おすすめ）</button> <button id="webReturnOpen">最初のページを開き直す</button> ' +
+  '<button id="webReturnChange">戻り方を選び直す</button></div></div>' +
   '<section data-workflow-root aria-label="手順の編集"></section>' +
-  '<p id="webRangeRow" hidden><label>範囲 <select id="webRange"><option value="selected">選択行</option><option value="all">全行（20行まで）</option></select></label></p>' +
   '<details><summary>許可と注意</summary><p>許可された練習画面だけで使ってください。クリックや入力でページが処理を行うことがあります。</p>' +
   '<p id="webPermission" role="status"></p><p><button id="webRevoke">HTTP(S)の許可を取り消す</button> ' +
   '<button id="webRelease" disabled>選んだ対象をすべて外す</button></p></details>' +
@@ -41,7 +46,7 @@ export async function buildCombinedCheck(root) {
   assert.deepEqual(fixed.optional_host_permissions, ['http://*/*', 'https://*/*']);
   manifest.permissions = fixed.permissions;
   manifest.optional_host_permissions = fixed.optional_host_permissions;
-  manifest.version = '0.1.7'; // Distinguishes this kit in exported diagnostics.
+  manifest.version = '0.1.8'; // Distinguishes this kit in exported diagnostics.
   manifest.name = 'csvbroin | Web転記と架空受付の私的検証';
   manifest.description = '通常Webの転記・操作とチュートリアル（架空デモ）を、練習画面と架空データで試す非配布キット。';
   await write('manifest.json', JSON.stringify(manifest, null, 2) + '\n');
@@ -149,8 +154,13 @@ export async function buildCombinedCheck(root) {
   data = swap(data, "let generation = 0, pending = null;\n",
     "let generation = 0, pending = null;\nlet edited = false, webReplace = null;\n" +
     "export function setWebReplace(handler) { webReplace = handler; }\n");
+  // Only that a row was edited is kept, as a number. The results of a run are told apart by it.
+  data = swap(data, "let generation = 0, pending = null;\n", "let generation = 0, pending = null;\nconst webRevisions = new Map();\n" +
+    "const webEdited = id => webRevisions.set(id, (webRevisions.get(id) ?? 0) + 1);\n");
+  data = swap(data, "    setCell(table, row, column, value);\n", "    setCell(table, row, column, value);\n    webEdited(table.rows[row].id);\n");
+  data = swap(data, "    table.rows = rows;\n", "    rows.forEach(({ id, values }, i) => { if (values.some((text, c) => text !== table.rows[i].values[c])) webEdited(id); });\n    table.rows = rows;\n");
   data = swap(data, "function changed(text) {\n  dirty = true;\n", "function changed(text) {\n  dirty = edited = true;\n");
-  data = swap(data, "function clearData() {\n  ++generation;\n", "function clearData() {\n  ++generation;\n  edited = false;\n");
+  data = swap(data, "function clearData() {\n  ++generation;\n", "function clearData() {\n  ++generation;\n  edited = false;\n  webRevisions.clear();\n");
   data = swap(data, "  if (!table) install();\n  else confirmAction('現在の表と未保存の変更を破棄して、別の表に入れ替えますか？', '入れ替える', install);\n",
     "  const ask = action => confirmAction('現在の表と未保存の変更を破棄して、別の表に入れ替えますか？', '入れ替える', action);\n" +
     "  if (!table) install();\n" +
@@ -163,7 +173,15 @@ export async function buildCombinedCheck(root) {
     "  grid.querySelector('td.current').scrollIntoView({ block: 'nearest', inline: 'nearest' });\n" +
     "  document.dispatchEvent(new Event('csv-changed'));\n");
   data += "\nexport function webRowInfo() {\n  if (!table) return null;\n  const start = Number(table.header);\n" +
-    "  return { row: row - start + 1, rows: table.rows.length - start, values: table.rows[row].values.slice() };\n}\n" +
+    "  return { id: table.rows[row].id, row: row - start + 1, rows: table.rows.length - start, values: table.rows[row].values.slice() };\n}\n" +
+    // The rows to run: the one in view, or from there to the last. revision counts the edits of a row.
+    "export function webRunRows(all) {\n  if (!table) throw Error('ROW_INVALID');\n  const start = Number(table.header);\n" +
+    "  if (!all) selectedRecord(table, row);\n  const columns = Object.freeze(table.columns.slice()), from = Math.max(row, start);\n" +
+    "  const rows = table.rows.slice(from, all ? undefined : from + 1);\n  if (!rows.length) throw Error('ROW_INVALID');\n" +
+    "  return rows.map(({ id, values }, i) => ({ id, number: from + i + 1 - start, revision: webRevisions.get(id) ?? 0, columns, values: values.slice() }));\n}\n" +
+    "export function webRowIds() {\n  return table ? table.rows.slice(Number(table.header)).map(item => item.id) : [];\n}\n" +
+    "export function webShowRow(id) {\n  const at = table ? table.rows.findIndex(item => item.id === id) : -1;\n" +
+    "  if (at < 0 || at < Number(table.header)) return false;\n  if (at !== row) choose(at, column);\n  return true;\n}\n" +
     "export function webMoveRow(by) {\n  const next = row + by;\n" +
     "  if (!table || $('dataControls').disabled || next < Number(table.header) || next >= table.rows.length) return false;\n" +
     "  choose(next, column);\n  return true;\n}\n" +
@@ -193,7 +211,7 @@ export async function buildCombinedCheck(root) {
       "['dataTab', 'opsTab', 'planTab', 'runTab', 'webTab'].map($)"));
   }
   await write('combo-web-panel.mjs', (await readFile(new URL('web-panel.mjs', local), 'utf8')).replace(/\r\n/g, '\n'));
-  for (const name of ['workflow-ui.css', 'workflow-ui.mjs', 'workflow-adapter.mjs', 'combo-workflow-entry.mjs', 'web-preflight.mjs', 'web-target-name.mjs', 'web-reload.mjs', 'web-workflow.mjs']) {
+  for (const name of ['workflow-ui.css', 'workflow-ui.mjs', 'workflow-adapter.mjs', 'combo-workflow-entry.mjs', 'web-preflight.mjs', 'web-target-name.mjs', 'web-reload.mjs', 'web-workflow.mjs', 'web-results.mjs']) {
     await write(name, (await readFile(new URL(name, local), 'utf8')).replace(/\r\n/g, '\n'));
   }
   await writeFile(join(root, 'README.txt'), (await readFile(new URL('README.txt', local), 'utf8')).replace(/\r\n/g, '\n'));

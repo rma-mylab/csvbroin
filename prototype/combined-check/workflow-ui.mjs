@@ -46,7 +46,7 @@ export function mountWorkflowUI(root, actions = {}, bar = null) {
     return node;
   }
   const columns = () => model.columns ?? [];
-  const idle = () => !model.halted && (model.stage == null || model.stage === 'mapping');
+  const idle = () => model.stage == null || model.stage === 'mapping';
   const picking = () => model.pickingStepId != null;
   const published = () => steps.map(step => ({ id: step.id, kind: step.kind,
     ...(requiresColumn(step.kind) ? { columnId: step.columnId } : step.kind === 'wait' ? waitOf(step) : {}) }));
@@ -66,7 +66,6 @@ export function mountWorkflowUI(root, actions = {}, bar = null) {
   // Why the steps cannot be run yet; empty when they can.
   function blocked() {
     const numbers = test => steps.flatMap((step, index) => test(step) ? [index + 1] : []).join('、');
-    if (model.halted) return '行の途中で止まりました。ページの状態を確認してください。この行は自動でやり直しません。';
     if (picking()) return '対象の選択を終えると、実行できます。';
     if (!steps.length) return '手順がありません。「連続で選ぶ」か「追加」で作ります。';
     const column = numbers(step => requiresColumn(step.kind) && !columns().some(item => item.id === step.columnId));
@@ -181,7 +180,7 @@ export function mountWorkflowUI(root, actions = {}, bar = null) {
   }
   function proceed() {
     if (!sequence) return;
-    if (model.halted || !idle() && !picking()) {
+    if (!idle() && !picking()) {
       // Stopped by something else: what was chosen stays.
       sequence = null;
       return update();
@@ -356,25 +355,27 @@ export function mountWorkflowUI(root, actions = {}, bar = null) {
       if (actions.onEdit) barHost.append(button('やめる', () => actions.onEdit()));
       return;
     }
-    if (!model.halted && !idle()) return; // Selecting, checking or running: only stop.
+    if (!idle()) return; // Selecting, checking or running: only stop.
     const locked = !idle() || picking() || Boolean(sequence);
     const reason = blocked();
     const why = el('p', reason || model.reviewNotice || '', 'workflow-reason');
     why.setAttribute('role', 'status');
     why.dataset.workflowNextStatus = '';
-    if (model.halted) {
-      const row = el('div', undefined, 'workflow-buttons');
-      row.append(button('ページを確認しました', () => actions.onReviewed?.(), false, 'primary'));
-      return barHost.append(why, row);
-    }
     const make = el('div', undefined, 'workflow-buttons');
     make.append(button('＋追加', () => { adding = !adding; notice = ''; update('[data-workflow-kind]'); },
       locked || steps.length >= maxSteps),
     button('連続で選ぶ', startSequence, locked || !columns().length, steps.length ? undefined : 'primary'));
-    // The run buttons have their own row, with room for one more.
     const run = el('div', undefined, 'workflow-buttons');
-    run.append(button('実行', () => { notice = ''; actions.onConfirm?.(published()); }, reason || sequence,
-      reason ? undefined : 'primary'));
+    const runButton = (text, work, primary) => button(text, () => { notice = ''; work(published()); }, reason || sequence,
+      primary && !reason ? 'primary' : undefined);
+    // Until another row is chosen, a row that ended on the way decides what is offered.
+    if (model.halted) {
+      if (model.halted.next) run.append(runButton('次の行から続ける', steps => actions.onResume?.(steps, 'next'), true));
+      run.append(runButton('この行をやり直す', steps => actions.onResume?.(steps, 'again')));
+    } else if (steps.length && !steps.some(step => requiresColumn(step.kind)))
+      run.append(runButton('実行', steps => actions.onConfirm?.(steps, 'one'), true)); // No table is used.
+    else run.append(runButton('1行だけ試す', steps => actions.onConfirm?.(steps, 'one')),
+      runButton('最後まで実行', steps => actions.onConfirm?.(steps, 'all'), true));
     barHost.append(why, make, run);
   }
   let stale = false;
@@ -424,7 +425,7 @@ export function mountWorkflowUI(root, actions = {}, bar = null) {
       rest.dataset.workflowUnassigned = '';
       body.append(rest);
     }
-    if (!model.halted && idle() && steps.some(step => step.targetLabel))
+    if (idle() && steps.some(step => step.targetLabel))
       body.append(el('p', 'ページ上の同じ番号の印が、選んだ要素です。選んだ直後は、透明な覆いがページへのクリックを受け止めます。' +
         '外すには、ページをクリックして Esc を押します（対象は残ります）。', 'workflow-note'));
     root.replaceChildren(body);

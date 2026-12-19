@@ -15,7 +15,7 @@ export function waitProblem({mode,text,seconds}) {
 }
 export function normalizeWebWorkflow(steps, rows) {
   if (!Array.isArray(steps) || !steps.length || steps.length > 24 ||
-      !Array.isArray(rows) || !rows.length || rows.length > 20) return fail('target');
+      !Array.isArray(rows) || !rows.length || rows.length > 2000) return fail('target');
   const cols = new Set(), targets = new Set(), out = [];
   for (const x of steps) {
     if (!x) return fail('target');

@@ -31,7 +31,7 @@ test('every row has its own controls; only an input row has a column', () => {
   assert(find(root, '↑ 上へ'));
   assert.equal(find(bar, '＋追加').disabled, true, 'twenty steps are the most');
   assert.equal(find(bar, '連続で選ぶ').disabled, true, 'there is no column without a table');
-  assert.equal(descendants(root).some(x => x.textContent === '実行'), false, 'the run button is in the bar');
+  assert.equal(descendants(root).some(x => x.textContent === '最後まで実行'), false, 'the run button is in the bar');
   assert.equal(requiresColumn('click'), false);
   assert.equal(requiresColumn('click'), false);
   assert.equal(stepSummary({ kind: 'click', targetLabel: '確認' }), 'クリック｜確認');
@@ -87,13 +87,13 @@ test('adapter keeps editable steps on picker notifications and does not start ac
   listener({ steps: [], pickingStepId: 'workflow-1' });
   find(root, '対象選択を取り消す').onclick();
   listener({ steps: [], pickingStepId: null, mappings: [{ id: 'workflow-1', kind: 'fill', columnId: 17, label: '地区' }] });
-  find(root, '実行').onclick();
+  find(root, '1行だけ試す').onclick();
   assert.deepEqual(calls, [
     ['pick', 'input', 'workflow-1', 17], 'cancel',
     ['review', [{ id: 'workflow-1', kind: 'fill', columnId: 17 }]],
   ]);
   find(root, 'やめる').onclick();
-  assert(find(root, '実行'));
+  assert(find(root, '1行だけ試す'));
   disconnect();
   assert.equal(calls.at(-1), 'unsubscribe');
 });

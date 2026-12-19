@@ -101,7 +101,7 @@ test('the router never passes on a name for page text, and only for known kinds'
 });
 
 test('a choice without proper clues is refused, and the clues never reach the panel', async () => {
-  for (const bad of [undefined, {}, clue('scroll'), { ...clue('click'), id: '', name: '' }, { ...clue('click'), id: 5 }, { ...clue('click'), type: 'x'.repeat(41) },
+  for (const bad of [undefined, {}, clue('scroll'), { ...clue('click'), label: '' , id: '' }, { ...clue('click'), id: 5 }, { ...clue('click'), type: 'x'.repeat(41) },
     { ...clue('click'), label: 'x'.repeat(5001) }]) {
     const kit = await selecting('click');
     await kit.map('click', { clue: bad });
@@ -198,7 +198,7 @@ test('going back to the settings does not wait for the page; its late answers ar
 });
 
 test('a row can be started once and only in order', async () => {
-  for (const position of [2, 0, '1']) {
+  for (const position of [3, 0, '1']) { // A row may be passed over (its value does not fit).
     const kit = await selecting('input', 1);
     await kit.map('text');
     await kit.panel.say(check(undefined, [[[1, 'a']], [[1, 'b']]]));
@@ -206,6 +206,30 @@ test('a row can be started once and only in order', async () => {
     await kit.panel.say({ action: 'fill', position });
     assert.equal(kit.panel.sent.at(-1).kind, 'end');
     assert(!kit.page.sent.some(x => x.action === 'act'));
+  }
+});
+
+test('rows whose values do not fit are passed on as places only, and no row can be started twice', async () => {
+  const kit = await selecting('input', 1);
+  await kit.map('text');
+  await kit.panel.say(check(undefined, [[[1, 'a']], [[1, 'b']], [[1, 'c']]]));
+  await kit.answer({ kind: 'checked', bad: [{ position: 1, step: 1, text: 'SECRET' }, { position: 4, step: 1 }, { position: 2, step: 9 }, null] });
+  assert.deepEqual(kit.panel.sent.at(-1).bad, [{ position: 1, step: 1 }]);
+  await kit.panel.say({ action: 'fill', position: 2 });
+  await kit.answer({ kind: 'ready' });
+  await kit.answer({ kind: 'done', reshaped: 0 });
+  assert.deepEqual(kit.panel.sent.at(-1), { kind: 'filled', position: 2, changed: 0 });
+  await kit.panel.say({ action: 'fill', position: 2 });
+  assert.equal(kit.panel.sent.at(-1).kind, 'end');
+});
+
+test('up to 2000 rows are taken, one more is refused', async () => {
+  for (const [count, ok] of [[2000, true], [2001, false]]) {
+    const kit = await selecting('input', 1);
+    await kit.map('text');
+    await kit.panel.say(check(undefined, Array.from({ length: count }, () => [[1, 'a']])));
+    assert.equal(kit.page.sent.at(-1).action === 'check' && kit.page.sent.at(-1).rows === count, ok);
+    if (!ok) assert.equal(kit.panel.sent.at(-1).kind, 'refused');
   }
 });
 

@@ -26,9 +26,9 @@ export function connectWorkflowUI(root, bridge, { readContext, onReturnToCell, b
     },
     onChange(steps) { bridge.syncSteps?.(steps); },
     onColumn(id, from, to) { bridge.moveColumn?.(id, from, to); },
-    onConfirm(steps) { bridge.review(steps); },
+    onConfirm(steps, mode) { bridge.review(steps, mode); },
+    onResume(steps, which) { bridge.resume(steps, which); },
     onEdit() { bridge.edit(); },
-    onReviewed() { bridge.reviewed(); },
     onCancel() { return bridge.cancelPick(); },
     onReturnToCell(rowNumber,columnId) {
       if (!bridge.returnToCell?.(rowNumber,columnId)) return;
