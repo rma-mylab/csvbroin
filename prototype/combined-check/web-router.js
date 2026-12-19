@@ -21,7 +21,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     if (live.size && beat === null) beat = setInterval(() => void chrome.runtime.getPlatformInfo().catch(() => {}), 20000);
     else if (!live.size && beat !== null) { clearInterval(beat); beat = null; }
   }
-  const roles = ['input','click','scroll','register','key','receipt','state','nonce','echo'];
+  const roles = ['input','click','scroll'];
   function pickValid(column,role) {
     return roles.includes(role) && (role === 'input' ?
       Number.isSafeInteger(column) && column > 0 : typeof column === 'string' && /^[1-9][0-9]?$/.test(column));
@@ -42,7 +42,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     clearTimeout(s.timer);
     try { s.page?.disconnect(); } catch {}
     if (notify) {
-      try { s.port.postMessage({ kind: 'end', code: s.sent && !['partial', 'target', 'value','receipt'].includes(code) ? 'unknown' : code }); }
+      try { s.port.postMessage({ kind: 'end', code: s.sent && !['partial', 'target', 'value'].includes(code) ? 'unknown' : code }); }
       catch {}
     }
   }
@@ -77,8 +77,18 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
   function receive(s, m) {
     if (!live.has(s)) return;
     if (m?.kind === 'end') {
-      const code = ['cancel', 'context', 'navigated', 'target', 'value', 'partial', 'unknown','receipt'].includes(m.code) ? m.code : 'context';
+      const code = ['cancel', 'context', 'navigated', 'target', 'value', 'partial', 'unknown'].includes(m.code) ? m.code : 'context';
       return finish(s, code);
+    }
+    // While going back to the settings, only the page's answer to that counts. The
+    // page also does it on its own for Escape after the check.
+    if (s.stage === 'resetting' || m?.kind === 'reset') {
+      if (m?.kind !== 'reset') return;
+      if (!['resetting', 'preflight', 'ready'].includes(s.stage)) return finish(s, 'context');
+      ++s.turn;
+      s.stage = 'mapping';
+      clearTimeout(s.timer);
+      return tell(s, { kind: 'reset' });
     }
     // After a cancel only the page's answer to that cancel counts. What it had
     // already sent (a target, a refusal, an Escape) is undone or void.
@@ -98,10 +108,10 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
       s.outcome = 'mapped';
       // The name is page text. Pass it on only if it is exactly a short, clean
       // name for a control; anything else is dropped, never repaired.
-      const shape = acceptTargetShape(m.shape), name = targetNameAllowed(s.role, shape) ? acceptTargetName(m.name) : '';
+      const shape = acceptTargetShape(m.shape), name = targetNameAllowed(shape) ? acceptTargetName(m.name) : '';
       return tell(s, { kind: 'mapped', column: m.column, field: m.field, shape, ...(name ? { name } : {}) });
     }
-    if (s.stage === 'preflight' && m?.kind === 'refused' && ['target', 'value', 'receipt'].includes(m.code)) {
+    if (s.stage === 'preflight' && m?.kind === 'refused' && ['target', 'value'].includes(m.code)) {
       // Nothing was written. Pass on only places that were part of this check.
       const { position, columnId, step } = m;
       clearTimeout(s.timer);
@@ -117,20 +127,13 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
       const overwrite = Number.isSafeInteger(m.overwrite) && m.overwrite > 0 && m.overwrite <= 30 ? m.overwrite : 0;
       return tell(s, { kind: 'checked', overwrite });
     }
-    if (s.stage === 'applying' && m?.kind === 'pending-receipt' && m.position === s.position) {
-      s.stage = 'pending-receipt'; expire(s,120000);
-      return tell(s,{kind:'pending-receipt',position:m.position});
-    }
-    if (s.stage === 'applying' && m?.kind === 'registered' && m.position === s.position) {
-      s.sent = false; s.stage = 'ready'; ++s.position; clearTimeout(s.timer);
-      return tell(s,{kind:'registered',position:m.position});
-    }
     if (s.stage === 'applying' && m?.kind === 'filled' && m.position === s.position) {
       s.sent = false;
       s.stage = 'ready';
       s.position += 1;
       clearTimeout(s.timer);
-      return tell(s, { kind: 'filled', position: m.position });
+      const changed = Number.isSafeInteger(m.changed) && m.changed > 0 && m.changed <= 30 ? m.changed : 0;
+      return tell(s, { kind: 'filled', position: m.position, changed });
     }
     finish(s, 'context');
   }
@@ -225,13 +228,18 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
         } else if (m?.action === 'workflow' && s.stage === 'mapping' && Array.isArray(m.steps) &&
             m.steps.length > 0 && m.steps.length <= 24 && Array.isArray(m.rows) && m.rows.length <= 20) {
           s.stage = 'checking';
-          await dispatch(s,{action:'workflow',steps:m.steps,rows:m.rows,registration:m.registration},'preflight',10000);
+          await dispatch(s,{action:'workflow',steps:m.steps,rows:m.rows},'preflight',10000);
         } else if (m?.action === 'edit' && s.stage === 'ready' && s.position === 1) {
           s.stage = 'mapping'; // Back to the settings; no row has been started.
           s.page.postMessage({ action: 'edit' });
-        } else if (m?.action === 'receipt' && s.stage === 'pending-receipt' && m.position === s.position) {
-          s.stage = 'checking';
-          await dispatch(s,{action:'receipt',position:m.position},'applying',8000);
+        } else if (m?.action === 'move' && s.stage === 'mapping' && pickValid(m.from,'input') && pickValid(m.to,'input')) {
+          s.page.postMessage({ action: 'move', from: m.from, to: m.to });
+        } else if (m?.action === 'reset' && !s.sent &&
+            (['ready', 'preflight'].includes(s.stage) || (s.stage === 'checking' && !s.choosing))) {
+          ++s.turn; // A check not sent to the page yet is dropped.
+          s.stage = 'resetting';
+          expire(s, 10000);
+          s.page.postMessage({ action: 'reset' });
         } else if (m?.action === 'preflight' && s.stage === 'mapping' && Array.isArray(m.rows) &&
             m.rows.length > 0 && m.rows.length <= 20) {
           s.stage = 'checking';

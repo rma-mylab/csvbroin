@@ -1,7 +1,7 @@
 // Where a check before the run found a problem: the step, and for a value also the
 // cell of the local table. Only these numbers and a fixed code are kept. No field
 // value, column header, selector, DOM identity or URL belongs here.
-const codes = new Set(['target','value','receipt']);
+const codes = new Set(['target','value']);
 const positive = n => Number.isSafeInteger(n) && n > 0;
 const revision = n => Number.isSafeInteger(n) && n >= 0;
 

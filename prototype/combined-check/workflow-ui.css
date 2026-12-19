@@ -1,16 +1,49 @@
+/* Colours of the ordinary Web screen. The tutorial screen keeps its own. */
+body.web-screen{--canvas:#f3f6f7;--ink:#17232b;--muted:#51626d;--line:#d3dde2;--control-border:#6c808b;--accent:#0b6777;--accent-weak:#e2f1f3;padding-bottom:14rem;overflow-wrap:anywhere}
+body.web-screen nav[hidden]{display:none}
+body.web-screen #webPane{min-width:0}
+body.web-screen .web-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:6px}
+body.web-screen .web-row[hidden]{display:none}
+body.web-screen #webRowValues,body.web-screen #webCsvStatus{margin:2px 0;color:var(--muted);font-size:13px}
+body.web-screen #webRowValues{max-height:3.2em;overflow:hidden}
+body.web-screen #webCsvStatus:empty,body.web-screen #webRowValues:empty{display:none}
+body.web-screen #webLoad{color:#fff;background:var(--accent);border-color:var(--accent)}
+body.web-screen #webLoad:disabled{color:#66747a;background:#eff2f3;border-color:var(--control-border)}
+body.web-screen #webSheet{border:2px solid #8a3b12;background:#fdeee4;border-radius:8px;padding:6px 8px;margin-block:8px}
+body.web-screen #webPreview{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;margin:0}
+body.web-screen select,body.web-screen input{max-width:100%}
+body.web-screen label select,body.web-screen label input:not([type=checkbox]){display:block;width:100%}
+/* The bar: the message, what can be done next, and stop. A second run button fits beside the first. */
+body.web-screen #webBar{position:fixed;left:0;right:0;bottom:0;z-index:5;background:var(--canvas);border-top:2px solid var(--line);padding:6px 12px}
+body.web-screen #webStatus{margin:0 0 4px;font-size:13px;max-height:4.8em;overflow-y:auto}
+body.web-screen .web-run{display:flex;gap:6px}
+body.web-screen .web-run button{flex:1 1 0;min-width:0}
+body.web-screen .web-run button[hidden]{display:none}
+body.web-screen #webStart,body.web-screen #webNext,body.web-screen .workflow-ui button.primary{color:#fff;background:var(--accent);border-color:var(--accent);font-weight:bold}
+body.web-screen #webCancel{color:#8a3b12;border-color:#8a3b12;font-weight:bold}
 .workflow-ui{min-width:0;overflow-wrap:anywhere}
 .workflow-ui button,.workflow-ui select{max-width:100%;min-width:0}
-.workflow-ui :focus-visible{outline:3px solid #923809;outline-offset:2px}
-.workflow-path{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding:0;list-style:none;font-size:.8rem}
-.workflow-path li{text-align:center;padding:4px 2px;border:1px solid #b9c6d4;border-radius:6px}
-.workflow-path [aria-current]{font-weight:bold;color:#7d3009;background:#fff1e6;border:2px solid #923809}
-.workflow-list{max-height:12rem;overflow-y:auto;list-style:decimal;padding-inline:2em 5px;margin-block:0 8px}
+.workflow-ui :focus-visible{outline:3px solid #0b6777;outline-offset:2px}
+.workflow-actions{display:block}
+.workflow-actions .workflow-buttons{margin-bottom:6px}
+.workflow-actions .workflow-buttons button{flex:1 1 0}
+.workflow-reason{margin:0 0 4px;font-size:13px;color:#51626d;max-height:3.2em;overflow-y:auto}
+.workflow-reason:empty{display:none}
+.workflow-buttons{display:flex;flex-wrap:wrap;gap:6px}
+.workflow-list{list-style:none;padding:0;margin:8px 0}
 .workflow-list:empty{display:none}
-.workflow-list li{margin:3px 0;min-width:0}
-.workflow-list button{width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:start}
-.workflow-list button[aria-pressed=true]{background:#edf4ff;border:2px solid #274e7b;font-weight:bold;color:#15273b}
-.workflow-detail,.workflow-problem{border:1px solid #8699ad;border-radius:8px;padding:8px;margin-block:8px}
-.workflow-detail h3{margin:0;font-size:1rem}
-.workflow-detail button{margin:2px 4px 2px 0}
-.workflow-detail select{display:block;width:100%}
-.workflow-problem{border-color:#933819;background:#fff3ef;color:#713018}
+.workflow-step{border:1px solid #d3dde2;border-radius:8px;padding:6px;margin-bottom:6px;background:#fff;min-width:0}
+.workflow-step-head{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
+.workflow-number{flex:none;min-width:1.6em;text-align:center;border-radius:99px;background:#0b6777;color:#fff;font-weight:bold;font-size:12px}
+.workflow-ui button.workflow-step-name{flex:1 1 8em;text-align:start;border-color:transparent;background:none;padding:3px 4px}
+.workflow-step-head button{font-size:13px;padding:3px 8px}
+.workflow-step select{display:block;width:100%;margin-top:4px;font-size:13px}
+.workflow-step p{margin:4px 0 0;font-size:13px}
+.workflow-step .workflow-buttons{margin-top:4px}
+.workflow-note{font-size:13px;color:#51626d}
+.workflow-guide,.workflow-pick-status{background:#e2f1f3;border-radius:6px;padding:4px 6px}
+.workflow-guide{border:2px solid #0b6777;border-radius:8px;margin-block:8px}
+.workflow-guide p{margin:2px 0 6px}
+p.workflow-guide{margin-block:8px}
+.workflow-problem{border:1px solid #8a3b12;background:#fdeee4;color:#8a3b12;border-radius:8px;padding:6px 8px;margin-block:8px}
+.workflow-problem p{margin:2px 0}

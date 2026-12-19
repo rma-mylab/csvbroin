@@ -6,45 +6,70 @@ async function ui(viewer, panelUrl, command, value) {
   return viewer.evaluate(({ panelUrl, command, value }) => {
     const side = chrome.extension.getViews().filter(entry => entry !== window && entry.location.href === panelUrl);
     if (side.length !== 1 || side[0].document.readyState !== 'complete') return null;
-    const root = side[0].document.querySelector('[data-workflow-root]');
+    const panel = side[0];
+    const root = panel.document.querySelector('[data-workflow-root]'), bar = panel.document.querySelector('[data-workflow-bar]');
     if (!root || root.hidden || !root.getClientRects().length) return null;
-    function onlyButton(selector, exact) {
-      const matches = [...root.querySelectorAll(selector)].filter(
+    const rows = () => root.querySelectorAll('.workflow-step');
+    function onlyButton(selector, exact, areas = [root, bar]) {
+      const matches = areas.flatMap(area => [...area.querySelectorAll(selector)]).filter(
         button => button.getClientRects().length && (exact === undefined || button.textContent.trim() === exact));
-      if (matches.length !== 1 || matches[0].disabled) throw Error('Not one enabled workflow control: ' + selector);
+      if (matches.length !== 1 || matches[0].disabled) throw Error('Not one enabled workflow control: ' + selector + ' ' + exact);
       return matches[0];
     }
+    const current = () => rows()[panel.csvbroinRow];
+    const waiting = () => [...root.querySelectorAll('button')].some(button => button.textContent === '対象選択を取り消す');
     switch (command) {
       case 'button': onlyButton('button', value).click(); break;
-      case 'kind': onlyButton('[data-workflow-kind="' + value + '"]').click(); break;
-      case 'select': root.querySelectorAll('button[data-workflow-selected]')[value].click(); break;
-      case 'pick': onlyButton('[data-workflow-pick]').click(); break;
+      case 'kind': {
+        const before = rows().length;
+        onlyButton('[data-workflow-kind="' + value + '"]').click();
+        panel.csvbroinRow = before;
+        break;
+      }
+      case 'select': panel.csvbroinRow = value; break;
+      // A row that was just added is already waiting for its click.
+      case 'pick': if (!waiting()) onlyButton('[data-workflow-pick]', undefined, [current()]).click(); break;
+      case 'delete': onlyButton('[data-workflow-delete]', undefined, [current()]).click(); break;
       case 'column': {
-        const select = root.querySelector('section[aria-label="選択中の手順の設定"] select');
+        const select = current()?.querySelector('select');
         const options = [...(select?.options ?? [])].filter(option => option.textContent.startsWith(value + '列'));
         if (options.length !== 1 || select.disabled) throw Error('Native workflow column is unavailable');
         select.value = options[0].value;
-        select.dispatchEvent(new side[0].Event('change'));
+        select.dispatchEvent(new panel.Event('change'));
         break;
       }
     }
-    const details = root.querySelectorAll('section[aria-label="選択中の手順の設定"]');
+    const summary = row => {
+      const select = row.querySelector('select');
+      return row.querySelector('[data-workflow-selected]').textContent + (select ?
+        ' ← ' + (select.selectedOptions[0]?.textContent ?? '').replace(/（[^）]*）$/, '') : '');
+    };
+    const run = [...bar.querySelectorAll('button')].find(button => button.textContent === '実行');
     return {
-      active: root.querySelector('[aria-current="step"]')?.textContent.trim(),
-      dataAbsent: side[0].document.getElementById('workspace')?.hidden === true,
-      details: details.length,
-      columnSelectors: [...details].flatMap(detail => [...detail.querySelectorAll('select')]).filter(
-        select => select.getClientRects().length).length,
-      list: [...root.querySelectorAll('button[data-workflow-selected]')].map(button => button.textContent),
-      detail: (details[0]?.textContent ?? ''),
-      text: root.textContent,
+      active: run ? '操作設定' : '実行前確認',
+      dataAbsent: panel.document.getElementById('workspace')?.hidden === true,
+      columnSelectors: root.querySelectorAll('[data-workflow-column]').length,
+      list: [...rows()].map(summary),
+      detail: current()?.textContent ?? '',
+      text: root.textContent + bar.textContent,
       problem: root.querySelector('.workflow-problem')?.textContent ?? '',
-      nextStatus: root.querySelector('[data-workflow-next-status]')?.textContent ?? '',
-      canReview: [...root.querySelectorAll('button')].some(button => button.textContent === '実行前確認へ' && !button.disabled),
+      nextStatus: bar.querySelector('[data-workflow-next-status]')?.textContent ?? '',
+      canReview: Boolean(run && !run.disabled),
       pickStatus: root.querySelector('[data-workflow-pick-status]')?.textContent ?? '',
+      waiting: waiting(),
       canPick: [...root.querySelectorAll('[data-workflow-pick]')].some(button => !button.disabled && button.getClientRects().length),
     };
   }, { panelUrl, command, value });
+}
+// A new input step takes the next column and waits for its click. To give it another
+// column, that selection is cancelled first.
+async function addInput({ viewer, panelUrl, until }, column) {
+  await ui(viewer, panelUrl, 'button', '＋追加');
+  await ui(viewer, panelUrl, 'kind', 'fill');
+  if ((await ui(viewer, panelUrl)).list.at(-1).includes('← ' + column + '列')) return;
+  await ui(viewer, panelUrl, 'button', '対象選択を取り消す');
+  await until(async () => !(await ui(viewer, panelUrl))?.waiting, 'the selection of the new step did not end');
+  await ui(viewer, panelUrl, 'column', column);
 }
 
 // The marks the page shows for the chosen elements (an open shadow layer owned by csvbroin).
@@ -81,17 +106,16 @@ export async function verifyCombinedWorkflowUi({ viewer, panelUrl, page, until, 
   const get = () => ui(viewer, panelUrl);
   const click = name => ui(viewer, panelUrl, 'button', name);
   const select = index => ui(viewer, panelUrl, 'select', index);
+  let added;
   const add = async kind => {
-    await click('＋手順を追加');
-    await ui(viewer, panelUrl, 'kind', kind);
-    const state = await get();
-    assert.equal(state.details, 1);
-    assert.equal(state.columnSelectors, 0);
+    await click('＋追加');
+    added = await ui(viewer, panelUrl, 'kind', kind);
+    assert.equal(added.columnSelectors, 0);
   };
   let state;
   const startPicker = async (first = false) => {
-    const starting = await ui(viewer, panelUrl, 'pick');
-    if (first) assert.match(starting.pickStatus, /タブ・ページを確認しています/);
+    if (first) assert.match(added.pickStatus, /タブ・ページを確認しています/);
+    else await ui(viewer, panelUrl, 'pick');
     await until(() => page.evaluate(() => [...document.documentElement.children].some(
       node => node.style?.cursor === 'crosshair')), 'native workflow selection did not enter picker');
     await until(async () => (await get())?.pickStatus.includes('青い枠'), 'native workflow selection did not show the next action');
@@ -102,8 +126,7 @@ export async function verifyCombinedWorkflowUi({ viewer, panelUrl, page, until, 
     const target = await page.locator(selector).boundingBox();
     assert(target, 'the synthetic workflow target is not visible');
     await page.mouse.click(target.x + target.width / 2, target.y + target.height / 2);
-    await until(async () => (await get())?.detail.includes('Webの対象：') &&
-      !(await get()).detail.includes('Webの対象：未選択'), 'workflow did not display the chosen target');
+    await until(async () => (await get())?.pickStatus.includes('対象を選びました'), 'workflow did not display the chosen target');
   };
   await until(async () => (await get())?.active === '操作設定', 'final ZIP did not mount native workflow setup');
   assert.deepEqual((await get()).list, []);
@@ -122,7 +145,7 @@ export async function verifyCombinedWorkflowUi({ viewer, panelUrl, page, until, 
   console.log('COMBO_WEB_PICK_UI_PASS: inline progress, rejected submit without effects, reselect on the same step');
   const first = (await get()).list[0];
   assert.match(first, /クリック/);
-  assert.doesNotMatch(first, /対象の欄を選択/);
+  assert.doesNotMatch(first, /対象は未選択/);
   // Number, kind and the button's own caption, in the list and on the page.
   assert.equal(first, 'クリック｜印1：ボタン「詳細を表示」');
   await expectPageMarks(page, until, { [buttonSelector]: '1' }, 'the chosen button does not carry mark 1 on the page');
@@ -193,7 +216,7 @@ export async function verifyCombinedWorkflowUi({ viewer, panelUrl, page, until, 
   assert.equal((await get()).list[0], first);
   await expectPageMarks(page, until, { [buttonSelector]: '1', [scrollSelector]: '2' }, 'a refused selection changed the marks');
   assert.deepEqual(await readEffects(), [], 'a refused re-selection must not activate the submit button');
-  await click('実行前確認へ');
+  await click('実行');
   await until(async () => (await get())?.active === '実行前確認', 'configured steps did not reach explicit review');
   assert.deepEqual(await readEffects(), [], 'review without an explicit start must not operate the page');
   console.log('COMBO_FINAL_WORKFLOW_PASS: native ZIP panel, click and scroll require no CSV column, cancel keeps another step, review applies no effects');
@@ -222,9 +245,9 @@ export async function verifyCombinedReselection({ act, ...scope }) {
   const click = name => ui(viewer, panelUrl, 'button', name);
   const select = index => ui(viewer, panelUrl, 'select', index);
   const add = async (kind, column) => {
-    await click('＋手順を追加');
+    if (column) return addInput(scope, column);
+    await click('＋追加');
     await ui(viewer, panelUrl, 'kind', kind);
-    if (column) await ui(viewer, panelUrl, 'column', column);
   };
   await page.evaluate(() => {
     for (const id of ['other', 'removed']) {
@@ -248,7 +271,7 @@ export async function verifyCombinedReselection({ act, ...scope }) {
   assert.equal((await get()).list[1], 'クリック｜印2：ボタン「詳細を表示」');
   await expectPageMarks(page, until, { '#case': '1', '#next': '2' }, 'the second target did not get mark 2');
   assert((await get()).canReview);
-  await act('click', 'webCancel');
+  await act('release');
   await until(async () => (await get())?.list.length === 2 && (await get()).list.every(step => step.includes('選び直しが必要')),
     'stopped steps still look configured');
   await until(async () => (await readPageMarks(page)).length === 0, 'a stopped selection left marks on the page');
@@ -282,24 +305,24 @@ export async function verifyCombinedReselection({ act, ...scope }) {
   await add('click');
   await selectTarget(scope, '#removed');
   await expectPageMarks(page, until, { '#case': '1', '#other': '2', '#removed': '3' }, 'marks after the third target');
-  await click('実行前確認へ');
+  await click('実行');
   await until(async () => (await get())?.active === '実行前確認' && (await act()).start, 'selected again but could not review');
-  await click('操作設定に戻る');
+  await click('やめる');
   assert.equal((await act()).start, false);
   assert((await get()).canReview, 'going back to the settings lost a target');
   await expectPageMarks(page, until, { '#case': '1', '#other': '2', '#removed': '3' }, 'going back to the settings changed the marks');
   await select(2);
-  await click('この手順を削除');
+  await ui(viewer, panelUrl, 'delete');
   // The page must have released the deleted step's element.
   await add('click');
   await selectTarget(scope, '#removed');
   // The deleted step's number 3 is not given to the new target.
   assert.equal((await get()).list[2], 'クリック｜印4：ボタン「removed」');
   await expectPageMarks(page, until, { '#case': '1', '#other': '2', '#removed': '4' }, 'a new target must not take a deleted target\'s number');
-  await click('この手順を削除');
+  await ui(viewer, panelUrl, 'delete');
   assert.equal((await get()).list.length, 2);
   // The page still shows the deleted step's mark until the review reports the list.
-  await click('実行前確認へ');
+  await click('実行');
   await expectPageMarks(page, until, { '#case': '1', '#other': '2' }, 'the review did not remove the deleted step\'s mark');
   await until(async () => (await act())?.start, 'reviewed steps were not ready');
   assert.deepEqual(await effects(), untouched, 'nothing may run before the explicit start');
@@ -311,16 +334,23 @@ export async function verifyCombinedReselection({ act, ...scope }) {
     document.addEventListener('input', () => window.marksAtOperation.push(['input', count()]), true);
   });
   await act('click', 'webStart');
-  await until(async () => (await act())?.status.includes('指定した操作が終了'), 'reselected workflow did not finish');
+  await until(async () => (await act())?.status.includes('クリックまで実行しました'), 'reselected workflow did not finish');
   const atOperation = await page.evaluate(() => window.marksAtOperation);
   assert(atOperation.length >= 2 && atOperation.every(([, marks]) => marks === 0), 'a mark was still on the page during an operation: ' + JSON.stringify(atOperation));
-  assert.deepEqual(await readPageMarks(page), [], 'marks remain after the run');
   assert.deepEqual(await effects(), { clicks: ['other'], case: 'SAMPLE-003', attempt: '' },
     'only the last selected targets of the listed steps may be operated');
+  // The targets stay on the same page: the same steps run again without choosing anything.
+  await expectPageMarks(page, until, { '#case': '1', '#other': '2' }, 'the targets are not marked again after the run');
+  await until(async () => (await get())?.canReview, 'the steps did not stay ready after the run');
   state = await get();
-  assert.equal(state.active, '操作設定');
-  assert(state.list.every(step => step.includes('選び直しが必要')) && !state.canReview);
-  console.log('COMBO_RESELECT_PASS: stop, select again, replaced field and button, deleted step; only listed final targets ran');
+  assert(state.list.every(step => !step.includes('選び直し')), 'a target was lost by running: ' + state.list);
+  await page.locator('#case').fill('');
+  await click('実行');
+  await until(async () => (await act())?.start, 'the kept targets did not pass the next check');
+  await act('click', 'webStart');
+  await until(async () => (await get())?.canReview && (await page.locator('#case').inputValue()) === 'SAMPLE-003', 'the second run did not finish');
+  assert.deepEqual(await effects(), { clicks: ['other', 'other'], case: 'SAMPLE-003', attempt: '' });
+  console.log('COMBO_RESELECT_PASS: give up, select again, replaced field and button, deleted step, run twice with the kept targets');
 }
 
 // Escape on the real page.
@@ -341,7 +371,7 @@ export async function verifyCombinedEscape(scope) {
   });
   const clicks = () => page.evaluate(() => window.escapeClicks);
 
-  await click('＋手順を追加');
+  await click('＋追加');
   await ui(viewer, panelUrl, 'kind', 'click');
   await startSelection(scope);
   await page.keyboard.press('Escape');
@@ -349,7 +379,7 @@ export async function verifyCombinedEscape(scope) {
   await selectTarget(scope, '#next');
   const chosen = (await get()).list[0];
   assert.equal(chosen, 'クリック｜印1：ボタン「詳細を表示」');
-  assert.match((await get()).detail, /透明な覆い.*Esc/);
+  assert.match((await get()).text, /透明な覆い.*Esc/);
   assert(await covered());
   await page.mouse.click(...await centre('#case'));
   assert.deepEqual(await clicks(), [], 'the cover must take the click');
@@ -383,8 +413,12 @@ export async function verifyCombinedLongForm({ until, act, choose, values, page,
     await choose(page, { index, kind: 'fill', column }, selector, index + 1);
   }
   await page.evaluate(() => scrollTo(0, 0));
+  // Changing a column swaps it with the other row without choosing a field again.
+  await act('column', { index: 0, column: 'B' });
+  await act('column', { index: 0, column: 'A' });
+  assert.equal((await act()).count, 3, 'changing the column lost a target');
   // Two presses for the row: the check, then the start.
-  await act('workflow', '実行前確認へ');
+  await act('workflow', '実行');
   await until(async () => (await act()).start, 'a form longer than the screen did not pass the check');
   const { preview } = await act();
   assert.match(preview, /SAMPLE-001/);
@@ -442,7 +476,7 @@ export async function verifyCombinedStay({ view, until, act, choose, values, eff
     await page.mouse.click(box.x + 5, box.y + 5);
     await until(async () => (await act()).count === 2, 'the selection did not go on after coming back');
     await leave(); // While setting up, then through the check and the run.
-    await act('workflow', '実行前確認へ');
+    await act('workflow', '実行');
     await until(async () => (await act()).start, 'the check did not pass with another ' + place + ' in front: ' + (await act()).status);
     await act('click', 'webStart');
     await until(async () => (await act()).status.includes('指定した各行を転記'), 'the run did not finish with another ' + place + ' in front');
@@ -458,7 +492,7 @@ export async function verifyCombinedStay({ view, until, act, choose, values, eff
 }
 
 export async function verifyCombinedWorkflowCellReturn({ viewer, panelUrl, until, rowNumber, columnNumber, readEffects }) {
-  await until(async () => (await ui(viewer, panelUrl))?.active === '実行前確認', 'workflow did not show a row/column issue');
+  await until(async () => (await ui(viewer, panelUrl))?.problem, 'workflow did not show a row/column issue');
   await ui(viewer, panelUrl, 'button', '該当セルへ戻る');
   await until(async () => {
     return await viewer.evaluate(({ panelUrl, rowNumber, columnNumber }) => {
@@ -472,49 +506,6 @@ export async function verifyCombinedWorkflowCellReturn({ viewer, panelUrl, until
   }, 'workflow did not return to the exact input cell');
   assert.deepEqual(await readEffects(), [], 'returning to an input cell must not touch the website');
   console.log('COMBO_FINAL_CELL_RETURN_PASS: preflight report returns to exact data cell with no page effects');
-}
-
-// Confirm a human handoff without receipt support, distinct from verified
-// manual/automatic receipt on the separate correlated fixture.
-export async function verifyCombinedManualHandoff({ viewer, panelUrl, page, registrationSelector, until,
-  preparedValue, inputSelector, readRegistrationCount }) {
-  const act = (start = false) => viewer.evaluate(({ panelUrl, start }) => {
-    const side = chrome.extension.getViews().filter(entry => entry !== window && entry.location.href === panelUrl);
-    if (side.length !== 1) return null;
-    const panel = side[0].document;
-    const begin = panel.getElementById('webStart');
-    if (start) {
-      if (!begin || !begin.getClientRects().length || begin.disabled) throw Error('No eligible human-handoff start control');
-      begin.click();
-    }
-    return {
-      mode: panel.getElementById('webRegisterMode').value,
-      status: panel.getElementById('webStatus').textContent,
-      start: !begin.disabled,
-      next: !panel.getElementById('webNext').disabled,
-      canVerify: !panel.getElementById('webVerifyReceipt').disabled,
-    };
-  }, { panelUrl, start });
-  const before = await act();
-  assert.equal(before.mode, 'handoff');
-  assert(before.start);
-  assert.equal(await readRegistrationCount(), 0);
-  assert.equal(await page.locator(inputSelector).inputValue(), '');
-  await act(true);
-  await until(async () => (await act())?.status.includes('受付は未確認です'), 'unverified registration did not hand off to the user');
-  assert.equal(await page.locator(inputSelector).inputValue(), preparedValue);
-  assert.equal(await readRegistrationCount(), 0, 'the extension registered despite human handoff');
-  const verifyStop = async () => {
-    const done = await act();
-    assert.match(done.status, /受付は未確認です/);
-    assert.doesNotMatch(done.status, /受付を照合|登録に成功/);
-    assert(!done.next && !done.canVerify && !done.start);
-  };
-  await verifyStop();
-  await page.locator(registrationSelector).click(); // The user, not the extension.
-  await until(async () => (await readRegistrationCount()) === 1, 'synthetic manual button did not respond');
-  await verifyStop();
-  console.log('COMBO_FINAL_HANDOFF_PASS: only the user registers without receipt support, no success, next row or retry');
 }
 
 // In a stale-generation case the previously rendered control must also fail
@@ -532,7 +523,7 @@ export async function verifyCombinedStaleCellReturn({ viewer, panelUrl, replaceT
   try {
     await replaceTable();
     await reopenSetup();
-    await until(async () => (await ui(viewer, panelUrl))?.active === '操作設定', 'old preflight issue survived replacing the table');
+    await until(async () => (await ui(viewer, panelUrl))?.problem === '', 'old preflight issue survived replacing the table');
     const result = await viewer.evaluate(panelUrl => {
       const side = chrome.extension.getViews().find(entry => entry !== window && entry.location.href === panelUrl);
       if (!side?.csvbroinTestOldReturn) return null;
@@ -559,9 +550,7 @@ export async function verifyCombinedStaleCellReturn({ viewer, panelUrl, replaceT
 
 export async function prepareCombinedInvalidCell({ viewer, panelUrl, page, until, startChecks }) {
   const click = name => ui(viewer, panelUrl, 'button', name);
-  await click('＋手順を追加');
-  await ui(viewer, panelUrl, 'kind', 'fill');
-  await ui(viewer, panelUrl, 'column', 'C');
+  await addInput({ viewer, panelUrl, until }, 'C');
   await ui(viewer, panelUrl, 'pick');
   await until(() => page.evaluate(() => [...document.documentElement.children].some(
     node => node.style?.cursor === 'crosshair')), 'column C mapping did not begin');
@@ -571,19 +560,12 @@ export async function prepareCombinedInvalidCell({ viewer, panelUrl, page, until
   await until(async () => (await ui(viewer, panelUrl))?.list.some(step => /選択肢/.test(step)), 'column C did not map');
   const shown = await ui(viewer, panelUrl);
   assert(shown.list.some(step => /^入力｜印1：選択肢「地区」 ← C列/.test(step)), 'the select was not named by its label: ' + shown.list);
-  assert.doesNotMatch(shown.text, /北|南|空欄/, 'a choice of the select reached the panel');
+  // "（空欄）" alone also describes an empty CSV cell, so only the page's own captions are looked for.
+  assert.doesNotMatch(shown.text, /北|南/, 'a choice of the select reached the panel');
   await selectTarget({ viewer, panelUrl, page, until }, '#note');
   assert((await ui(viewer, panelUrl)).list.some(step => /複数行入力欄/.test(step)), 'the same step did not take a new field');
   await selectTarget({ viewer, panelUrl, page, until }, '#region');
-  await click('＋手順を追加');
-  await ui(viewer, panelUrl, 'kind', 'fill');
-  await ui(viewer, panelUrl, 'column', 'C');
-  const assigned = await ui(viewer, panelUrl, 'pick');
-  assert.match(assigned.pickStatus, /このCSV列はすでに対応付けられています/);
-  assert(assigned.list.some(step => /選択肢/.test(step)), 'retrying an assigned column lost the existing mapping');
-  await click('この手順を削除');
-  console.log('COMBO_WEB_PICK_ASSIGNED_PASS: one step can replace its field; a column assigned to another step explains why and keeps its mapping');
   await startChecks();
-  await click('実行前確認へ');
+  await click('実行');
   await until(async () => (await ui(viewer, panelUrl))?.problem.includes('2行目・3列目：'), 'Web preflight did not report row 2, column 3');
 }

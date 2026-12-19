@@ -79,8 +79,7 @@ test('the router passes on a short clean name and drops anything else', async ()
 });
 
 test('the router never passes on a name for page text, and only for known kinds', async () => {
-  for (const [role, shape] of [['scroll', 'heading'], ['scroll', 'section'], ['scroll', 'link'], ['scroll', 'other'], ['scroll', 'unknown'],
-    ['receipt', 'other'], ['key', 'button'], ['state', 'input'], ['echo', 'input']]) {
+  for (const [role, shape] of [['scroll', 'heading'], ['scroll', 'section'], ['scroll', 'link'], ['scroll', 'other'], ['scroll', 'unknown']]) {
     const kit = await selecting(role);
     await kit.page.say({ kind: 'mapped', column: '1', field: role, shape, name: '本文' });
     assert.equal(kit.panel.sent[1].name, undefined, role + '/' + shape);
@@ -161,4 +160,39 @@ test('the number of fields to overwrite is only ever a number', async () => {
     await kit.page.say({ kind: 'checked', overwrite });
     assert.deepEqual(kit.panel.sent.at(-1), { kind: 'checked', overwrite: 0 });
   }
+});
+
+test('going back to the settings waits for the page; late answers about the dropped check are ignored', async () => {
+  const kit = await selecting('input', 1);
+  await kit.page.say({ kind: 'mapped', column: 1, field: 'text', shape: 'input' });
+  await kit.panel.say({ action: 'preflight', rows: [[[1, 'a']]] });
+  await kit.panel.say({ action: 'reset' });
+  assert.deepEqual(kit.page.sent.at(-1), { action: 'reset' });
+  const before = kit.panel.sent.length;
+  await kit.page.say({ kind: 'checked', overwrite: 0 }); // Sent before the page saw the stop.
+  assert.equal(kit.panel.sent.length, before);
+  await kit.page.say({ kind: 'reset' });
+  assert.deepEqual(kit.panel.sent.at(-1), { kind: 'reset' });
+  await kit.panel.say({ action: 'move', from: 1, to: 2 });
+  assert.deepEqual(kit.page.sent.at(-1), { action: 'move', from: 1, to: 2 });
+});
+
+test('after a row the settings can be restored; while a row is being written they cannot', async () => {
+  for (const finished of [true, false]) {
+    const kit = await selecting('input', 1);
+    await kit.page.say({ kind: 'mapped', column: 1, field: 'text', shape: 'input' });
+    await kit.panel.say({ action: 'preflight', rows: [[[1, 'a']]] });
+    await kit.page.say({ kind: 'checked', overwrite: 0 });
+    await kit.panel.say({ action: 'fill', position: 1 });
+    if (finished) await kit.page.say({ kind: 'filled', position: 1 });
+    await kit.panel.say({ action: 'reset' });
+    if (finished) assert.deepEqual(kit.page.sent.at(-1), { action: 'reset' });
+    else assert.deepEqual(kit.panel.sent.at(-1), { kind: 'end', code: 'unknown' });
+  }
+});
+
+test('the page may only report going back to the settings from a checked state', async () => {
+  const kit = await selecting('click');
+  await kit.page.say({ kind: 'reset' });
+  assert.equal(kit.panel.sent.at(-1).kind, 'end');
 });

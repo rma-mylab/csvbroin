@@ -243,7 +243,7 @@ test('another tab in front changes nothing: everything still goes to the tab whe
   await kit.panel.say({ action: 'fill', position: 1 });
   assert.deepEqual(kit.page.sent.at(-1), { action: 'fill', position: 1 });
   await kit.page.say({ kind: 'filled', position: 1 });
-  assert.deepEqual(kit.last(), { kind: 'filled', position: 1 });
+  assert.deepEqual(kit.last(), { kind: 'filled', position: 1, changed: 0 });
   assert.deepEqual([...w.pages.keys()], [1], 'no other tab was ever connected');
   assert.deepEqual([...new Set(w.asked)], [1], 'no other tab was ever looked at');
 });

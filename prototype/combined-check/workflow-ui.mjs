@@ -1,22 +1,29 @@
 // Presentation only: no site commands, storage, or Chrome API calls.
-const kinds = Object.freeze({ fill: '入力', click: 'クリック', scroll: 'スクロール', register: '登録（別確認）' });
-const tabs = Object.freeze({ data: 'データ', plan: '操作設定', run: '実行前確認' });
+// One screen: the list of steps, with every control of a step in its own row, and a
+// bar of buttons at the bottom.
+const kinds = Object.freeze({ fill: '入力', click: 'クリック', scroll: 'スクロール' });
 const maxSteps = 20;
 export const requiresColumn = kind => kind === 'fill';
 export function stepSummary(step, columns = []) {
   const label = Object.hasOwn(kinds, step.kind) ? kinds[step.kind] : '未設定';
-  const target = step.targetLabel || (step.lost ? '選び直しが必要' : step.kind === 'scroll' ? '移動先の要素を選択' : '対象の欄を選択');
+  const target = step.targetLabel || (step.lost ? '選び直しが必要' : '対象は未選択');
   const column = columns.find(item => item.id === step.columnId)?.label || '列を選択';
   return label + '｜' + target + (requiresColumn(step.kind) ? ' ← ' + column : '');
 }
+// A CSV column as offered in a row: its name and the value of the row in view.
+const optionText = column => column.value === undefined ? column.label :
+  column.label + '（' + (Array.from(column.value.replace(/\s+/g, ' ')).slice(0, 20).join('') || '空欄') + '）';
 
-export function mountWorkflowUI(root, actions = {}) {
+export function mountWorkflowUI(root, actions = {}, bar = null) {
   const doc = root.ownerDocument;
   let model = {};
   let steps = [];
-  let selected = null;
+  let open = null;    // Step whose less frequent controls are shown.
   let serial = 0;
-  let adding = false;
+  let adding = false; // The choice of what to add is shown.
+  let sequence = null; // Choosing fields one after another, columns from the left.
+  let notice = '';
+  const barHost = bar ?? doc.createElement('div');
 
   function el(tag, text, cls) {
     const node = doc.createElement(tag);
@@ -24,20 +31,19 @@ export function mountWorkflowUI(root, actions = {}) {
     if (cls) node.className = cls;
     return node;
   }
-  function button(text, callback, disabled = false) {
-    const node = el('button', text);
+  function button(text, callback, disabled = false, cls) {
+    const node = el('button', text, cls);
     node.type = 'button';
     node.disabled = Boolean(disabled);
     node.onclick = callback;
     return node;
   }
-  function field(text, control) {
-    const label = el('label', text);
-    label.append(control);
-    return label;
-  }
+  const columns = () => model.columns ?? [];
+  const idle = () => !model.halted && (model.stage == null || model.stage === 'mapping');
+  const picking = () => model.pickingStepId != null;
   const published = () => steps.map(({ id, kind, columnId }) =>
     ({ id, kind, ...(requiresColumn(kind) ? { columnId } : {}) }));
+  const changed = () => actions.onChange?.(published());
   // The panel owns the targets. A step keeps its kind, order and column when its target is lost.
   function reconcile() {
     if (!Array.isArray(model.mappings)) return;
@@ -49,182 +55,327 @@ export function mountWorkflowUI(root, actions = {}) {
       step.targetLabel = found?.label ?? '';
     }
   }
-  // Why the review cannot be opened yet; empty when it can.
-  function blocked(columns) {
+  // Why the steps cannot be run yet; empty when they can.
+  function blocked() {
     const numbers = test => steps.flatMap((step, index) => test(step) ? [index + 1] : []).join('、');
     if (model.halted) return '一部入力または結果不明で停止しました。対象ページの状態を確認し、同じ行は再入力しないでください。' +
       '確認後に別の行を扱う場合は、パネルを閉じて、対象ページのツールバーから開き直してください。';
-    if (model.pickingStepId != null) return '対象の選択を終えると、実行前確認へ進めます。';
-    if (adding) return '追加する操作の種類を選ぶか、追加を取り消してください。';
-    if (!steps.length) return '手順を追加してください。';
-    if (steps.some(step => step.kind === 'register' && !model.allowRegister)) return 'この画面では登録の手順を使えません。';
-    const column = numbers(step => requiresColumn(step.kind) && !columns.some(item => item.id === step.columnId));
-    if (column) return 'CSVの転記元の列が未選択の手順：' + column + '。手順を押して列を選んでください。';
+    if (picking()) return '対象の選択を終えると、実行できます。';
+    if (!steps.length) return '手順がありません。「連続で選ぶ」か「追加」で作ります。';
+    const column = numbers(step => requiresColumn(step.kind) && !columns().some(item => item.id === step.columnId));
+    if (column) return 'CSVの列が未選択の手順：' + column + '。';
     const lost = numbers(step => !step.targetLabel && step.lost);
-    if (lost) return '選び直しが必要な手順：' + lost + '。手順を押し、「画面の対象を選ぶ」でもう一度選んでください。';
+    if (lost) return '選び直しが必要な手順：' + lost + '。その行の「選ぶ」を押してください。';
     const unset = numbers(step => !step.targetLabel);
-    return unset ? '対象が未選択の手順：' + unset + '。手順を押し、「画面の対象を選ぶ」で選んでください。' : '';
+    return unset ? '対象が未選択の手順：' + unset + '。その行の「選ぶ」を押してください。' : '';
   }
+  const unusedColumn = skipped => columns().find(column => !skipped?.has(column.id) &&
+    !steps.some(step => requiresColumn(step.kind) && step.columnId === column.id));
+  function createStep(kind, columnId) {
+    let id;
+    do { id = 'workflow-' + ++serial; } while (steps.some(step => step.id === id));
+    const step = { id, kind, ...(columnId === undefined ? {} : { columnId }) };
+    steps.push(step);
+    changed();
+    return step;
+  }
+  const pick = step => actions.onPick?.(step.kind, step.id, step.columnId);
   function update(focus) {
     paint();
     if (focus) root.querySelector(focus)?.focus();
   }
   function add(kind) {
-    if (!Object.hasOwn(kinds, kind) || (kind === 'register' && !model.allowRegister) || steps.length >= maxSteps) return;
-    do { selected = 'workflow-' + ++serial; } while (steps.some(step => step.id === selected));
-    steps.push({ id: selected, kind });
+    if (!idle() || picking() || !Object.hasOwn(kinds, kind) ||
+        steps.length >= maxSteps) return;
     adding = false;
-    actions.onChange?.(published());
-    update('[data-workflow-pick]');
+    notice = '';
+    const step = createStep(kind, requiresColumn(kind) ? unusedColumn()?.id : undefined);
+    update();
+    if (!requiresColumn(kind) || step.columnId !== undefined) pick(step);
+  }
+  function remove(id) {
+    steps = steps.filter(item => item.id !== id);
+    if (open === id) open = null;
+    changed();
+    update();
+  }
+  function move(index, by) {
+    [steps[index], steps[index + by]] = [steps[index + by], steps[index]];
+    changed();
+    update();
+  }
+  function setColumn(step, columnId) {
+    const former = step.columnId;
+    if (columnId === undefined) delete step.columnId;
+    else {
+      // Two steps never share a column: the other one takes the former column.
+      const other = steps.find(item => item !== step && requiresColumn(item.kind) && item.columnId === columnId);
+      if (other && former === undefined) return update();
+      if (other) other.columnId = former;
+      step.columnId = columnId;
+      // The chosen field stays; only which column goes into it changes.
+      if (former !== undefined) actions.onColumn?.(step.id, former, columnId);
+    }
+    changed();
+    update();
+  }
+
+  // ---- Choosing one field after another ----
+  // The panel reports every change at once, also while the next step is being set up.
+  // Those reports must not move the sequence on a second time.
+  let working = false;
+  function once(work) {
+    if (working) return;
+    working = true;
+    try { work(); } finally { working = false; }
+  }
+  function startSequence() {
+    if (!idle() || picking() || !columns().length) return;
+    once(() => {
+      sequence = { history: [], skipped: new Set(), current: null, command: null, note: '' };
+      adding = false;
+      notice = '';
+      pickNext();
+    });
+  }
+  function pickNext() {
+    const column = unusedColumn(sequence.skipped);
+    if (!column || steps.length >= maxSteps) {
+      sequence = null;
+      notice = column ? '手順は20件までです。' : 'CSVの列は、すべて割り当てました。';
+      return update();
+    }
+    sequence.current = null;
+    const step = createStep('fill', column.id);
+    sequence.current = step.id;
+    update();
+    selectFor(step);
+  }
+  // A refusal comes back at once, before the report of it could be acted on.
+  function selectFor(step) {
+    Promise.resolve(pick(step)).then(started => { if (started === false) advance(); });
+  }
+  // Runs one of the guide's buttons once no selection is waiting for the page.
+  function command(name) {
+    if (!sequence) return;
+    sequence.command = name;
+    sequence.note = '';
+    paint();
+    if (picking()) actions.onCancel?.();
+    else advance();
+  }
+  function advance() {
+    once(proceed);
+  }
+  function proceed() {
+    if (!sequence) return;
+    if (model.halted || !idle() && !picking()) {
+      // Stopped by something else: what was chosen stays.
+      sequence = null;
+      return update();
+    }
+    if (picking()) return;
+    const current = steps.find(step => step.id === sequence.current);
+    const chosen = Boolean(current?.targetLabel);
+    const run = sequence.command;
+    if (run) {
+      sequence.command = null;
+      if (current && !chosen) steps = steps.filter(step => step !== current);
+      else if (chosen) sequence.history.push({ id: current.id });
+      sequence.current = null;
+      if (run === 'skip') {
+        const columnId = current?.columnId;
+        if (columnId !== undefined) { sequence.skipped.add(columnId); sequence.history.push({ columnId }); }
+      } else if (run === 'undo') {
+        const last = sequence.history.pop();
+        if (last?.id !== undefined) steps = steps.filter(step => step.id !== last.id);
+        else if (last) sequence.skipped.delete(last.columnId);
+      }
+      changed();
+      if (run === 'finish') { sequence = null; return update(); }
+      return pickNext();
+    }
+    if (chosen) {
+      sequence.history.push({ id: current.id });
+      sequence.note = '';
+      return pickNext();
+    }
+    const feedback = model.pickFeedback?.id === sequence.current ? model.pickFeedback : null;
+    if (!current || !feedback) return; // The selection has not started yet.
+    if (feedback.code?.startsWith('rejected')) {
+      sequence.note = feedback.text;
+      return selectFor(current);
+    }
+    if (feedback.code === 'selecting' || feedback.code === 'checking') return;
+    // Escape on the page, or a selection that could not start.
+    sequence = null;
+    notice = feedback.text;
+    steps = steps.filter(step => step !== current);
+    changed();
+    update();
+  }
+
+  function guide() {
+    if (sequence) {
+      const box = el('div', undefined, 'workflow-guide');
+      const step = steps.find(item => item.id === sequence.current);
+      const column = columns().find(item => item.id === step?.columnId);
+      const text = el('p', '次は「' + (column ? optionText(column) : '') + '」。入れる欄を、ページでクリックしてください。');
+      text.setAttribute('role', 'status');
+      box.append(text);
+      if (sequence.note) box.append(el('p', sequence.note));
+      const row = el('div', undefined, 'workflow-buttons');
+      row.append(button('この列を飛ばす', () => command('skip'), sequence.command),
+        button('1つ戻す', () => command('undo'), sequence.command || !sequence.history.length),
+        button('選び終わる', () => command('finish'), sequence.command, 'primary'));
+      box.append(row);
+      return box;
+    }
+    if (!notice) return null;
+    const box = el('p', notice, 'workflow-guide');
+    box.setAttribute('role', 'status');
+    return box;
+  }
+  function row(step, index) {
+    const item = el('li', undefined, 'workflow-step');
+    const locked = !idle() || picking() || Boolean(sequence);
+    const head = el('div', undefined, 'workflow-step-head');
+    const shown = model.halted ? { ...step, targetLabel: '結果の確認が必要' } : step;
+    const summary = stepSummary(shown, columns()).split(' ← ')[0];
+    const name = button(summary, () => { open = open === step.id ? null : step.id; update(); }, false, 'workflow-step-name');
+    name.dataset.workflowSelected = String(open === step.id);
+    name.setAttribute('aria-expanded', String(open === step.id));
+    name.setAttribute('aria-label', (index + 1) + '：' + summary);
+    head.append(el('span', String(index + 1), 'workflow-number'), name);
+    if (model.pickingStepId === step.id && !sequence) {
+      head.append(button('対象選択を取り消す', () => actions.onCancel?.()));
+    } else {
+      const choose = button(step.targetLabel ? '選び直す' : '選ぶ', () => { notice = ''; pick(step); },
+        locked || requiresColumn(step.kind) && !columns().some(column => column.id === step.columnId));
+      choose.dataset.workflowPick = '';
+      choose.setAttribute('aria-label', (index + 1) + '：画面の対象を' + choose.textContent);
+      head.append(choose);
+    }
+    const drop = button('削除', () => remove(step.id), locked);
+    drop.dataset.workflowDelete = '';
+    drop.setAttribute('aria-label', (index + 1) + '：この手順を削除');
+    head.append(drop);
+    item.append(head);
+    if (requiresColumn(step.kind)) {
+      const select = el('select');
+      select.setAttribute('aria-label', (index + 1) + '：CSVの列');
+      select.dataset.workflowColumn = '';
+      const blank = el('option', columns().length ? '列を選択' : '先にCSVを読み込んでください');
+      blank.value = '';
+      select.append(blank);
+      for (const [position, column] of columns().entries()) {
+        const option = el('option', optionText(column));
+        option.value = String(position);
+        option.selected = column.id === step.columnId;
+        option.disabled = step.columnId === undefined && steps.some(other => other !== step && other.columnId === column.id);
+        select.append(option);
+      }
+      select.disabled = locked || !columns().length;
+      select.onchange = () => setColumn(step, select.value === '' ? undefined : columns()[Number(select.value)].id);
+      item.append(select);
+    }
+    const feedback = !sequence && model.pickFeedback?.id === step.id ? model.pickFeedback.text : '';
+    if (feedback) {
+      const status = el('p', feedback, 'workflow-pick-status');
+      status.setAttribute('role', 'status');
+      status.dataset.workflowPickStatus = '';
+      item.append(status);
+    }
+    if (step.kind === 'scroll')
+      item.append(el('p', '移動先：選んだ要素が画面の中央に来るまで移動します。' +
+        (step.targetLabel ? '' : '移動先にしたい要素を選んでください。'), 'workflow-note'));
+    if (open === step.id) {
+      const tools = el('div', undefined, 'workflow-buttons');
+      tools.append(button('↑ 上へ', () => move(index, -1), locked || index === 0),
+        button('↓ 下へ', () => move(index, 1), locked || index === steps.length - 1));
+      item.append(tools);
+    }
+    return item;
+  }
+  function paintBar() {
+    barHost.replaceChildren();
+    barHost.className = 'workflow-ui workflow-actions';
+    if (model.stage === 'ready') {
+      if (actions.onEdit) barHost.append(button('やめる', () => actions.onEdit()));
+      return;
+    }
+    if (!model.halted && !idle()) return; // Selecting, checking or running: only stop.
+    const locked = !idle() || picking() || Boolean(sequence);
+    const reason = blocked();
+    const why = el('p', reason || model.reviewNotice || '', 'workflow-reason');
+    why.setAttribute('role', 'status');
+    why.dataset.workflowNextStatus = '';
+    const make = el('div', undefined, 'workflow-buttons');
+    make.append(button('＋追加', () => { adding = !adding; notice = ''; update('[data-workflow-kind]'); },
+      locked || steps.length >= maxSteps),
+    button('連続で選ぶ', startSequence, locked || !columns().length, steps.length ? undefined : 'primary'));
+    // The run buttons have their own row, with room for one more.
+    const run = el('div', undefined, 'workflow-buttons');
+    run.append(button('実行', () => { notice = ''; actions.onConfirm?.(published()); }, reason || sequence,
+      reason ? undefined : 'primary'));
+    barHost.append(why, make, run);
   }
   function paint() {
-    const active = Object.hasOwn(tabs, model.active) ? model.active : 'plan';
-    const path = el('ol', undefined, 'workflow-path');
-    for (const [key, label] of Object.entries(tabs)) {
-      const item = el('li', label);
-      if (key === active) item.setAttribute('aria-current', 'step');
-      path.append(item);
-    }
     const body = el('div');
-    const columns = model.columns ?? [];
-    const shown = step => model.halted ? { ...step, targetLabel: '結果の確認が必要' } : step;
-    if (active === 'data') {
-      const where = [model.displayRow == null ? '' : model.displayRow + '行目', model.displayColumn].filter(Boolean);
-      body.append(el('p', where.length ? '選択中：' + where.join('／') : '表を開き、確認するセルを選んでください。'));
-      body.append(el('p', 'セルは現在地、列は転記元、行は試すデータです。'));
-      if (actions.onPlan) body.append(button('次へ：操作設定', () => actions.onPlan()));
+    if (model.problem) {
+      const column = model.problem.columnId == null ? 0 : columns().findIndex(entry => entry.id === model.problem.columnId) + 1;
+      const coord = model.problem.rowNumber != null && column ? model.problem.rowNumber + '行目・' + column + '列目：' : '';
+      const which = model.problem.stepNumber == null ? '' : '手順' + model.problem.stepNumber + '：';
+      const alert = el('div', undefined, 'workflow-problem');
+      const text = el('p', coord + which + model.problem.message);
+      text.setAttribute('role', 'status');
+      alert.append(text);
+      if (model.problem.rowNumber != null && model.problem.columnId != null)
+        alert.append(button('該当セルへ戻る', () =>
+          actions.onReturnToCell?.(model.problem.rowNumber, model.problem.columnId)));
+      body.append(alert);
     }
-    if (active === 'plan') {
-      const picking = model.pickingStepId != null;
-      const count = el('p', '手順 ' + steps.length + ' 件');
-      const list = el('ol', undefined, 'workflow-list');
-      list.setAttribute('aria-label', '操作手順');
-      for (const [index, step] of steps.entries()) {
-        const item = el('li');
-        const choose = button(stepSummary(shown(step), columns), () => { selected = step.id; adding = false; update('[data-workflow-selected="true"]'); }, picking);
-        choose.setAttribute('aria-pressed', String(step.id === selected));
-        choose.dataset.workflowSelected = String(step.id === selected);
-        choose.title = choose.textContent;
-        choose.setAttribute('aria-label', (index + 1) + '：' + choose.textContent);
-        item.append(choose);
-        list.append(item);
+    const top = guide();
+    if (top) body.append(top);
+    if (adding && idle()) {
+      const box = el('div', undefined, 'workflow-guide');
+      box.append(el('p', '足す操作を選んでください。'));
+      const buttons = el('div', undefined, 'workflow-buttons');
+      for (const [kind, label] of Object.entries(kinds)) {
+        const option = button(label, () => add(kind));
+        option.dataset.workflowKind = kind;
+        buttons.append(option);
       }
-      body.append(count, list);
-      body.append(button('＋手順を追加', () => { adding = true; selected = null; update('[data-workflow-kind]'); }, picking || model.halted || steps.length >= maxSteps));
-      if (adding) {
-        const box = el('div', undefined, 'workflow-detail');
-        box.append(el('p', '先に操作の種類を選んでください。'));
-        for (const [kind, label] of Object.entries(kinds)) {
-          if (kind === 'register' && !model.allowRegister) continue;
-          const option = button(label, () => add(kind));
-          option.dataset.workflowKind = kind;
-          box.append(option);
-        }
-        box.append(button('追加を取り消す', () => { adding = false; update(); }));
-        body.append(box);
-      }
-      const step = steps.find(item => item.id === selected);
-      if (step) {
-        const detail = el('section', undefined, 'workflow-detail');
-        detail.setAttribute('aria-label', '選択中の手順の設定');
-        detail.append(el('h3', kinds[step.kind]), el('p', 'Webの対象：' + (shown(step).targetLabel || (step.lost ? '選び直しが必要' : '未選択'))));
-        if (step.targetLabel && !model.halted)
-          detail.append(el('p', 'ページ上の同じ番号の印が、選んだ要素です。選んだ後は、透明な覆いがページへのクリックを受け止めます。外すには、ページをクリックして Esc を押します（対象は残ります）。'));
-        if (step.lost && !model.halted && !picking)
-          detail.append(el('p', '前に選んだ対象は使えなくなりました。手順の種類と順序、CSVの列は残っています。'));
-        const feedback = model.pickFeedback?.id === step.id ? model.pickFeedback.text : '';
-        if (model.pickingStepId === step.id) {
-          detail.append(button('対象選択を取り消す', () => actions.onCancel?.()));
-        } else {
-          const needsColumn = requiresColumn(step.kind) && !columns.some(column => column.id === step.columnId);
-          const pick = button('画面の対象を選ぶ', () => actions.onPick?.(step.kind, step.id, step.columnId),
-            picking || model.halted || needsColumn);
-          pick.dataset.workflowPick = '';
-          detail.append(pick);
-          if (needsColumn) detail.append(el('p', '先にCSVの転記元の列を選んでください。'));
-        }
-        const status = el('p', feedback, 'workflow-pick-status');
-        status.setAttribute('role', 'status');
-        status.dataset.workflowPickStatus = '';
-        detail.append(status);
-        if (requiresColumn(step.kind)) {
-          const sel = el('select');
-          const blank = el('option', '転記元の列を選択');
-          blank.value = '';
-          sel.append(blank);
-          for (const [index, column] of columns.entries()) {
-            const option = el('option', column.label);
-            option.value = String(index);
-            option.selected = column.id === step.columnId;
-            sel.append(option);
-          }
-          sel.disabled = picking || !columns.length;
-          sel.onchange = () => {
-            if (sel.value === '') delete step.columnId;
-            else step.columnId = columns[Number(sel.value)].id;
-            actions.onChange?.(published());
-            update('.workflow-detail select');
-          };
-          detail.append(field('CSVの転記元', sel));
-          if (!columns.length) detail.append(el('p', '入力の手順を使うときは、データ画面で表を開いてください。'));
-        }
-        if (step.kind === 'scroll') {
-          // Choosing the element is the whole setting; there is no distance to enter.
-          detail.append(el('p', '移動先：選んだ要素が画面の中央に来るまで移動します。'));
-          if (!step.targetLabel && !step.lost) detail.append(el('p', '「画面の対象を選ぶ」を押し、移動先にしたい要素を選んでください。'));
-        }
-        if (step.kind === 'register') detail.append(el('p', '通常のクリックと別扱いです。開始前に別の確認が必要です。'));
-        detail.append(button('この手順を削除', () => {
-          steps = steps.filter(item => item.id !== step.id);
-          selected = null;
-          actions.onChange?.(published());
-          update();
-        }, picking));
-        body.append(detail);
-      }
-      const reason = blocked(columns);
-      const why = el('p', reason || model.reviewNotice || '');
-      why.setAttribute('role', 'status');
-      why.dataset.workflowNextStatus = '';
-      body.append(button('実行前確認へ', () => actions.onConfirm?.(published()), reason), why);
-      body.append(el('p', '設定するだけでは対象ページを操作しません。'));
+      buttons.append(button('追加を取り消す', () => { adding = false; update(); }));
+      box.append(buttons);
+      body.append(box);
     }
-    if (active === 'run') {
-      if (model.displayRow != null) body.append(el('p', '対象：' + model.displayRow + '行目のみ'));
-      if (model.problem) {
-        const column = model.problem.columnId == null ? 0 : columns.findIndex(entry => entry.id === model.problem.columnId) + 1;
-        const coord = model.problem.rowNumber != null && column ? model.problem.rowNumber + '行目・' + column + '列目：' : '';
-        const which = model.problem.stepNumber == null ? '' : '手順' + model.problem.stepNumber + '：';
-        const alert = el('p', coord + which + model.problem.message, 'workflow-problem');
-        alert.setAttribute('role', 'status');
-        body.append(alert);
-        if (model.problem.rowNumber != null && model.problem.columnId != null) {
-          body.append(button('該当セルへ戻る', () =>
-            actions.onReturnToCell?.(model.problem.rowNumber, model.problem.columnId)));
-        }
-      } else body.append(el('p', '内容を確認し、よければ下の「この手順を開始」を押してください。'));
-      if (steps.length) {
-        const confirm = el('ol', undefined, 'workflow-list');
-        confirm.setAttribute('aria-label', '実行する手順');
-        for (const step of steps) confirm.append(el('li', stepSummary(shown(step), columns)));
-        body.append(el('p', '実行する手順：'), confirm);
-      }
-      if (model.locked) body.append(el('p', '確認中と実行中は手順を変更できません。やめる場合は「中止」を押してください。'));
-      else if (actions.onEdit) body.append(button('操作設定に戻る', () => actions.onEdit()));
+    const list = el('ol', undefined, 'workflow-list');
+    list.setAttribute('aria-label', '操作手順');
+    for (const [index, step] of steps.entries()) list.append(row(step, index));
+    body.append(list);
+    // Columns no step writes, by name. Only information: it never stops a run.
+    const unused = columns().filter(column => !steps.some(step => requiresColumn(step.kind) && step.columnId === column.id));
+    if (steps.length && unused.length) {
+      const rest = el('p', 'まだ割り当てていない列：' + unused.map(column => column.label).join('、'), 'workflow-note');
+      rest.dataset.workflowUnassigned = '';
+      body.append(rest);
     }
-    root.replaceChildren(path, body);
+    if (!model.halted && idle() && steps.some(step => step.targetLabel))
+      body.append(el('p', 'ページ上の同じ番号の印が、選んだ要素です。選んだ直後は、透明な覆いがページへのクリックを受け止めます。' +
+        '外すには、ページをクリックして Esc を押します（対象は残ります）。', 'workflow-note'));
+    root.replaceChildren(body);
+    paintBar();
+    if (!bar) root.append(barHost);
   }
   root.classList.add('workflow-ui');
   return Object.freeze({
     render(next) {
       model = next;
       if (Array.isArray(next.steps)) steps = next.steps.map(step => ({ ...step }));
-      if (next.target) {
-        const step = steps.find(item => item.id === next.target.id);
-        if (step) step.targetLabel = next.target.label || '';
-      }
       reconcile();
       paint();
+      advance();
     },
   });
 }

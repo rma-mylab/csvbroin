@@ -159,7 +159,7 @@ test('the mark is gone before the page is operated, and never comes back', async
   port.disconnects.forEach(fn => fn());
 });
 
-for (const how of ['cancel by Escape after the check', 'disconnect', 'page navigation', 'invalid command']) test('no mark remains after ' + how, () => {
+for (const how of ['cancel by Escape after the check', 'disconnect', 'page navigation', 'invalid command']) test((how === 'cancel by Escape after the check' ? 'what happens to the mark after ' : 'no mark remains after ') + how, () => {
   const port = connect();
   port.say({ action: 'begin', url: 'https://a.invalid/p', column: '1', role: 'scroll', mark: 2 });
   click();
@@ -171,6 +171,12 @@ for (const how of ['cancel by Escape after the check', 'disconnect', 'page navig
   else if (how === 'disconnect') port.disconnects.forEach(fn => fn());
   else if (how === 'page navigation') fire('pagehide', {});
   else port.say({ action: 'nonsense' });
+  // Escape after the check only drops what was checked; the target and its mark stay.
+  if (how === 'cancel by Escape after the check') {
+    assert.equal(port.sent.at(-1).kind, 'reset');
+    assert.equal(marksOnPage().length, 1);
+    return port.disconnects.forEach(fn => fn());
+  }
   assert.equal(marksOnPage().length, 0);
   if (how !== 'disconnect') assert.equal(port.sent.at(-1).kind, 'end');
 });
@@ -303,7 +309,7 @@ test('a long form is filled although its fields are never all on screen; each on
   const first = new HTMLInputElement({ id: 'first' }), last = new HTMLTextAreaElement({ id: 'last' }, { ...below });
   const port = await fields(first, last);
   last.effect = type => { if (type === 'input') assert(last.rect.top < 600 && last.rect.top >= 0, 'written while off screen'); };
-  assert.deepEqual(await run(port, row('a', 'b')), { kind: 'filled', position: 1 });
+  assert.deepEqual(await run(port, row('a', 'b')), { kind: 'filled', position: 1, changed: 0 });
   assert.deepEqual([first.value, last.value, first.scrolls, last.scrolls], ['a', 'b', 0, 1]);
   close(port);
 });
@@ -353,11 +359,11 @@ test('fields that hold something are overwritten, an empty cell empties the fiel
   port.say({ action: 'preflight', rows: [row('new', '', '', 'x'), row('next', 'y', 'N', '')] });
   assert.deepEqual(port.sent.at(-1), { kind: 'checked', overwrite: 3 });
   port.say({ action: 'fill', position: 1 });
-  assert.deepEqual(await answer(port, 'filled'), { kind: 'filled', position: 1 });
+  assert.deepEqual(await answer(port, 'filled'), { kind: 'filled', position: 1, changed: 0 });
   assert.deepEqual([text, area, choice, empty].map(x => x.value), ['new', '', '', 'x']);
   port.sent = [];
   port.say({ action: 'fill', position: 2 }); // No emptying in between: the next row simply replaces it.
-  assert.deepEqual(await answer(port, 'filled'), { kind: 'filled', position: 2 });
+  assert.deepEqual(await answer(port, 'filled'), { kind: 'filled', position: 2, changed: 0 });
   assert.deepEqual([text, area, choice, empty].map(x => x.value), ['next', 'y', 'N', '']);
   close(port);
   // A list without an empty choice cannot take an empty cell.
@@ -460,4 +466,87 @@ test('a changed click or scroll target is refused with the number of its step', 
   port.say(check);
   assert.equal(port.sent.at(-1).kind, 'checked');
   close(port);
+});
+
+// ---- The targets stay on the same page ----
+test('after a run the page goes back to the settings: the mark returns and the same target runs again', async () => {
+  const port = connect();
+  port.say({ action: 'begin', url: 'https://a.invalid/p', column: '1', role: 'scroll', mark: 1 });
+  click();
+  for (const round of [1, 2]) {
+    port.say({ action: 'workflow', steps: [{ kind: 'scroll', target: '1' }], rows: [[]], registration: null });
+    assert.equal(port.sent.at(-1).kind, 'checked', 'round ' + round + ' ' + JSON.stringify(port.sent.at(-1)));
+    port.say({ action: 'fill', position: 1 });
+    assert.equal((await answer(port, 'filled')).kind, 'filled');
+    port.sent.length = 0;
+    port.say({ action: 'reset' });
+    assert.deepEqual(port.sent, [{ kind: 'reset' }]);
+    assert.equal(marksOnPage().length, 1, 'the chosen target is marked again');
+    assert.equal(cover(), undefined, 'the page is not covered after a run');
+  }
+  port.disconnects.forEach(fn => fn());
+});
+
+test('which column goes into a chosen field can be changed without choosing it again', async () => {
+  onPage = [new HTMLInputElement({ id: 'x' }), new HTMLInputElement({ id: 'y' })];
+  const port = connect(), previous = document.elementFromPoint;
+  document.elementFromPoint = () => onPage[0];
+  port.say({ action: 'begin', url: 'https://a.invalid/p', column: 1, role: 'input', mark: 1 });
+  click();
+  document.elementFromPoint = () => onPage[1];
+  port.say({ action: 'select', column: 2, role: 'input', repick: false, mark: 2, keep: { inputs: [1], actions: [] } });
+  click();
+  port.say({ action: 'move', from: 1, to: 2 }); // Both chosen: they swap.
+  port.say({ action: 'preflight', rows: [[[1, 'one'], [2, 'two']]] });
+  assert.equal(port.sent.at(-1).kind, 'checked', JSON.stringify(port.sent.at(-1)));
+  port.say({ action: 'fill', position: 1 });
+  assert.equal((await answer(port, 'filled')).kind, 'filled');
+  assert.deepEqual(onPage.map(field => field.current), ['two', 'one']);
+  port.say({ action: 'reset' });
+  port.say({ action: 'move', from: 1, to: 3 }); // To a column without a field.
+  port.say({ action: 'keep', keep: { inputs: [2, 3], actions: [] } });
+  assert.notEqual(port.sent.at(-1).kind, 'end');
+  port.disconnects.forEach(fn => fn());
+  document.elementFromPoint = previous;
+  onPage = [];
+});
+
+test('a value the page reshapes is accepted and counted; an emptied or restored field still stops', async () => {
+  for (const [name, reshape, former, expected] of [
+    ['reshaped', () => '1,000', '', { kind: 'filled', position: 1, changed: 1 }],
+    ['reshaped over an old value', () => '1,000', '5', { kind: 'filled', position: 1, changed: 1 }],
+    ['emptied', () => '', '', 'partial'],
+    ['back to the old value', () => '5', '5', 'partial']]) {
+    const first = new HTMLInputElement({ id: 'first' }), second = new HTMLInputElement({ id: 'second' });
+    first.current = former;
+    const port = await fields(first, second);
+    let done = false;
+    first.effect = type => { if (type === 'input' && !done) { done = true; first.current = reshape(); } };
+    const answered = await run(port, row('1000', 'b'));
+    if (typeof expected === 'string') {
+      assert.deepEqual([answered.code, second.value], [expected, ''], name);
+    } else {
+      assert.deepEqual([answered, first.value, second.value], [expected, '1,000', 'b'], name);
+      close(port);
+    }
+  }
+});
+
+test('a site that writes back the old formatting of the same value continues; a real revert or another number stops', async () => {
+  for (const [former, data, shown] of [['1,000', '1000', '1,000'], ['2026/01/05', '2026-1-5', '2026/01/05'], ['03-1234-5678', '0312345678', '03-1234-5678'],
+    ['１２３', '123', '１２３']]) {
+    const first = new HTMLInputElement({ id: 'first' }), second = new HTMLInputElement({ id: 'second' });
+    first.current = former;
+    const port = await fields(first, second);
+    first.effect = type => { if (type === 'input') first.current = shown; };
+    assert.deepEqual([await run(port, row(data, 'b')), second.value], [{ kind: 'filled', position: 1, changed: 1 }, 'b'], former);
+    close(port);
+  }
+  for (const [former, data] of [['山田', '佐藤'], ['1.5', '15'], ['-5', '5'], ['15', '1.5'], ['5', '-5'], ['1-000', '-1000']]) {
+    const first = new HTMLInputElement({ id: 'first' }), second = new HTMLInputElement({ id: 'second' });
+    first.current = former;
+    const port = await fields(first, second);
+    first.effect = type => { if (type === 'input') first.current = former; };
+    assert.deepEqual([(await run(port, row(data, 'b'))).code, second.value], ['partial', ''], former + ' / ' + data);
+  }
 });

@@ -10,25 +10,24 @@ function swap(text, before, after) {
   assert.equal(text.split(before).length, 2, 'combined source changed near ' + before.slice(0, 50));
   return text.replace(before, () => after);
 }
-const web = '<section id="webPane" hidden aria-label="通常Web転記"><h2>通常Webの転記・操作</h2>' +
-  '<p>許可された練習画面と架空値だけ。クリックや入力でページが処理を行うことがあります。入力欄にすでに値が入っているときは上書きします。</p>' +
-  '<p><button id="webGrant">ChromeでHTTP(S)を許可</button> <button id="webRevoke">HTTP(S)の許可を取り消す</button></p>' +
-  '<p id="webPermission" role="status"></p>' +
+// One screen: the data row at the top, the steps in the middle, the buttons in a bar at the bottom.
+const web = '<section id="webPane" hidden aria-label="通常Web転記">' +
+  '<div id="webTop"><div class="web-row"><button id="webLoad">CSVを読み込む</button> <button id="webTable">表を開く</button></div>' +
+  '<div class="web-row" id="webRowNav" hidden><button id="webRowPrev" aria-label="前の行">◀</button> <strong id="webRowLabel"></strong> ' +
+  '<button id="webRowNext" aria-label="次の行">▶</button></div><p id="webRowValues"></p><p id="webCsvStatus" role="status"></p></div>' +
+  '<p class="note">架空値と練習画面だけ。入力欄の値は上書きします。</p>' +
+  '<p><button id="webGrant">ChromeでHTTP(S)を許可</button></p>' +
+  // What is about to be written, shown after the check.
+  '<div id="webSheet" hidden><pre id="webPreview" hidden></pre></div>' +
   '<section data-workflow-root aria-label="手順の編集"></section>' +
-  // Only for a list with a registration step; web-panel.mjs shows and fills it.
-  '<section id="webRegisterPane" hidden aria-label="登録の受付照合の設定"><h3>登録の受付照合</h3>' +
-  '<p>登録は、登録先が正式に受け付ける試行キーを確定応答へ返す、同一画面内の試験フォームが対象です。次の5つの対象をページで選んでください。</p>' +
-  '<p id="webReceiptSummary" role="status"></p><ul id="webReceiptTargets"></ul>' +
-  '<label>照合に使う列 <select id="webKeyColumn"></select></label><label>確定時の表示文字 <input id="webFinalText" maxlength="120"></label>' +
-  '</section>' +
-  // The choices depend on the listed steps; web-panel.mjs fills them.
-  '<p id="webModeRow" hidden><label>登録方法 <select id="webRegisterMode"></select></label></p>' +
-  '<p id="webModeNote" hidden>「自分で登録」は、受付照合に対応しないサイトで、選択行を入力した後に画面でご自身が登録する場合に選びます。拡張は登録も受付の確認もしません。</p>' +
   '<p id="webRangeRow" hidden><label>範囲 <select id="webRange"><option value="selected">選択行</option><option value="all">全行（20行まで）</option></select></label></p>' +
-  '<p><button id="webCancel" disabled>中止</button></p>' +
-  '<p id="webStatus" role="status">手順を追加し、画面の対象を選んでください。入力の手順には「データ」で開いた表を使います。</p><pre id="webPreview" hidden></pre>' +
-  '<p id="webConsentRow" hidden><label><input type="checkbox" id="webRegisterConsent" disabled>対象・件数を確認し、登録を含む実行を承認する</label></p>' +
-  '<p><button id="webStart" disabled>この手順を開始</button> <button id="webNext" disabled>次の行へ</button> <button id="webVerifyReceipt" hidden disabled>受付を確認</button></p></section>\n';
+  '<details><summary>許可と注意</summary><p>許可された練習画面だけで使ってください。クリックや入力でページが処理を行うことがあります。</p>' +
+  '<p id="webPermission" role="status"></p><p><button id="webRevoke">HTTP(S)の許可を取り消す</button> ' +
+  '<button id="webRelease" disabled>選んだ対象をすべて外す</button></p></details>' +
+  '<div id="webBar"><p id="webStatus" role="status">CSVを読み込み、「連続で選ぶ」でページの欄を順にクリックします。</p>' +
+  '<div data-workflow-bar></div>' +
+  '<div class="web-run"><button id="webStart" hidden disabled>開始</button> <button id="webNext" hidden disabled>次の行へ</button> ' +
+  '<button id="webCancel" hidden disabled>中止</button></div></div></section>\n';
 
 export async function buildCombinedCheck(root) {
   const { extension } = await buildOfflineRegistrationCheck(root);
@@ -42,7 +41,7 @@ export async function buildCombinedCheck(root) {
   assert.deepEqual(fixed.optional_host_permissions, ['http://*/*', 'https://*/*']);
   manifest.permissions = fixed.permissions;
   manifest.optional_host_permissions = fixed.optional_host_permissions;
-  manifest.version = '0.1.4'; // Distinguishes this kit in exported diagnostics.
+  manifest.version = '0.1.5'; // Distinguishes this kit in exported diagnostics.
   manifest.name = 'csvbroin | Web転記と架空受付の私的検証';
   manifest.description = '通常Webの転記・操作とチュートリアル（架空デモ）を、練習画面と架空データで試す非配布キット。';
   await write('manifest.json', JSON.stringify(manifest, null, 2) + '\n');
@@ -50,7 +49,7 @@ export async function buildCombinedCheck(root) {
   for (const [input, output] of [['web-router.js', 'combo-web-router.js'], ['web-surface.js', 'combo-web-surface.js']]) {
     const source = (await readFile(new URL(input, local), 'utf8')).replace(/\r\n/g, '\n');
     // The router and the page script check and describe targets with the same pure module as the panel.
-    const pure = (await Promise.all((input==='web-surface.js' ? ['web-receipt.mjs','web-workflow.mjs','web-target-name.mjs'] :
+    const pure = (await Promise.all((input==='web-surface.js' ? ['web-workflow.mjs','web-target-name.mjs'] :
       ['web-target-name.mjs']).map(async name =>
       (await readFile(new URL(name,local),'utf8')).replace(/\r\n/g,'\n').replace(/^export (?=function )/gm,'')))).join('\n');
     // Source checkouts may use CRLF on Windows. Normalize the inlined pure modules too.
@@ -118,6 +117,17 @@ export async function buildCombinedCheck(root) {
   for (const id of ['opsTab', 'planTab', 'runTab']) webPage = swap(webPage, '<button id="' + id + '" ', '<button id="' + id + '" hidden ');
   webPage = swap(webPage, '  <footer>', '  <p id="tutorialEntry" class="note">' + link +
     '<br>練習用です。開いたデモのページで、Chromeのツールバーのcsvbroinアイコンを押して使います。</p>\n  <footer>');
+  // The ordinary Web page is one screen. The table is opened from it and closed back to it.
+  webPage = swap(webPage, '<body spellcheck="false" translate="no">', '<body class="web-screen" spellcheck="false" translate="no">');
+  webPage = swap(webPage, '<nav ', '<nav hidden ');
+  webPage = swap(webPage, '<section id="dataPane" aria-label="表データ">',
+    '<section id="dataPane" aria-label="表データ" hidden><p><button id="webBack">手順に戻る</button></p>');
+  webPage = swap(webPage, '<section id="webPane" hidden ', '<section id="webPane" ');
+  // The question before replacing a table must show on either screen.
+  const confirm = /<dialog id="confirm"[\s\S]*?<\/dialog>/.exec(webPage)?.[0];
+  assert(confirm, 'the confirm dialog of the data screen changed');
+  webPage = swap(webPage, confirm, '');
+  webPage = swap(webPage, '  <footer>', '  ' + confirm + '\n  <footer>');
   await write('panel-tab.html', webPage);
   await write('offline-panel.css', await read('offline-panel.css') +
     '#tutorialBanner { margin: 8px 0; padding: 0 10px; border: 2px solid var(--accent); border-radius: var(--radius); ' +
@@ -131,6 +141,18 @@ export async function buildCombinedCheck(root) {
   await write('offline-demo.html', demo);
 
   let data = await read('data.mjs');
+  // The Web screen follows the table and its messages, and moves between rows.
+  data = swap(data, "  $('dataStatus').classList.toggle('error', error);\n",
+    "  $('dataStatus').classList.toggle('error', error);\n  document.dispatchEvent(new Event('csv-changed'));\n");
+  data = swap(data, "  grid.querySelector('td.current').scrollIntoView({ block: 'nearest', inline: 'nearest' });\n",
+    "  grid.querySelector('td.current').scrollIntoView({ block: 'nearest', inline: 'nearest' });\n" +
+    "  document.dispatchEvent(new Event('csv-changed'));\n");
+  data += "\nexport function webRowInfo() {\n  if (!table) return null;\n  const start = Number(table.header);\n" +
+    "  return { row: row - start + 1, rows: table.rows.length - start, values: table.rows[row].values.slice() };\n}\n" +
+    "export function webMoveRow(by) {\n  const next = row + by;\n" +
+    "  if (!table || $('dataControls').disabled || next < Number(table.header) || next >= table.rows.length) return false;\n" +
+    "  choose(next, column);\n  return true;\n}\n" +
+    "if ($('webBack')) $('webBack').onclick = () => $('webTab').onclick();\n";
   data = swap(data, "const panes = ['data', 'ops', 'plan', 'run'];", "const panes = ['data', 'ops', 'plan', 'run', 'web'];");
   data = swap(data, "  if (next === 'plan') document.dispatchEvent(new Event('plan-show'));",
     "  if (next === 'web') document.dispatchEvent(new Event('combo-web-show'));\n" +
