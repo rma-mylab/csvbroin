@@ -1,5 +1,6 @@
 // The real worker-side router over stubbed Chrome APIs with events and a clock that the
-// test controls: why a session stops, what does not stop it, and what a cancel undoes.
+// test controls: one row step by step, pages that move on in between, why a row or a
+// session stops, what does not stop it, and what a cancel undoes.
 // The page side is simulated here; combined-web-surface.mjs covers the real page script.
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -25,7 +26,7 @@ function world() {
   const panels = new Map([[1, { windowId: 5, documentId: 'panel-1', tabId: 1 }], [2, { windowId: 6, documentId: 'panel-2', tabId: 2 }]]);
   const timers = new Map(), pages = new Map();
   const beats = new Map();
-  const w = { tabs, docs, panels, pages, beats, awake: 0, asked: [], demo: false, allowed: true, now: 0, gate: null };
+  const w = { tabs, docs, panels, pages, beats, everyPage: [], awake: 0, asked: [], demo: false, allowed: true, now: 0, gate: null };
   let serial = 0;
   const port = (name, sender) => {
     const p = { name, sender, sent: [], handlers: [], gone: [], closed: false };
@@ -39,7 +40,7 @@ function world() {
     return p;
   };
   const sandbox = {
-    structuredClone, Error, Array, Object, Number, Set, Map, URL, Promise,
+    structuredClone, Error, Array, Object, Number, Set, Map, URL, Promise, Date: { now: () => w.now },
     setTimeout: (fn, ms) => { timers.set(++serial, { fn, at: w.now + ms }); return serial; },
     clearTimeout: id => timers.delete(id),
     setInterval: (fn, ms) => { beats.set(++serial, { fn, ms }); return serial; }, clearInterval: id => beats.delete(id),
@@ -47,9 +48,9 @@ function world() {
       runtime: { id: 'ext', getPlatformInfo: async () => { w.awake++; } },
       tabs: { get: async id => { w.asked.push(id); return { ...tabs.get(id) }; }, onUpdated: events.updated,
         onDetached: events.detached, onRemoved: events.removed,
-        connect: id => { const page = port('combo-web-top'); pages.set(id, page); return page; } },
+        connect: id => { const page = port('combo-web-top'); pages.set(id, page); w.everyPage.push(page); return page; } },
       scripting: { executeScript: async ({ target, files }) => [{ frameId: 0, documentId: docs.get(target.tabId),
-        ...(files ? {} : { result: tabs.get(target.tabId)?.url }) }] },
+        ...(files ? {} : { result: new URL(tabs.get(target.tabId).url).origin }) }] },
       permissions: { contains: async () => w.allowed, onRemoved: events.permission },
     },
   };
@@ -65,22 +66,34 @@ function world() {
       for (const [id, timer] of [...timers]) if (timer.at <= w.now && timers.delete(id)) timer.fn();
       await settle();
     },
-    async open(tab = 1, role = 'click') {
+    // Tab 1 shows another document: the connection to the former one breaks.
+    move: async (url, status = 'complete') => {
+      const tab = tabs.get(1), page = pages.get(1);
+      docs.set(1, 'doc-' + ++serial);
+      Object.assign(tab, { url, status });
+      if (!page.left) { page.left = true; await page.drop(); }
+      await w.fire('updated', 1, { status });
+    },
+    async open(tab = 1, role = 'click', column = '1') {
       const panel = port('combo-web-panel', { id: 'ext', url: 'chrome-extension://ext/panel-tab.html', tab1: tab });
       assert.equal(router.connect(panel), true);
-      await panel.say({ action: 'bind', column: '1', role, mark: 1 });
+      await panel.say({ action: 'bind', column, role, mark: 1 });
       assert.equal(panel.sent[0]?.kind, 'bound', JSON.stringify(panel.sent));
-      return { panel, page: pages.get(tab), last: () => panel.sent.at(-1), codes: () => panel.sent.filter(x => x.kind === 'end').map(x => x.code) };
+      const page = () => pages.get(tab);
+      return { panel, page, answer: message => page().say({ id: page().sent.findLast(x => x.id)?.id, ...message }),
+        told: kind => panel.sent.filter(x => x.kind === kind), last: () => panel.sent.at(-1), codes: () => panel.sent.filter(x => x.kind === 'end').map(x => x.code) };
     },
   });
   return w;
 }
-const mapped = (column = '1') => ({ kind: 'mapped', column, field: 'click', shape: 'button' });
+// What the page finds on an element, and what it answers: always with the command's number.
+const clue = (id, role = 'click') => ({ role, type: role === 'input' ? 'text' : 'BUTTON:submit', id, name: '', label: role === 'click' ? '次へ' : '' });
+const chosen = (id, role = 'click') => ({ kind: 'mapped', field: role === 'input' ? 'text' : role, shape: role === 'input' ? 'input' : 'button', clue: clue(id, role) });
 const keep = { inputs: [], actions: ['1'] };
 const second = { action: 'select', column: '2', role: 'click', repick: false, keep, mark: 2 };
 async function mapping(w, tab) {
   const kit = await w.open(tab);
-  await kit.page.say(mapped());
+  await kit.answer(chosen('a'));
   assert.equal(kit.last().kind, 'mapped');
   return kit;
 }
@@ -97,107 +110,354 @@ async function cancelWhileChecking() {
 }
 
 test('cancelling a later selection while the tab is being checked cancels only that selection', async () => {
-  const { w, panel, page, codes, last } = await cancelWhileChecking();
+  const { w, panel, codes, last, answer, ...kit } = await cancelWhileChecking(), page = kit.page();
   assert.deepEqual(codes(), [], 'the whole session was stopped: ' + JSON.stringify(panel.sent));
   assert.deepEqual(last(), { kind: 'pick-cancelled' });
-  assert(!page.sent.some(x => x.action === 'select'), 'a cancelled selection must never start later');
+  assert.equal(page.sent.filter(x => x.action === 'select').length, 1, 'a cancelled selection must never start later');
   await panel.say(second); // And the next one works.
   assert.equal(page.sent.at(-1).action, 'select');
-  await page.say(mapped('2'));
-  assert.deepEqual(last(), mapped('2'));
+  await answer(chosen('b'));
+  assert.deepEqual(last(), { kind: 'mapped', column: '2', field: 'click', shape: 'button' });
   assert(w.router.active());
 });
 
 test('a cancel that crosses a finished selection undoes that selection', async () => {
-  const w = world(), kit = await mapping(w);
-  await kit.panel.say(second);
-  await kit.page.say(mapped('2'));
-  await kit.panel.say({ action: 'cancel-pick' }); // Sent before the panel saw "mapped".
-  assert.deepEqual(kit.codes(), []);
-  const asked = kit.page.sent.at(-1);
-  assert.equal(asked.action, 'cancel-pick');
-  await kit.page.say({ kind: 'pick-cancelled', id: asked.id });
-  assert.deepEqual(kit.last(), { kind: 'pick-cancelled' });
+  const w = world(), kit = await mapping(w), again = { ...second, column: '1', repick: true, mark: 1 };
+  for (const [command, former] of [[second, ['a']], [again, ['a']]]) {
+    await kit.panel.say(command);
+    await kit.answer(chosen('b'));
+    await kit.panel.say({ action: 'cancel-pick' }); // Sent before the panel saw "mapped".
+    assert.deepEqual(kit.last(), { kind: 'pick-cancelled' });
+    assert.deepEqual(kit.page().sent.findLast(x => x.action === 'targets').targets.map(x => x.id), former);
+  }
   assert.deepEqual(kit.codes(), []);
 });
 
 test('whatever the page sent before it heard of the cancel stays void, and each cancel is answered once', async () => {
-  for (const crossing of [mapped('2'), { kind: 'rejected', column: '2' }, { kind: 'pick-cancelled' }]) {
+  for (const crossing of [chosen('b'), { kind: 'rejected' }, { kind: 'pick-cancelled' }]) {
     const w = world(), kit = await mapping(w);
     await kit.panel.say(second);
+    const { id } = kit.page().sent.at(-1), before = kit.panel.sent.length;
     await kit.panel.say({ action: 'cancel-pick' });
-    const before = kit.panel.sent.length, { id } = kit.page.sent.at(-1);
-    await kit.page.say(crossing);
-    assert.equal(kit.panel.sent.length, before, 'passed on after the cancel: ' + crossing.kind);
-    await kit.page.say({ kind: 'pick-cancelled', id });
-    assert.deepEqual(kit.panel.sent.slice(before), [{ kind: 'pick-cancelled' }]);
+    await kit.page().say({ ...crossing, id });
+    assert.deepEqual(kit.panel.sent.slice(before), [{ kind: 'pick-cancelled' }], 'passed on after the cancel: ' + crossing.kind);
   }
   // The other way round: the page's own end reached the router first. The panel has its answer already.
-  for (const ended of [{ kind: 'rejected', column: '2' }, { kind: 'pick-cancelled' }]) {
+  for (const ended of [{ kind: 'rejected' }, { kind: 'pick-cancelled' }]) {
     const w = world(), kit = await mapping(w);
     await kit.panel.say(second);
-    await kit.page.say(ended);
+    await kit.answer(ended);
     const before = kit.panel.sent.length;
     await kit.panel.say({ action: 'cancel-pick' });
     assert.equal(kit.panel.sent.length, before);
     await kit.panel.say(second);
-    assert.equal(kit.page.sent.at(-1).action, 'select');
+    assert.equal(kit.page().sent.at(-1).action, 'select');
   }
 });
 
-const ready = async w => {
-  const kit = await mapping(w);
-  await kit.panel.say({ action: 'preflight', rows: [[[1, 'x']]] });
-  await kit.page.say({ kind: 'checked' });
-  assert.equal(kit.last().kind, 'checked');
+// Input, click, input: the click moves to the page with the last field.
+const plan = { action: 'workflow', steps: [{ kind: 'input', column: 1 }, { kind: 'click', target: '2' }, { kind: 'input', column: 3 }],
+  rows: [[[1, 'x'], [3, 'z']], [[1, 'y'], [3, 'w']]] };
+async function ready(w, command = plan, tab = 1) {
+  const kit = await w.open(tab, 'input', 1);
+  await kit.answer(chosen('first', 'input'));
+  await kit.panel.say({ ...second, keep: { inputs: [1], actions: [] } });
+  await kit.answer(chosen('go'));
+  await kit.panel.say({ action: 'select', column: 3, role: 'input', repick: false, keep: { inputs: [1], actions: ['2'] }, mark: 3 });
+  await kit.answer(chosen('last', 'input'));
+  await kit.panel.say(command);
+  await kit.answer({ kind: 'checked', later: [3] });
+  assert.equal(kit.last().kind, 'checked', JSON.stringify(kit.last()));
   return kit;
-};
-
-test('without a certain reason the general one is given', async () => {
-  const w = world(), kit = await mapping(w);
-  await kit.page.drop(); // The connection broke before any notice of a navigation.
-  await w.fire('updated', 1, { status: 'loading' });
-  assert.deepEqual(kit.codes(), ['context']);
-  const told = world(), other = await mapping(told);
-  await other.page.say({ kind: 'end', code: 'navigated' });
-  await other.page.drop();
-  assert.deepEqual(other.codes(), ['navigated']);
-  for (const args of [['detached', 1], ['removed', 1], ['updated', 1, { discarded: true }]]) {
-    const x = world(), y = await mapping(x);
-    await x.fire(...args);
-    assert.deepEqual(y.codes(), ['context'], args[0]);
+}
+// The page does what it is asked, up to the command for which stop(message) is true.
+async function go(kit, stop = () => false) {
+  for (let i = 0; i < 40; i++) {
+    const asked = kit.page().sent.at(-1);
+    if (!['ready', 'act', 'watch'].includes(asked?.action) || stop(asked)) return asked;
+    await kit.answer(asked.action === 'act' ? { kind: 'done', reshaped: 0 } : { kind: 'ready' });
+    if (kit.page().sent.at(-1) === asked) return asked;
   }
-  for (const reason of ['timeout', 'tab', 'permission']) { // The page may not claim these.
-    const x = world(), y = await mapping(x);
-    await y.page.say({ kind: 'end', code: reason });
-    assert.deepEqual(y.codes(), ['context']);
+}
+const start = { action: 'fill', position: 1 };
+const acts = w => w.everyPage.flatMap(page => page.sent).filter(x => x.action === 'act').map(x => x.target.id + (x.value === undefined ? '' : '=' + x.value));
+const at = (id, action = 'act') => asked => asked.target?.id === id && asked.action === action;
+
+test('one row goes step by step: wait, then do, each command once and in order', async () => {
+  const w = world(), kit = await ready(w);
+  await kit.panel.say(start);
+  await go(kit);
+  assert.deepEqual(kit.last(), { kind: 'filled', position: 1, changed: 0 });
+  assert.deepEqual(kit.page().sent.filter(x => x.action === 'ready' || x.action === 'act').map(x => x.action + ':' + x.target.id),
+    ['ready:first', 'act:first', 'ready:go', 'act:go', 'ready:last', 'act:last']);
+  await kit.panel.say({ action: 'fill', position: 2 });
+  await go(kit);
+  assert.deepEqual(acts(w), ['first=x', 'go', 'last=z', 'first=y', 'go', 'last=w']);
+});
+
+test('a click whose answer is lost by the page moving on is never sent again; the row goes on there', async () => {
+  for (const hops of [['/next'], ['/hop', '/hop', '/next']]) {
+    const w = world(), kit = await ready(w);
+    await kit.panel.say(start);
+    await go(kit, at('go'));
+    for (const path of hops) await w.move('https://a.invalid' + path); // Redirects: each is another document.
+    await w.pass(400);
+    assert.equal(kit.page().sent[0].action, 'begin');
+    assert.equal(kit.page().sent[0].marks, false, 'no mark may be drawn in the middle of a row');
+    assert.deepEqual(kit.page().sent[0].targets.map(x => x.id), ['first', 'go', 'last']);
+    await go(kit);
+    assert.deepEqual(kit.last(), { kind: 'filled', position: 1, changed: 0 });
+    assert.deepEqual(acts(w), ['first=x', 'go', 'last=z']);
   }
 });
 
-test('after the page was written to, every reason stays an unknown result', async () => {
-  for (const leave of [w => w.fire('updated', 1, { status: 'loading' }), w => w.fire('removed', 1), w => w.fire('detached', 1), w => w.pass(120000),
-    (w, kit) => kit.page.drop(), (w, kit) => kit.page.say({ kind: 'end', code: 'navigated' })]) {
-    for (const pending of [false, true]) {
-      const w = world(), kit = await ready(w);
-      await kit.panel.say({ action: 'fill', position: 1 });
-      if (pending) await kit.page.say({ kind: 'pending-receipt', position: 1 });
-      await leave(w, kit);
-      assert.deepEqual(kit.codes(), ['unknown']);
-      await kit.panel.say({ action: 'fill', position: 1 });
-      assert.equal(kit.page.sent.filter(m => m.action === 'fill').length, 1, 'never sent again');
+test('a page that moves on while a step is still waiting is asked again in the next one', async () => {
+  const w = world(), kit = await ready(w);
+  await kit.panel.say(start);
+  await go(kit, at('last', 'ready')); // The click was answered first; the page moves later.
+  await w.move('https://a.invalid/next');
+  await w.pass(400);
+  assert.equal(kit.page().sent.at(-1).action, 'ready');
+  // And once more between "ready" and the command: nothing is sent to the page that is leaving.
+  w.tabs.get(1).status = 'loading';
+  await kit.answer({ kind: 'ready' });
+  assert.deepEqual(acts(w), ['first=x', 'go']);
+  await w.move('https://a.invalid/last');
+  await w.pass(400);
+  await go(kit);
+  assert.equal(kit.last().kind, 'filled', JSON.stringify(kit.panel.sent.slice(-4)));
+  assert.deepEqual(acts(w), ['first=x', 'go', 'last=z']);
+});
+
+test('a page that moves on while it is being typed into leaves an unknown result; nothing more is sent', async () => {
+  const w = world(), kit = await ready(w);
+  await kit.panel.say(start);
+  await go(kit, at('first'));
+  await w.move('https://a.invalid/next');
+  await w.pass(1000);
+  assert.deepEqual(kit.told('stopped'), [{ kind: 'stopped', code: 'unknown', position: 1, step: 1, done: 0, touched: true, unsure: true }]);
+  assert.deepEqual(acts(w), ['first=x']);
+  assert.deepEqual(kit.codes(), [], 'the settings stay');
+  assert.deepEqual(kit.page().sent[0].targets.map(x => x.id), ['first', 'go', 'last']);
+});
+
+test('only the page\'s own word that nothing was done allows a command to be sent again', async () => {
+  const w = world(), kit = await ready(w);
+  await kit.panel.say(start);
+  await go(kit, at('go'));
+  await kit.answer({ kind: 'notyet' });
+  assert.equal(kit.page().sent.at(-1).action, 'ready');
+  await go(kit);
+  assert.equal(kit.last().kind, 'filled');
+  assert.deepEqual(acts(w), ['first=x', 'go', 'go', 'last=z']);
+});
+
+test('another site gets nothing: the row stops, the targets stay, and they work again on the first site', async () => {
+  const w = world(), kit = await ready(w);
+  await kit.panel.say(start);
+  await go(kit, at('go'));
+  const pages = w.everyPage.length;
+  await w.move('https://b.invalid/login');
+  await w.pass(1000);
+  assert.deepEqual(kit.told('stopped'), [{ kind: 'stopped', code: 'elsewhere', position: 1, step: 3, done: 2, touched: true, unsure: false }]);
+  assert.deepEqual(kit.last(), { kind: 'place', at: 'elsewhere' });
+  assert.equal(w.everyPage.length, pages, 'no script and no connection in another site');
+  assert.deepEqual(acts(w), ['first=x', 'go']);
+  await kit.panel.say(second.keep && { ...second, column: '4', mark: 4, keep: { inputs: [1, 3], actions: ['2'] } });
+  assert.deepEqual(kit.last(), { kind: 'pick-cancelled', why: 'elsewhere' });
+  await kit.panel.say(plan);
+  assert.deepEqual(kit.last(), { kind: 'refused', code: 'elsewhere' });
+  await w.move('https://a.invalid/p');
+  await w.pass(400);
+  assert.equal(w.everyPage.length, pages + 1);
+  await kit.panel.say(plan);
+  await kit.answer({ kind: 'checked' });
+  assert.equal(kit.last().kind, 'checked');
+  // A page of the browser itself is another place too, and reveals no address.
+  await kit.panel.say({ action: 'reset' });
+  await w.move(undefined);
+  await w.pass(400);
+  assert.deepEqual(kit.last(), { kind: 'place', at: 'elsewhere' });
+  assert.deepEqual(kit.codes(), []);
+});
+
+test('a page that does not finish loading stops the row after a minute', async () => {
+  const w = world(), kit = await ready(w);
+  await kit.panel.say(start);
+  await go(kit, at('go'));
+  await w.move('https://a.invalid/slow', 'loading');
+  for (let i = 0; i < 290; i++) await w.pass(200);
+  assert.deepEqual(kit.told('stopped'), []);
+  assert.deepEqual(kit.last(), { kind: 'progress', step: 3, waiting: 'load' });
+  for (let i = 0; i < 20; i++) await w.pass(200);
+  assert.equal(kit.told('stopped')[0].code, 'loading');
+  // It is found when it has loaded after all.
+  w.tabs.get(1).status = 'complete';
+  await w.fire('updated', 1, { status: 'complete' });
+  await w.pass(400);
+  assert.equal(kit.page().sent[0].action, 'begin');
+  assert.deepEqual(kit.codes(), []);
+});
+
+test('while setting up, a page of the same site keeps every target; an open selection ends', async () => {
+  const w = world(), kit = await mapping(w);
+  await w.move('https://a.invalid/other');
+  await w.pass(400);
+  assert.deepEqual(kit.page().sent[0], { action: 'begin', marks: true, targets: [{ ...clue('a'), mark: 1 }] });
+  await kit.page().say({ kind: 'present', missing: [1, 7, 'x'] });
+  assert.deepEqual(kit.last(), { kind: 'place', at: 'page', missing: [1] });
+  await kit.panel.say(second);
+  await w.move('https://a.invalid/p');
+  assert.deepEqual(kit.last(), { kind: 'pick-cancelled', why: 'moved' });
+  await w.pass(400);
+  await kit.panel.say(second);
+  await kit.answer(chosen('b'));
+  assert.equal(kit.last().kind, 'mapped');
+  assert.deepEqual(kit.codes(), []);
+});
+
+test('a change of the address inside the page touches nothing', async () => {
+  const w = world(), kit = await ready(w);
+  await kit.panel.say(start);
+  await go(kit, at('go', 'ready'));
+  w.tabs.get(1).url = 'https://a.invalid/p#step2';
+  await w.fire('updated', 1, { url: 'https://a.invalid/p#step2' });
+  await go(kit);
+  assert.equal(kit.last().kind, 'filled');
+  assert.equal(w.everyPage.length, 1);
+});
+
+test('a stop between steps, while waiting or in a step says how far the row came, at once', async () => {
+  for (const [place, expected] of [[at('first', 'ready'), { step: 1, done: 0, touched: false, unsure: false }], [at('go', 'ready'), { step: 2, done: 1, touched: true, unsure: false }],
+    [at('go'), { step: 2, done: 1, touched: true, unsure: true }]]) {
+    const w = world(), kit = await ready(w);
+    await kit.panel.say(start);
+    const asked = await go(kit, place);
+    await kit.panel.say({ action: 'halt' });
+    assert.deepEqual(kit.last(), { kind: 'stopped', code: 'cancel', position: 1, ...expected });
+    assert.deepEqual(kit.page().sent.at(-1), { action: 'reset' });
+    const before = acts(w).length, told = kit.panel.sent.length;
+    await kit.page().say({ kind: 'done', id: asked.id });
+    await kit.page().say({ kind: 'ready', id: asked.id });
+    await w.pass(1000);
+    assert.equal(acts(w).length, before);
+    assert.equal(kit.panel.sent.length, told, 'late answers change nothing');
+    await kit.panel.say(plan); // The settings can be used at once.
+    assert.equal(kit.page().sent.at(-1).action, 'check');
+  }
+  // Also while the next page loads, and a stop that comes after the end is no error.
+  const w = world(), kit = await ready(w);
+  await kit.panel.say(start);
+  await go(kit, at('go'));
+  await w.move('https://a.invalid/next', 'loading');
+  await kit.panel.say({ action: 'halt' });
+  assert.equal(kit.last().code, 'cancel');
+  await w.move('https://a.invalid/next');
+  await w.pass(400);
+  assert.deepEqual(acts(w), ['first=x', 'go']);
+  await kit.panel.say({ action: 'halt' });
+  assert.deepEqual(kit.codes(), []);
+});
+
+test('what the page says about a step that cannot be done is passed on as a fixed word', async () => {
+  for (const [found, code] of [[{ kind: 'stuck', why: 'many' }, 'many'], [{ kind: 'stuck', why: 'changed' }, 'changed'], [{ kind: 'stuck', why: 'page words' }, 'blocked'], [{ kind: 'failed' }, 'blocked']]) {
+    const w = world(), kit = await ready(w);
+    await kit.panel.say(start);
+    const asked = await go(kit, at('go', 'ready'));
+    assert.equal(asked.limit, 10000);
+    await kit.answer({ kind: 'waiting', why: 'missing' });
+    assert.deepEqual(kit.last(), { kind: 'progress', step: 2, waiting: 'missing' });
+    await kit.answer(found);
+    assert.deepEqual(kit.last(), { kind: 'stopped', code, position: 1, step: 2, done: 1, touched: true, unsure: false });
+  }
+  for (const kind of ['reverted', 'failed']) {
+    const w = world(), kit = await ready(w);
+    await kit.panel.say(start);
+    await go(kit, at('first'));
+    await kit.answer({ kind });
+    assert.equal(kit.last().code, kind === 'failed' ? 'unknown' : 'reverted');
+  }
+});
+
+test('a page that shows a dialog is waited for without a limit, and that is said', async () => {
+  const w = world(), kit = await ready(w);
+  await kit.panel.say(start);
+  await go(kit, at('go'));
+  await w.pass(2999);
+  assert.notEqual(kit.last().waiting, 'page');
+  await w.pass(1);
+  assert.deepEqual(kit.last(), { kind: 'progress', step: 2, waiting: 'page' });
+  await w.pass(3600000);
+  assert.deepEqual([kit.told('stopped'), kit.codes()], [[], []]);
+  await go(kit); // Answered at last.
+  assert.equal(kit.last().kind, 'filled');
+  assert.deepEqual(acts(w), ['first=x', 'go', 'last=z']);
+  // The same during the check.
+  await kit.panel.say({ action: 'reset' });
+  await kit.panel.say(plan);
+  await w.pass(3000);
+  assert.deepEqual(kit.last(), { kind: 'progress', step: 0, waiting: 'page' });
+  await kit.answer({ kind: 'checked' });
+  assert.equal(kit.last().kind, 'checked');
+});
+
+test('a wait step: seconds pass in the worker, a text is waited for across pages within one limit', async () => {
+  const steps = [{ kind: 'input', column: 1 }, { kind: 'wait', mode: 'seconds', seconds: 5 }, { kind: 'wait', mode: 'vanish', text: '処理 中', seconds: 30 }, { kind: 'click', target: '2' }];
+  const w = world(), kit = await ready(w, { action: 'workflow', steps, rows: [[[1, 'x']]] });
+  await kit.panel.say(start);
+  await go(kit);
+  assert.deepEqual(kit.last(), { kind: 'progress', step: 2, waiting: 'seconds' });
+  await w.pass(4999);
+  assert.equal(kit.last().step, 2);
+  await w.pass(1);
+  const { id, sent, ...asked } = kit.page().sent.at(-1);
+  assert.deepEqual(asked, { action: 'watch', mode: 'vanish', text: '処理中', row: 1, limit: 30000 });
+  w.now += 12000;
+  await w.move('https://a.invalid/next');
+  await w.pass(400);
+  assert.equal(kit.page().sent.at(-1).limit, 18000, 'the time already waited counts');
+  await kit.answer({ kind: 'stuck', why: 'text' });
+  assert.deepEqual(kit.last(), { kind: 'stopped', code: 'text', position: 1, step: 3, done: 2, touched: true, unsure: false });
+  assert.deepEqual(acts(w), ['first=x']);
+  // A stop in the middle of the seconds ends them.
+  const x = world(), other = await ready(x, { action: 'workflow', steps, rows: [[[1, 'x']]] });
+  await other.panel.say(start);
+  await go(other);
+  await other.panel.say({ action: 'halt' });
+  assert.deepEqual([other.last().code, other.last().step], ['cancel', 2]);
+  await x.pass(10000);
+  assert(!x.everyPage.some(page => page.sent.some(m => m.action === 'watch')));
+});
+
+test('a tab that is closed, discarded or moved, a removed permission or a lost panel ends everything; after writing the result is unknown', async () => {
+  const reasons = { removed: [['removed', 1], 'context'], detached: [['detached', 1], 'context'], discarded: [['updated', 1, { discarded: true }], 'context'],
+    permission: [['permission'], 'permission'] };
+  for (const [name, [args, code]] of Object.entries(reasons)) {
+    for (const begin of [w => w.open(), w => mapping(w), w => ready(w)]) {
+      const w = world(), kit = await begin(w);
+      await w.fire(...args);
+      assert.deepEqual(kit.codes(), [code], name);
+      assert.equal(w.router.active(), false);
     }
+    const w = world(), kit = await ready(w);
+    await kit.panel.say(start);
+    await go(kit, at('go', 'ready'));
+    await w.fire(...args);
+    assert.deepEqual(kit.codes(), ['unknown'], name);
+    await kit.panel.say(start);
+    assert.deepEqual(acts(w), ['first=x'], 'never sent again');
   }
 });
 
 test('waiting for the user has no time limit, and the worker is kept awake until the session ends', async () => {
   const hour = 3600000;
-  for (const start of [w => w.open(), w => mapping(w), w => ready(w), async w => {
+  for (const begin of [w => w.open(), w => mapping(w), w => ready(w), async w => {
     const kit = await ready(w);
-    await kit.panel.say({ action: 'fill', position: 1 });
-    await kit.page.say({ kind: 'filled', position: 1 });
+    await kit.panel.say(start);
+    await go(kit);
     return kit;
   }]) {
-    const w = world(), kit = await start(w);
+    const w = world(), kit = await begin(w);
     await w.pass(3 * hour);
     assert.deepEqual(kit.codes(), []);
     assert(w.router.active());
@@ -212,47 +472,22 @@ test('waiting for the user has no time limit, and the worker is kept awake until
   }
 });
 
-test('a page that does not answer is still noticed', async () => {
-  const silent = {
-    check: kit => kit.panel.say({ action: 'preflight', rows: [[[1, 'x']]] }),
-    cancel: async kit => { await kit.panel.say(second); await kit.panel.say({ action: 'cancel-pick' }); },
-  };
-  for (const [name, ask] of Object.entries(silent)) {
-    const w = world(), kit = await mapping(w);
-    await ask(kit);
-    await w.pass(9999);
-    assert.deepEqual(kit.codes(), [], name);
-    await w.pass(1);
-    assert.deepEqual(kit.codes(), ['timeout'], name);
-  }
-  const w = world(), kit = await ready(w);
-  await kit.panel.say({ action: 'fill', position: 1 });
-  await w.pass(16499);
-  assert.deepEqual(kit.codes(), []);
-  await w.pass(1);
-  assert.deepEqual(kit.codes(), ['unknown']);
-});
-
 test('another tab in front changes nothing: everything still goes to the tab where it started', async () => {
   const w = world();
   w.tabs.get(1).active = false;
-  w.tabs.set(9, { id: 9, status: 'complete', url: 'https://a.invalid/p', active: true });
+  w.tabs.set(9, { id: 9, status: 'complete', url: 'https://a.invalid/p', active: true }); // For example opened by a link.
   const kit = await ready(w);
   await w.fire('updated', 9, { status: 'loading', url: 'https://a.invalid/x' });
   await w.fire('removed', 9);
-  await kit.panel.say({ action: 'fill', position: 1 });
-  assert.deepEqual(kit.page.sent.at(-1), { action: 'fill', position: 1 });
-  await kit.page.say({ kind: 'filled', position: 1 });
-  assert.deepEqual(kit.last(), { kind: 'filled', position: 1, changed: 0 });
+  await kit.panel.say(start);
+  await go(kit);
+  assert.equal(kit.last().kind, 'filled');
   assert.deepEqual([...w.pages.keys()], [1], 'no other tab was ever connected');
   assert.deepEqual([...new Set(w.asked)], [1], 'no other tab was ever looked at');
 });
 
-test('a page, tab or panel that is not the same any more stops before anything is sent', async () => {
+test('a tab or panel that is not the same any more stops before anything is sent', async () => {
   const changes = {
-    url: w => { w.tabs.get(1).url = 'https://a.invalid/other'; },
-    loading: w => { w.tabs.get(1).status = 'loading'; },
-    'on its way': w => { w.tabs.get(1).pendingUrl = 'https://a.invalid/next'; },
     discarded: w => { w.tabs.get(1).discarded = true; },
     'panel document': w => w.panels.set(1, { ...w.panels.get(1), documentId: 'panel-new' }),
     'panel of another tab': w => w.panels.set(1, { ...w.panels.get(1), tabId: 2 }),
@@ -263,26 +498,26 @@ test('a page, tab or panel that is not the same any more stops before anything i
   for (const [name, change] of Object.entries(changes)) {
     const w = world(), kit = await ready(w);
     change(w);
-    await kit.panel.say({ action: 'fill', position: 1 });
+    await kit.panel.say(start);
     assert.deepEqual(kit.codes(), [name === 'permission' ? 'permission' : 'context'], name);
-    assert(!kit.page.sent.some(x => x.action === 'fill'), name);
-  }
-  for (const [event, reason, ...args] of [['removed', 'context', 1], ['detached', 'context', 1], ['updated', 'navigated', 1, { url: 'https://a.invalid/x' }],
-    ['updated', 'navigated', 1, { status: 'loading' }], ['permission', 'permission']]) for (const start of [w => w.open(), w => mapping(w), w => ready(w)]) {
-    const w = world(), kit = await start(w);
-    await w.fire(event, ...args);
-    assert.deepEqual(kit.codes(), [reason], event);
-    assert.equal(w.router.active(), false);
+    assert.deepEqual(acts(w), [], name);
+    // The same between "ready" and the command itself.
+    const x = world(), late = await ready(x);
+    await late.panel.say(start);
+    change(x);
+    await late.answer({ kind: 'ready' });
+    assert.deepEqual(acts(x), [], name);
+    assert.equal(late.codes().length, 1, name);
   }
 });
 
 test('two tabs work independently; one tab takes one session, and the demo stays out meanwhile', async () => {
   const w = world(), one = await mapping(w, 1), two = await mapping(w, 2);
   await one.panel.say(second);
-  assert.equal(one.page.sent.at(-1).action, 'select');
-  assert.notEqual(two.page.sent.at(-1).action, 'select');
-  await one.page.say(mapped('2'));
-  assert.deepEqual([one.last(), two.last()], [mapped('2'), mapped()]);
+  assert.equal(one.page().sent.at(-1).action, 'select');
+  assert.notEqual(two.page().sent.at(-1).action, 'select');
+  await one.answer(chosen('b'));
+  assert.deepEqual([one.last().column, two.last().column], ['2', '1']);
   await assert.rejects(w.open(1)); // Never bound.
   assert.deepEqual([one.codes(), two.codes()], [[], []]);
   await two.panel.drop();

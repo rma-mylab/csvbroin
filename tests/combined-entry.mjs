@@ -69,12 +69,25 @@ export async function verifyCombinedEntry({ context, origin }) {
     await page.locator('#sourceFile').setInputFiles({ name: 'long.csv', mimeType: 'text/csv',
       buffer: Buffer.from('依頼番号という長い見出しの列,備考\n' + 'SAMPLE-'.repeat(12) + ',架空\n') });
     await until(async () => (await page.locator('#webRowLabel').textContent()).includes('1行目'), 'the row did not show');
-    for (const kind of ['fill', 'fill', 'click', 'scroll']) {
+    for (const kind of ['fill', 'fill', 'click', 'scroll', 'wait']) {
       await button('＋追加').click();
+      await fits(page, 'the choice of what to add');
+      if (kind === 'click') { // Taking it back is apart from the kinds.
+        await button('追加を取り消す').click();
+        assert.equal(await page.locator('[data-workflow-kind]').count(), 0);
+        await button('＋追加').click();
+      }
       await page.locator('[data-workflow-kind="' + kind + '"]').click();
       // This page is not a panel Chrome opened, so no selection can start.
       await until(async () => button('＋追加').isEnabled(), 'the refused selection did not end');
     }
+    // Typing the text to wait for: the field stays while the panel updates around it.
+    const text = page.getByLabel('5：待つ文字');
+    assert(await text.evaluate(el => el === document.activeElement), 'a new wait step is ready for its text');
+    await page.keyboard.type('とても長い架空の受付完了メッセージが画面に表示されるまで待つ');
+    assert.equal((await text.inputValue()).length, 30);
+    await page.evaluate(() => document.dispatchEvent(new Event('csv-changed')));
+    assert(await text.evaluate(el => el === document.activeElement), 'an update took the field away');
     await page.locator('[data-workflow-selected]').first().click();
     for (const width of widths) {
       await page.setViewportSize({ width, height: 700 });

@@ -1,5 +1,6 @@
 import { verifyCombinedToolbarEntry } from './combined-entry.mjs';
 import { openCombinedToolbar } from './combined-toolbar-scope.mjs';
+import { verifyCombinedPages } from './combined-web-pages.mjs';
 import assert from 'node:assert/strict';
 import { verifyCombinedWorkflowUi, verifyCombinedReselection, verifyCombinedEscape, verifyCombinedStay, verifyCombinedLongForm, prepareCombinedInvalidCell, verifyCombinedStaleCellReturn,
   verifyCombinedWorkflowCellReturn, readPageMarks, expectPageMarks } from './combined-final-ui.mjs';
@@ -76,6 +77,18 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
         [...el('webPane').querySelectorAll('.workflow-ui button')].find(node=>node.textContent===value);
       if (!button || button.disabled) throw Error('workflow control unavailable: ' + value);
       button.click();
+    } else if (op==='wait') {
+      const root=el('webPane');
+      [...root.querySelectorAll('[data-workflow-bar] button')].find(button=>button.textContent==='＋追加').click();
+      root.querySelector('[data-workflow-kind="wait"]').click();
+      const field=name=>[...[...root.querySelectorAll('.workflow-step')].at(-1).querySelectorAll('select, input')]
+        .find(x=>x.getAttribute('aria-label').endsWith('：'+name));
+      field('待機の種類').value=value.mode;
+      field('待機の種類').dispatchEvent(new panel.Event('change'));
+      for (const [name,text] of [['待つ文字',value.text],['待つ秒数',value.seconds]]) if (text!==undefined) {
+        field(name).value=String(text);
+        field(name).dispatchEvent(new panel.Event('input',{bubbles:true}));
+      }
     } else if (op==='column') {
       const select=el('webPane').querySelectorAll('.workflow-step')[value.index]?.querySelector('select');
       const option=[...(select?.options ?? [])].find(x=>x.textContent.startsWith(value.column+'列'));
@@ -100,6 +113,7 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
       values: el('webRowValues').textContent, ask: el('webReplace')?.open ? el('webReplaceText').textContent : '',
       pickStatus: el('webPane').querySelector('[data-workflow-pick-status]')?.textContent ?? '',
       count: [...el('webPane').querySelectorAll('button[data-workflow-selected]')].filter(node => /印[0-9]/.test(node.textContent)).length,
+      list: [...el('webPane').querySelectorAll('[data-workflow-selected]')].map(node => node.textContent),
       // Settings that are really on screen.
       settings: ['webRange'].filter(id => el(id).getClientRects().length)
         .concat(el('webPane').querySelector('[data-workflow-column]') ? ['column'] : []),
@@ -140,15 +154,6 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
     const page=await context.newPage();
     await page.goto(url);
     return scope(page,seed);
-  }
-  async function contextStopped(page,reason) {
-    // Chrome may close a tab-specific panel after the target changes. If it
-    // leaves that exact native document alive, its existing start must stop.
-    await until(async()=>{
-      const state=await act();
-      return !await overlay(page) &&
-        (state ? !state.start && state.status.includes(reason) : true);
-    },'old tab-scoped preparation remained live after context changed');
   }
   if (sendFixture) {
     const first=await newScope(null,comboSites[0]+'/fictional-demo',null);
@@ -257,29 +262,51 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
 
   b=await newScope(b,comboSites[1]+'/practice');
   await mapThree(b);
-  await b.goto(comboSites[1] + '/another-document');
-  await contextStopped(b,'ページが移動したか、読み込み直された');
+  await act('click', 'webCancel');
+  await waitStatus('中止しました');
+  const threeMarks={'#item':'1','#note':'2','#region':'3'};
+  for (const move of [() => b.goto(comboSites[1] + '/another-document'), () => b.reload()]) {
+    await move();
+    await expectPageMarks(b,until,threeMarks,'the targets were not found again on the page that followed');
+  }
+  assert.equal((await act()).count,3);
   assert.deepEqual(await effects(b), []);
   assert.deepEqual(await values(b), ['', '', '']);
-
-  b=await newScope(b,comboSites[1]+'/another-document');
-  await mapThree(b);
-  await b.evaluate(() => { const note = document.getElementById('note'); note.replaceWith(note.cloneNode()); });
+  const prepare = async () => { await act('workflow','実行'); await until(async()=>(await act()).start,'the kept targets did not pass the check'); };
+  // Built again after the check, and the address changes inside the page while it runs.
+  await prepare();
+  await b.evaluate(() => {
+    const note = document.getElementById('note');
+    note.replaceWith(note.cloneNode());
+    document.getElementById('item').addEventListener('input', () => { location.hash = 'changed'; history.pushState(null, '', '#again'); }, { once: true });
+  });
   await act('click', 'webStart');
-  await waitStatus('対象欄が重複・置換');
-  assert.deepEqual(await values(b), ['', '', '']);
-  assert.deepEqual(await effects(b), []);
-  console.log('COMBO_WEB_SCOPE_PASS: another document, or a replaced mapped field, writes nothing');
+  await until(async () => (await act()).next, 'a replaced field or a changed address stopped the row');
+  assert.deepEqual(await values(b), ['架空品A', '確認用', 'N']);
+  await act('click', 'webCancel');
+  await waitStatus('中止しました');
+  // Two fields with the same id: never a guess.
+  await b.evaluate(() => { const note = document.getElementById('note'); note.after(note.cloneNode()); });
+  await act('workflow', '実行');
+  await waitStatus('不備が見つかりました');
+  await b.evaluate(() => document.querySelectorAll('#note')[1].remove());
+  console.log('COMBO_WEB_REFIND_PASS: reload, another page, a rebuilt field and a changed address keep the targets; a double stops');
 
-  await mapThree(b);
-  await b.evaluate(() => document.getElementById('item').addEventListener('input', () => { location.hash = 'changed'; }, { once: true }));
+  await b.reload();
+  await expectPageMarks(b,until,threeMarks,'the targets were not found again');
+  await prepare();
+  await b.evaluate(() => document.getElementById('item').addEventListener('input', () => { location.href = '/moved-on'; }, { once: true }));
   await act('click', 'webStart');
-  await waitStatus('入力結果を確認できない');
-  assert.deepEqual(await effects(b), [['input', 'item']]);
-  assert.deepEqual(await values(b), ['架空品A', '', '']);
+  await waitStatus('入力の途中でページが移動したか');
+  await b.waitForURL('**/moved-on');
+  await b.waitForTimeout(1000);
+  assert.deepEqual(await values(b), ['', '', ''], 'nothing more may be written on the next page');
   assert.equal((await act()).next, false);
   assert.equal((await act()).pick, false);
-  console.log('COMBO_WEB_UNKNOWN_PASS: navigation during the first field stops later fields and rows, no retry');
+  await act('workflow', 'ページを確認しました');
+  assert.equal((await act()).pick, true);
+  assert.equal((await act()).count, 3, 'the targets must stay');
+  console.log('COMBO_WEB_UNKNOWN_PASS: navigation during the first field stops later fields and rows, no retry; the user goes on after a look');
   if (!sendFixture) return;
   // A button that sends the form is an ordinary click target: pressed once per started row.
   const runRow = async () => {
@@ -315,17 +342,22 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   await choose(c,{index:1,kind:'click'},'#submit',2);
   await runRow();
   await until(()=>c.url().endsWith('/mock-send'),'the form did not move the page on');
-  await until(async()=>{
-    const state=await act();
-    return !state || state.status.includes('ページで結果を確認してください') && !state.start && !state.next;
-  },'a moved page was not reported');
-  const rowShown=()=>view.evaluate(url=>chrome.extension.getViews().find(v=>v!==window&&v.location.href===url)
-    ?.document.getElementById('webRowLabel').textContent??null,panelUrl);
-  const label=await rowShown(); // Chrome may have closed the panel of the moved page.
-  if (label!==null) assert.match(label,/^2行目/,'the row did not move on after the send that moved the page');
+  await waitStatus('ページで結果を確認してください');
+  await waitStatus('次の行へ進みました');
   await c.waitForTimeout(1000);
   assert.deepEqual(sendFixture.counts(),{attempts:2,sends:1,blocked:0});
-  console.log('COMBO_WEB_SEND_MOVE_PASS: the page moved on after the send; the row is not sent again');
+  assert.equal((await act()).count,2,'the targets must stay when the page moves on');
+  await c.goto(comboSites[1]+'/fictional-send');
+  await expectPageMarks(c,until,{'#case':'1','#submit':'2'},'the targets were not found again on the form');
+  await runRow();
+  await until(()=>sendFixture.counts().sends===2,'the next row was not sent');
+  await waitStatus('最後の行まで終わりました');
+  await c.waitForTimeout(1000);
+  assert.deepEqual(sendFixture.counts(),{attempts:2,sends:2,blocked:0});
+  console.log('COMBO_WEB_SEND_MOVE_PASS: the page moved on after the send; the row is not sent again, the next one runs on the form');
+
+  c=await newScope(c,comboSites[1]+'/wizard-1','氏名,メモ,番号\nSAMPLE-101,memo-1,code-1\nSAMPLE-102,memo-2,code-2\nSAMPLE-103,memo-3,code-3\n');
+  await verifyCombinedPages({page:c,act,choose,until,sendFixture,sites:comboSites});
 
   let generic;
   async function freshCsv(text) {

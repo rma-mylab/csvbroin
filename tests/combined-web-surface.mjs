@@ -31,6 +31,9 @@ class Node {
   getBoundingClientRect() { const r = this.rect; return { ...r, right: r.left + r.width, bottom: r.top + r.height }; }
   getClientRects() { return [this.getBoundingClientRect()]; }
   getRootNode() { return document; }
+  get childNodes() { return this.nodes ?? this.children; }
+  get nodeType() { return 1; }
+  checkVisibility() { return !this.unseen; }
   closest() { return null; }
   matches() { return false; }
 }
@@ -48,6 +51,11 @@ class Field extends Node {
 }
 const value = { get() { return this.current; }, set(next) { this.current = next; }, configurable: true };
 class HTMLInputElement extends Field { constructor(...args) { super('INPUT', 'text', ...args); } }
+class Button extends Field {
+  constructor(text, attrs, type = 'submit') { super('BUTTON', type, attrs); this.textContent = text; this.clicks = 0; }
+  closest(selector) { return selector.startsWith('button') ? this : super.closest(selector); }
+  click() { this.clicks++; this.pressed?.(); }
+}
 class HTMLTextAreaElement extends Field { constructor(...args) { super('TEXTAREA', 'textarea', ...args); } }
 class HTMLSelectElement extends Field {
   constructor(options, ...args) { super('SELECT', 'select-one', ...args); this.multiple = false;
@@ -59,7 +67,7 @@ const html = new Node('HTML');
 html.isConnected = true;
 const target = new Node('DIV', { id: 'deep' });
 target.isConnected = true;
-let frames = [], listeners = {}, onConnect, scrolled = [];
+let frames = [], listeners = {}, onConnect, scrolled = [], beats = new Set();
 const document = {
   documentElement: html, visibilityState: 'visible',
   createElement: tag => new Node(tag.toUpperCase()),
@@ -74,48 +82,110 @@ const fire = (type, event) => { for (const { fn, signal } of listeners[type] ?? 
 target.scrollIntoView = () => scrolled.push(marksOnPage().length);
 const marksOnPage = () => html.children.filter(node => node.hasAttribute('data-csvbroin-marks'));
 const sandbox = {
-  document, location: { href: 'https://a.invalid/p', protocol: 'https:' }, innerWidth: 800, innerHeight: 600,
+  document, location: { href: 'https://a.invalid/p', origin: 'https://a.invalid' }, innerWidth: 800, innerHeight: 600,
   HTMLElement: Node, HTMLInputElement, HTMLTextAreaElement, HTMLSelectElement, getComputedStyle: el => ({ visibility: 'visible', display: 'block', opacity: '1', ...el.computed }),
   CSS: { escape: x => x }, performance, crypto, setTimeout, clearTimeout, MessageChannel, Event, Error, AbortController, URL,
   requestAnimationFrame: fn => frames.push(fn), cancelAnimationFrame: id => { frames[id - 1] = null; },
   chrome: { runtime: { id: 'ext', onConnect: { addListener: fn => { onConnect = fn; } } } },
   addEventListener: (type, fn, options) => { (listeners[type] ??= []).push({ fn, signal: options?.signal }); },
-  navigation: undefined,
+  setInterval: fn => { beats.add(fn); return fn; }, clearInterval: fn => beats.delete(fn),
+  navigation: { addEventListener: (type, fn, options) => { (listeners[type] ??= []).push({ fn, signal: options?.signal }); } },
 };
 sandbox.window = sandbox.top = sandbox.globalThis = sandbox;
 // requestAnimationFrame returns an id the page can cancel with.
 sandbox.requestAnimationFrame = fn => frames.push(fn);
 const tick = () => { const run = frames.filter(Boolean); frames = []; for (const fn of run) fn(); };
+// Every half second the page looks for its targets again.
+const look = () => { for (const fn of [...beats]) fn(); };
 vm.createContext(sandbox);
 vm.runInContext(code, sandbox);
 
+// What the worker does for one session: it owns the targets, numbers every command and
+// sends one at a time.
+const told = ({ id, ...rest }) => rest;
 let latest = null;
-function connect() {
+function connect({ marks = true } = {}) {
   latest?.disconnects.forEach(fn => fn()); // The page serves one session at a time.
-  const port = { name: 'combo-web-top', sender: { id: 'ext' }, sent: [], handlers: [], disconnects: [], disconnect() {} };
+  const port = { name: 'combo-web-top', sender: { id: 'ext' }, sent: [], handlers: [], disconnects: [], targets: new Map(), id: 0, disconnect() { this.closed = true; } };
   port.postMessage = message => port.sent.push(structuredClone(message));
   port.onMessage = { addListener: fn => port.handlers.push(fn) };
   port.onDisconnect = { addListener: fn => port.disconnects.push(fn) };
   onConnect(port);
   latest = port;
-  port.say = message => { for (const fn of port.handlers) fn(message); };
+  port.say = message => { for (const fn of port.handlers) fn(structuredClone(message)); return message.id; };
+  port.share = () => port.say({ action: 'targets', targets: [...port.targets.values()] });
+  port.last = () => port.sent.findLast(x => x.kind !== 'present');
+  port.missing = () => port.sent.findLast(x => x.kind === 'present').missing;
+  port.pick = (mark, role) => port.say({ action: 'select', id: ++port.id, role, mark });
+  // The user clicks this element.
+  port.choose = (mark, role, element = target) => {
+    const { elementFromPoint } = document;
+    document.elementFromPoint = () => element;
+    port.pick(mark, role);
+    gesture();
+    document.elementFromPoint = elementFromPoint;
+    const { clue, ...rest } = port.last();
+    if (clue) { port.targets.set(mark, { ...clue, mark }); port.share(); }
+    return told(rest);
+  };
+  port.check = (marks, rows = [[]]) => {
+    const inputs = marks.filter(mark => port.targets.get(mark)?.role === 'input');
+    port.say({ action: 'check', id: ++port.id, rows: rows.length, steps: marks.map(mark => {
+      const step = port.targets.get(mark) ?? null;
+      return { target: step, ...(step?.role === 'input' ? { values: rows.map(row => row[inputs.indexOf(mark)]) } : {}) };
+    }) });
+    return told(port.last());
+  };
+  port.ask = async (action, extra = {}) => {
+    const id = port.say({ action, id: ++port.id, sent: Date.now(), row: 1, limit: 0, ...extra });
+    for (let i = 0; i < 1000; i++) {
+      const found = port.sent.find(x => x.id === id && x.kind !== 'waiting');
+      if (found) return told(found);
+      await new Promise(done => setTimeout(done, 5));
+    }
+    return null;
+  };
+  // One row, step by step. Returns the answer it ended with.
+  port.run = async (marks, values = [], row = 1) => {
+    let changed = 0, inputs = 0;
+    for (const mark of marks) {
+      const step = port.targets.get(mark), value = step.role === 'input' ? values[inputs++] : undefined;
+      for (const action of ['ready', 'act']) {
+        const found = await port.ask(action, { target: step, value, row });
+        if (!['ready', 'done'].includes(found?.kind)) return found;
+        changed += found.reshaped ?? 0;
+      }
+    }
+    return { kind: 'filled', changed };
+  };
+  port.say({ action: 'begin', targets: [], marks });
   return port;
 }
 const cover = () => html.children.find(node => ['crosshair', 'default'].includes(node.style.cursor));
-const click = () => {
-  const shield = html.children.find(node => node.style.cursor === 'crosshair' || node.style.cursor === 'default');
-  const event = { isTrusted: true, button: 0, target: shield, clientX: 5, clientY: 5, preventDefault() {}, stopImmediatePropagation() {} };
-  fire('click', event);
-};
 const boxes = () => marksOnPage().flatMap(host => host.shadow.children);
 
+const close = port => port.disconnects.forEach(fn => fn());
+const escape = () => fire('keydown', { key: 'Escape', preventDefault() {}, stopImmediatePropagation() {} });
+// One whole mouse click. Returns how many of its events would have reached the page.
+function gesture() {
+  let reached = 0, cancelled = false;
+  for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+    if (cancelled && type.startsWith('mouse')) continue; // As in Chrome, after a cancelled pointerdown.
+    let stopped = false;
+    fire(type, { isTrusted: true, button: 0, target: cover(), clientX: 5, clientY: 5,
+      preventDefault() { if (type === 'pointerdown') cancelled = true; }, stopImmediatePropagation() { stopped = true; } });
+    if (!stopped) reached++;
+  }
+  return reached;
+}
+
+// ---- Marks ----
 test('a chosen element is marked with its number, the mark follows it, and nothing else is touched', () => {
   const port = connect();
   const before = JSON.stringify(target.attrs) + JSON.stringify(target.style) + target.children.length;
-  port.say({ action: 'begin', url: 'https://a.invalid/p', column: '1', role: 'scroll', mark: 4 });
+  port.pick(4, 'scroll');
   assert.equal(marksOnPage().length, 0, 'nothing is drawn before a target is accepted');
-  click();
-  assert.deepEqual(port.sent.at(-1), { kind: 'mapped', column: '1', field: 'scroll', shape: 'section' });
+  assert.deepEqual(port.choose(4, 'scroll'), { kind: 'mapped', field: 'scroll', shape: 'section' });
   assert.equal(marksOnPage().length, 1);
   const host = marksOnPage()[0];
   assert.equal(host.style['pointer-events'], 'none', 'the layer takes no clicks');
@@ -133,109 +203,91 @@ test('a chosen element is marked with its number, the mark follows it, and nothi
   assert.equal(JSON.stringify(target.attrs) + JSON.stringify(target.style) + target.children.length, before, 'the target itself must not change');
   target.rect = { left: 10, top: 40, width: 100, height: 20 };
   tick();
-  // The panel's review lists no step any more: the mark leaves the page.
-  port.say({ action: 'keep', keep: { inputs: [], actions: [] } });
+  port.targets.clear(); // No step uses it any more.
+  port.share();
   assert.equal(marksOnPage().length, 0);
-  port.disconnects.forEach(fn => fn());
-});
-
-test('the mark is gone before the page is operated, and never comes back', async () => {
-  const port = connect();
-  port.say({ action: 'begin', url: 'https://a.invalid/p', column: '1', role: 'scroll', mark: 1 });
-  click();
-  assert.equal(marksOnPage().length, 1);
-  port.say({ action: 'workflow', steps: [{ kind: 'scroll', target: '1' }], rows: [[]], registration: null });
-  assert.equal(port.sent.at(-1).kind, 'checked', JSON.stringify(port.sent.at(-1)));
-  assert.equal(marksOnPage().length, 1, 'checking does not operate the page');
-  scrolled = [];
-  port.say({ action: 'fill', position: 1 });
-  assert.equal((await answer(port, 'filled')).kind, 'filled');
-  assert.deepEqual(scrolled, [0], 'a mark was on the page when it was scrolled');
-  assert.equal(marksOnPage().length, 0);
-  tick();
-  assert.equal(marksOnPage().length, 0, 'no frame may draw it again');
-  port.say({ action: 'keep', keep: { inputs: [], actions: ['1'] } });
-  assert.equal(marksOnPage().length, 0, 'no sync may draw it again after the run started');
-  port.disconnects.forEach(fn => fn());
-});
-
-for (const how of ['cancel by Escape after the check', 'disconnect', 'page navigation', 'invalid command']) test((how === 'cancel by Escape after the check' ? 'what happens to the mark after ' : 'no mark remains after ') + how, () => {
-  const port = connect();
-  port.say({ action: 'begin', url: 'https://a.invalid/p', column: '1', role: 'scroll', mark: 2 });
-  click();
-  assert.equal(marksOnPage().length, 1);
-  if (how === 'cancel by Escape after the check') {
-    port.say({ action: 'workflow', steps: [{ kind: 'scroll', target: '1' }], rows: [[]], registration: null });
-    fire('keydown', { key: 'Escape', preventDefault() {}, stopImmediatePropagation() {} });
-  }
-  else if (how === 'disconnect') port.disconnects.forEach(fn => fn());
-  else if (how === 'page navigation') fire('pagehide', {});
-  else port.say({ action: 'nonsense' });
-  // Escape after the check only drops what was checked; the target and its mark stay.
-  if (how === 'cancel by Escape after the check') {
-    assert.equal(port.sent.at(-1).kind, 'reset');
-    assert.equal(marksOnPage().length, 1);
-    return port.disconnects.forEach(fn => fn());
-  }
-  assert.equal(marksOnPage().length, 0);
-  if (how !== 'disconnect') assert.equal(port.sent.at(-1).kind, 'end');
-});
-
-test('a mark number is required and belongs to one target', () => {
-  for (const mark of [undefined, 0, 100, 1.5, '1']) {
-    const port = connect();
-    port.say({ action: 'begin', url: 'https://a.invalid/p', column: '1', role: 'scroll', mark });
-    assert.equal(port.sent.at(-1)?.kind, 'end', String(mark));
-  }
-  const port = connect();
-  port.say({ action: 'begin', url: 'https://a.invalid/p', column: '1', role: 'scroll', mark: 3 });
-  click();
-  assert.equal(port.sent.at(-1).kind, 'mapped');
-  port.say({ action: 'select', column: '2', role: 'scroll', repick: false, mark: 3, keep: { inputs: [], actions: ['1'] } });
-  assert.equal(port.sent.at(-1).kind, 'end', 'another target must not take mark 3');
-});
-
-// ---- Escape and cancel ----
-const escape = () => fire('keydown', { key: 'Escape', preventDefault() {}, stopImmediatePropagation() {} });
-const begin = port => port.say({ action: 'begin', url: 'https://a.invalid/p', column: '1', role: 'scroll', mark: 1 });
-const repick = { action: 'select', column: '1', role: 'scroll', repick: true, mark: 1, keep: { inputs: [], actions: ['1'] } };
-const pickAgain = { ...repick, repick: false, keep: { inputs: [], actions: [] } };
-const check = { action: 'workflow', steps: [{ kind: 'scroll', target: '1' }], rows: [[]], registration: null };
-const close = port => port.disconnects.forEach(fn => fn());
-// One whole mouse click. Returns how many of its events would have reached the page.
-function gesture() {
-  let reached = 0, cancelled = false;
-  for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
-    if (cancelled && type.startsWith('mouse')) continue; // As in Chrome, after a cancelled pointerdown.
-    let stopped = false;
-    fire(type, { isTrusted: true, button: 0, target: cover(), clientX: 5, clientY: 5,
-      preventDefault() { if (type === 'pointerdown') cancelled = true; }, stopImmediatePropagation() { stopped = true; } });
-    if (!stopped) reached++;
-  }
-  return reached;
-}
-
-test('Escape while choosing cancels only that selection; the former target stays', () => {
-  const port = connect();
-  begin(port);
-  escape();
-  assert.deepEqual(port.sent, [{ kind: 'pick-cancelled' }]);
-  assert.equal(cover(), undefined);
-  port.say(pickAgain);
-  gesture();
-  port.say(repick);
-  escape();
-  assert.deepEqual(port.sent.at(-1), { kind: 'pick-cancelled' });
-  assert.equal(marksOnPage().length, 1, 'the former target and its mark stay');
-  port.say(check);
-  assert.equal(port.sent.at(-1).kind, 'checked');
   close(port);
 });
 
-test('Escape after a choice removes only the cover and tells nobody', () => {
+test('the mark is gone before the page is operated, stays away during the row, and returns with the settings', async () => {
   const port = connect();
-  begin(port);
-  gesture();
+  port.choose(1, 'scroll');
+  assert.equal(port.check([1]).kind, 'checked');
+  assert.equal(marksOnPage().length, 1, 'checking does not operate the page');
+  for (const round of [1, 2]) {
+    scrolled = [];
+    assert.deepEqual(await port.run([1]), { kind: 'filled', changed: 0 }, 'round ' + round);
+    assert.deepEqual(scrolled, [0], 'a mark was on the page when it was scrolled');
+    look(); tick();
+    port.share();
+    assert.equal(marksOnPage().length, 0, 'nothing may draw it again during the run');
+    port.say({ action: 'reset' });
+    assert.equal(marksOnPage().length, 1, 'the chosen target is marked again');
+    assert.equal(cover(), undefined, 'the page is not covered after a run');
+  }
+  // The same when the row goes on in a page that has just been loaded.
+  const next = connect({ marks: false });
+  next.targets = port.targets;
+  next.share();
+  assert.equal(marksOnPage().length, 0);
+  close(next);
+});
+
+for (const how of ['disconnect', 'page navigation']) test('no mark, cover or timer remains after ' + how, () => {
+  const port = connect();
+  port.choose(2, 'scroll');
+  assert.equal(marksOnPage().length, 1);
+  if (how === 'disconnect') close(port); else fire('pagehide', {});
+  assert.deepEqual([marksOnPage().length, cover(), beats.size], [0, undefined, 0]);
+  if (how === 'page navigation') assert.equal(port.closed, true, 'the worker hears of it at once');
+});
+
+test('a change of the URL inside the page ends nothing', () => {
+  const port = connect();
+  port.choose(1, 'scroll');
+  const sent = port.sent.length;
+  sandbox.location.href = 'https://a.invalid/p#next';
+  for (const type of ['popstate', 'hashchange', 'currententrychange']) fire(type, {});
+  assert.equal(port.sent.length, sent);
+  assert.equal(marksOnPage().length, 1);
+  assert.equal(port.check([1]).kind, 'checked');
+  sandbox.location.href = 'https://a.invalid/p';
+  close(port);
+});
+
+test('a newer connection replaces the former one', () => {
+  const port = connect(), { handlers } = port;
+  port.choose(1, 'scroll');
+  latest = null;
+  const next = connect();
+  assert.equal(marksOnPage().length, 0);
+  const sent = port.sent.length;
+  for (const fn of handlers) fn({ action: 'ready', id: 9, target: port.targets.get(1), limit: 0 });
+  close(port); // Its late disconnect does not touch the new one.
+  assert.equal(port.sent.length, sent);
+  assert.equal(next.choose(1, 'scroll').kind, 'mapped');
+  close(next);
+});
+
+// ---- Escape and cancel ----
+test('Escape while choosing cancels only that selection; the former target stays', () => {
+  const port = connect();
+  port.pick(1, 'scroll');
+  escape();
+  assert.deepEqual(port.last(), { kind: 'pick-cancelled', id: 1 });
+  assert.equal(cover(), undefined);
+  port.choose(1, 'scroll');
+  port.pick(1, 'scroll');
+  escape();
+  assert.equal(port.last().kind, 'pick-cancelled');
+  assert.equal(marksOnPage().length, 1, 'the former target and its mark stay');
+  assert.equal(port.check([1]).kind, 'checked');
+  close(port);
+});
+
+test('Escape after a choice removes only the cover and tells nobody; after the check it drops the check', () => {
+  const port = connect();
+  port.choose(1, 'scroll');
   assert(cover(), 'the page stays covered after a choice');
   assert.equal(gesture(), 0);
   const sent = port.sent.length;
@@ -244,309 +296,366 @@ test('Escape after a choice removes only the cover and tells nobody', () => {
   assert.equal(port.sent.length, sent);
   assert.equal(marksOnPage().length, 1);
   assert.equal(gesture(), 5, 'the page can be used again');
-  port.say(check);
-  assert.equal(port.sent.at(-1).kind, 'checked');
+  port.choose(1, 'scroll');
+  port.check([1]);
+  escape();
+  assert.deepEqual(port.last(), { kind: 'reset' });
+  assert.equal(marksOnPage().length, 1);
   close(port);
 });
 
-test('a cancel that arrives after the choice puts the former state back', () => {
+test('a cancel takes the cover away; a click that follows chooses nothing', () => {
   const port = connect();
-  begin(port);
-  gesture();
-  port.say({ action: 'cancel-pick', id: 7 });
-  assert.deepEqual(port.sent.at(-1), { kind: 'pick-cancelled', id: 7 });
-  assert.equal(marksOnPage().length, 0, 'a cancelled first choice must not remain');
+  port.pick(1, 'scroll');
+  port.say({ action: 'cancel-pick' });
   assert.equal(cover(), undefined);
-  port.say(pickAgain);
-  gesture();
-  port.say(repick);
-  const other = new Node('DIV', { id: 'deep' }), { querySelector, querySelectorAll, elementFromPoint } = document;
-  other.isConnected = true;
-  Object.assign(document, { querySelector: () => other, querySelectorAll: () => [other], elementFromPoint: () => other });
-  gesture();
-  assert.equal(port.sent.at(-1).kind, 'mapped');
-  port.say({ action: 'cancel-pick', id: 8 });
-  Object.assign(document, { querySelector, querySelectorAll, elementFromPoint });
-  port.say(check);
-  assert.equal(port.sent.at(-1).kind, 'checked', 'the former element must be the target again');
+  assert.equal(gesture(), 5);
+  assert.equal(port.last(), undefined);
   close(port);
 });
-
 
 // ---- Fields and values ----
-// Chooses each field for column 1, 2, ... and returns the port, ready to be checked.
-async function fields(...list) {
+// Chooses each field for step 1, 2, ... and returns the port, ready to be checked.
+function fields(...list) {
   onPage = list;
-  const port = connect(), { elementFromPoint } = document;
+  const port = connect();
   list.forEach((field, index) => {
-    const column = index + 1, keep = { inputs: list.slice(0, index).map((_, i) => i + 1), actions: [] };
     const { rect } = field;
     field.rect = { ...rect, top: 40 }; // The user scrolled there to choose it, and back.
-    document.elementFromPoint = () => field;
-    port.say(index ? { action: 'select', column, role: 'input', repick: false, mark: column, keep } :
-      { action: 'begin', url: 'https://a.invalid/p', column, role: 'input', mark: column });
-    gesture();
+    const chosen = port.choose(index + 1, 'input', field);
     field.rect = rect;
-    assert.equal(port.sent.at(-1).kind, 'mapped', 'field ' + column + ': ' + JSON.stringify(port.sent.at(-1)));
+    assert.equal(chosen.kind, 'mapped', 'field ' + (index + 1) + ': ' + JSON.stringify(chosen));
   });
-  document.elementFromPoint = elementFromPoint;
   return port;
 }
-const row = (...values) => values.map((text, index) => [index + 1, text]);
-const answer = async (port, kind) => {
-  for (let i = 0; i < 200 && ![kind, 'end', 'refused'].includes(port.sent.at(-1)?.kind); i++) await new Promise(done => setTimeout(done, 5));
-  return port.sent.at(-1);
-};
-async function run(port, ...rows) {
-  port.say({ action: 'preflight', rows });
-  if (port.sent.at(-1).kind !== 'checked') return port.sent.at(-1);
-  port.say({ action: 'fill', position: 1 });
-  return answer(port, 'filled');
+// The check, then one row with a value for every field.
+async function run(port, ...values) {
+  const marks = [...port.targets.keys()], found = port.check(marks, [values]);
+  return found.kind === 'checked' ? port.run(marks, values) : found;
 }
 const below = { left: 10, top: 4000, width: 100, height: 20 };
+const input = id => new HTMLInputElement({ id });
 
 test('a long form is filled although its fields are never all on screen; each one is scrolled into view first', async () => {
-  const first = new HTMLInputElement({ id: 'first' }), last = new HTMLTextAreaElement({ id: 'last' }, { ...below });
-  const port = await fields(first, last);
+  const first = input('first'), last = new HTMLTextAreaElement({ id: 'last' }, { ...below });
+  const port = fields(first, last);
   last.effect = type => { if (type === 'input') assert(last.rect.top < 600 && last.rect.top >= 0, 'written while off screen'); };
-  assert.deepEqual(await run(port, row('a', 'b')), { kind: 'filled', position: 1, changed: 0 });
+  assert.deepEqual(await run(port, 'a', 'b'), { kind: 'filled', changed: 0 });
   assert.deepEqual([first.value, last.value, first.scrolls, last.scrolls], ['a', 'b', 0, 1]);
   close(port);
 });
 
-test('a field that is not shown on the page is still no target', async () => {
-  for (const change of [x => { x.hiddenBy = 'hidden'; }, x => { x.hiddenBy = 'inert'; }, x => { x.computed = { display: 'none' }; },
-    x => { x.computed = { visibility: 'hidden' }; }, x => { x.computed = { opacity: '0' }; }, x => { x.rect = { ...below, width: 0 }; },
-    x => { x.getClientRects = () => []; }, x => { x.matches = () => true; }, x => { x.type = 'password'; }]) {
-    const first = new HTMLInputElement({ id: 'first' }), other = new HTMLInputElement({ id: 'other' }, { ...below });
-    const port = await fields(first, other);
+const hide = [x => { x.hiddenBy = 'hidden'; }, x => { x.hiddenBy = 'inert'; }, x => { x.computed = { display: 'none' }; },
+  x => { x.computed = { visibility: 'hidden' }; }, x => { x.computed = { opacity: '0' }; }, x => { x.rect = { ...below, width: 0 }; },
+  x => { x.getClientRects = () => []; }, x => { x.matches = () => true; }];
+test('a field that is not shown is never written; a step waits for it and then says why', async () => {
+  for (const change of hide) {
+    const first = input('first'), other = new HTMLInputElement({ id: 'other' }, { ...below }), port = fields(first, other);
     change(other);
-    assert.deepEqual([(await run(port, row('a', 'b'))).code, first.value, other.value], ['target', '', ''], String(change));
+    assert.deepEqual(port.check([1, 2], [['a', 'b']]), { kind: 'checked', overwrite: 0, later: [], blocked: [2] }, 'an earlier step may show it');
+    assert.deepEqual(await run(port, 'a', 'b'), { kind: 'stuck', why: 'blocked' }, String(change));
+    assert.deepEqual([first.value, other.value], ['a', '']);
+    assert.equal((await port.ask('act', { target: port.targets.get(2), value: 'b' })).kind, 'notyet');
+    assert.equal(other.value, '');
   }
-  // It can no longer be brought on screen: nothing is written there either.
-  const stuck = new HTMLInputElement({ id: 'stuck' });
-  const port = await fields(stuck);
-  stuck.rect = { left: -5000, top: 40, width: 100, height: 20 };
-  assert.deepEqual([(await run(port, row('a'))).code, stuck.value], ['target', '']);
+  // It can no longer be brought on screen, or is a password field now.
+  for (const change of [x => { x.rect = { left: -5000, top: 40, width: 100, height: 20 }; }, x => { x.type = 'password'; }]) {
+    const stuck = input('stuck'), port = fields(stuck);
+    change(stuck);
+    assert.notEqual((await run(port, 'a')).kind, 'filled');
+    assert.equal(stuck.value, '');
+  }
 });
 
-test('a replaced, duplicated or added second match stops before anything is written', async () => {
-  for (const change of [x => { x.isConnected = false; }, () => { onPage = [...onPage, new HTMLInputElement({ id: 'second' })]; },
-    () => { onPage = [onPage[0], new HTMLInputElement({ id: 'second' })]; }, x => { x.form = {}; }]) for (const late of [false, true]) {
-    const first = new HTMLInputElement({ id: 'first' }), second = new HTMLInputElement({ id: 'second' });
-    const port = await fields(first, second);
-    if (late) port.say({ action: 'preflight', rows: [row('a', 'b')] });
-    change(second);
-    port.say(late ? { action: 'fill', position: 1 } : { action: 'preflight', rows: [row('a', 'b')] });
-    assert.equal((await answer(port, 'end')).code, 'target');
-    assert.deepEqual([first.value, second.value], ['', '']);
+test('an element that was built again is found by its id or name, also with another heading; a second one is not', async () => {
+  for (const attrs of [{ id: 'again' }, { name: 'again' }]) {
+    const first = input('first'), old = new HTMLInputElement({ ...attrs, 'aria-label': '旧' }), port = fields(first, old);
+    const fresh = new HTMLInputElement({ ...attrs, 'aria-label': '新' });
+    first.effect = type => { if (type === 'change') { old.isConnected = false; onPage = [first, fresh]; } };
+    assert.deepEqual(await run(port, 'a', 'b'), { kind: 'filled', changed: 0 });
+    assert.deepEqual([old.value, fresh.value], ['', 'b']);
+    port.say({ action: 'reset' });
+    look();
+    assert.equal(boxes().length, 2, 'the new element carries the mark');
+    onPage = [first, fresh, new HTMLInputElement(attrs)];
+    assert.deepEqual(port.check([1, 2], [['a', 'b']]), { kind: 'refused', code: 'target', step: 2, why: 'many' });
+    assert.deepEqual(await port.ask('ready', { target: port.targets.get(2), value: 'c' }), { kind: 'stuck', why: 'many' });
+    onPage = [first, new HTMLTextAreaElement(attrs)]; // Another kind of field under the same name.
+    assert.deepEqual(await port.ask('ready', { target: port.targets.get(2), value: 'c' }), { kind: 'stuck', why: 'changed' });
+    assert.equal(fresh.value, 'b');
+    close(port);
   }
-  // The same, caused by the first write: later fields stay as they were.
-  const first = new HTMLInputElement({ id: 'first' }), second = new HTMLInputElement({ id: 'second' });
-  const port = await fields(first, second);
-  first.effect = () => { second.isConnected = false; };
-  assert.equal((await run(port, row('a', 'b'))).code, 'partial');
-  assert.deepEqual([first.value, second.value], ['a', '']);
+});
+
+test('typing that moves the page on is never reported as done', async () => {
+  const first = input('first'), second = input('second'), port = fields(first, second);
+  first.effect = type => { if (type === 'change') fire('navigate', { destination: { sameDocument: false } }); };
+  assert.equal((await run(port, 'a', 'b')).kind, 'failed');
+  assert.equal(second.value, '');
+  first.effect = type => { if (type === 'change') fire('navigate', { destination: { sameDocument: true } }); };
+  assert.equal((await run(port, 'a', 'b')).kind, 'filled');
+  close(port);
+});
+
+test('a field built again by its own input keeps its value and goes on; one that comes back empty, or not at all, stops', async () => {
+  for (const [value, expected] of [['a', 'filled'], ['', 'reverted'], [null, 'reverted']]) {
+    const first = input('first'), second = input('second'), port = fields(first, second), fresh = input('first');
+    fresh.current = value ?? '';
+    first.effect = type => { if (type === 'input') { first.isConnected = false; onPage = value === null ? [second] : [fresh, second]; } };
+    assert.equal((await run(port, 'a', 'b')).kind, expected, String(value));
+    assert.equal(second.value, expected === 'filled' ? 'b' : '');
+    if (value === 'a') assert.deepEqual(fresh.events, ['change'], 'the element that is there now hears of the change');
+    close(port);
+  }
+});
+
+test('what is missing on this page is told by its number, and shown again when it is there', () => {
+  const first = input('first'), second = input('second'), port = fields(first, second);
+  assert.deepEqual(port.missing(), []);
+  onPage = [first];
+  look();
+  assert.deepEqual(port.missing(), [2]);
+  assert.equal(boxes().length, 1);
+  const sent = port.sent.length;
+  look();
+  assert.equal(port.sent.length, sent, 'told once');
+  onPage = [first, second];
+  look();
+  assert.deepEqual([port.missing(), boxes().length], [[], 2]);
+  close(port);
+});
+
+test('the check passes over targets of later pages, but not over the one that is operated first', () => {
+  const first = input('first'), second = input('second'), port = fields(first, second);
+  onPage = [first];
+  assert.deepEqual(port.check([1, 2], [['a', 'b']]), { kind: 'checked', overwrite: 0, later: [2], blocked: [] });
+  assert.deepEqual(port.check([2, 1], [['b', 'a']]), { kind: 'refused', code: 'target', step: 1, why: 'missing' });
+  // A wait step has no target and does not count as the first one.
+  port.say({ action: 'check', id: 99, rows: 1, steps: [{ target: null }, { target: port.targets.get(2), values: ['b'] }] });
+  assert.deepEqual(told(port.last()), { kind: 'refused', code: 'target', step: 2, why: 'missing' });
+  close(port);
+});
+
+test('a step waits for a field that comes late, at most for its limit', async () => {
+  const first = input('first'), late = input('late'), port = fields(first, late), step = { target: port.targets.get(2), value: 'x' };
+  onPage = [first];
+  const from = performance.now(), answer = port.ask('ready', { ...step, limit: 10000 });
+  setTimeout(() => { onPage = [first, late, input('late')]; }, 120); // Not one yet.
+  setTimeout(() => { onPage = [first, late]; }, 260);
+  assert.deepEqual(await answer, { kind: 'ready' });
+  assert(performance.now() - from >= 250);
+  assert.equal(late.value, '', 'waiting writes nothing');
+  assert.equal(port.sent.find(x => x.kind === 'waiting').why, 'missing');
+  onPage = [first];
+  assert.deepEqual(await port.ask('ready', { ...step, limit: 150 }), { kind: 'stuck', why: 'missing' });
+  // Choices that arrive later are waited for; a text that is too long is not.
+  const list = new HTMLSelectElement([''], { id: 'list' }), other = fields(list), want = { target: other.targets.get(1), value: 'N', limit: 10000 };
+  setTimeout(() => { list.options.push({ value: 'N', matches: () => false }); }, 120);
+  assert.equal((await other.ask('ready', want)).kind, 'ready');
+  const short = input('short'), limited = fields(short);
+  short.maxLength = 2;
+  assert.deepEqual(await limited.ask('ready', { target: limited.targets.get(1), value: 'long', limit: 10000 }), { kind: 'stuck', why: 'value' });
+  close(limited);
+});
+
+test('a stop while waiting, or one that overtakes a command, gets no further input', async () => {
+  const field = input('field'), port = fields(field), step = { target: port.targets.get(1), value: 'x' };
+  onPage = [];
+  const id = port.say({ action: 'ready', id: ++port.id, row: 1, limit: 10000, ...step });
+  port.say({ action: 'reset' });
+  onPage = [field];
+  await new Promise(done => setTimeout(done, 250));
+  assert(!port.sent.some(x => x.id === id && x.kind === 'ready'), 'a stopped wait answers nothing');
+  // Both were held up by a dialog: the stop counts although the command came first.
+  port.say({ action: 'act', id: ++port.id, row: 1, sent: Date.now() - 5000, ...step });
+  port.say({ action: 'reset' });
+  await new Promise(done => setTimeout(done, 50));
+  assert.equal(field.value, '');
+  close(port);
 });
 
 test('fields that hold something are overwritten, an empty cell empties the field, and only their number is told', async () => {
-  const text = new HTMLInputElement({ id: 'text' }), area = new HTMLTextAreaElement({ id: 'area' }),
-    choice = new HTMLSelectElement(['', 'N', 'S'], { id: 'choice' }), empty = new HTMLInputElement({ id: 'empty' });
-  Object.assign(text, { current: 'SECRET-OLD' });
-  Object.assign(area, { current: 'former row' });
-  Object.assign(choice, { current: 'S' });
-  const port = await fields(text, area, choice, empty);
-  port.say({ action: 'preflight', rows: [row('new', '', '', 'x'), row('next', 'y', 'N', '')] });
-  assert.deepEqual(port.sent.at(-1), { kind: 'checked', overwrite: 3 });
-  port.say({ action: 'fill', position: 1 });
-  assert.deepEqual(await answer(port, 'filled'), { kind: 'filled', position: 1, changed: 0 });
+  const text = input('text'), area = new HTMLTextAreaElement({ id: 'area' }),
+    choice = new HTMLSelectElement(['', 'N', 'S'], { id: 'choice' }), empty = input('empty');
+  text.current = 'SECRET-OLD'; area.current = 'former row'; choice.current = 'S';
+  const port = fields(text, area, choice, empty), marks = [1, 2, 3, 4], rows = [['new', '', '', 'x'], ['next', 'y', 'N', '']];
+  assert.deepEqual(port.check(marks, rows), { kind: 'checked', overwrite: 3, later: [], blocked: [] });
+  assert.deepEqual(await port.run(marks, rows[0], 1), { kind: 'filled', changed: 0 });
   assert.deepEqual([text, area, choice, empty].map(x => x.value), ['new', '', '', 'x']);
-  port.sent = [];
-  port.say({ action: 'fill', position: 2 }); // No emptying in between: the next row simply replaces it.
-  assert.deepEqual(await answer(port, 'filled'), { kind: 'filled', position: 2, changed: 0 });
+  assert.deepEqual(await port.run(marks, rows[1], 2), { kind: 'filled', changed: 0 }, 'the next row simply replaces it');
   assert.deepEqual([text, area, choice, empty].map(x => x.value), ['next', 'y', 'N', '']);
+  assert(!JSON.stringify(port.sent).includes('SECRET-OLD'));
   close(port);
   // A list without an empty choice cannot take an empty cell.
   const strict = new HTMLSelectElement(['N'], { id: 'strict' });
   strict.current = 'N';
-  assert.equal((await run(await fields(strict), row(''))).code, 'value');
+  assert.deepEqual(await run(fields(strict), ''), { kind: 'refused', code: 'value', step: 1, position: 1 });
   assert.equal(strict.value, 'N');
 });
 
 test('only the field itself limits the length, and no word in its name refuses it', async () => {
   const long = 'あ'.repeat(5000), words = new HTMLInputElement({ id: 'card-token', name: 'auth_code', 'aria-label': '認証カード番号' });
   words.labels = [{ textContent: 'パスワード', childNodes: [] }];
-  const port = await fields(words);
-  assert.equal((await run(port, row(long))).kind, 'filled');
+  const port = fields(words);
+  assert.equal((await run(port, long)).kind, 'filled');
   assert.equal(words.value, long);
-  close(port);
   for (const [text, code] of [['x'.repeat(200), undefined], ['x'.repeat(201), 'value']]) {
     const field = new HTMLTextAreaElement({ id: 'limited' });
     field.maxLength = 200;
-    const limited = await fields(field);
-    assert.equal((await run(limited, row(text))).code, code);
-    close(limited);
+    assert.equal((await run(fields(field), text)).code, code);
   }
-  // The same through the path that clicks or scrolls as well.
-  const field = new HTMLInputElement({ id: 'first' }), both = await fields(field), { elementFromPoint } = document;
-  document.elementFromPoint = () => target;
-  both.say({ action: 'select', column: '2', role: 'scroll', repick: false, mark: 2, keep: { inputs: [1], actions: [] } });
-  gesture();
-  document.elementFromPoint = elementFromPoint;
-  both.say({ action: 'workflow', steps: [{ kind: 'input', column: 1 }, { kind: 'scroll', target: '2' }], rows: [row(long)], registration: null });
-  assert.equal(both.sent.at(-1).kind, 'checked');
-  both.say({ action: 'fill', position: 1 });
-  assert.equal((await answer(both, 'filled')).kind, 'filled');
-  assert.equal(field.value, long);
-  close(both);
 });
 
 test('a hidden page, or one that loses the focus, goes on: choosing, checking and filling', async () => {
   document.visibilityState = 'hidden';
-  const field = new HTMLInputElement({ id: 'first' }), port = await fields(field);
+  const field = input('first'), port = fields(field);
   for (const [type, event] of [['visibilitychange', {}], ['blur', { target: vm.runInContext('window', sandbox) }]]) fire(type, event);
-  assert.equal((await run(port, row('a'))).kind, 'filled');
+  assert.equal((await run(port, 'a')).kind, 'filled');
   document.visibilityState = 'visible';
   assert.equal(field.value, 'a');
   close(port);
 });
 
-test('a page that moved on, or a stop in the middle of a row, gets no further input', async () => {
-  for (const [stop, code] of [[() => { sandbox.location.href = 'https://a.invalid/other'; }, 'unknown'], [port => close(port), undefined]]) {
-    const first = new HTMLInputElement({ id: 'first' }), second = new HTMLInputElement({ id: 'second' });
-    const port = await fields(first, second);
-    first.effect = type => { if (type === 'change') stop(port); };
-    port.say({ action: 'preflight', rows: [row('a', 'b')] });
-    port.say({ action: 'fill', position: 1 });
-    await new Promise(done => setTimeout(done, 60));
-    sandbox.location.href = 'https://a.invalid/p';
-    assert.deepEqual([first.value, second.value], ['a', '']);
-    if (code) assert.equal(port.sent.at(-1).code, code);
-  }
-  const field = new HTMLInputElement({ id: 'first' }), port = await fields(field);
-  port.say({ action: 'preflight', rows: [row('a')] });
-  sandbox.location.href = 'https://a.invalid/other';
-  port.say({ action: 'fill', position: 1 });
-  sandbox.location.href = 'https://a.invalid/p';
-  assert.deepEqual([port.sent.at(-1).kind, field.value], ['end', '']);
-});
-
-test('a problem found by the check, or going back after it, keeps the chosen targets', async () => {
-  const field = new HTMLInputElement({ id: 'first' });
+test('a value problem is found for every row before anything is written', () => {
+  const field = input('first');
   field.maxLength = 3;
-  const port = await fields(field), fill = { action: 'fill', position: 1 };
-  port.say({ action: 'preflight', rows: [row('ok'), row('long')] });
-  assert.deepEqual(port.sent.at(-1), { kind: 'refused', code: 'value', position: 2, columnId: 1 });
+  const port = fields(field);
+  assert.deepEqual(port.check([1], [['ok'], ['long']]), { kind: 'refused', code: 'value', step: 1, position: 2 });
   assert.equal(marksOnPage().length, 1);
-  port.say({ action: 'preflight', rows: [row('old')] });
-  port.say({ action: 'edit' });
-  assert.equal(marksOnPage().length, 1);
-  port.say({ action: 'preflight', rows: [row('new')] });
-  assert.equal(port.sent.at(-1).kind, 'checked');
-  port.say(fill);
-  await answer(port, 'filled');
-  assert.equal(field.value, 'new', 'only what was checked last is written');
+  assert.equal(field.value, '');
   close(port);
-  const early = await fields(new HTMLInputElement({ id: 'first' }));
-  early.say({ action: 'preflight', rows: [row('a')] });
-  early.say({ action: 'edit' });
-  early.say(fill);
-  assert.deepEqual([early.sent.at(-1).kind, onPage[0].value], ['end', ''], 'nothing runs without a new check');
-});
-
-test('a changed click or scroll target is refused with the number of its step', () => {
-  const port = connect();
-  begin(port);
-  gesture();
-  const { querySelector } = document;
-  document.querySelector = () => new Node('DIV', { id: 'deep' });
-  port.say(check);
-  document.querySelector = querySelector;
-  assert.deepEqual(port.sent.at(-1), { kind: 'refused', code: 'target', step: 1 });
-  port.say(check);
-  assert.equal(port.sent.at(-1).kind, 'checked');
-  close(port);
-});
-
-// ---- The targets stay on the same page ----
-test('after a run the page goes back to the settings: the mark returns and the same target runs again', async () => {
-  const port = connect();
-  port.say({ action: 'begin', url: 'https://a.invalid/p', column: '1', role: 'scroll', mark: 1 });
-  click();
-  for (const round of [1, 2]) {
-    port.say({ action: 'workflow', steps: [{ kind: 'scroll', target: '1' }], rows: [[]], registration: null });
-    assert.equal(port.sent.at(-1).kind, 'checked', 'round ' + round + ' ' + JSON.stringify(port.sent.at(-1)));
-    port.say({ action: 'fill', position: 1 });
-    assert.equal((await answer(port, 'filled')).kind, 'filled');
-    port.sent.length = 0;
-    port.say({ action: 'reset' });
-    assert.deepEqual(port.sent, [{ kind: 'reset' }]);
-    assert.equal(marksOnPage().length, 1, 'the chosen target is marked again');
-    assert.equal(cover(), undefined, 'the page is not covered after a run');
-  }
-  port.disconnects.forEach(fn => fn());
-});
-
-test('which column goes into a chosen field can be changed without choosing it again', async () => {
-  onPage = [new HTMLInputElement({ id: 'x' }), new HTMLInputElement({ id: 'y' })];
-  const port = connect(), previous = document.elementFromPoint;
-  document.elementFromPoint = () => onPage[0];
-  port.say({ action: 'begin', url: 'https://a.invalid/p', column: 1, role: 'input', mark: 1 });
-  click();
-  document.elementFromPoint = () => onPage[1];
-  port.say({ action: 'select', column: 2, role: 'input', repick: false, mark: 2, keep: { inputs: [1], actions: [] } });
-  click();
-  port.say({ action: 'move', from: 1, to: 2 }); // Both chosen: they swap.
-  port.say({ action: 'preflight', rows: [[[1, 'one'], [2, 'two']]] });
-  assert.equal(port.sent.at(-1).kind, 'checked', JSON.stringify(port.sent.at(-1)));
-  port.say({ action: 'fill', position: 1 });
-  assert.equal((await answer(port, 'filled')).kind, 'filled');
-  assert.deepEqual(onPage.map(field => field.current), ['two', 'one']);
-  port.say({ action: 'reset' });
-  port.say({ action: 'move', from: 1, to: 3 }); // To a column without a field.
-  port.say({ action: 'keep', keep: { inputs: [2, 3], actions: [] } });
-  assert.notEqual(port.sent.at(-1).kind, 'end');
-  port.disconnects.forEach(fn => fn());
-  document.elementFromPoint = previous;
-  onPage = [];
 });
 
 test('a value the page reshapes is accepted and counted; an emptied or restored field still stops', async () => {
-  for (const [name, reshape, former, expected] of [
-    ['reshaped', () => '1,000', '', { kind: 'filled', position: 1, changed: 1 }],
-    ['reshaped over an old value', () => '1,000', '5', { kind: 'filled', position: 1, changed: 1 }],
-    ['emptied', () => '', '', 'partial'],
-    ['back to the old value', () => '5', '5', 'partial']]) {
-    const first = new HTMLInputElement({ id: 'first' }), second = new HTMLInputElement({ id: 'second' });
+  for (const [name, reshape, former, expected] of [['reshaped', '1,000', '', 1], ['reshaped over an old value', '1,000', '5', 1],
+    ['emptied', '', '', 'reverted'], ['back to the old value', '5', '5', 'reverted']]) {
+    const first = input('first'), second = input('second');
     first.current = former;
-    const port = await fields(first, second);
+    const port = fields(first, second);
     let done = false;
-    first.effect = type => { if (type === 'input' && !done) { done = true; first.current = reshape(); } };
-    const answered = await run(port, row('1000', 'b'));
-    if (typeof expected === 'string') {
-      assert.deepEqual([answered.code, second.value], [expected, ''], name);
-    } else {
-      assert.deepEqual([answered, first.value, second.value], [expected, '1,000', 'b'], name);
-      close(port);
-    }
+    first.effect = type => { if (type === 'input' && !done) { done = true; first.current = reshape; } };
+    const answered = await run(port, '1000', 'b');
+    if (expected === 'reverted') assert.deepEqual([answered.kind, second.value], [expected, ''], name);
+    else assert.deepEqual([answered, first.value, second.value], [{ kind: 'filled', changed: 1 }, '1,000', 'b'], name);
+    close(port);
   }
 });
 
 test('a site that writes back the old formatting of the same value continues; a real revert or another number stops', async () => {
   for (const [former, data, shown] of [['1,000', '1000', '1,000'], ['2026/01/05', '2026-1-5', '2026/01/05'], ['03-1234-5678', '0312345678', '03-1234-5678'],
     ['１２３', '123', '１２３']]) {
-    const first = new HTMLInputElement({ id: 'first' }), second = new HTMLInputElement({ id: 'second' });
+    const first = input('first'), second = input('second');
     first.current = former;
-    const port = await fields(first, second);
+    const port = fields(first, second);
     first.effect = type => { if (type === 'input') first.current = shown; };
-    assert.deepEqual([await run(port, row(data, 'b')), second.value], [{ kind: 'filled', position: 1, changed: 1 }, 'b'], former);
+    assert.deepEqual([await run(port, data, 'b'), second.value], [{ kind: 'filled', changed: 1 }, 'b'], former);
     close(port);
   }
   for (const [former, data] of [['山田', '佐藤'], ['1.5', '15'], ['-5', '5'], ['15', '1.5'], ['5', '-5'], ['1-000', '-1000']]) {
-    const first = new HTMLInputElement({ id: 'first' }), second = new HTMLInputElement({ id: 'second' });
+    const first = input('first'), second = input('second');
     first.current = former;
-    const port = await fields(first, second);
+    const port = fields(first, second);
     first.effect = type => { if (type === 'input') first.current = former; };
-    assert.deepEqual([(await run(port, row(data, 'b'))).code, second.value], ['partial', ''], former + ' / ' + data);
+    assert.deepEqual([(await run(port, data, 'b')).kind, second.value], ['reverted', ''], former + ' / ' + data);
+    close(port);
   }
+});
+
+// ---- Buttons ----
+test('a button is pressed once, and only with the same kind and caption', async () => {
+  const button = new Button(' 次へ\n', { id: 'go' });
+  onPage = [button];
+  const port = connect();
+  assert.equal(port.choose(1, 'click', button).kind, 'mapped');
+  const step = { target: port.targets.get(1) };
+  button.textContent = '登録';
+  assert.deepEqual(await port.ask('ready', step), { kind: 'stuck', why: 'changed' });
+  assert.deepEqual(await port.ask('act', step), { kind: 'notyet' });
+  onPage = [new Button('次へ', { id: 'go' }, 'button')]; // Same words, but it does not send the form.
+  assert.deepEqual(await port.ask('ready', step), { kind: 'stuck', why: 'changed' });
+  assert.equal(button.clicks + onPage[0].clicks, 0);
+  const again = new Button('次へ', { id: 'go' }); // Built again.
+  onPage = [again];
+  assert.deepEqual(await port.run([1]), { kind: 'filled', changed: 0 });
+  assert.equal(again.clicks, 1);
+  close(port);
+});
+
+test('what was written is checked up to the click; the click may empty the form', async () => {
+  for (const early of [true, false]) {
+    const field = input('field'), button = new Button('追加', { id: 'go' }), other = new Button('閉じる', { id: 'end' }), port = fields(field);
+    onPage = [field, button, other];
+    port.choose(2, 'click', button);
+    port.choose(3, 'click', other);
+    button.pressed = () => { field.current = ''; };
+    assert.equal((await port.run([1], ['a'])).kind, 'filled');
+    if (early) field.current = ''; // The page emptied it before the button was pressed.
+    assert.equal((await port.run([2, 3])).kind, early ? 'reverted' : 'filled');
+    assert.deepEqual([button.clicks, other.clicks], early ? [0, 0] : [1, 1]);
+    close(port);
+  }
+});
+
+test('after a click that moves the page on, the answer waits, so that the next step is not done on the old page', async () => {
+  for (const [destination, slow] of [[{ sameDocument: false }, true], [{ sameDocument: true }, false]]) {
+    const button = new Button('次へ', { id: 'go' });
+    onPage = [button];
+    const port = connect();
+    port.choose(1, 'click', button);
+    button.pressed = () => setTimeout(() => fire('navigate', { destination }), 5);
+    const from = performance.now();
+    await port.ask('act', { target: port.targets.get(1) });
+    assert.equal(performance.now() - from >= 500, slow);
+    close(port);
+  }
+});
+
+// ---- Waiting for a text ----
+const textNode = data => ({ nodeType: 3, data });
+const allText = node => node.nodeType === 3 ? node.data : node.childNodes.map(allText).join('');
+function pageText(...nodes) {
+  document.body = new Node('BODY');
+  document.body.nodes = nodes;
+  document.body.textContent = allText(document.body);
+}
+const box = (tag, display, ...nodes) => Object.assign(new Node(tag), { nodes, computed: { display } });
+
+test('only text that is shown counts; white space does not, and separate blocks are not one text', async () => {
+  const port = connect(), shown = async text => (await port.ask('watch', { mode: 'appear', text })).kind === 'ready';
+  pageText(textNode('登録 '), box('B', 'inline', textNode('しま\n')), textNode('した　番号'));
+  assert.equal(await shown('登録しました番号'), true);
+  for (const tag of ['TEXTAREA', 'SELECT', 'SCRIPT', 'INPUT']) {
+    pageText(box(tag, 'inline-block', textNode('登録しました')));
+    assert.equal(await shown('登録しました'), false, tag);
+  }
+  const unseen = box('P', 'block', textNode('登録しました'));
+  pageText(unseen);
+  assert.equal(await shown('登録しました'), true);
+  unseen.unseen = true;
+  assert.equal(await shown('登録しました'), false);
+  pageText(box('TD', 'none', textNode('登録しました')));
+  assert.equal(await shown('登録しました'), false);
+  pageText(box('TD', 'table-cell', textNode('登録')), box('TD', 'table-cell', textNode('しました')));
+  assert.equal(await shown('登録しました'), false);
+  close(port);
+});
+
+test('until it appears, until it is gone: the second gives the text a moment to appear first', async () => {
+  const port = connect(), watch = (mode, limit) => port.ask('watch', { mode, text: '処理中', limit }), words = () => pageText(textNode('処理中'));
+  pageText();
+  assert.deepEqual(await watch('appear', 300), { kind: 'stuck', why: 'text' });
+  setTimeout(words, 250);
+  assert.equal((await watch('appear', 5000)).kind, 'ready');
+  assert.deepEqual(await watch('vanish', 300), { kind: 'stuck', why: 'text' });
+  // Pressed just now: it appears after a moment and goes later.
+  pageText();
+  let gone = false;
+  setTimeout(words, 300);
+  setTimeout(() => { gone = true; pageText(); }, 1200);
+  assert.equal((await watch('vanish', 5000)).kind, 'ready');
+  assert.equal(gone, true);
+  const from = performance.now();
+  assert.equal((await watch('vanish', 5000)).kind, 'ready', 'it never appears');
+  assert(performance.now() - from >= 750);
+  close(port);
 });
