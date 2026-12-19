@@ -14,7 +14,7 @@ const scheme = { origins: ['http://*/*', 'https://*/*'] };
 const tabs = ['dataTab', 'planTab', 'runTab'].map($);
 // The connection ended: the targets are gone.
 const notices = Object.freeze({
-  permission: '対象のHTTP(S)練習画面とChromeのサイト許可を確認してください。操作は停止しました。',
+  permission: '対象のHTTP(S)の画面とChromeのサイト許可を確認してください。操作は停止しました。',
   context: '対象のタブ・パネル・接続が変わったため停止しました。この行には入力していません。',
   timeout: 'ページからの応答がないため停止しました。この行には入力していません。ページの状態を確認し、対象を選び直してください。',
   unknown: '入力結果を確認できないため停止しました。ページで結果を確認してください。同じ行は自動でやり直しません。',
@@ -141,10 +141,11 @@ function refusePick(id, code) {
 // own: what is saved of the steps on screen. clues: by step, as the worker sent them; they stay
 // when the connection ends, so that the saved steps lose nothing. columns: the number and header
 // of the column a step had last. guessed: columns that only their number told. last: as saved.
-const blankPlan = () => ({ id:null, name:'', origin:null, path:null, home:null, clues:new Map(), columns:new Map(), guessed:new Map(), last:null, failed:false });
+// shape: the steps as they were opened, without their columns. at: the page that was last decided about.
+const blankPlan = () => ({ shape:null, at:null, id:null, name:'', origin:null, path:null, home:null, clues:new Map(), columns:new Map(), guessed:new Map(), last:null, failed:false });
 let own=blankPlan();
 const planStore=createPlanStore((() => { try { return globalThis.localStorage; } catch { return null; } })());
-// The tab this panel was opened for, and the site it shows: { origin, ready }.
+// The tab this panel was opened for, and the site it shows: { origin, path, ready }.
 const ownTab=/^\?webTab=(\d+)&/.exec(globalThis.location?.search ?? '')?.[1];
 let site=null, declined=false;
 // Steps opened before a table is there hold a column of their own until one is loaded.
@@ -222,7 +223,10 @@ function openPlan({ id, plan }) {
     for (const x of entries) if (x.map===from) x.map=to;
     for (const x of targets) if (x.column===from) x.column=to;
   }
-  own.last=JSON.stringify(planNow());
+  const now=planNow();
+  own.last=JSON.stringify(now);
+  own.shape=shapeOf(now);
+  own.at=site?.path ?? null;
   planStore.save(id,plan); // Now the one that was used last.
   listEdit={ replaceSteps:true, steps:listedSteps.map(step=>step.kind!=='wait' ? step :
     { text:'', ...step, limit:step.mode==='seconds' ? 30 : step.seconds, seconds:step.mode==='seconds' ? step.seconds : 3 }) };
@@ -269,21 +273,43 @@ function opened(s) {
   say('保存した手順「'+own.name+'」を開きました。'+(gone.length ? '手順'+gone.join('、')+'の対象は、このページにありません。ほかのページの対象なら、そのままで使えます。そうでなければ、その手順だけ「選び直す」を押してください。' :
     '対象はすべて見つかりました。')+(!scenarioTableView() && listedSteps.some(step=>step.kind==='fill') ? 'CSVを読み込むと、実行できます。' : ''));
 }
-// The site in the tab; its address can only be read where the user allowed it. If the list is empty, the steps used last on it are opened.
+const shapeOf = plan => plan && JSON.stringify([plan.steps.map(({ column, header, ...step })=>step), plan.success, plan.home]);
+// Another page of the site, with none of the fields (a button such as "register" is often on
+// every page, so it only counts where there is no field): the steps saved for that page take over, if
+// nothing was changed or run since these were opened. Otherwise it is only said, as steps may go
+// over several pages. Once for each page, so that going back to the former steps by hand stays.
+function followPage() {
+  const s=live;
+  if (!site?.ready || !s?.fresh || s.stage!=='mapping' || s.elsewhere || halted || !own.id || !s.entries.length || site.origin!==own.origin) return;
+  const here=x=>!s.missing.includes(x.mark), fields=s.entries.filter(x=>x.kind==='input');
+  if ((fields.length ? fields : s.entries).some(here)) { own.at=null; return; }
+  if (site.path===own.at || site.path===own.path) return;
+  own.at=site.path;
+  const item=planStore.list().find(({ id, plan })=>id!==own.id && plan.origin===site.origin && plan.path===site.path);
+  const untouched=!s.ran && own.shape!==null && own.shape===shapeOf(planNow());
+  if (item && untouched) return openPlan(item);
+  if (item) say((s.result ? s.result+' ' : '')+'このページには、保存した手順「'+item.plan.name+'」があります。使うときは、「保存した手順」の「この手順に切り替える」を押してください。');
+  else if (untouched && !s.entries.some(here)) say('手順「'+own.name+'」の対象は、このページにありません。ほかのページの対象なら、そのままで使えます。このページの手順を作るときは、「保存した手順」の「新しい手順を作る」を押してください。');
+}
+// The site in the tab; its address can only be read where the user allowed it. If the list is empty,
+// the steps used last on this page are opened, or else those used last on the site.
 async function lookAtSite() {
   if (!ownTab) return;
   let found=null;
   try {
     const tab=await chrome.tabs.get(Number(ownTab)), url=new URL(tab.url);
-    if (['http:','https:'].includes(url.protocol)) found={ origin:url.origin, ready:tab.status==='complete' && !tab.pendingUrl };
+    if (['http:','https:'].includes(url.protocol)) found={ origin:url.origin, path:url.pathname, ready:tab.status==='complete' && !tab.pendingUrl };
   } catch {}
   if (found && site && found.origin!==site.origin) declined=false;
   site=found;
+  if (live && !site?.ready) live.fresh=false; // What is missing was told of the former page.
   if (site?.ready && !live && !listedSteps.length && !declined && !$('webPane').hidden) {
-    const item=planStore.list().find(({ plan })=>plan.origin===found.origin);
+    const here=planStore.list().filter(({ plan })=>plan.origin===found.origin);
+    const item=here.find(({ plan })=>plan.path===found.path) ?? here[0];
     if (item) return openPlan(item);
   }
   saved.draw();
+  followPage();
 }
 const listeners=new Set(), emitted=()=> {
   const s=live, table=scenarioTableView();
@@ -592,7 +618,7 @@ function finish(code, message) {
   if (!selecting) pickFeedback = null;
   const pickText = selecting ? pickNotice(s.pickingId, code) : null;
   state();
-  const idle = s?.opened && code !== 'cancel' ? '保存した手順「' + own.name + '」は開きましたが、ページにつながりませんでした。ページの読み込みが終わってから、「開く」をもう一度押してください。' :
+  const idle = s?.opened && code !== 'cancel' ? '保存した手順「' + own.name + '」は開きましたが、ページにつながりませんでした。ページの読み込みが終わってから、「保存した手順」の「開き直す」を押してください。' :
     s?.stage === 'mapping' && Object.hasOwn(idleNotices, code) ? idleNotices[code] : null;
   if (s) say(message ?? pickText ?? idle ?? (Object.hasOwn(notices, code) ? notices[code] : notices.unknown));
 }
@@ -781,7 +807,7 @@ function place(s, { at, missing, placed, named }) {
     const entry=s.entries.find(x=>x.mark===mark);
     if (entry) Object.assign(entry,{ shape:acceptTargetShape(shape), name:targetNameAllowed(shape,entry.kind) ? acceptTargetName(name) : '' });
   }
-  if (at==='page') s.looked=true;
+  if (at==='page') s.looked=s.fresh=true;
   opened(s);
   if (s.stage==='mapping') {
     // The result of the last row stays readable.
@@ -789,6 +815,7 @@ function place(s, { at, missing, placed, named }) {
     else if (former) say('対象のサイトのページに戻りました。選んだ対象は残っています。');
   }
   state();
+  followPage();
 }
 const stepName = step => '手順'+step;
 // Never the same words again: they would be read aloud once more.

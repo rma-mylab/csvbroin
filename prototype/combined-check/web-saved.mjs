@@ -1,13 +1,14 @@
 // The list of saved steps on the ordinary Web screen (#51 C-2): names, opening, files and
 // deletion. It knows nothing of the page or of a run; the panel tells what is open. Nothing is
 // ever started from here. Everything from a file is set as text.
-import { acceptPlan, cleanPlanName, freePlanName } from './web-plans.mjs';
+import { acceptPlansFile, cleanPlanName, freePlanName, plansFile, samePlan } from './web-plans.mjs';
 
 const fileNotes = Object.freeze({
   format: 'このファイルは、csvbroinの手順のJSONとして読み込めません。何も変えていません。',
   version: 'このファイルは、この版のcsvbroinでは使えない形式です。何も変えていません。',
 });
-const dateText = at => new Date(at).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+// Steps that came from a file have no date before they are used.
+const dateText = at => at <= 0 ? 'まだ使っていません' : new Date(at).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 // panel: { state(), open(item), clear(text), rename(name) }. state: { id, name, origin, busy,
 // live, failed }, for the steps that are on screen now.
@@ -15,43 +16,63 @@ export function mountSavedPlans(document, store, panel) {
   const $ = id => document.getElementById(id);
   let removed = [], note = '', drawn = null;
   const say = text => { note = text; draw(); };
-  function button(text, name, work, disabled) {
+  const factsOf = item => item.plan.steps.length + '手順・' + dateText(item.used);
+  const use = 'この手順に切り替える';
+  function button(text, label, work, disabled) {
     const made = document.createElement('button');
     made.type = 'button';
     made.textContent = text;
     made.disabled = Boolean(disabled);
-    made.setAttribute('aria-label', '「' + name + '」を' + text);
+    made.setAttribute('aria-label', label);
     made.onclick = work;
     return made;
   }
-  function line(item, now) {
-    const made = document.createElement('li'), name = document.createElement('p'), row = document.createElement('div');
-    const own = item.id === now.id;
-    name.textContent = item.plan.name + (own ? '（使用中）' : '') + '　' + item.plan.steps.length + '手順・' + dateText(item.used);
+  // One that is not in use: its name, what it is, and its own two buttons in one frame.
+  function card(item, now) {
+    const made = document.createElement('li'), name = document.createElement('p'), facts = document.createElement('p'), row = document.createElement('div');
+    made.className = 'web-saved-card';
+    name.className = 'web-saved-name';
+    name.textContent = item.plan.name;
+    facts.className = 'web-saved-facts';
+    facts.textContent = factsOf(item);
     row.className = 'web-row';
-    row.append(button('開く', item.plan.name, () => { note = ''; panel.open(store.get(item.id) ?? item); draw(); }, now.busy || (own && now.live)),
-      button('書き出す', item.plan.name, () => write(item.id)),
-      button('削除', item.plan.name, () => drop([item]), now.busy));
-    made.append(name, row);
+    const drops = button('削除', '「' + item.plan.name + '」を削除', () => drop([item]), now.busy);
+    drops.className = 'web-danger';
+    row.append(button(use, '手順「' + item.plan.name + '」に切り替える', () => open(item), now.busy), drops);
+    made.append(name, facts, row);
     return made;
   }
+  function open(item) {
+    note = '';
+    panel.open(store.get(item.id) ?? item);
+    draw();
+  }
+  const inUse = () => { const { id } = panel.state(); return id ? store.get(id) : null; };
   // Built anew only when something of it changed, so that the keyboard keeps its place.
   function draw() {
-    const now = panel.state(), all = store.list(), here = all.filter(({ plan }) => plan.origin === now.origin), rest = store.size() - here.length;
-    const key = JSON.stringify([now, here.map(({ id, used, plan }) => [id, plan.name, plan.steps.length, dateText(used)]), rest, note, removed.length]);
+    const now = panel.state(), all = store.list(), own = all.find(({ id }) => id === now.id);
+    const others = all.filter(({ id, plan }) => plan.origin === now.origin && id !== now.id), rest = store.size() - others.length - (own ? 1 : 0);
+    const key = JSON.stringify([now, own && factsOf(own), others.map(item => [item.id, item.plan.name, factsOf(item)]), rest, note, removed.length]);
     if (key === drawn) return;
     drawn = key;
     $('webSavedTitle').textContent = now.id ? '手順「' + now.name + '」' + (now.failed ? '（保存できませんでした）' : '（自動で保存しています）') :
-      '保存した手順' + (here.length ? '（このサイトに' + here.length + '件）' : '');
-    $('webSavedNameRow').hidden = !now.id;
+      '保存した手順' + (others.length ? '（このサイトに' + others.length + '件）' : '');
+    $('webSavedNow').hidden = !now.id;
+    $('webSavedFacts').textContent = own ? factsOf(own) : '';
     if ($('webSavedName') !== document.activeElement) $('webSavedName').value = now.name;
     $('webSavedName').disabled = now.busy;
-    $('webSavedList').replaceChildren(...here.map(item => line(item, now)));
-    $('webSavedNote').textContent = note || (here.length ? '' : 'このサイトの手順は、まだありません。対象を選ぶと、自動で保存します。');
+    // Only where the page was lost: the same steps look for their targets again.
+    $('webSavedAgain').hidden = !own || now.live;
+    $('webSavedDrop').disabled = now.busy || !own;
+    $('webSavedOthers').hidden = !others.length;
+    $('webSavedOthers').textContent = now.id ? 'このサイトのほかの手順' : 'このサイトの手順';
+    $('webSavedList').replaceChildren(...others.map(item => card(item, now)));
+    $('webSavedNote').textContent = note || (own || others.length ? '' : 'このサイトの手順は、まだありません。対象を選ぶと、自動で保存します。');
     $('webSavedRest').textContent = rest ? 'ほかのサイトの手順：' + rest + '件（そのサイトのページで開くと出ます）' : '';
     $('webSavedUndo').hidden = !removed.length;
     $('webSavedNew').disabled = now.busy || !now.id;
     $('webSavedImport').disabled = now.busy;
+    $('webSavedExport').disabled = !all.length;
     $('webSavedClear').disabled = now.busy || !store.size();
     $('webSavedUndo').disabled = now.busy;
   }
@@ -66,8 +87,10 @@ export function mountSavedPlans(document, store, panel) {
   $('webSavedUndo').onclick = () => {
     const kept = removed.every(({ id, plan, used }) => store.save(id, plan, used));
     removed = kept ? [] : removed;
-    say(kept ? '削除を取り消しました。使うときは「開く」を押してください。' : '元に戻せませんでした。保存する場所が足りない可能性があります。');
+    say(kept ? '削除を取り消しました。使うときは「' + use + '」を押してください。' : '元に戻せませんでした。保存する場所が足りない可能性があります。');
   };
+  $('webSavedAgain').onclick = () => { const item = inUse(); if (item) open(item); };
+  $('webSavedDrop').onclick = () => { const item = inUse(); if (item) drop([item]); };
   $('webSavedClear').onclick = () => {
     const items = store.list();
     store.clear(); // With anything that cannot be read any more.
@@ -78,41 +101,50 @@ export function mountSavedPlans(document, store, panel) {
     const name = cleanPlanName($('webSavedName').value);
     if (name) panel.rename(name);
   };
-  function write(id) {
-    const item = store.get(id);
-    if (!item) return say('この手順は、もうありません。');
+  // All of them in one file, those of other sites too.
+  $('webSavedExport').onclick = () => {
+    const plans = store.list().map(({ plan }) => plan);
+    if (!plans.length) return say('書き出す手順がありません。');
     let url;
     try {
       const link = document.createElement('a');
-      url = URL.createObjectURL(new Blob([JSON.stringify(item.plan, null, 2) + '\n'], { type: 'application/json' }));
+      url = URL.createObjectURL(new Blob([JSON.stringify(plansFile(plans), null, 2) + '\n'], { type: 'application/json' }));
       link.href = url;
       link.download = 'csvbroin-steps.json';
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 30000);
-      say('「' + item.plan.name + '」の書き出しを依頼しました。サイトのアドレス、欄のIDやname、CSVの見出し名、自分で入れた文字が入ります。CSVの値は入りません。');
+      say('全手順（' + plans.length + '件）の書き出しを依頼しました。ほかのサイトの手順も入ります。サイトのアドレス、欄のIDやname、CSVの見出し名、自分で入れた文字がそのまま入るので、人に渡す前に確かめてください。CSVの値は入りません。');
     } catch {
       if (url) URL.revokeObjectURL(url);
       say('書き出しを始められませんでした。Chromeのダウンロードの設定を確認してください。');
     }
-  }
+  };
   $('webSavedImport').onclick = () => $('webSavedFile').click();
   $('webSavedFile').onchange = async event => {
     const file = event.target.files[0];
     let found = { why: 'format' };
-    try { if (file && file.size <= 2000000) found = acceptPlan(JSON.parse(await file.text())); } catch {}
+    try { if (file && file.size <= 20000000) found = acceptPlansFile(JSON.parse(await file.text())); } catch {}
     event.target.value = '';
     if (!file) return;
-    if (!found.plan) return say(fileNotes[found.why]);
-    const { plan } = found, id = newPlanId();
-    plan.name = freePlanName(plan.name, store.list().filter(item => item.plan.origin === plan.origin).map(item => item.plan.name));
-    if (!store.save(id, plan)) return say('保存できませんでした。保存する場所が足りない可能性があります。');
-    const now = panel.state();
-    if (now.origin === plan.origin && !now.busy) {
-      note = '「' + plan.name + '」を読み込みました。';
-      panel.open(store.get(id));
-      return draw();
+    if (!found.plans) return say(fileNotes[found.why]);
+    // What is there stays. The same steps are not added again, so that a file can be read twice.
+    const before = store.list().map(({ plan }) => plan), names = [...before], added = [];
+    for (const plan of found.plans) {
+      if (before.some(other => samePlan(other, plan))) continue;
+      plan.name = freePlanName(plan.name, names.filter(other => other.origin === plan.origin).map(other => other.name));
+      const id = newPlanId();
+      // Not used yet: after all that were, in the order of the file.
+      if (!store.save(id, plan, -added.length)) {
+        for (const { id } of added) store.remove(id);
+        return say('保存できませんでした。保存する場所が足りない可能性があります。何も変えていません。');
+      }
+      names.push(plan);
+      added.push({ id, plan });
     }
-    say('「' + plan.name + '」を保存しました。' + (now.origin === plan.origin ? '使うときは「開く」を押してください。' : '別のサイトの手順です。そのサイトのページで使えます。'));
+    const same = found.plans.length - added.length, { origin } = panel.state(), away = added.filter(({ plan }) => plan.origin !== origin).length;
+    if (!added.length) return say('ファイルの手順（' + same + '件）は、すべて保存してある手順と同じです。何も変えていません。');
+    say(added.length + '件の手順を読み込みました。' + (same ? '保存してある手順と同じ' + same + '件は飛ばしました。' : '') +
+      (away < added.length ? '使うときは「' + use + '」を押してください。' : '') + (away ? away + '件は別のサイトの手順です。そのサイトのページで使えます。' : ''));
   };
   return Object.freeze({ draw });
 }

@@ -2,7 +2,7 @@
 // columns of another table, and the storage. No Chrome and no page.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { acceptPlan, cleanPlanName, freePlanName, makePlan, matchColumns, pageAddress } from '../prototype/combined-check/web-plans.mjs';
+import { acceptPlan, acceptPlansFile, cleanPlanName, freePlanName, makePlan, matchColumns, pageAddress, plansFile, samePlan } from '../prototype/combined-check/web-plans.mjs';
 import { createPlanStore } from '../prototype/combined-check/web-store.mjs';
 import { memory } from './memory-storage.mjs';
 import { wordsNumber } from '../prototype/combined-check/web-values.mjs';
@@ -36,6 +36,15 @@ test('a file of another make or version is refused as a whole', () => {
     change(x => { x.steps[2].target = { ...field }; }), change(x => { x.home = { how: 'script' }; }), change(x => { x.home.target = null; }),
     change(x => { x.origin = 'file://'; }), change(x => { x.origin = 'https://a.invalid/'; }), change(x => { x.path = '/entry?key=1'; }),
     change(x => { x.path = '@b.invalid/'; })]) assert.deepEqual(acceptPlan(raw), { why: 'format' }, JSON.stringify(raw));
+});
+test('the file holds all steps; one that cannot be read refuses it as a whole', () => {
+  const two = [whole(), { ...whole(), name: '別', origin: 'https://b.invalid' }], file = plansFile(two);
+  assert.deepEqual(acceptPlansFile(JSON.parse(JSON.stringify(file))), { plans: two });
+  assert(!JSON.stringify(acceptPlansFile({ ...file, plans: [{ ...whole(), cells: 'SECRET' }] })).includes('SECRET'));
+  for (const raw of [null, [], whole(), { ...file, plans: [] }, { ...file, plans: {} }, { ...file, plans: [whole(), null] }]) assert.deepEqual(acceptPlansFile(raw), { why: 'format' });
+  for (const raw of [{ ...file, version: 2 }, { ...file, plans: [whole(), { ...whole(), version: 2 }] }]) assert.deepEqual(acceptPlansFile(raw), { why: 'version' });
+  assert(samePlan(whole(), { ...whole(), name: '申請（2）' }));
+  for (const change of [{ name: '別' }, { path: '/other' }, { origin: 'https://b.invalid' }, { home: null }]) assert(!samePlan(whole(), { ...whole(), ...change }));
 });
 test('what is not finished yet is kept as such; two steps never share a column', () => {
   const raw = whole();

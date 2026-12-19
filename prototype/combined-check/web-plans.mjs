@@ -85,6 +85,25 @@ export function acceptPlan(raw) {
 export function makePlan(parts) {
   return acceptPlan({ ...parts, format: planFormat, version: planVersion }).plan ?? null;
 }
+// The file with all saved steps: every one of them in its own make, the last used first.
+const planFileFormat = 'csvbroin-web-plans';
+const planFileVersion = 1;
+export function plansFile(plans) {
+  return { format: planFileFormat, version: planFileVersion, plans };
+}
+// { plans } built anew, or { why } as above. One that cannot be read refuses the whole file.
+export function acceptPlansFile(raw) {
+  if (raw?.format !== planFileFormat) return { why: 'format' };
+  if (raw.version !== planFileVersion) return { why: 'version' };
+  if (!Array.isArray(raw.plans) || !raw.plans.length) return { why: 'format' };
+  const found = raw.plans.map(acceptPlan), bad = found.find(({ plan }) => !plan);
+  return bad ?? { plans: found.map(({ plan }) => plan) };
+}
+// Whether two are the same steps. A number that freePlanName gave to the name makes no difference.
+export function samePlan(a, b) {
+  const text = plan => JSON.stringify({ ...plan, name: plan.name.replace(/（\d+）$/, '') });
+  return text(a) === text(b);
+}
 // Which column of a table each saved step takes: by the name of its header, or else by its
 // number. names: the headers, or null. taken: places that are not free. Returns { at, sure }
 // or null for each; not sure: only the number agrees.
