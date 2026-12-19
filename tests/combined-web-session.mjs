@@ -230,13 +230,14 @@ test('a page that moves on while a step is still waiting is asked again in the n
   assert.deepEqual(acts(w), ['first=x', 'go', 'last=z']);
 });
 
-test('a page that moves on while it is being typed into leaves an unknown result; nothing more is sent', async () => {
+test('a page that moves on while it is being typed into and does not keep the value ends the row; nothing is typed again', async () => {
   const w = world(), kit = await ready(w);
   await kit.panel.say(start);
   await go(kit, at('first'));
   await w.move('https://a.invalid/next');
   await w.pass(1000);
-  assert.deepEqual(kit.told('stopped'), [{ kind: 'stopped', code: 'unknown', position: 1, step: 1, done: 0, touched: true, unsure: true }]);
+  await kit.answer({ kind: 'stuck', why: 'reload' });
+  assert.deepEqual(kit.told('stopped'), [{ kind: 'stopped', code: 'reload', position: 1, step: 1, done: 0, touched: true, unsure: true }]);
   assert.deepEqual(acts(w), ['first=x']);
   assert.deepEqual(kit.codes(), [], 'the settings stay');
   assert.deepEqual(kit.page().sent[0].targets.map(x => x.id), ['first', 'go', 'last']);
@@ -699,4 +700,144 @@ test('two tabs work independently; one tab takes one session, and the demo stays
   assert.deepEqual([one.codes(), two.codes()], [[], []]);
   await two.panel.drop();
   assert.equal(w.router.active(), true); // worker.js refuses every demo connection while this is true.
+});
+
+// ---- The text that tells a success, going on, and a page loaded again (#51 B-2b) ----
+const marked = { ...plan, steps: plan.steps.slice(0, 2), rows: plan.rows.map(row => row.slice(0, 1)), mark: ' 受付 しました' };
+const isMark = asked => asked.action === 'mark';
+
+test('the text that tells a success is waited for after the last step, before anything else', async () => {
+  const w = world(), kit = await ready(w, marked);
+  assert.equal(kit.page().sent.findLast(x => x.action === 'check').mark, '受付しました');
+  await kit.panel.say(start);
+  await go(kit, at('go', 'ready'));
+  assert.equal(asks(kit).mark, '受付しました', 'what is shown before the last step is looked at first');
+  assert.equal(kit.page().sent.find(x => x.action === 'act').mark, undefined, 'and not before an earlier one');
+  await kit.answer({ kind: 'ready', lines: [77, 'words', 78] });
+  assert.deepEqual([asks(kit).action, asks(kit).mark], ['act', '受付しました']);
+  await kit.answer({ kind: 'done', reshaped: 0 }); // The page has not moved on yet.
+  const { id, sent, ...asked } = asks(kit);
+  assert.deepEqual(asked, { action: 'mark', mark: '受付しました', lines: [77, 78], row: 1, limit: 30000 });
+  await kit.answer({ kind: 'waiting', why: 'stale', lines: [78] });
+  assert.deepEqual(kit.last(), { kind: 'progress', step: 2, waiting: 'stale' });
+  assert.equal(kit.told('filled').length, 0);
+});
+
+test('a text that came is a success; one that did not, or was there before, needs a look', async () => {
+  for (const [found, expected] of [[{ kind: 'ready' }, { kind: 'filled', position: 1, changed: 0, success: true }],
+    [{ kind: 'stuck', why: 'mark' }, { kind: 'stopped', code: 'mark' }], [{ kind: 'stuck', why: 'stale' }, { kind: 'stopped', code: 'stale' }]]) {
+    const w = world(), kit = await ready(w, marked);
+    await kit.panel.say(start);
+    await go(kit, at('go'));
+    await w.move('https://a.invalid/hop'); // The answer of the click is lost; then one page more.
+    await w.pass(400);
+    assert.equal(asks(kit).action, 'mark');
+    await kit.answer({ kind: 'waiting', why: 'mark', lines: [] });
+    w.now += 12000;
+    await w.move('https://a.invalid/done');
+    await w.pass(400);
+    assert.deepEqual([asks(kit).action, asks(kit).limit, asks(kit).lines], ['mark', 17600, []]);
+    await kit.answer(found);
+    assert.deepEqual(kit.last(), expected.kind === 'filled' ? expected : { ...expected, position: 1, step: 2, done: 2, touched: true, unsure: false });
+    assert.deepEqual([acts(w), w.opened], [['first=x', 'go'], []], 'the click is sent once');
+  }
+  // Without a text it is as before.
+  const w = world(), kit = await ready(w);
+  await kit.panel.say(start);
+  await go(kit);
+  assert(!w.everyPage.some(page => page.sent.some(isMark)));
+  assert.deepEqual(kit.last(), { kind: 'filled', position: 1, changed: 0 });
+});
+
+test('while the text is waited for, the way back is neither pressed nor opened', async () => {
+  for (const how of ['button', 'open']) {
+    const w = world(), kit = await withReturn(w, marked);
+    await kit.begin(how === 'open' ? { how } : kit.home);
+    await go(kit, at('go'));
+    await w.move('https://a.invalid/done');
+    await w.pass(400);
+    for (let i = 0; i < 25; i++) { await kit.answer({ kind: 'waiting', why: 'mark', lines: [] }); await w.pass(1000); }
+    assert.deepEqual([asks(kit).action, pressed(w), w.opened], ['mark', 0, []]);
+    await kit.answer({ kind: 'ready' });
+    assert.equal(kit.last().success, true);
+  }
+});
+
+test('a row that needs a look is passed over only when asked to, only after something was done, and never done again', async () => {
+  const onward = { ...start, onward: true };
+  let w = world(), kit = await ready(w, marked);
+  await kit.panel.say(onward);
+  await go(kit, isMark);
+  await kit.answer({ kind: 'stuck', why: 'mark' });
+  assert.deepEqual(kit.last(), { kind: 'review', code: 'mark', position: 1, step: 2, done: 2, touched: true, unsure: false });
+  await kit.panel.say({ action: 'fill', position: 2 });
+  assert.equal(asks(kit).action, 'home', 'the first target is looked for before the next row');
+  await go(kit, isMark);
+  await kit.answer({ kind: 'ready' });
+  assert.deepEqual(acts(w), ['first=x', 'go', 'first=y', 'go']);
+  await kit.panel.say({ action: 'fill', position: 1 });
+  assert.deepEqual(kit.codes(), ['context'], 'a former position is refused');
+  // Nothing done yet, a stop, another site: the run ends.
+  for (const end of ['missing', 'halt', 'elsewhere']) {
+    w = world();
+    kit = await ready(w, marked);
+    await kit.panel.say(onward);
+    if (end === 'missing') await kit.answer({ kind: 'stuck', why: 'missing' });
+    else await go(kit, at('go'));
+    if (end === 'halt') await kit.panel.say({ action: 'halt' });
+    if (end === 'elsewhere') { await w.move('https://b.invalid/x'); await w.pass(1000); }
+    assert.equal(kit.told('stopped').length, 1, end);
+    assert.equal(kit.told('review').length, 0, end);
+  }
+});
+
+const typing = { ...plan, steps: [{ kind: 'input', column: 1 }, { kind: 'input', column: 3 }, { kind: 'click', target: '2' }] };
+test('a page loaded again by a field goes on only when what was typed is still there, and types nothing again', async () => {
+  for (const how of ['moved', 'leaving']) for (const kept of [true, false]) {
+    const w = world(), kit = await ready(w, typing);
+    await kit.panel.say(start);
+    await go(kit, at('last'));
+    if (how === 'leaving') await kit.answer({ kind: 'leaving' });
+    await w.move('https://a.invalid/p');
+    await w.pass(400);
+    const asked = asks(kit);
+    assert.deepEqual([asked.action, asked.must, asked.fields?.map(x => x.target.id + '=' + x.value)], ['held', 3, ['first=x', 'last=z']], how);
+    await kit.answer({ kind: 'waiting', why: 'reload' });
+    assert.deepEqual(kit.last(), { kind: 'progress', step: 2, waiting: 'reload' });
+    await kit.answer(kept ? { kind: 'ready' } : { kind: 'stuck', why: 'reload' });
+    if (kept) {
+      await go(kit);
+      assert.deepEqual([kit.last().kind, acts(w)], ['filled', ['first=x', 'last=z', 'go']]);
+    } else {
+      assert.deepEqual(kit.last(), { kind: 'stopped', code: 'reload', position: 1, step: 2, done: 1, touched: true, unsure: true });
+      assert.deepEqual(acts(w), ['first=x', 'last=z']);
+    }
+  }
+});
+
+test('a page that is loaded again a moment later is looked at before the next step; another site gets nothing', async () => {
+  const w = world(), kit = await ready(w, typing);
+  await kit.panel.say(start);
+  await go(kit, at('last', 'ready')); // The first field was answered already.
+  await w.move('https://a.invalid/p');
+  await w.pass(400);
+  assert.deepEqual([asks(kit).action, asks(kit).must, asks(kit).fields?.length], ['held', null, 1]);
+  await kit.answer({ kind: 'ready' });
+  assert.equal(asks(kit).action, 'ready');
+  await go(kit);
+  assert.deepEqual(acts(w), ['first=x', 'last=z', 'go']);
+  // Announced, but the page stayed: the same page is asked.
+  const y = world(), stays = await ready(y, typing);
+  await stays.panel.say(start);
+  await go(stays, at('first'));
+  await stays.answer({ kind: 'leaving' });
+  for (let i = 0; i < 12; i++) await y.pass(200);
+  assert.equal(asks(stays).action, 'held');
+  const x = world(), other = await ready(x, typing);
+  await other.panel.say(start);
+  await go(other, at('first'));
+  const pages = x.everyPage.length;
+  await x.move('https://b.invalid/login');
+  await x.pass(1000);
+  assert.deepEqual([other.told('stopped')[0].code, other.told('stopped')[0].unsure, x.everyPage.length], ['elsewhere', true, pages]);
 });

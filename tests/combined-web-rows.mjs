@@ -68,10 +68,10 @@ export async function verifyCombinedRows(scope) {
   await says('最初の対象が見つかりました');
   const rest = await run('最後まで実行');
   assert.match(rest, /／2件[^]*次の行への戻り方：印\d+：リンク「続けて登録」を押す/);
-  await says('最後の行まで終わりました。実行済み2件。');
+  await says('最後の行まで終わりました。実行済み（未確認）2件。');
   await page.waitForTimeout(1500);
   assert.deepEqual(names(), sent(['ROW-1', 'ROW-2', 'ROW-4', 'ROW-5']), 'each row is sent exactly once, in order');
-  assert.match((await act()).result, /全体：実行済み4・飛ばした1$/);
+  assert.match((await act()).result, /全体：実行済み（未確認）4・飛ばした1$/);
   console.log('COMBO_WEB_ROWS_PASS: input, send, result page, back by the link, row after row; each sent once, a bad one passed over');
 }
 
@@ -83,12 +83,12 @@ export async function verifyCombinedReopen(scope) {
   await act('click', 'webReturnOpen');
   await says('最初の対象が見つかりました');
   await run('最後まで実行');
-  await says('最後の行まで終わりました。実行済み2件。');
+  await says('最後の行まで終わりました。実行済み（未確認）2件。');
   await page.waitForTimeout(1500);
   assert.deepEqual(names(), sent(['OPEN-1', 'OPEN-2', 'OPEN-3']));
   // From the result page, with the way back known: the run goes back by itself. The row is stated to be done.
   const again = await tools(scope).prepare('1行だけ試す');
-  assert.match(again, /この行は実行済みです。[^]*開始すると、先に最初のページへ戻ります/);
+  assert.match(again, /この行は実行済み（未確認）です。[^]*開始すると、先に最初のページへ戻ります/);
   assert.equal(path(page), '/entry-done', 'not before the start');
   await act('click', 'webCancel');
   await says('中止しました');
@@ -119,7 +119,7 @@ export async function verifyCombinedManyRows(scope) {
   await choose(page, { index: 0, kind: 'fill', column: 'A' }, '#case', 1);
   await choose(page, { index: 1, kind: 'click' }, '#submit', 2);
   await run('最後まで実行');
-  await says('最後の行まで終わりました。実行済み25件。');
+  await says('最後の行まで終わりました。実行済み（未確認）25件。');
   await page.waitForTimeout(1000);
   const all = Array.from({ length: 25 }, (_, i) => 'STAY-' + (i + 1));
   assert.deepEqual(cases(), all, 'each of the 25 rows is sent exactly once, in order');
@@ -140,11 +140,133 @@ export async function verifyCombinedManyRows(scope) {
   assert.match(await table('add'), /25行/);
   await act('back');
   const shown = await prepare('最後まで実行');
-  assert.match(shown, /／1件\n[^]*25行目\n1列目: STAY-26[^]*実行済みのため飛ばす行：24件[^]*実行した後に値を変えた行：1件（1行目）/);
+  assert.match(shown, /／1件\n[^]*25行目\n1列目: STAY-26[^]*実行済み（未確認）のため飛ばす行：24件[^]*実行した後に値を変えた行：1件（1行目）/);
   await act('click', 'webStart');
-  await says('最後の行まで終わりました。実行済み1件。');
+  await says('最後の行まで終わりました。実行済み（未確認）1件。');
   await until(() => cases().length === 26, 'the added row was not sent');
   await page.waitForTimeout(500);
   assert.deepEqual(cases(), [...all, 'STAY-26']);
   console.log('COMBO_WEB_MANY_ROWS_PASS: 25 rows on a page that stays, each sent once; edits of the table never mix up what was run');
+}
+
+// ---- The text that tells a success, going on, saving, and a page loaded again (#51 B-2b) ----
+const inPanel = ({ view, panelUrl }, work, value) => view.evaluate(async ({ url, work, value }) => {
+  const side = chrome.extension.getViews().find(entry => entry !== window && entry.location.href === url);
+  const $ = id => side.document.getElementById(id);
+  if (work === 'save') {
+    const { createObjectURL } = side.URL;
+    let blob;
+    side.URL.createObjectURL = made => { blob = made; return createObjectURL.call(side.URL, made); };
+    try { $('webSave').click(); } finally { side.URL.createObjectURL = createObjectURL; }
+    return { bytes: Array.from(new Uint8Array(await blob.arrayBuffer())), note: $('webSaveNote').textContent };
+  }
+  const states = () => [...$('grid').querySelectorAll('th[data-row]')].map(cell => cell.querySelector('.web-state')?.textContent ?? '');
+  if (work === 'states') return { states: states(), sum: $('webTableResult').textContent, unsaved: $('webSaveNote').textContent,
+    question: $('confirm').open ? $('question').textContent : '' };
+  if (work === 'pages') {
+    const from = side.performance.now();
+    for (let i = 0; i < value; i++) { $('previous').click(); $('grid').getBoundingClientRect(); }
+    return { ms: side.performance.now() - from, states: states() };
+  }
+}, { url: panelUrl(), work, value });
+
+// The page stays and writes the same words again for each row, without taking them away first.
+export async function verifyCombinedMark(scope) {
+  const { page, act, choose, until, sendFixture } = scope, { says, run, prepare } = tools(scope);
+  const before = sendFixture.accepted().length, cases = () => sendFixture.accepted().slice(before);
+  await choose(page, { index: 0, kind: 'fill', column: 'A' }, '#case', 1);
+  await choose(page, { index: 1, kind: 'click' }, '#submit', 2);
+  await act('configure', { webMark: '受付' });
+  assert.match(await run('最後まで実行'), /成功の目印：「受付」/);
+  await says('3行目の手順2で止まりました：目印の文字は前から出ていたため'); // The site answered, but left the old words.
+  assert.deepEqual(cases(), ['M-1', 'M-2', 'OLD-3']);
+  assert.match((await act()).result, /全体：成功2・要確認1・未実行3$/);
+  console.log('COMBO_WEB_MARK_STAY_PASS: the same words written again count for each row; words that only stayed do not');
+
+  // The next row, and on after a row that needs a look.
+  const shown = await prepare('次の行から続ける');
+  assert.match(shown, /／3件\n[^]*4行目\n1列目: NG-4/);
+  assert.match(shown, /目印の文字は、今のページにも出ています/);
+  await act('configure', { webOnward: true });
+  await act('click', 'webStart');
+  await says('最後の行まで終わりました。成功2件・要確認1件。要確認の行：1件（4行目）。');
+  await page.waitForTimeout(1000);
+  assert.deepEqual(cases(), ['M-1', 'M-2', 'OLD-3', 'NG-4', 'M-5', 'M-6'], 'each row is sent exactly once, in order');
+  console.log('COMBO_WEB_ONWARD_PASS: on with the next row after a stop, and past a row without the text; nothing sent twice');
+
+  const { bytes, note } = await inPanel(scope, 'save'), text = new TextDecoder().decode(new Uint8Array(bytes));
+  assert.deepEqual(bytes.slice(0, 3), [0xef, 0xbb, 0xbf]);
+  const rows = text.split('\r\n');
+  assert.equal(rows[0], '行番号,結果,止まった手順,理由,時刻');
+  assert.deepEqual(rows.slice(1, -1).map(row => row.split(',').slice(0, 3).join()), ['1,成功,', '2,成功,', '3,要確認,2', '4,要確認,2', '5,成功,', '6,成功,']);
+  assert(rows.slice(1, -1).every(row => /,\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(row)));
+  assert.doesNotMatch(text, /M-|OLD-|NG-|依頼番号|「|http|invalid/);
+  assert.match(note, /保存を依頼しました/);
+  await act('click', 'webTable');
+  const table = await inPanel(scope, 'states');
+  assert.deepEqual(table.states, ['', '成功', '成功', '要確認', '要確認', '成功', '成功']);
+  assert.equal(table.sum, '全体：成功4・要確認2');
+  await act('back');
+  console.log('COMBO_WEB_RESULT_FILE_PASS: the file holds row, result, step, reason and time only; the table shows the results in words');
+}
+
+// The page moves on two seconds after the press; until then the old form can still be typed into.
+export async function verifyCombinedMarkMoves(scope) {
+  const { page, act, how } = scope, { says, names, run, back, setup } = tools(scope);
+  await setup();
+  await act('configure', { webMark: '受付しました' });
+  await run('1行だけ試す');
+  await says('目印の文字を確認しました');
+  assert.equal(path(page), '/slow-done');
+  if (how === 'open') await act('click', 'webReturnOpen');
+  else await back('a');
+  await says('最初の対象が見つかりました');
+  await run('最後まで実行');
+  await says('最後の行まで終わりました。成功2件。');
+  await page.waitForTimeout(2500);
+  assert.deepEqual(names(), ['SLOW-1', 'SLOW-2', 'SLOW-3'].map(row => '/slow-done ' + row), 'the way back must not take a send back');
+  assert.match((await act()).result, /全体：成功3$/);
+  console.log('COMBO_WEB_MARK_MOVE_PASS (' + how + '): a page that moves on late; the way back waits for the text, each row sent once');
+}
+
+// Choosing in the list sends the form to the same page at once.
+export async function verifyCombinedSelfReload(scope) {
+  const { page, act, until, sendFixture, site } = scope, { says, names, run, setup } = tools(scope);
+  await setup();
+  await run('1行だけ試す');
+  await says('次の行へ進みました');
+  assert.equal(path(page), '/entry-done');
+  assert.deepEqual(names(), ['/depend LOAD-1', '/entry-done LOAD-1']);
+  assert.match(sendFixture.posts().at(-1)[1], /kind=N/);
+  // This one forgets the name.
+  await page.goto(site + '/depend-lost');
+  await until(async () => (await act()).list.every(step => !step.includes('ありません')), 'the targets were not found again');
+  await run('1行だけ試す');
+  await says('2行目の手順2で止まりました：ページが読み込み直され、入力した値が残っていません');
+  await page.waitForTimeout(1000);
+  assert.deepEqual(names().slice(2), ['/depend-lost LOAD-2'], 'nothing is typed again and nothing is sent');
+  assert.equal(await page.locator('#name').inputValue(), '');
+  assert.match((await act()).result, /全体：実行済み（未確認）1・要確認1$/);
+  console.log('COMBO_WEB_SELF_RELOAD_PASS: goes on where the page kept the values, stops where it did not');
+}
+
+// 2000 rows, nearly all passed over at once.
+export async function verifyCombinedLongTable(scope) {
+  const { page, act, choose, until } = scope, { says, run } = tools(scope);
+  await choose(page, { index: 0, kind: 'fill', column: 'A' }, '#kind', 1);
+  await run('最後まで実行');
+  await says('最後の行まで終わりました。実行済み（未確認）2件・飛ばした1998件。');
+  await act('click', 'webTable');
+  const last = await inPanel(scope, 'states');
+  assert.equal(last.states.at(-1), '実行済み（未確認）');
+  assert.match(last.unsaved, /まだ保存していません/);
+  const { ms, states } = await inPanel(scope, 'pages', 100);
+  assert.deepEqual(states.filter(state => state !== '飛ばした'), []);
+  assert(ms < 5000, 'the table is slow with 2000 results: ' + ms);
+  // Another table: the results that were not saved are told in the question that is there already.
+  await act('csv', 'kind\nN\n');
+  await until(async () => (await inPanel(scope, 'states')).question.startsWith('保存していない実行結果は消えます。'), 'the loss was not told');
+  await act('back');
+  assert.match((await act()).result, /飛ばした1998$/, 'nothing changes before the answer');
+  console.log('COMBO_WEB_LONG_TABLE_PASS: 2000 rows with a result each; 100 pages of the table in ' + Math.round(ms) + ' ms');
 }

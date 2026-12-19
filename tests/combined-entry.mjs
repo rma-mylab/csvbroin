@@ -95,10 +95,11 @@ export async function verifyCombinedEntry({ context, origin }) {
     }
     await page.setViewportSize(narrow);
     // What is shown before the start and between rows, with everything it can hold.
-    const parts = ['webSheet', 'webPauseRow', 'webAgainRow', 'webReturn', 'webReturnPress', 'webReturnOpen', 'webReturnChange'];
+    const parts = ['webSaveRow', 'webMarkRow', 'webSheet', 'webPauseRow', 'webOnwardRow', 'webAgainRow', 'webReturn', 'webReturnPress', 'webReturnOpen', 'webReturnChange'];
     await page.evaluate(ids => {
       for (const id of ids) document.getElementById(id).hidden = false;
-      document.getElementById('webAgainText').textContent = '実行済み・要確認の行（2000件）も実行する。もう一度実行すると、二重に入力・送信されることがあります。';
+      document.getElementById('webAgainText').textContent = '成功・実行済み・要確認の行（2000件）も実行する。もう一度実行すると、二重に入力・送信されることがあります。';
+      document.getElementById('webSaveNote').textContent = '結果はまだ保存していません。パネルを閉じるか、別の表に替えると消えます。';
     }, parts);
     for (const id of parts) assert(await page.locator('#' + id).isVisible(), id);
     await fits(page, 'the confirmation and the way back');
@@ -107,6 +108,12 @@ export async function verifyCombinedEntry({ context, origin }) {
     assert(await page.locator('#webPane').isHidden());
     assert((await tabStops(page, demoOnly)).has('webBack'));
     await fits(page, 'table screen');
+    await page.evaluate(() => document.querySelectorAll('#grid th[data-row]').forEach(cell => {
+      const badge = document.createElement('span');
+      Object.assign(badge, { className: 'web-state', textContent: '実行済み（未確認）' }).dataset.state = 'done';
+      cell.append(badge);
+    }));
+    await fits(page, 'table screen with results');
     await button('手順に戻る').click();
     assert(await page.locator('#dataPane').isHidden() && await button('最後まで実行').isVisible());
     // Another kind of table over these steps: one question, by keyboard, within the narrow panel.

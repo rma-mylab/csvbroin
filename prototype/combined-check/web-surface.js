@@ -154,6 +154,7 @@
     s.job = null;
     s.targets = s.drawn = [];
     s.written.clear();
+    forgetMark(s);
   }
   // ---- Choosing a target ----
   function pointing(s, m) {
@@ -230,6 +231,7 @@
     s.checked = s.marksOff = false;
     s.written.clear();
     s.reshaped.clear();
+    forgetMark(s);
     releasePick(s);
     s.drawn = [];
     clearMarks(s);
@@ -299,14 +301,18 @@
     }
     if (bad.length === m.rows) return answer(s, m, 'refused', { code: 'value', ...bad[0] });
     s.checked = true;
-    answer(s, m, 'checked', { overwrite, later, blocked, ...(bad.length ? { bad } : {}), ...(away ? { away } : {}) });
+    answer(s, m, 'checked', { overwrite, later, blocked, ...(bad.length ? { bad } : {}), ...(away ? { away } : {}),
+      ...(m.mark && showsText(m.mark) ? { shown: true } : {}) });
   }
   // Lets queued page work run. Chrome runs the timers of a background tab at most once a
   // second, and chained ones (no task in between) only once a minute after a while.
-  async function rest(ms = 0) {
+  async function hop() {
     const { port1, port2 } = new MessageChannel();
     await new Promise(resolve => { port1.onmessage = resolve; port2.postMessage(0); });
     port1.close();
+  }
+  async function rest(ms = 0) {
+    await hop();
     await new Promise(resolve => setTimeout(resolve, ms));
   }
   // The page is about to be operated: no mark may remain, and none is drawn until the end.
@@ -324,15 +330,16 @@
     releasePick(s);
   }
   // Looks again and again until check finds nothing missing, or the limit is over. The time
-  // the page stood still (a dialog, a sleeping tab) does not count.
+  // the page stood still (a dialog, a sleeping tab) does not count. at, lines: for the worker.
   async function wait(s, m, every, check) {
     s.job = m.id;
     let spent = 0, told = -1000, last = performance.now();
     for (;;) {
-      const { why, final, at } = check(spent);
-      if (!why) return answer(s, m, 'ready', at ? { at } : {});
+      const { why, final, at, lines } = check(spent);
+      const extra = { ...(at ? { at } : {}), ...(lines ? { lines } : {}) };
+      if (!why) return answer(s, m, 'ready', extra);
       if (final || spent >= m.limit) return answer(s, m, 'stuck', { why });
-      if (spent - told >= 1000) { told = spent; answer(s, m, 'waiting', { why }); }
+      if (spent - told >= 1000) { told = spent; answer(s, m, 'waiting', { why, ...extra }); }
       await rest(every);
       if (s !== live || s.job !== m.id) return;
       const now = performance.now();
@@ -342,28 +349,107 @@
   }
   // ---- Text on the page ----
   const unread = ['INPUT', 'SELECT', 'TEXTAREA', 'OPTION', 'DATALIST', 'SCRIPT', 'STYLE', 'TEMPLATE', 'NOSCRIPT'];
-  // Whether the text is shown, white space aside. Never what a field holds. Text of separate
-  // blocks (two cells, two paragraphs) is never read as one.
-  function showsText(text) {
-    if (!document.body || !bareText(document.body.textContent).includes(text)) return false;
+  // What is shown of these nodes of one parent, white space aside. Never what a field holds.
+  // Text of separate blocks (two cells, two paragraphs) comes on separate lines.
+  function shownText(parent, nodes) {
     let all = '';
-    const read = node => {
-      for (const child of node.childNodes) {
-        if (child.nodeType === 3) {
-          const part = bareText(child.data);
-          if (part && node.checkVisibility({ opacityProperty: true, visibilityProperty: true, checkOpacity: true, checkVisibilityCSS: true })) all += part;
-        } else if (child.nodeType === 1 && !unread.includes(child.tagName.toUpperCase()) && !child.isContentEditable) {
-          const { display } = getComputedStyle(child);
-          if (display === 'none') continue;
-          const block = child.tagName !== 'BR' && !['inline', 'contents'].includes(display);
-          if (block) all += '\n';
-          read(child);
-          if (block) all += '\n';
-        }
+    for (const child of nodes) {
+      if (child.nodeType === 3) {
+        const part = bareText(child.data);
+        if (part && parent.checkVisibility({ opacityProperty: true, visibilityProperty: true, checkOpacity: true, checkVisibilityCSS: true })) all += part;
+      } else if (child.nodeType === 1 && !unread.includes(child.tagName.toUpperCase()) && !child.isContentEditable) {
+        const { display } = getComputedStyle(child);
+        if (display === 'none') continue;
+        const block = child.tagName !== 'BR' && !['inline', 'contents'].includes(display);
+        const inner = shownText(child, child.childNodes);
+        all += block ? '\n' + inner + '\n' : inner;
+      }
+    }
+    return all;
+  }
+  const linesWith = text => !document.body || !bareText(document.body.textContent).includes(text) ? [] :
+    shownText(document.body, document.body.childNodes).split('\n').filter(line => line.includes(text));
+  const showsText = text => linesWith(text).length > 0;
+  // ---- The text that tells a success ----
+  // It must be new for this row. Remembered from just before the last operation of the row:
+  // the lines that showed the text already. Only numbers made from them leave the page, so that
+  // the next page can compare too. New is a line that was not there, or not as often; or the
+  // text written again into this page. What only stayed, or cannot be told apart, is not new.
+  function numberOf(line) {
+    let a = 0xdeadbeef, b = 0x41c6ce57;
+    for (let i = 0; i < line.length; i++) {
+      const code = line.charCodeAt(i);
+      a = Math.imul(a ^ code, 2654435761);
+      b = Math.imul(b ^ code, 1597334677);
+    }
+    a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+    b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+    return 4294967296 * (2097151 & b) + (a >>> 0);
+  }
+  const markLines = text => linesWith(text).map(numberOf);
+  function forgetMark(s) {
+    s.mark?.observer.disconnect();
+    s.mark = null;
+  }
+  // lines: what showed the text before. armed: whether a text written again counts already.
+  function followMark(s, { row, mark: text }, lines, armed) {
+    forgetMark(s);
+    const mark = s.mark = { row, text, lines, armed, came: false, again: [] };
+    const take = records => {
+      for (const { type, target: at, addedNodes } of records) {
+        const parent = type === 'characterData' ? at.parentNode : at, nodes = type === 'characterData' ? [at] : Array.from(addedNodes);
+        if (parent?.nodeType === 1 && bareText(nodes.map(node => node.textContent ?? '').join('')).includes(text)) mark.again.push({ parent, nodes });
       }
     };
-    read(document.body);
-    return all.includes(text);
+    // Written again, and shown. It may still be on its way in.
+    const rewritten = () => {
+      mark.again = mark.again.filter(({ parent, nodes }) => parent.isConnected && nodes.every(node => node.parentNode === parent)).slice(-50);
+      return mark.again.some(({ parent, nodes }) => !parent.closest(unread.join()) && shownText(parent, nodes).includes(text));
+    };
+    mark.observer = new MutationObserver(records => {
+      if (!mark.armed || mark.came) return;
+      take(records);
+      mark.came = rewritten(); // A short message may be gone when the worker asks.
+    });
+    mark.observer.observe(document.documentElement, { childList: true, characterData: true, subtree: true });
+    mark.look = () => {
+      const left = mark.lines.slice(), stayed = [];
+      const now = markLines(text);
+      for (const line of now) {
+        const at = left.indexOf(line);
+        if (at < 0) mark.came = true;
+        else { left.splice(at, 1); stayed.push(line); }
+      }
+      mark.lines = stayed; // What went away counts as new when it comes back.
+      mark.came ||= mark.armed && rewritten();
+      return mark.came ? {} : { why: now.length ? 'stale' : 'mark', lines: mark.lines };
+    };
+    return mark;
+  }
+  function markWait(s, m) {
+    const mark = s.mark?.row === m.row && s.mark.text === m.mark ? s.mark : followMark(s, m, m.lines ?? markLines(m.mark), true);
+    return () => {
+      const found = mark.look();
+      if (!found.why) forgetMark(s);
+      return found;
+    };
+  }
+  // After the page was loaded again in the middle of a row: what was typed is still there.
+  // must: the field whose own command was cut off. Others may belong to the former page.
+  function heldWait(s, { fields, must }) {
+    let off = null;
+    return spent => {
+      const found = fields.map(field => ({ ...field, el: resolve(field.target).el }));
+      if (found.some(({ el, value }) => el && el.value !== value && unformatted(el.value) !== unformatted(value))) {
+        off ??= spent;
+        return { why: 'reload', final: spent - off >= 3000 };
+      }
+      off = null;
+      if (found.some(({ el, target }) => !el && target.mark === must)) return { why: 'reload' };
+      // From here on they are looked after like fields written on this page.
+      for (const { target, value } of found) s.written.set(target.mark, { target, value, before: value });
+      return {};
+    };
   }
   // "Until it is gone" first gives the text a moment to appear.
   function textWait({ mode, text }) {
@@ -412,6 +498,14 @@
     const { target, value } = m, { el, why } = hindrance(m);
     if (why) return answer(s, m, 'notyet');
     if (!intact(s)) return answer(s, m, 'reverted');
+    const mark = m.mark ? followMark(s, m, markLines(m.mark), false) : null;
+    // What the page does at once with the old message is no answer to what was sent.
+    const arm = async () => {
+      if (!mark) return;
+      await hop();
+      mark.look();
+      mark.armed = true;
+    };
     const reshapedBefore = s.reshaped.size;
     const done = () => answer(s, m, 'done', { reshaped: s.reshaped.size - reshapedBefore });
     if (target.role === 'scroll') {
@@ -428,6 +522,7 @@
       s.written.clear();
       try {
         el.click(); // Returns only after the user answered a dialog of the page.
+        await arm();
         await rest(50);
         if (leaving) await rest(500); // So that the next step is not done on the old page.
       } finally { watch.abort(); }
@@ -442,10 +537,11 @@
     // The page may have built the field again because of it.
     const now = resolve(target);
     if (now.el && !lost(now.el, entry)) now.el.dispatchEvent(new Event('change', { bubbles: true }));
+    await arm();
     // Let queued page effects run before any later field is touched.
     await rest(20);
     watch.abort();
-    if (leaving) return answer(s, m, 'failed'); // Nobody can tell whether the value arrived.
+    if (leaving) return answer(s, m, 'leaving'); // The next page tells whether the value arrived.
     for (let tries = 0; tries < 20 && resolve(target).why === 'missing'; tries++) await rest(50);
     if (s !== live || s.job !== m.id) return;
     const after = resolve(target).el;
@@ -460,7 +556,7 @@
     // The worker keeps one session per tab. A newer connection replaces one it gave up.
     if (live) dispose(live);
     const s = { port, life: new AbortController(), targets: [], drawn: [], missing: null, choice: null, checked: false,
-      marksOff: false, job: null, row: null, written: new Map(), reshaped: new Set(), timer: 0 };
+      marksOff: false, job: null, row: null, written: new Map(), reshaped: new Set(), mark: null, timer: 0 };
     live = s;
     port.onDisconnect.addListener(() => { void chrome.runtime.lastError; dispose(s); });
     // Only another document ends this one. A change of the URL inside it does not.
@@ -479,9 +575,14 @@
           case 'select': return pointing(s, m);
           case 'cancel-pick': s.choice = null; return releasePick(s);
           case 'check': return check(s, m);
-          case 'ready': operate(s, m); return void wait(s, m, 100, () => hindrance(m)).catch(failed);
+          case 'ready': operate(s, m); return void wait(s, m, 100, () => {
+            const { why, final } = hindrance(m);
+            return why ? { why, final } : m.mark ? { lines: markLines(m.mark) } : {};
+          }).catch(failed);
           case 'home': operate(s, m); return void wait(s, m, 100, homeWait(m)).catch(failed);
           case 'watch': operate(s, m); return void wait(s, m, 200, textWait(m)).catch(failed);
+          case 'mark': operate(s, m); return void wait(s, m, 200, markWait(s, m)).catch(failed);
+          case 'held': operate(s, m); return void wait(s, m, 100, heldWait(s, m)).catch(failed);
           case 'act': operate(s, m); return void act(s, m).catch(failed);
           case 'reset': return reset(s);
           default: throw Error('command');

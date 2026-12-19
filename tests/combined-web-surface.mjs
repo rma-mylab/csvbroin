@@ -37,6 +37,13 @@ class Node {
   closest() { return null; }
   matches() { return false; }
 }
+// Told by the tests what changed in the page.
+const watchers = new Set();
+class MutationObserver {
+  constructor(fn) { this.fn = fn; }
+  observe() { watchers.add(this); }
+  disconnect() { watchers.delete(this); }
+}
 // Text-like fields keep their value behind a prototype accessor, as in a browser.
 class Field extends Node {
   constructor(tagName, type, attrs = {}, rect) {
@@ -84,7 +91,7 @@ const marksOnPage = () => html.children.filter(node => node.hasAttribute('data-c
 const sandbox = {
   document, location: { href: 'https://a.invalid/p', origin: 'https://a.invalid' }, innerWidth: 800, innerHeight: 600,
   HTMLElement: Node, HTMLInputElement, HTMLTextAreaElement, HTMLSelectElement, getComputedStyle: el => ({ visibility: 'visible', display: 'block', opacity: '1', ...el.computed }),
-  CSS: { escape: x => x }, performance, crypto, setTimeout, clearTimeout, MessageChannel, Event, Error, AbortController, URL,
+  CSS: { escape: x => x }, MutationObserver, performance, crypto, setTimeout, clearTimeout, MessageChannel, Event, Error, AbortController, URL,
   requestAnimationFrame: fn => frames.push(fn), cancelAnimationFrame: id => { frames[id - 1] = null; },
   chrome: { runtime: { id: 'ext', onConnect: { addListener: fn => { onConnect = fn; } } } },
   addEventListener: (type, fn, options) => { (listeners[type] ??= []).push({ fn, signal: options?.signal }); },
@@ -387,10 +394,10 @@ test('an element that was built again is found by its id or name, also with anot
   }
 });
 
-test('typing that moves the page on is never reported as done', async () => {
+test('typing that moves the page on is never reported as done; the next page has to tell', async () => {
   const first = input('first'), second = input('second'), port = fields(first, second);
   first.effect = type => { if (type === 'change') fire('navigate', { destination: { sameDocument: false } }); };
-  assert.equal((await run(port, 'a', 'b')).kind, 'failed');
+  assert.equal((await run(port, 'a', 'b')).kind, 'leaving');
   assert.equal(second.value, '');
   first.effect = type => { if (type === 'change') fire('navigate', { destination: { sameDocument: true } }); };
   assert.equal((await run(port, 'a', 'b')).kind, 'filled');
@@ -736,5 +743,123 @@ test('until it appears, until it is gone: the second gives the text a moment to 
   const from = performance.now();
   assert.equal((await watch('vanish', 5000)).kind, 'ready', 'it never appears');
   assert(performance.now() - from >= 750);
+  close(port);
+});
+
+// ---- The text that tells a success (#51 B-2b) ----
+// A block of the page. write: the page puts this text in it, in one go, as textContent = does.
+function block(text) {
+  const node = box('P', 'block');
+  node.isConnected = true;
+  const fill = next => { node.nodes = next ? [{ ...textNode(next), textContent: next, parentNode: node }] : []; };
+  node.write = next => {
+    fill(next);
+    document.body.textContent = allText(document.body);
+    for (const { fn } of [...watchers]) fn([{ type: 'childList', target: node, addedNodes: node.nodes }]);
+  };
+  fill(text);
+  return node;
+}
+// Presses the button, then waits for the text as the worker does.
+async function send(port, button, work = () => {}, { row = 1, limit = 400 } = {}) {
+  const step = { target: port.targets.get(1), mark: '受付しました', row };
+  const before = await port.ask('ready', step);
+  button.pressed = work;
+  assert.equal((await port.ask('act', step)).kind, 'done');
+  return port.ask('mark', { mark: '受付しました', lines: before.lines, row, limit });
+}
+function sender(...nodes) {
+  const button = new Button('登録', { id: 'go' });
+  onPage = [button];
+  pageText(...nodes);
+  const port = connect();
+  port.choose(1, 'click', button);
+  return { port, button };
+}
+const came = { kind: 'ready' }, no = why => ({ kind: 'stuck', why });
+
+test('on a page that stays, the message counts when it comes, at once or later, and when it is written again', async () => {
+  const message = block(''), { port, button } = sender(message);
+  assert.deepEqual(await send(port, button), no('mark'), 'it never comes');
+  assert.deepEqual(await send(port, button, () => message.write('受付 しました')), came, 'at once');
+  const later = (text, ms = 100) => () => setTimeout(() => message.write(text), ms);
+  assert.deepEqual(await send(port, button, later('受付しました'), { row: 2, limit: 3000 }), came, 'the same words again for the next row');
+  assert.deepEqual(await send(port, button, later('受付しました 番号 3'), { row: 3, limit: 3000 }), came, 'a new line with it');
+  assert.deepEqual(await send(port, button, () => { message.write(''); later('受付しました 番号 3')(); }, { row: 4, limit: 3000 }), came, 'taken away, then shown again');
+  // Gone again before anybody asked.
+  message.write('');
+  assert.deepEqual(await send(port, button, () => { setTimeout(() => message.write('受付しました'), 20); setTimeout(() => message.write(''), 40); }, { row: 5 }), came);
+  close(port);
+  assert.equal(watchers.size, 0);
+});
+
+test('what only stayed from the row before never counts', async () => {
+  const message = block('受付しました'), clock = block('10:00'), { port, button } = sender(message, clock);
+  assert.deepEqual(await send(port, button), no('stale'));
+  assert.deepEqual(await send(port, button, () => setTimeout(() => clock.write('10:01'), 50)), no('stale'), 'something else changed');
+  assert.deepEqual(await send(port, button, () => message.write('受付しました')), no('stale'), 'drawn again by the press itself, before any answer');
+  assert.deepEqual(await send(port, button, () => setTimeout(() => message.write('受付できません'), 50)), no('mark'));
+  message.write('受付しました');
+  const hidden = block('');
+  hidden.unseen = true;
+  document.body.nodes.push(hidden);
+  assert.deepEqual(await send(port, button, () => setTimeout(() => hidden.write('受付しました'), 50)), no('stale'), 'written where nobody sees it');
+  close(port);
+});
+
+test('on the page that follows, a message that was not there before counts; the same as before does not', async () => {
+  const { port, button } = sender(block('受付しました'));
+  const { lines } = await port.ask('ready', { target: port.targets.get(1), mark: '受付しました' });
+  assert.deepEqual([lines.length, Number.isSafeInteger(lines[0])], [1, true], 'only a number is told, not the text');
+  close(port);
+  const next = async (former, ...nodes) => {
+    const other = connect({ marks: false });
+    pageText(...nodes);
+    const found = await other.ask('mark', { mark: '受付しました', lines: former, limit: 250 });
+    close(other);
+    return found;
+  };
+  assert.deepEqual(await next([], block('受付しました')), came);
+  assert.deepEqual(await next(lines, block('受付しました')), no('stale'), 'a page that shows the old message with an error');
+  assert.deepEqual(await next(lines, block('受付しました'), block('受付しました')), came, 'one more in the list');
+  assert.deepEqual(await next(lines, block('番号 2 受付しました')), came);
+  assert.deepEqual(await next(lines, block('入力に誤りがあります')), no('mark'));
+  // A page in between without the message is told to the worker.
+  const between = connect({ marks: false });
+  pageText(block('処理中'));
+  await between.ask('mark', { mark: '受付しました', lines, limit: 50 });
+  assert.deepEqual(between.sent.find(x => x.kind === 'waiting').lines, []);
+  close(between);
+  assert(!JSON.stringify(between.sent).includes('受付'));
+  assert.equal(button.clicks, 0);
+});
+
+test('the check before the run tells whether the text is on the page already', () => {
+  const { port } = sender(block('受付しました'));
+  const ask = mark => { port.say({ action: 'check', id: ++port.id, rows: 1, mark, steps: [{ target: port.targets.get(1) }] }); return port.last().shown; };
+  assert.deepEqual([ask('受付しました'), ask('完了'), ask(undefined)], [true, undefined, undefined]);
+  close(port);
+});
+
+// ---- A page that was loaded again in the middle of a row ----
+test('after the page was loaded again the typed values must still be there; they are only read', async () => {
+  const first = input('first'), second = input('second'), port = fields(first, second);
+  const typed = [1, 2].map(mark => ({ target: port.targets.get(mark), value: ['1,200', 'S'][mark - 1] }));
+  const held = (extra = {}) => port.ask('held', { fields: typed, must: 2, limit: 200, ...extra });
+  first.current = '1200';
+  second.current = 'S';
+  assert.deepEqual(await held(), came, 'only written differently');
+  first.current = ''; // Emptied later: what is kept is still looked after.
+  assert.equal((await port.ask('act', { target: port.targets.get(2), value: 'S' })).kind, 'reverted');
+  assert.deepEqual(await held(), no('reload'));
+  first.current = '1200';
+  onPage = [second];
+  assert.deepEqual(await held(), came, 'a field of the former page is not asked for');
+  onPage = [first];
+  assert.deepEqual(await held(), no('reload'), 'the field that caused it must be there');
+  assert.deepEqual(await held({ must: null }), came);
+  setTimeout(() => { onPage = [first, second]; }, 150);
+  assert.deepEqual(await held({ limit: 5000 }), came, 'it may come late');
+  assert.deepEqual([first.events, second.events], [[], []], 'nothing is typed or told to the page');
   close(port);
 });

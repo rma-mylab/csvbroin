@@ -1,8 +1,8 @@
-import { focusWebDataCell, scenarioTableView, setWebReplace, webMoveRow, webRowIds, webRowInfo, webRunRows, webShowRow } from './data.mjs';
+import { focusWebDataCell, scenarioTableView, setWebNote, setWebReplace, webMoveRow, webRowIds, webRowInfo, webRunRows, webShowRow } from './data.mjs';
 import { compareTables } from './web-reload.mjs';
 import { locateWebPreflightIssue, webCellReturnPosition } from './web-preflight.mjs';
-import { waitProblem } from './web-workflow.mjs';
-import { createRowResults } from './web-results.mjs';
+import { bareText, waitProblem } from './web-workflow.mjs';
+import { createRowResults, resultsFile } from './web-results.mjs';
 import { acceptTargetName, acceptTargetShape, targetNameAllowed } from './web-target-name.mjs';
 
 const $ = id => document.getElementById(id);
@@ -31,7 +31,11 @@ const reasons = Object.freeze({
   reverted: '入力した欄が、空になったか、元の値に戻ったか、なくなりました',
   elsewhere: '別のサイトへ移動しました。元のサイトへ戻ると続けて使えます',
   loading: 'ページの読み込みが60秒以内に終わりませんでした',
-  unknown: '入力の途中でページが移動したか、応答が途切れました',
+  text: '待っていた文字の条件になりませんでした',
+  mark: '目印の文字が出ませんでした',
+  stale: '目印の文字は前から出ていたため、この行で出たものか見分けられません',
+  reload: 'ページが読み込み直され、入力した値が残っていません',
+  unknown: '入力の途中で応答が途切れました',
   context: 'タブ・パネル・接続が変わりました',
   cancel: '中止しました',
 });
@@ -41,6 +45,9 @@ const waits = Object.freeze({
   changed: 'ボタンの文字などが、選んだときと同じになるのを待っています。',
   blocked: '対象が操作できるようになるのを待っています。',
   value: '選択肢が出るのを待っています。',
+  mark: '目印の文字が出るのを待っています。',
+  stale: '目印の文字が新しく出るのを待っています。',
+  reload: 'ページが読み込み直されたため、入力した値が残っているか確かめています。',
   load: 'ページの読み込みを待っています。',
   page: 'ページの応答を待っています。確認の画面が出ていれば、答えてください。',
 });
@@ -102,6 +109,10 @@ const returnId='web-return';
 // What came of each row, and the row that ended on the way: { id, mode }. In memory only.
 const results=createRowResults();
 let halted=null;
+// Whether there are results that were not saved as a file yet.
+let unsaved=false;
+const noteResult=(id,result)=>{ results.record(id,result); unsaved=true; };
+const maxReviews=3; // In a row.
 const again='もう一度実行すると、二重に入力・送信されることがあります。';
 let live=null, nextSlot=1, preflightProblem=null, pickFeedback=null;
 // Steps shown in the workflow list. Their targets live only in live.entries.
@@ -144,7 +155,7 @@ function lock(on) {
   locked = on;
   for (const tab of tabs) tab.disabled = on;
 }
-const names = Object.freeze({ done:'実行済み', skipped:'飛ばした', review:'要確認', pending:'未実行' });
+const names = Object.freeze({ success:'成功', done:'実行済み（未確認）', skipped:'飛ばした', review:'要確認', pending:'未実行' });
 const clock = at => new Date(at).toLocaleTimeString('ja-JP', { hour:'2-digit', minute:'2-digit' });
 // The rows that are gone take their results with them. The row in view, then all of them.
 function showResults(info) {
@@ -152,6 +163,48 @@ function showResults(info) {
   const ids=webRowIds(), own=info && results.get(info.id), sum=results.count(ids);
   return (own ? 'この行：'+names[own.state]+(own.step || own.code ? '（'+[own.step ? stepName(own.step) : '', reasons[own.code] ?? ''].filter(Boolean).join('・')+'）' : '')+
     ' '+clock(own.at)+'｜' : '')+'全体：'+Object.entries(names).filter(([key])=>sum[key]).map(([key,text])=>text+sum[key]).join('・');
+}
+// The rows of the table that are on screen, each with its result in words. No more than one
+// page of them exists at a time, whatever the length of the table.
+function paintRows(ids) {
+  const shown=results.size() ? new Set(ids) : null;
+  for (const cell of $('grid').querySelectorAll('th[data-row]')) {
+    const id=Number(cell.dataset.row), state=shown?.has(id) ? results.get(id)?.state ?? 'pending' : null;
+    let badge=cell.querySelector('.web-state');
+    if (!state) { badge?.remove(); continue; }
+    if (!badge) {
+      badge=document.createElement('span');
+      badge.className='web-state';
+      cell.append(badge);
+    }
+    badge.dataset.state=state;
+    badge.textContent=names[state];
+  }
+}
+// Whether the results would be lost. It cannot be asked when the panel is closed.
+const lossNote = () => unsaved && results.size() ? '保存していない実行結果は消えます。\n' : '';
+function showSave(busy) {
+  $('webSaveRow').hidden=busy || !results.size();
+  $('webSave').disabled=busy;
+  $('webSaveNote').textContent=unsaved ? '結果はまだ保存していません。パネルを閉じるか、別の表に替えると消えます。' :
+    '結果の保存を依頼しました。ダウンロードの完了を確認してください。';
+}
+function saveResults() {
+  if (!results.size() || (live && live.stage!=='mapping')) return;
+  let url;
+  try {
+    const link=document.createElement('a');
+    url=URL.createObjectURL(new Blob([resultsFile(webRowIds(),results.get,names,reasons)],{type:'text/csv;charset=utf-8'}));
+    link.href=url;
+    link.download='csvbroin-results.csv';
+    link.click();
+    setTimeout(()=>URL.revokeObjectURL(url),30000);
+    unsaved=false;
+    state();
+  } catch {
+    if (url) URL.revokeObjectURL(url);
+    say('結果の保存を始められませんでした。Chromeのダウンロードの設定を確認してください。');
+  }
 }
 // The top of the screen: which data row is used.
 function showRow(busy) {
@@ -161,7 +214,11 @@ function showRow(busy) {
     if (results.size()) results.keep(webRowIds());
     if (halted && halted.id!==info?.id) halted=null; // Another row was chosen.
   }
+  if (!results.size()) unsaved=false;
   $('webRowResult').textContent = showResults(info);
+  $('webTableResult').textContent = results.size() ? $('webRowResult').textContent.split('｜').at(-1) : '';
+  paintRows(results.size() ? webRowIds() : []);
+  showSave(busy);
   $('webRowValues').textContent = info ? info.values.join('／') : '';
   $('webRowLabel').textContent = !info ? '' : info.row < 1 ? '見出し行' : info.row + '行目／' + info.rows + '行';
   $('webRowPrev').disabled = busy || !info || info.row <= 1;
@@ -185,7 +242,7 @@ function nextPlace(s, from, note) {
 }
 function skip(s, row, step) {
   ++s.sum.skipped;
-  if (row.id!==null && !results.settled(row.id)) results.record(row.id,{state:'skipped',step,code:'value',at:Date.now(),revision:row.revision});
+  if (row.id!==null && !results.settled(row.id)) noteResult(row.id,{state:'skipped',step,code:'value',at:Date.now(),revision:row.revision});
 }
 // What is about to happen, for the user to look at before the start.
 function preview(s) {
@@ -197,12 +254,14 @@ function preview(s) {
   const inState=state=>left.filter(x=>results.get(x.id).state===state);
   return '対象: '+s.origin+'／'+(all ? s.rows.length-bad.length-left.length : 1)+'件\n'+
     s.plan.map(x=>x.kind==='wait' ? '待機'+waitText(x) : targetText(s.entries.find(y=>y.map===(x.column ?? x.target)))).join(' → ')+'\n'+
+    (s.mark ? '成功の目印：「'+s.mark+'」（最後の手順の後、最大30秒待ちます）\n' : '')+
     (!row ? '実行する行がありません。' : (all ? row.number+'行目\n' : '')+
       row.cells.map(([col,value])=>(cols.indexOf(col)+1)+'列目: '+(value||'（空欄）')).join('\n'))+
-    (stage!=='ready' ? '' : group('値が欄に合わないため飛ばす行：',bad)+group('実行済みのため飛ばす行：',inState('done'))+
+    (stage!=='ready' ? '' : group('値が欄に合わないため飛ばす行：',bad)+group('成功のため飛ばす行：',inState('success'))+group('実行済み（未確認）のため飛ばす行：',inState('done'))+
       group('要確認のため飛ばす行：',inState('review'))+
       group('実行した後に値を変えた行：',s.rows.filter(x=>results.settled(x.id) && results.get(x.id).revision!==x.revision))+
-      (['done','review'].includes(own?.state) ? '\nこの行は'+names[own.state]+'です。'+again : '')+
+      (own && results.settled(row.id) ? '\nこの行は'+names[own.state]+'です。'+again : '')+
+      (s.shown ? '\n目印の文字は、今のページにも出ています。最後の手順の後に新しく出たときだけ「成功」にします。' : '')+
       (s.home && all ? '\n次の行への戻り方：'+homeText(s) : '')+(s.away ? '\n開始すると、先に最初のページへ戻ります（'+homeText(s)+'）。' : '')+
       places('\nあとのページで探す対象：', s.later)+places('\nまだ操作できない対象（使えるまで待ちます）：', s.blocked)+
       (s.overwrite ? '\nすでに値が入っている欄が'+s.overwrite+'件あります。上書きします。' : ''));
@@ -266,7 +325,10 @@ function state() {
   const settled = stage === 'ready' && s.mode === 'all' ? s.rows.filter(row => row.id !== s.force && results.settled(row.id)).length : 0;
   $('webPauseRow').hidden = stage !== 'ready' || s.mode !== 'all';
   $('webAgainRow').hidden = !settled;
-  $('webAgainText').textContent = settled ? '実行済み・要確認の行（'+settled+'件）も実行する。'+again : '';
+  $('webOnwardRow').hidden = $('webPauseRow').hidden;
+  $('webMarkRow').hidden = !listedSteps.length;
+  $('webMark').disabled = Boolean(s && stage !== 'mapping');
+  $('webAgainText').textContent = settled ? '成功・実行済み・要確認の行（'+settled+'件）も実行する。'+again : '';
   showReturn(s);
   // What is to be confirmed, or what was found wrong, is brought into view.
   if (stage === 'ready' && shownStage !== 'ready') $('webSheet').scrollIntoView?.({ block: 'nearest' });
@@ -304,6 +366,12 @@ function read(s, message) {
     return state();
   }
   if (message?.kind === 'stopped' && inFlight(s)) return stopped(s, message);
+  if (message?.kind === 'review' && inFlight(s) && message.position === s.position) {
+    const { id, revision, number }=s.rows[s.position-1];
+    noteResult(id,{state:'review',step:message.step,code:codeOf(message.code),at:Date.now(),revision});
+    reviewed(s,number);
+    return goOn(s,number+'行目は「要確認」です（'+stepName(message.step)+'：'+reasonOf(s,message)+'）。');
+  }
   if (message?.kind === 'skipped' && inFlight(s) && message.position === s.position) {
     const row=s.rows[s.position-1];
     skip(s,row,message.step);
@@ -370,24 +438,42 @@ function read(s, message) {
     s.later = message.later ?? []; s.blocked = message.blocked ?? [];
     s.bad = new Map((message.bad ?? []).map(x=>[x.position,x.step]));
     s.away = message.away === true;
+    s.shown = message.shown === true;
     say('対象・行・値を確認し、よければ「開始」を押してください。');
   } else if (message?.kind === 'filled' && inFlight(s) && s.position === message.position) {
     const row=s.rows[s.position-1];
-    if (row.id!==null) results.record(row.id,{state:'done',at:Date.now(),revision:row.revision});
+    const success=Boolean(s.mark) && message.success===true;
+    if (row.id!==null) noteResult(row.id,{state:success ? 'success' : 'done',at:Date.now(),revision:row.revision});
     s.ran=true;
-    ++s.sum.done;
+    s.streak=0;
+    ++s.sum[success ? 'success' : 'done'];
     if (Number.isSafeInteger(message.changed) && message.changed>0) s.sum.reshaped+=message.changed;
     return goOn(s);
   } else return finish(inFlight(s) ? 'unknown' : 'context');
   state();
 }
-// A row is over: the next one, a pause before it, or the end.
-function goOn(s) {
+const codeOf = code => Object.hasOwn(reasons,code) ? code : 'unknown';
+// Why a row ended, in words. A wait step tells its text; in the results it is a fixed word.
+function reasonOf(s, { code, step }) {
+  const op=s.plan[step-1];
+  return code==='text' && op?.kind==='wait' ?
+    '「'+op.text+'」が、'+op.seconds+'秒以内に'+(op.mode==='appear' ? '出ません' : '消えません')+'でした' : reasons[codeOf(code)];
+}
+function reviewed(s, number) {
+  ++s.sum.review;
+  ++s.streak;
+  s.ran=true;
+  s.reviews.push({number});
+}
+const sumText = ({ sum }) => Object.entries(names).filter(([key])=>sum[key]).map(([key,text])=>text+sum[key]+'件').join('・')+'。';
+const reviewText = s => s.reviews.length ? '要確認の行：'+rowList(s.reviews)+'。自動ではやり直しません。ページを確認してください。' : '';
+// A row is over: the next one, a pause before it, or the end. text: if it needs a look.
+function goOn(s, text='') {
   const clicked=s.plan.some(x=>x.kind==='click'), stopping=s.stage==='stopping';
   const next=s.mode==='all' ? nextPlace(s,s.position+1,!stopping) : 0;
-  const { done, skipped, reshaped }=s.sum;
+  const { done, success, reshaped }=s.sum;
   const changed=reshaped ? reshaped+'件の欄は、ページ側で値の表示が変わりました。内容を確認してください。' : '';
-  const sum='実行済み'+done+'件'+(skipped ? '・飛ばした'+skipped+'件' : '')+'。';
+  const sum=sumText(s)+reviewText(s);
   if (next && stopping) {
     webShowRow(s.rows[next-1].id);
     return backToSettings(s,'中止しました。残りの行は入力していません。'+sum+changed+'選んだ対象は残っています。');
@@ -397,7 +483,7 @@ function goOn(s) {
     s.position=next;
     s.stage='next';
     webShowRow(s.rows[next-1].id);
-    say('この行を実行しました。'+changed+'続ける場合は「次の行へ」を押してください。');
+    say((text || 'この行を実行しました。')+changed+'続ける場合は「次の行へ」を押してください。');
     return state();
   }
   // The row in view is done: show the next one, so that it is not sent twice.
@@ -407,7 +493,7 @@ function goOn(s) {
     if (info && info.row>=info.rows) end='最後の行まで終わりました。';
     else if (webMoveRow(1)) end='次の行へ進みました。';
   }
-  backToSettings(s,(!done ? '' : clicked ? 'クリックまで実行しました。ページで結果を確認してください。同じ行は自動で再送しません。' :
+  backToSettings(s,(!done ? success ? '目印の文字を確認しました。' : '' : clicked ? 'クリックまで実行しました。ページで結果を確認してください。同じ行は自動で再送しません。' :
     s.advanced ? '指定した操作が終了しました。' : '指定した各行を転記しました。送信や登録はしていません。')+changed+end+' 選んだ対象は残っています。');
 }
 // The row that was under way ended before its last step.
@@ -415,7 +501,7 @@ function ended(s, result) {
   const row=s.rows[s.position-1];
   if (!row || row.id===null) return;
   // What was done before does not count as undone.
-  if (result.state==='review' || !results.settled(row.id)) results.record(row.id,{...result,at:Date.now(),revision:row.revision});
+  if (result.state==='review' || !results.settled(row.id)) noteResult(row.id,{...result,at:Date.now(),revision:row.revision});
   halted={id:row.id,mode:s.mode};
 }
 // Whether the starting site is shown, and which targets are not on the page now.
@@ -454,15 +540,20 @@ function stopped(s, { code, step, done, touched, unsure }) {
       'この行には何も入力していません。選んだ対象は残っています。'+(homeProblems[code] ? '次の行への戻り方を選ぶと、この行から続けられます。' : ''));
     return state();
   }
-  const op=s.plan[step-1], reason=code==='text' && op?.kind==='wait' ?
-    '「'+op.text+'」が、'+op.seconds+'秒以内に'+(op.mode==='appear' ? '出ません' : '消えません')+'でした' : reasons[code] ?? reasons.unknown;
+  const reason=reasonOf(s,{code,step}), review=touched || unsure;
+  // With "go on to the next row" the rows before may need a look too.
+  let others='';
+  if (s.onward && id!==null) {
+    if (review) reviewed(s,row);
+    others=(s.streak>=maxReviews ? '要確認が'+maxReviews+'行続いたため、止まりました。' : '')+'ここまで：'+sumText(s)+(s.reviews.length>1 ? '要確認の行：'+rowList(s.reviews)+'。' : '');
+  }
   const where=(id!==null ? row+'行目の' : '')+stepName(step);
-  ended(s,{state:touched || unsure ? 'review' : 'pending',step,code:Object.hasOwn(reasons,code) || code==='text' ? code : 'unknown'});
+  ended(s,{state:review ? 'review' : 'pending',step,code:codeOf(code)});
   toSettings(s);
   say((byUser ? where+'で中止しました。' : where+'で止まりました：'+reason+'。')+
     (unsure ? stepName(step)+'の結果は確認できません。' : '')+(done ? stepName(done)+'まで終わっています。' : '')+
     (touched ? '自動ではやり直しません。ページを確認してください。' :
-      '何も入力していません。')+'選んだ対象は残っています。');
+      '何も入力していません。')+others+'選んだ対象は残っています。');
   state();
 }
 // After a stop: goes on with the next row, or does this one again. It is checked and shown
@@ -541,9 +632,9 @@ function review(steps, mode='one', force=null){
   try { rows=inputs.length?webRunRows(mode==='all'):[{number:1,id:null,revision:0,values:[],columns:[]}]; }
   catch { return refuse('データ行と列を確認してください。'); }
   const back=s.home==='button' ? returnEntry(s) : null;
-  $('webAgain').checked=false;
+  $('webAgain').checked=$('webOnward').checked=false;
   reviewNotice=''; pickFeedback=null; preflightProblem=null;
-  Object.assign(s,{result:null,homeFailed:false,mode:inputs.length?mode:'one',force,bad:new Map(),away:false,sum:{done:0,skipped:0,reshaped:0},entries:back?[...updated,back]:updated,advanced:inputs.length!==steps.length,generation:scenarioTableView()?.generation,
+  Object.assign(s,{result:null,homeFailed:false,mode:inputs.length?mode:'one',force,bad:new Map(),away:false,sum:{success:0,done:0,skipped:0,review:0,reshaped:0},mark:bareText($('webMark').value) ? $('webMark').value.trim() : '',shown:false,onward:false,streak:0,reviews:[],entries:back?[...updated,back]:updated,advanced:inputs.length!==steps.length,generation:scenarioTableView()?.generation,
     plan:steps.map(step=>{
       if (step.kind==='wait') return { kind:'wait', mode:step.mode, text:step.text, seconds:step.seconds };
       const x=updated.find(y=>y.id===step.id);
@@ -555,7 +646,7 @@ function review(steps, mode='one', force=null){
   // Targets of deleted steps leave the page first, marks included.
   post(s,{action:'keep',keep:keepSet(s)});
   if (live!==s) return;
-  post(s,{action:'workflow',rows:s.rows.map(row=>row.cells),steps:s.plan,...(s.home?{home:homeOf(s,s.home)}:{})});
+  post(s,{action:'workflow',rows:s.rows.map(row=>row.cells),steps:s.plan,...(s.home?{home:homeOf(s,s.home)}:{}),...(s.mark?{mark:s.mark}:{})});
 }
 // Drops what was checked, not what was chosen.
 function toSettings(s) {
@@ -656,6 +747,7 @@ function dropAll(install) {
   install();
   const text='手順と、選んだ対象をすべて消しました。';
   listedSteps=[]; marks.clear(); nextMark=1;
+  $('webMark').value='';
   preflightProblem=null; reviewNotice=''; pickFeedback=null;
   listEdit={clearSteps:true};
   if (live) return finish('cancel',text);
@@ -676,15 +768,16 @@ function askReplace(text, keep, clear) {
 // table has changes that are not saved. ask: the data screen's own question.
 function replaceTable({ values, header, edited, install, ask }) {
   if (live && live.stage!=='mapping') return say('対象の選択中や実行中は、表を入れ替えられません。');
-  if (!listedSteps.length) return edited ? ask(install) : install();
+  const lost=lossNote(), confirm=edited || lost;
+  if (!listedSteps.length) return confirm ? ask(install) : install();
   const former=scenarioTableView();
   const { same, map }=compareTables(former,values,header);
   const carry=()=>carryOver(former.columns,map,install);
   if (same) {
     const keep=()=>{ carry(); say('同じ形式の表を読み込みました。手順と対象はそのまま使えます。'); };
-    return edited ? ask(keep) : keep();
+    return confirm ? ask(keep) : keep();
   }
-  askReplace((edited?'現在の表の未保存の変更は破棄されます。\n':'')+
+  askReplace(lost+(edited?'現在の表の未保存の変更は破棄されます。\n':'')+
     '列の見出しが前の表と違います。手順と対象を残しますか？', ()=>{
     const { count, unset }=carry();
     say('手順と対象を残しました。列を'+count+'件割り当て直しました。'+
@@ -692,6 +785,7 @@ function replaceTable({ values, header, edited, install, ask }) {
   }, ()=>dropAll(install));
 }
 setWebReplace(replaceTable);
+setWebNote(lossNote);
 window.csvbroinComboWorkflow=Object.freeze({
   pick,review,syncSteps,moveColumn,returnToCell(rowNumber,columnId) {
     const table = scenarioTableView(), issue = preflightProblem;
@@ -705,18 +799,21 @@ window.csvbroinComboWorkflow=Object.freeze({
 function startRow(s, position) {
   const row=s.rows[position-1];
   if (!row) return;
-  if (s.stage==='ready') s.pause=$('webPause').checked;
+  if (s.stage==='ready') Object.assign(s,{pause:$('webPause').checked,onward:s.mode==='all' && $('webOnward').checked});
   s.position=position;
   s.stage='applying';
   halted=null;
   if (row.id!==null) webShowRow(row.id);
   say(row.id===null ? '実行しています。' : row.number+'／'+webRowInfo()?.rows+'行目を実行しています。');
   state();
-  post(s,{action:'fill',position});
+  // The worker may pass over this row if it ends on the way, unless it is the last of three or of all.
+  const onward=s.onward && s.streak<maxReviews-1 && nextPlace(s,position+1)>0;
+  post(s,{action:'fill',position,...(onward?{onward}:{})});
 }
 $('webStart').onclick = () => { if (live?.stage==='ready') startRow(live,nextPlace(live,1,true)); };
 $('webNext').onclick = () => { if (live?.stage==='next') startRow(live,live.position); };
 $('webAgain').onchange = state;
+$('webSave').onclick = saveResults;
 $('webReturnPress').onclick = () => chooseReturn('button');
 $('webReturnOpen').onclick = () => chooseReturn('open');
 $('webReturnChange').onclick = () => {
