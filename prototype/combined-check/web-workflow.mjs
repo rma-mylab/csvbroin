@@ -1,7 +1,18 @@
-// Explicit private workflow. Only document-local mapping IDs, no selectors or script input.
+// Explicit private workflow. Only mapping IDs and what to wait for, no selectors or script input.
 const slot = x => typeof x === 'string' && /^[1-9][0-9]?$/.test(x);
 const col = x => Number.isSafeInteger(x) && x > 0;
 const fail = code => ({ok:false,code});
+const waitModes = ['appear','vanish','seconds'];
+// Differences of white space never matter when a text is looked for.
+export function bareText(value) {
+  return typeof value === 'string' ? value.replace(/\s+/g,'') : '';
+}
+// What is still missing in a wait step: 'text', 'seconds' or null.
+export function waitProblem({mode,text,seconds}) {
+  if (!waitModes.includes(mode)) return 'text';
+  if (mode !== 'seconds' && !bareText(text)) return 'text';
+  return Number.isSafeInteger(seconds) && seconds >= 1 && seconds <= 300 ? null : 'seconds';
+}
 export function normalizeWebWorkflow(steps, rows) {
   if (!Array.isArray(steps) || !steps.length || steps.length > 24 ||
       !Array.isArray(rows) || !rows.length || rows.length > 20) return fail('target');
@@ -14,6 +25,9 @@ export function normalizeWebWorkflow(steps, rows) {
     } else if (['click','scroll'].includes(x.kind)) {
       if (!slot(x.target) || targets.has(x.target)) return fail('target');
       targets.add(x.target); out.push({kind:x.kind,target:x.target});
+    } else if (x.kind === 'wait') {
+      if (waitProblem(x)) return fail('target');
+      out.push({kind:'wait',mode:x.mode,seconds:x.seconds,...(x.mode==='seconds'?{}:{text:bareText(x.text)})});
     } else return fail('target');
   }
   if (!cols.size && rows.length!==1) return fail('value');

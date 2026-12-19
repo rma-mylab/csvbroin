@@ -1,7 +1,7 @@
 // CI only. Install on an isolated Playwright browser context with serviceWorkers:'block'.
 // All requests are fulfilled from memory or blocked. Never put this file in an extension ZIP.
 export const sendSites = ['http://combo-a.csvbroin.invalid', 'https://combo-b.csvbroin.invalid'];
-export const sendPaths = ['/fictional-demo', '/mock-accept', '/fictional-send', '/mock-send'];
+export const sendPaths = ['/fictional-demo', '/mock-accept', '/fictional-send', '/mock-send', '/wizard-1', '/wizard-2', '/wizard-done', '/wizard-away'];
 const head = '<!doctype html><html lang="ja"><meta charset="utf-8"><link rel="icon" href="data:,"><title>架空受付</title>';
 // The page handles the send itself and stays.
 const stays = head + `<style>#result{display:inline-block;min-width:5em;min-height:1.5em} #deep{position:absolute;top:150vh}</style>
@@ -21,7 +21,26 @@ const stays = head + `<style>#result{display:inline-block;min-width:5em;min-heig
 const moves = head + `<form action="/mock-send" method="post"><label>依頼番号<input id="case" name="case"></label>
 <button id="submit" type="submit">架空登録</button></form></html>`;
 
+// Several pages, as business sites have them. Both buttons have the same id; only their words differ.
+const wizard = {
+  '/wizard-1': `<form action="/wizard-2" method="post"><label>氏名<input id="name" name="name"></label><button id="go">次へ</button></form>`,
+  // The first field comes late; typing in it builds the second one anew; the button asks first.
+  '/wizard-2': `<p id="busy">読込中</p><form action="/wizard-done" method="post"><span id="late"></span>
+<label>番号<input id="code" name="code"></label><button id="go">登録</button></form><script>
+  setTimeout(() => {
+    document.getElementById('late').innerHTML = '<label>メモ<input id="memo" name="memo"></label>';
+    document.getElementById('memo').addEventListener('input', () => { const old = document.getElementById('code'); old.replaceWith(old.cloneNode()); });
+  }, 900);
+  setTimeout(() => document.getElementById('busy').remove(), 700);
+  document.getElementById('go').onclick = () => confirm('送信しますか');
+</script>`,
+  '/wizard-done': `<p>処理しています</p><script>setTimeout(() => { document.querySelector('p').innerHTML = '受付<b>しました</b>'; }, 800);</script>`,
+  '/wizard-away': `<form><label>メモ<input id="memo" name="memo"></label></form><script>window.seen = [];
+  for (const type of ['input', 'change', 'click']) document.addEventListener(type, () => window.seen.push(type), true);</script>`,
+};
+
 export function createSendFixture() {
+  const posted = [];
   let attempts = 0, sends = 0, blocked = 0;
   const routeRequest = async route => {
     const req = route.request(), url = new URL(req.url());
@@ -30,10 +49,14 @@ export function createSendFixture() {
     if (!sendSites.includes(url.origin) || url.search || url.hash) return deny();
     if (req.method() === 'GET' && req.isNavigationRequest() && url.pathname === '/fictional-demo') return page(stays);
     if (req.method() === 'GET' && req.isNavigationRequest() && url.pathname === '/fictional-send') return page(moves);
+    if (Object.hasOwn(wizard, url.pathname) && req.isNavigationRequest()) {
+      if (req.method() === 'POST') posted.push([url.pathname, req.postData() ?? '']);
+      return page(head + wizard[url.pathname] + '</html>');
+    }
     if (req.method() !== 'POST') return deny();
     if (url.pathname === '/mock-accept' && req.resourceType() === 'fetch') { ++attempts; return page('ok'); }
     if (url.pathname === '/mock-send' && req.isNavigationRequest()) { ++sends; return page(head + '<p>受付</p></html>'); }
     return deny();
   };
-  return Object.freeze({routeRequest, counts:() => ({attempts, sends, blocked})});
+  return Object.freeze({routeRequest, counts:() => ({attempts, sends, blocked}), posts:() => posted.slice()});
 }

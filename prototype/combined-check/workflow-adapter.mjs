@@ -28,6 +28,7 @@ export function connectWorkflowUI(root, bridge, { readContext, onReturnToCell, b
     onColumn(id, from, to) { bridge.moveColumn?.(id, from, to); },
     onConfirm(steps) { bridge.review(steps); },
     onEdit() { bridge.edit(); },
+    onReviewed() { bridge.reviewed(); },
     onCancel() { return bridge.cancelPick(); },
     onReturnToCell(rowNumber,columnId) {
       if (!bridge.returnToCell?.(rowNumber,columnId)) return;

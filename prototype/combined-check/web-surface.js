@@ -2,31 +2,51 @@
   if (window !== top || globalThis.csvbroinComboWebSurface) return;
   globalThis.csvbroinComboWebSurface = true;
   /* COMBO_PURE_MODULES */
-  // A field the user can see on the page, wherever the page is scrolled to.
-  function kind(el) {
-    if (!el?.isConnected || el.getRootNode() !== document || el.matches(':disabled, [readonly]') ||
-        el.closest('[hidden], [inert], [aria-hidden="true"]') || !el.getClientRects().length) return null;
-    for (let parent = el; parent; parent = parent.parentElement) {
-      const style = getComputedStyle(parent);
-      if (style.display === 'none' || style.visibility !== 'visible' || Number(style.opacity) === 0) return null;
-    }
-    const rect = el.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return null;
+  // ---- Finding a target by its clues ----
+  // The worker keeps the clues { role, type, id, name, label } and sends them with every
+  // command, so an element that was built again, or is on the next page, is found again.
+  function typeOf(el, role) {
+    if (role === 'scroll') return el.tagName;
+    // Buttons that send a form are ordinary click targets; reset buttons are not.
+    if (role === 'click') return ['BUTTON', 'INPUT'].includes(el.tagName) && ['button', 'submit'].includes(el.type) ?
+      el.tagName + ':' + el.type : null;
     if (el instanceof HTMLInputElement && el.type === 'text') return 'text';
     if (el instanceof HTMLTextAreaElement) return 'textarea';
     if (el instanceof HTMLSelectElement && !el.multiple && el.type === 'select-one') return 'select';
     return null;
   }
-  function identity(el) {
-    const field = kind(el), id = el?.id, name = el?.getAttribute('name');
-    if (!field || (!id && !name)) return null;
-    const found = id ? document.querySelectorAll('#' + CSS.escape(id)) : document.getElementsByName(name);
-    if (found.length !== 1 || found[0] !== el) return null;
-    return { el, field, id, name, form: el.form };
+  // What is written on a button, to tell "next" from "send". Not shown anywhere.
+  const captionOf = el => String((el.tagName === 'INPUT' ? el.value : el.textContent) ?? '').replace(/\s+/g, ' ').trim().slice(0, 256);
+  // Something the user could operate now, wherever the page is scrolled to.
+  function usable(el, role) {
+    if (!el.isConnected || el.getRootNode() !== document || !el.getClientRects().length) return false;
+    if (role !== 'input') return !el.closest('[hidden],[inert],[contenteditable=true],dialog') &&
+      getComputedStyle(el).visibility === 'visible' && !el.matches(':disabled,[aria-disabled=true]');
+    if (el.matches(':disabled, [readonly]') || el.closest('[hidden], [inert], [aria-hidden="true"]')) return false;
+    for (let parent = el; parent; parent = parent.parentElement) {
+      const style = getComputedStyle(parent);
+      if (style.display === 'none' || style.visibility !== 'visible' || Number(style.opacity) === 0) return false;
+    }
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
   }
-  function matches(p) {
-    const now = identity(p.el);
-    return now?.field === p.field && now.id === p.id && now.name === p.name && now.form === p.form;
+  // One element, or why there is none. Never a guess by place or likeness.
+  function resolve({ role, type, id, name, label }) {
+    const found = id ? document.querySelectorAll('#' + CSS.escape(id)) : name ? document.getElementsByName(name) : [];
+    if (found.length !== 1) return { why: found.length ? 'many' : 'missing' };
+    const el = found[0];
+    if (typeOf(el, role) !== type || (role === 'click' && captionOf(el) !== label)) return { why: 'changed' };
+    return usable(el, role) ? { el } : { el, why: 'blocked' };
+  }
+  // The clues of an element the user points at, or null if it cannot be a target.
+  function cluesOf(node, role) {
+    const el = role === 'click' ? node?.closest('button,input[type=button],input[type=submit]') : node;
+    if (!(el instanceof HTMLElement)) return null;
+    const type = typeOf(el, role), id = el.id, name = role === 'input' ? el.getAttribute('name') ?? '' : '';
+    if (!type || (!id && !name)) return null;
+    const clue = { role, type, id, name, label: role === 'click' ? captionOf(el) : '' };
+    const now = resolve(clue);
+    return now.el === el && !now.why ? { el, clue } : null;
   }
   // Brings a field into view before it is written. False if it cannot be shown at all.
   function reveal(el) {
@@ -39,11 +59,10 @@
     return inside(false);
   }
   let live = null;
-  function valid(s) {
-    return s === live && location.href === s.url &&
-      ['http:', 'https:'].includes(location.protocol);
+  function answer(s, m, kind, extra) {
+    if (s !== live) return;
+    try { s.port.postMessage({ kind, ...(m ? { id: m.id } : {}), ...extra }); } catch {}
   }
-  const leftCode = s => location.href === s.url ? 'context' : 'navigated';
   function releasePick(s) {
     s.pick?.abort();
     s.shield?.remove();
@@ -63,10 +82,7 @@
     clearMarks(s);
     if (s !== live || s.marksOff) return;
     const groups = new Map();
-    for (const mapped of [...s.fields.values(), ...s.actions.values()]) {
-      if (!(Number.isSafeInteger(mapped.mark) && mapped.mark > 0 && mapped.mark < 100)) continue;
-      groups.set(mapped.el, [...(groups.get(mapped.el) ?? []), mapped.mark].sort((a, b) => a - b));
-    }
+    for (const { el, mark } of s.drawn) groups.set(el, [...(groups.get(el) ?? []), mark].sort((a, b) => a - b));
     if (!groups.size) return;
     const host = document.createElement('div');
     host.setAttribute('data-csvbroin-marks', '');
@@ -107,71 +123,37 @@
     };
     place();
   }
+  // Looks for every target again: the page may have built its elements anew. Draws the
+  // marks on what is there, and tells which numbers are not on this page.
+  function refresh(s) {
+    if (s !== live) return;
+    const found = s.targets.map(target => ({ mark: target.mark, ...resolve(target) }));
+    const missing = found.filter(x => x.why === 'missing' || x.why === 'changed').map(x => x.mark).sort((a, b) => a - b);
+    if (missing.join() !== s.missing) {
+      s.missing = missing.join();
+      answer(s, null, 'present', { missing });
+    }
+    const drawn = found.filter(x => x.el);
+    if (s.marksOff || (drawn.length === s.drawn.length && drawn.every((x, i) => x.el === s.drawn[i].el && x.mark === s.drawn[i].mark))) return;
+    s.drawn = drawn;
+    renderMarks(s);
+  }
   function dispose(s) {
     if (s !== live) return;
     live = null;
+    clearInterval(s.timer);
     s.life.abort();
     clearMarks(s);
-    s.actions.clear();
     releasePick(s);
-    s.fields.clear();
-    s.rows = null;
+    s.job = null;
+    s.targets = s.drawn = [];
+    s.written.clear();
   }
-  function finish(s, code) {
-    if (s !== live) return;
-    dispose(s);
-    try { s.port.postMessage({ kind: 'end', code }); } catch {}
-  }
-  // The check found a problem before anything was written: the chosen targets stay.
-  // issue is { step } or { position, columnId }.
-  function refuse(s, code, issue = {}) {
-    s.workflow = null;
-    s.port.postMessage({ kind: 'refused', code, ...issue });
-  }
-  function effectiveTarget(el) {
-    return (el.getAttribute('formtarget') || el.form?.getAttribute('target') ||
-      document.querySelector('base[target]')?.getAttribute('target') || '').toLowerCase();
-  }
-  function actionElement(node,role) {
-    const el = role === 'click' ? node?.closest('button,input[type=button],input[type=submit]') : node;
-    if (!(el instanceof HTMLElement) || !el.id || el.getRootNode() !== document ||
-        el.closest('[hidden],[inert],[contenteditable=true],dialog') || !el.getClientRects().length ||
-        getComputedStyle(el).visibility !== 'visible' || el.matches(':disabled,[aria-disabled=true]')) return null;
-    // Buttons that send a form are ordinary click targets; reset buttons are not.
-    if (role==='click' && !(el.matches('button,input') && ['button','submit'].includes(el.type))) return null;
-    const selector='#'+CSS.escape(el.id);
-    if (document.querySelectorAll(selector).length!==1) return null;
-    return {el,selector,role,type:el.type??'',form:el.form??null,
-      label:role==='scroll'?'':(el.value||el.textContent||'').slice(0,256),
-      formAction:el.hasAttribute('formaction')?el.formAction:el.form?.action??'',
-      formMethod:el.getAttribute('formmethod')??el.form?.method??'',
-      formTarget:effectiveTarget(el)};
-  }
-  function sameAction(saved) {
-    const now=saved && actionElement(saved.el,saved.role);
-    return Boolean(now && ['selector','type','form','label','formAction','formMethod','formTarget'].every(k=>now[k]===saved[k]) &&
-      document.querySelector(saved.selector)===saved.el);
-  }
-  function retain(s,keep) {
-    for (const [mappings,used] of [[s.fields,keep.inputs],[s.actions,keep.actions]]) {
-      if (!used.every(key=>mappings.has(key))) return false;
-      for (const key of [...mappings.keys()]) if (!used.includes(key)) mappings.delete(key);
-    }
-    return true;
-  }
-  // A repick keeps the former element until the new one is accepted.
-  function pointing(s,column,role='input',repick=false,mark=null) {
-    const input=role==='input', mappings=input?s.fields:s.actions;
-    if (!valid(s) || s.pendingPick || !['input','click','scroll'].includes(role) ||
-        !(input?Number.isSafeInteger(column)&&column>0:typeof column==='string'&&/^[1-9][0-9]?$/.test(column)) ||
-        mappings.has(column)!==repick || (!repick && s.fields.size+s.actions.size>=30) ||
-        !(Number.isSafeInteger(mark) && mark>0 && mark<100)) return finish(s,'target');
-    const former=mappings.get(column);
-    // Each mark number belongs to one target; a new target never takes another's.
-    if ([...s.fields.values(),...s.actions.values()].some(other=>other!==former && other.mark===mark)) return finish(s,'target');
-    s.undo = null;
-    s.choice = { mappings, former, column, role, mark, identify: node=>input?identity(node):actionElement(node,role) };
-    s.pendingPick = true;
+  // ---- Choosing a target ----
+  function pointing(s, m) {
+    if (!['input', 'click', 'scroll'].includes(m.role) || !(Number.isSafeInteger(m.mark) && m.mark > 0 && m.mark < 100)) throw Error('select');
+    s.checked = false;
+    s.choice = m;
     cover(s);
   }
   // One transparent layer takes every click on the page: while choosing, and after a
@@ -184,11 +166,11 @@
     Object.assign(shield.style, { position: 'fixed', inset: '0', zIndex: '2147483647' });
     Object.assign(outline.style, { position: 'fixed', pointerEvents: 'none', border: '3px solid #0b6777', boxSizing: 'border-box', display: 'none' });
     shield.append(outline);
-    s.quiet = () => {
-      shield.style.cursor = s.pendingPick ? 'crosshair' : 'default';
+    const quiet = () => {
+      shield.style.cursor = s.choice ? 'crosshair' : 'default';
       outline.style.display = 'none';
     };
-    s.quiet();
+    quiet();
     document.documentElement.append(shield);
     const under = event => {
       shield.style.pointerEvents = 'none';
@@ -197,8 +179,7 @@
     };
     const options = { capture: true, signal: s.pick.signal };
     window.addEventListener('pointermove', event => {
-      if (!valid(s)) return finish(s, leftCode(s));
-      const selected = s.pendingPick ? s.choice.identify(under(event)) : null;
+      const selected = s.choice ? cluesOf(under(event), s.choice.role) : null;
       if (!selected) { outline.style.display = 'none'; return; }
       const r = selected.el.getBoundingClientRect();
       Object.assign(outline.style, { display: 'block', left: r.left + 'px', top: r.top + 'px',
@@ -208,66 +189,48 @@
       window.addEventListener(name, event => {
         event.preventDefault();
         event.stopImmediatePropagation();
-        if (!s.pendingPick || name !== 'click' || !event.isTrusted || event.button !== 0) return;
-        if (!valid(s) || event.target !== shield) return finish(s, leftCode(s));
-        const { mappings, former, column, role, mark, identify } = s.choice, input = role === 'input';
-        const field = identify(under(event));
+        if (!s.choice || name !== 'click' || !event.isTrusted || event.button !== 0 || event.target !== shield) return;
+        const m = s.choice, chosen = cluesOf(under(event), m.role);
         // After a choice or a refusal keep covering the page until the next
-        // selection, Escape or an explicit row write, including the rest of
-        // this click/double-click gesture.
-        s.pendingPick = false;
-        s.quiet();
-        if (!field || [...s.fields.values(),...s.actions.values()].some(other => other !== former && other.el === field.el && role !== "scroll" && other.role !== "scroll")) {
-          s.port.postMessage({ kind: 'rejected', column });
-          return;
-        }
-        field.mark = mark;
-        mappings.set(column, field);
-        s.undo = { mappings, column, former };
-        renderMarks(s);
-        const shown = describeTarget(field.el, role);
-        s.port.postMessage({ kind: 'mapped', column, field: input ? field.field : role,
-          shape: shown.shape, ...(shown.name ? { name: shown.name } : {}) });
+        // selection, Escape or a run, including the rest of this click/double-click gesture.
+        s.choice = null;
+        quiet();
+        // The same number is the target being replaced. A scroll may share its element.
+        const taken = chosen && m.role !== 'scroll' && s.targets.some(other => other.mark !== m.mark &&
+          other.role !== 'scroll' && resolve(other).el === chosen.el);
+        if (!chosen || taken) return answer(s, m, 'rejected');
+        const shown = describeTarget(chosen.el, m.role);
+        answer(s, m, 'mapped', { field: m.role === 'input' ? chosen.clue.type : m.role,
+          shape: shown.shape, ...(shown.name ? { name: shown.name } : {}), clue: chosen.clue });
       }, options);
     }
     window.addEventListener('keydown', event => {
       if (event.key !== 'Escape') return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      // While writing, a stop leaves the result unknown. Between the check and the
-      // start it only drops what was checked.
-      if (s.rows) return s.filling ? finish(s, 'cancel') : reset(s);
-      const choosing = s.pendingPick;
-      uncover(s);
-      // Removing only the cover changes no setting, so nobody needs to hear of it.
-      if (choosing) s.port.postMessage({ kind: 'pick-cancelled' });
+      const m = s.choice, checked = s.checked;
+      s.choice = null;
+      s.checked = false;
+      releasePick(s);
+      // Between the check and the start, Escape only drops what was checked. Removing
+      // only the cover changes no setting, so nobody needs to hear of it.
+      if (m) answer(s, m, 'pick-cancelled');
+      else if (checked) answer(s, null, 'reset');
     }, options);
   }
-  // Ends the selection (if any) and uncovers the page; the chosen targets stay.
-  function uncover(s) {
-    s.pendingPick = false;
-    releasePick(s);
-  }
-  // Back to the settings on the same page: after a run, or a stop with nothing half
-  // done. The chosen targets stay; every run checks them again.
+  // Back to the settings: after a run, a stop, or a check that is dropped.
   function reset(s) {
-    if (s.filling) return finish(s, 'unknown');
-    s.rows = s.workflow = null;
-    s.position = 1; s.marksOff = false; s.undo = null;
-    uncover(s);
-    renderMarks(s);
-    s.port.postMessage({ kind: 'reset' });
+    s.job = s.choice = s.row = null;
+    s.checked = s.marksOff = false;
+    s.written.clear();
+    s.reshaped.clear();
+    releasePick(s);
+    s.drawn = [];
+    clearMarks(s);
+    refresh(s);
   }
-  // Which column goes into a chosen field. The two columns swap their fields.
-  function moveColumn(s, from, to) {
-    const a = s.fields.get(from), b = s.fields.get(to);
-    s.fields.delete(from); s.fields.delete(to);
-    if (a) s.fields.set(to, a);
-    if (b) s.fields.set(from, b);
-    s.undo = null;
-  }
-  function valueAllowed(field, value) {
-    const { el, field: type } = field;
+  // ---- Values ----
+  function valueAllowed(el, type, value) {
     if (typeof value !== 'string' || value.includes('\r') ||
         /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\ud800-\udfff]/u.test(value) ||
         (type !== 'textarea' && value.includes('\n')) ||
@@ -282,58 +245,43 @@
     const date = /^(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?$/.exec(plain);
     return date ? date[1] + date[2].padStart(2, '0') + date[3].padStart(2, '0') : plain.replace(/(?<=\d)[,\-/](?=\d)/g, '');
   }
-  function checkRow(s, row, sent, issue = null) {
-    if (!valid(s)) return 'context';
-    for (const [column, value] of row) {
-      const field = s.fields.get(column);
-      // A written field may be reformatted by the page. It must not be empty, or back
-      // to what it held before (sent maps the column to that) unless that is only
-      // another way of writing the data.
-      const code = !field || !matches(field) ? 'target' : !valueAllowed(field, value) ||
-        (sent.has(column) && field.el.value !== value &&
-          (field.el.value === '' || (field.el.value === sent.get(column) &&
-            unformatted(field.el.value) !== unformatted(value)))) ? 'value' : null;
-      if (code) {
-        if (issue) issue.columnId = column;
-        return code;
-      }
-    }
-    return null;
-  }
-  function preflightRows(s, rows) {
-    for (const [index, row] of rows.entries()) {
-      const issue = { position: index + 1 };
-      const code = checkRow(s, row, new Map(), issue);
-      if (code === 'context') finish(s, 'navigated');
-      else if (code) refuse(s, code, issue);
-      if (code) return false;
+  // A written field may be reformatted by the page. It must not be empty, or back to what it
+  // held before, unless that is only another way of writing the data.
+  const lost = (el, { value, before }) => el.value !== value &&
+    (el.value === '' || (el.value === before && unformatted(el.value) !== unformatted(value)));
+  // What was written since the last click still stands. A field that is gone (the page shows
+  // something else now) is not judged. After a click the page may empty its form.
+  function intact(s) {
+    for (const [mark, entry] of s.written) {
+      const { el } = resolve(entry.target);
+      if (!el) continue;
+      if (lost(el, entry)) return false;
+      if (el.value !== entry.value) s.reshaped.add(mark);
     }
     return true;
   }
-  // How many fields already hold something. Only the number leaves the page.
-  const overwritten = s => [...s.fields.values()].filter(({ el }) => el.value !== '').length;
-  function prepareWorkflow(s,m) {
-    const wf=normalizeWebWorkflow(m.steps,m.rows);
-    if (!valid(s) || s.pendingPick || s.rows) return finish(s,valid(s)?'context':'navigated');
-    if (!wf.ok) return refuse(s,wf.code);
-    for (const [index,op] of wf.steps.entries()) {
-      const mapped=op.kind==='input'?null:s.actions.get(op.target);
-      if (op.kind==='input' ? !s.fields.has(op.column) : !sameAction(mapped) || mapped.role!==op.kind)
-        return refuse(s,'target',{step:index+1});
+  // ---- One command at a time ----
+  // The check before a run. Nothing is written. A target that is not on this page is no
+  // defect, except the one that is operated first.
+  function check(s, m) {
+    const later = [], blocked = [], here = [];
+    let overwrite = 0, first = true;
+    for (const [index, op] of m.steps.entries()) {
+      if (!op.target) continue;
+      const step = index + 1, { el, why } = resolve(op.target);
+      if (why === 'many' || (first && why && why !== 'blocked')) return answer(s, m, 'refused', { code: 'target', step, why });
+      first = false;
+      if (why === 'blocked') blocked.push(step);
+      else if (why) later.push(step);
+      else if (op.values) {
+        here.push({ step, el, type: op.target.type, values: op.values });
+        if (el.value !== '') ++overwrite; // Only the number leaves the page.
+      }
     }
-    s.workflow=wf;
-    if (!preflightRows(s, wf.rows)) return;
-    s.rows=wf.rows; s.port.postMessage({kind:'checked',overwrite:overwritten(s)});
-  }
-  function prepare(s, rows) {
-    if (!valid(s) || s.pendingPick || s.rows || !s.fields.size ||
-        !Array.isArray(rows) || !rows.length || rows.length > 20) return finish(s, 'target');
-    if (!rows.every(row => Array.isArray(row) && row.length === s.fields.size &&
-      row.every(pair => Array.isArray(pair) && pair.length === 2 && s.fields.has(pair[0])) &&
-      new Set(row.map(pair => pair[0])).size === s.fields.size)) return finish(s, 'target');
-    if (!preflightRows(s, rows)) return;
-    s.rows = rows;
-    s.port.postMessage({ kind: 'checked', overwrite: overwritten(s) });
+    for (let row = 0; row < m.rows; row++) for (const { step, el, type, values } of here)
+      if (!valueAllowed(el, type, values[row])) return answer(s, m, 'refused', { code: 'value', step, position: row + 1 });
+    s.checked = true;
+    answer(s, m, 'checked', { overwrite, later, blocked });
   }
   // Lets queued page work run. Chrome runs the timers of a background tab at most once a
   // second, and chained ones (no task in between) only once a minute after a while.
@@ -343,119 +291,166 @@
     port1.close();
     await new Promise(resolve => setTimeout(resolve, ms));
   }
-  async function fill(s, position) {
-    if (!s.rows || s.filling || position !== s.position || !s.rows[position - 1]) return finish(s, 'context');
-    s.filling = true;
-    // The page is about to be operated: no mark may remain, and none is drawn again.
+  // The page is about to be operated: no mark may remain, and none is drawn until the end.
+  function operate(s, m) {
+    if (s.row !== m.row) {
+      s.row = m.row;
+      s.written.clear();
+      s.reshaped.clear();
+    }
     s.marksOff = true;
+    s.checked = false;
+    s.choice = null;
+    s.drawn = [];
     clearMarks(s);
     releasePick(s);
-    const row = s.rows[position - 1], sent = new Map(), reshaped = new Set();
-    // Fields whose value the page shows differently from the data. Only their number leaves.
-    const noteReshaped = () => {
-      for (const [column, value] of row) if (sent.has(column) && s.fields.get(column).el.value !== value) reshaped.add(column);
-    };
-    const wf=s.workflow, plan=wf?wf.steps:row.map(([column])=>({kind:'input',column}));
-    let affected = false;
-    // Enough for a background tab, where every step may take a second.
-    const deadline = performance.now() + 8000 + plan.length * 1500;
-    function inspect() {
-      if (s !== live) return false;
-      const code = performance.now() > deadline ? 'context' : checkRow(s, row, sent);
-      if (!code) return true;
-      finish(s, !affected ? code : code === 'context' ? 'unknown' : 'partial');
-      return false;
-    }
-    try {
-      if (!inspect()) return;
-      for (const op of plan) {
-        if (!inspect()) return;
-        if (op.kind!=='input') {
-          const target=s.actions.get(op.target);
-          if (!sameAction(target)) return finish(s,affected?'partial':'target');
-          affected=true;
-          if (op.kind==='click') {
-            noteReshaped();
-            const sends = target.el.type === 'submit' && Boolean(target.el.form);
-            target.el.click();
-            // Nothing is left to do: report before the page moves on.
-            if (sends && op === plan.at(-1)) break;
-          } else target.el.scrollIntoView({block:'center',behavior:'instant'});
-          await rest();
-          if (!inspect()) return;
-          continue;
-        }
-        const column=op.column, value=row.find(([id])=>id===column)[1];
-        const { el, field } = s.fields.get(column);
-        const prototype = field === 'text' ? HTMLInputElement.prototype :
-          field === 'textarea' ? HTMLTextAreaElement.prototype : HTMLSelectElement.prototype;
-        if (!reveal(el)) return finish(s, affected ? 'partial' : 'target');
-        if (!inspect()) return; // Scrolling may have changed the page.
-        affected = true;
-        const before = el.value;
-        Object.getOwnPropertyDescriptor(prototype, 'value').set.call(el, value);
-        sent.set(column, before);
-        if (!inspect()) return;
-        for (const type of ['input', 'change']) {
-          el.dispatchEvent(new Event(type, { bubbles: true }));
-          if (!inspect()) return;
-        }
-        // Let queued page effects run before any later field is touched.
-        await rest();
-        if (!inspect()) return;
-        noteReshaped();
-      }
-      s.position += 1;
-      s.filling = false;
-      s.port.postMessage({ kind: 'filled', position, changed: reshaped.size });
-    } catch { finish(s, affected ? 'unknown' : 'target'); }
   }
-  chrome.runtime.onConnect.addListener(port => {
-    if (port.name !== 'combo-web-top' || port.sender?.id !== chrome.runtime.id || port.sender.tab || live) {
+  // Looks again and again until check finds nothing missing, or the limit is over. The time
+  // the page stood still (a dialog, a sleeping tab) does not count.
+  async function wait(s, m, every, check) {
+    s.job = m.id;
+    let spent = 0, told = -1000, last = performance.now();
+    for (;;) {
+      const { why, final } = check(spent);
+      if (!why) return answer(s, m, 'ready');
+      if (final || spent >= m.limit) return answer(s, m, 'stuck', { why });
+      if (spent - told >= 1000) { told = spent; answer(s, m, 'waiting', { why }); }
+      await rest(every);
+      if (s !== live || s.job !== m.id) return;
+      const now = performance.now();
+      spent += Math.min(now - last, 2000);
+      last = now;
+    }
+  }
+  // ---- Text on the page ----
+  const unread = ['INPUT', 'SELECT', 'TEXTAREA', 'OPTION', 'DATALIST', 'SCRIPT', 'STYLE', 'TEMPLATE', 'NOSCRIPT'];
+  // Whether the text is shown, white space aside. Never what a field holds. Text of separate
+  // blocks (two cells, two paragraphs) is never read as one.
+  function showsText(text) {
+    if (!document.body || !bareText(document.body.textContent).includes(text)) return false;
+    let all = '';
+    const read = node => {
+      for (const child of node.childNodes) {
+        if (child.nodeType === 3) {
+          const part = bareText(child.data);
+          if (part && node.checkVisibility({ opacityProperty: true, visibilityProperty: true, checkOpacity: true, checkVisibilityCSS: true })) all += part;
+        } else if (child.nodeType === 1 && !unread.includes(child.tagName.toUpperCase()) && !child.isContentEditable) {
+          const { display } = getComputedStyle(child);
+          if (display === 'none') continue;
+          const block = child.tagName !== 'BR' && !['inline', 'contents'].includes(display);
+          if (block) all += '\n';
+          read(child);
+          if (block) all += '\n';
+        }
+      }
+    };
+    read(document.body);
+    return all.includes(text);
+  }
+  // "Until it is gone" first gives the text a moment to appear.
+  function textWait({ mode, text }) {
+    let seen = false;
+    return spent => {
+      const shown = showsText(text);
+      seen ||= shown;
+      return { why: (mode === 'appear' ? shown : !shown && (seen || spent >= 800)) ? null : 'text' };
+    };
+  }
+  // Why the step cannot be done now. Nothing is written; a field is brought into view.
+  function hindrance({ target, value }) {
+    const { el, why } = resolve(target);
+    if (why) return { why };
+    if (target.role !== 'input') return { el };
+    // The choices of a list may still arrive. Nothing else about a value changes by waiting.
+    if (!valueAllowed(el, target.type, value)) return { why: 'value', final: target.type !== 'select' };
+    return reveal(el) ? { el } : { why: 'blocked' };
+  }
+  // Operates the page once. "notyet" is the only answer that says nothing was done.
+  async function act(s, m) {
+    s.job = m.id;
+    // Held up by a dialog: a stop that was sent meanwhile counts first.
+    if (Date.now() - m.sent > 1000) {
+      await rest();
+      if (s !== live || s.job !== m.id) return;
+    }
+    const { target, value } = m, { el, why } = hindrance(m);
+    if (why) return answer(s, m, 'notyet');
+    if (!intact(s)) return answer(s, m, 'reverted');
+    const reshapedBefore = s.reshaped.size;
+    const done = () => answer(s, m, 'done', { reshaped: s.reshaped.size - reshapedBefore });
+    if (target.role === 'scroll') {
+      el.scrollIntoView({ block: 'center', behavior: 'instant' });
+      await rest();
+      return done();
+    }
+    // Whether the page is about to move on because of this step.
+    let leaving = false;
+    const watch = new AbortController();
+    window.navigation?.addEventListener('navigate', event => { leaving ||= event.destination?.sameDocument === false; },
+      { signal: watch.signal });
+    if (target.role === 'click') {
+      s.written.clear();
+      try {
+        el.click(); // Returns only after the user answered a dialog of the page.
+        await rest(50);
+        if (leaving) await rest(500); // So that the next step is not done on the old page.
+      } finally { watch.abort(); }
+      return done();
+    }
+    const prototype = target.type === 'text' ? HTMLInputElement.prototype :
+      target.type === 'textarea' ? HTMLTextAreaElement.prototype : HTMLSelectElement.prototype;
+    const entry = { target, value, before: el.value };
+    Object.getOwnPropertyDescriptor(prototype, 'value').set.call(el, value);
+    s.written.set(target.mark, entry);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    // The page may have built the field again because of it.
+    const now = resolve(target);
+    if (now.el && !lost(now.el, entry)) now.el.dispatchEvent(new Event('change', { bubbles: true }));
+    // Let queued page effects run before any later field is touched.
+    await rest(20);
+    watch.abort();
+    if (leaving) return answer(s, m, 'failed'); // Nobody can tell whether the value arrived.
+    for (let tries = 0; tries < 20 && resolve(target).why === 'missing'; tries++) await rest(50);
+    if (s !== live || s.job !== m.id) return;
+    const after = resolve(target).el;
+    if (!after || lost(after, entry) || !intact(s)) return answer(s, m, 'reverted');
+    done();
+  }
+  function connected(port) {
+    if (port.name !== 'combo-web-top' || port.sender?.id !== chrome.runtime.id || port.sender.tab) {
       port.disconnect();
       return;
     }
-    const s = { port, life: new AbortController(), url: null, fields: new Map(), actions: new Map(), rows: null, position: 1, filling: false, undo: null };
+    // The worker keeps one session per tab. A newer connection replaces one it gave up.
+    if (live) dispose(live);
+    const s = { port, life: new AbortController(), targets: [], drawn: [], missing: null, choice: null, checked: false,
+      marksOff: false, job: null, row: null, written: new Map(), reshaped: new Set(), timer: 0 };
     live = s;
     port.onDisconnect.addListener(() => { void chrome.runtime.lastError; dispose(s); });
-    const scope = { signal: s.life.signal };
-    for (const type of ['pagehide', 'popstate', 'hashchange']) window.addEventListener(type, () => finish(s, s.filling ? 'unknown' : 'navigated'), scope);
-    window.navigation?.addEventListener('currententrychange', () => finish(s, s.filling ? 'unknown' : 'navigated'), scope);
+    // Only another document ends this one. A change of the URL inside it does not.
+    window.addEventListener('pagehide', () => { dispose(s); port.disconnect(); }, { signal: s.life.signal });
     port.onMessage.addListener(m => {
+      if (s !== live) return;
+      const failed = () => answer(s, m, 'failed');
       try {
-        if (m?.action === 'begin' && !s.url && typeof m.url === 'string') {
-          s.url = m.url;
-          pointing(s,m.column,m.role,false,m.mark);
-        } else if (m?.action === 'select' && s.url && !s.pendingPick && !s.rows) {
-          if (!retain(s,m.keep)) return finish(s,'target');
-          renderMarks(s);
-          pointing(s,m.column,m.role,m.repick,m.mark);
-        } else if (m?.action === 'keep' && s.url && !s.pendingPick && !s.rows) {
-          // The panel's review: release whatever its steps no longer use, marks included.
-          if (!retain(s,m.keep)) return finish(s,'target');
-          renderMarks(s);
+        switch (m?.action) {
+          case 'begin':
+            s.marksOff = m.marks === false;
+            s.targets = m.targets;
+            if (!s.timer) s.timer = setInterval(() => refresh(s), 500);
+            return refresh(s);
+          case 'targets': s.targets = m.targets; return refresh(s);
+          case 'select': return pointing(s, m);
+          case 'cancel-pick': s.choice = null; return releasePick(s);
+          case 'check': return check(s, m);
+          case 'ready': operate(s, m); return void wait(s, m, 100, () => hindrance(m)).catch(failed);
+          case 'watch': operate(s, m); return void wait(s, m, 200, textWait(m)).catch(failed);
+          case 'act': operate(s, m); return void act(s, m).catch(failed);
+          case 'reset': return reset(s);
+          default: throw Error('command');
         }
-        else if (m?.action === 'move' && s.url && !s.pendingPick && !s.rows) moveColumn(s, m.from, m.to);
-        else if (m?.action === 'reset' && s.url && !s.pendingPick) reset(s);
-        else if (m?.action === 'cancel-pick' && !s.rows) {
-          // The selection may have finished just before: put the former target back.
-          if (s.undo) {
-            const {mappings,column,former}=s.undo;
-            if (former) mappings.set(column,former); else mappings.delete(column);
-            s.undo=null;
-            renderMarks(s);
-          }
-          uncover(s); s.port.postMessage({kind:'pick-cancelled',id:m.id});
-        }
-        else if (m?.action === 'edit' && s.rows && !s.filling && s.position === 1) {
-          // Back to the settings after the check. The targets stay.
-          s.rows = s.workflow = null;
-        }
-        else if (m?.action === 'workflow') prepareWorkflow(s,m);
-        else if (m?.action === 'preflight') prepare(s, m.rows);
-        else if (m?.action === 'fill') void fill(s, m.position);
-        else finish(s, 'context');
-      } catch { finish(s, s.filling ? 'unknown' : 'context'); }
+      } catch { failed(); }
     });
-  });
+  }
+  chrome.runtime.onConnect.addListener(connected);
 })();
