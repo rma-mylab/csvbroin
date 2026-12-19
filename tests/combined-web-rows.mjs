@@ -96,6 +96,23 @@ export async function verifyCombinedReopen(scope) {
   console.log('COMBO_WEB_REOPEN_PASS: the first page is opened again between the rows; each sent once');
 }
 
+// A link that opens another tab: the click counts as done, and only the first tab is used.
+export async function verifyCombinedNewTab(scope) {
+  const { page, choose, context } = scope, { says, names, run } = tools(scope), before = context.pages();
+  await choose(page, { index: 0, kind: 'click' }, '#beside', 1);
+  await run('実行');
+  await says('クリックまで実行しました');
+  await page.waitForTimeout(1500);
+  assert.equal(path(page), '/entry-done');
+  const opened = context.pages().filter(other => !before.includes(other));
+  for (const other of opened) {
+    assert.equal(await other.evaluate(() => document.querySelectorAll('[data-csvbroin-marks]').length + (document.getElementById('name')?.value ?? '').length), 0);
+    await other.close();
+  }
+  assert.deepEqual(names(), []);
+  console.log('COMBO_WEB_NEW_TAB_PASS: the click is done, nothing is written to another tab; tabs opened: ' + opened.length);
+}
+
 export async function verifyCombinedManyRows(scope) {
   const { page, act, choose, until, sendFixture, view, panelUrl } = scope, { says, run, prepare } = tools(scope);
   const before = sendFixture.accepted().length, cases = () => sendFixture.accepted().slice(before);

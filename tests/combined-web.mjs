@@ -1,7 +1,7 @@
 import { verifyCombinedToolbarEntry } from './combined-entry.mjs';
 import { openCombinedToolbar } from './combined-toolbar-scope.mjs';
 import { verifyCombinedPages } from './combined-web-pages.mjs';
-import { verifyCombinedRows, verifyCombinedReopen, verifyCombinedManyRows } from './combined-web-rows.mjs';
+import { verifyCombinedNewTab, verifyCombinedRows, verifyCombinedReopen, verifyCombinedManyRows } from './combined-web-rows.mjs';
 import assert from 'node:assert/strict';
 import { verifyCombinedWorkflowUi, verifyCombinedReselection, verifyCombinedEscape, verifyCombinedStay, verifyCombinedLongForm, prepareCombinedInvalidCell, verifyCombinedStaleCellReturn,
   verifyCombinedWorkflowCellReturn, readPageMarks, expectPageMarks } from './combined-final-ui.mjs';
@@ -372,6 +372,8 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   await verifyCombinedRows({...rowTools,page:c});
   c=await newScope(c,entry,'name,kind\nOPEN-1,N\nOPEN-2,S\nOPEN-3,N\n');
   await verifyCombinedReopen({...rowTools,page:c});
+  c=await newScope(c,comboSites[0]+'/entry-done','name,kind\nTAB-1,N\n');
+  await verifyCombinedNewTab({...rowTools,page:c,context});
   c=await newScope(c,comboSites[0]+'/fictional-demo','依頼番号\n'+Array.from({length:25},(_,i)=>'STAY-'+(i+1)+'\n').join(''));
   await verifyCombinedManyRows({...rowTools,page:c,view,panelUrl:()=>panelUrl});
 

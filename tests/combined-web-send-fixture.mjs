@@ -40,7 +40,8 @@ const wizard = {
   '/entry': `<form action="/entry-done" method="post"><label>氏名<input id="name" name="name"></label>
 <label>区分<select id="kind" name="kind"><option value="">-</option><option value="N">北</option><option value="S">南</option></select></label><button>登録する</button></form>`,
   '/entry-done': `<p>受付しました</p><p><a href="/entry">続けて登録</a></p><p><a href="/entry-menu">一覧へ戻る</a></p>
-<p><a class="twin" href="/entry">詳細</a></p><p><a class="twin" href="/entry">詳細</a></p>`,
+<p><a class="twin" href="/entry">詳細</a></p><p><a class="twin" href="/entry">詳細</a></p>
+<p><a id="beside" target="_blank" href="/entry">別のタブで開く</a></p>`,
   '/entry-menu': `<p>一覧</p>`,
   '/wizard-away': `<form><label>メモ<input id="memo" name="memo"></label></form><script>window.seen = [];
   for (const type of ['input', 'change', 'click']) document.addEventListener(type, () => window.seen.push(type), true);</script>`,

@@ -94,6 +94,15 @@ export async function verifyCombinedEntry({ context, origin }) {
       await fits(page, 'ordinary Web panel at ' + width);
     }
     await page.setViewportSize(narrow);
+    // What is shown before the start and between rows, with everything it can hold.
+    const parts = ['webSheet', 'webPauseRow', 'webAgainRow', 'webReturn', 'webReturnPress', 'webReturnOpen', 'webReturnChange'];
+    await page.evaluate(ids => {
+      for (const id of ids) document.getElementById(id).hidden = false;
+      document.getElementById('webAgainText').textContent = '実行済み・要確認の行（2000件）も実行する。もう一度実行すると、二重に入力・送信されることがあります。';
+    }, parts);
+    for (const id of parts) assert(await page.locator('#' + id).isVisible(), id);
+    await fits(page, 'the confirmation and the way back');
+    await page.evaluate(ids => { for (const id of ids) document.getElementById(id).hidden = true; }, parts);
     await button('表を開く').click();
     assert(await page.locator('#webPane').isHidden());
     assert((await tabStops(page, demoOnly)).has('webBack'));
