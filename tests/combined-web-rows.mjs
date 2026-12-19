@@ -611,7 +611,8 @@ export async function verifyCombinedSaved(scope) {
   // Another page with the panel open: only told after a change, and followed by steps that were just opened.
   await scope.view.evaluate(() => {
     const [key, text] = Object.entries(localStorage).find(([key]) => key.startsWith('csvbroin.web-plan.')), { plan } = JSON.parse(text);
-    localStorage.setItem(key + 'x', JSON.stringify({ used: 1, plan: { ...plan, name: '別のページの手順', path: '/fields' } }));
+    localStorage.setItem(key + 'x', JSON.stringify({ used: 1, plan: { ...plan, name: '別のページの手順', path: '/fields',
+      steps: [{ kind: 'fill', column: 1, header: '氏名', target: { role: 'input', type: 'text', id: 'nowhere', name: '', label: 0 } }] } }));
   });
   const go = path => page.goto(new URL(path, page.url()).href);
   await go('/fields');

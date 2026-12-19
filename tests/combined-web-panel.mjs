@@ -1922,12 +1922,16 @@ test('going to another page with the panel open brings the steps of that page, u
   ui.reply({ kind: 'place', at: 'page', missing: [1, 2, 3] });
   assert.equal(name(), '受付');
   // A second page of the same steps, and one without any steps.
-  await to('/address', [1, 2]);
-  assert.equal(name(), '受付', 'one of its targets is there');
+  await to('/address', [2, 3]);
+  assert.equal(name(), '受付', 'one of its fields is there');
   await to('/nothing', [1, 2, 3]);
   assert.equal(name(), '受付');
   assert.match(ui.status(), /手順「受付」の対象は、このページにありません/);
   assert(!ui.page.sent.some(x => ['workflow', 'fill'].includes(x.action)), 'nothing is run');
+  // The same button on both pages does not keep the former steps.
+  const common = await start();
+  await common.to('/address', [1, 2]);
+  assert.equal(common.name(), '住所');
   // Changed since it was opened: only told.
   const changed = await start();
   changed.ui.select(2);

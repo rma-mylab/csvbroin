@@ -274,20 +274,22 @@ function opened(s) {
     '対象はすべて見つかりました。')+(!scenarioTableView() && listedSteps.some(step=>step.kind==='fill') ? 'CSVを読み込むと、実行できます。' : ''));
 }
 const shapeOf = plan => plan && JSON.stringify([plan.steps.map(({ column, header, ...step })=>step), plan.success, plan.home]);
-// Another page of the site, with none of the targets: the steps saved for that page take over, if
+// Another page of the site, with none of the fields (a button such as "register" is often on
+// every page, so it only counts where there is no field): the steps saved for that page take over, if
 // nothing was changed or run since these were opened. Otherwise it is only said, as steps may go
 // over several pages. Once for each page, so that going back to the former steps by hand stays.
 function followPage() {
   const s=live;
   if (!site?.ready || !s?.fresh || s.stage!=='mapping' || s.elsewhere || halted || !own.id || !s.entries.length || site.origin!==own.origin) return;
-  if (s.entries.some(x=>!s.missing.includes(x.mark))) { own.at=null; return; }
+  const here=x=>!s.missing.includes(x.mark), fields=s.entries.filter(x=>x.kind==='input');
+  if ((fields.length ? fields : s.entries).some(here)) { own.at=null; return; }
   if (site.path===own.at || site.path===own.path) return;
   own.at=site.path;
   const item=planStore.list().find(({ id, plan })=>id!==own.id && plan.origin===site.origin && plan.path===site.path);
   const untouched=!s.ran && own.shape!==null && own.shape===shapeOf(planNow());
   if (item && untouched) return openPlan(item);
   if (item) say((s.result ? s.result+' ' : '')+'このページには、保存した手順「'+item.plan.name+'」があります。使うときは、「保存した手順」の「この手順に切り替える」を押してください。');
-  else if (untouched) say('手順「'+own.name+'」の対象は、このページにありません。ほかのページの対象なら、そのままで使えます。このページの手順を作るときは、「保存した手順」の「新しい手順を作る」を押してください。');
+  else if (untouched && !s.entries.some(here)) say('手順「'+own.name+'」の対象は、このページにありません。ほかのページの対象なら、そのままで使えます。このページの手順を作るときは、「保存した手順」の「新しい手順を作る」を押してください。');
 }
 // The site in the tab; its address can only be read where the user allowed it. If the list is empty,
 // the steps used last on this page are opened, or else those used last on the site.
