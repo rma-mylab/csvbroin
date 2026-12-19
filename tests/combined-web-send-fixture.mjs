@@ -2,9 +2,10 @@
 // All requests are fulfilled from memory or blocked. Never put this file in an extension ZIP.
 export const sendSites = ['http://combo-a.csvbroin.invalid', 'https://combo-b.csvbroin.invalid'];
 export const sendPaths = ['/fictional-demo', '/mock-accept', '/fictional-send', '/mock-send', '/wizard-1', '/wizard-2', '/wizard-done', '/wizard-away',
-  '/entry', '/entry-done', '/entry-menu'];
+  '/entry', '/entry-done', '/entry-menu', '/slow-entry', '/slow-done', '/depend', '/depend-lost', '/edit'];
 const head = '<!doctype html><html lang="ja"><meta charset="utf-8"><link rel="icon" href="data:,"><title>架空受付</title>';
-// The page handles the send itself and stays.
+// The page handles the send itself and stays. It writes its words again without taking the
+// former ones away; they stay as they are for 202, and go for an error.
 const stays = head + `<style>#result{display:inline-block;min-width:5em;min-height:1.5em} #deep{position:absolute;top:150vh}</style>
 <form id="practice" action="/mock-accept" method="post"><label>依頼番号<input id="case"></label><label>試行キー<input id="attempt" name="attempt"></label>
 <button id="next" type="button">詳細を表示</button><output id="details"></output> <span id="plain">対象外の文字</span>
@@ -15,7 +16,7 @@ const stays = head + `<style>#result{display:inline-block;min-width:5em;min-heig
   el('next').onclick = () => { el('details').textContent = '詳細'; };
   el('practice').onsubmit = async ev => { ev.preventDefault();
     const response = await fetch('/mock-accept', {method:'POST', body:el('case').value});
-    el('result').textContent = response.ok ? '受付' : '';
+    if (response.status !== 202) el('result').textContent = response.ok ? '受付' : '';
   };
 </script></html>`;
 // Sending moves the page on, as an ordinary form does.
@@ -23,7 +24,26 @@ const moves = head + `<form action="/mock-send" method="post"><label>依頼番�
 <button id="submit" type="submit">架空登録</button></form></html>`;
 
 // Several pages, as business sites have them. Both buttons have the same id; only their words differ.
+const options = kind => [['', '-'], ['N', '北'], ['S', '南']].map(([value, text]) =>
+  '<option value="' + value + '"' + (value === kind ? ' selected' : '') + '>' + text + '</option>').join('');
+const plain = text => text.replace(/[^\w-]/g, '');
+// Choosing in the list sends the form to its own page, which shows the values again, or forgets the name.
+const depend = (own, keeps) => body => { const sent = new URLSearchParams(body); return `<form action="${own}" method="post">
+<label>氏名<input id="name" name="name" value="${keeps ? plain(sent.get('name') ?? '') : ''}"></label>
+<label>区分<select id="kind" name="kind" onchange="this.form.submit()">${options(sent.get('kind') ?? '')}</select></label>
+<button formaction="/entry-done">登録する</button></form>`; };
 const wizard = {
+  '/depend': depend('/depend', true),
+  '/depend-lost': depend('/depend-lost', false),
+  // Fields that hold something already; the list has no empty choice. Saving shows the form again.
+  '/edit': `<form action="/edit" method="post"><label>氏名<input id="name" name="name" value="FORMER"></label>
+<label>区分<select id="kind" name="kind"><option value="N">北</option><option value="S" selected>南</option></select></label><button>保存する</button></form>`,
+  // The send leaves two seconds after the press.
+  '/slow-entry': `<form action="/slow-done" method="post"><label>氏名<input id="name" name="name"></label>
+<label>区分<select id="kind" name="kind">${options('')}</select></label><button>登録する</button></form><script>
+  document.querySelector('form').onsubmit = ev => { ev.preventDefault(); setTimeout(() => ev.target.submit(), 2000); };
+</script>`,
+  '/slow-done': `<p>受付しました</p><p><a href="/slow-entry">続けて登録</a></p>`,
   '/wizard-1': `<form action="/wizard-2" method="post"><label>氏名<input id="name" name="name"></label><button id="go">次へ</button></form>`,
   // The first field comes late; typing in it builds the second one anew; the button asks first.
   '/wizard-2': `<p id="busy">読込中</p><form action="/wizard-done" method="post"><span id="late"></span>
@@ -59,10 +79,13 @@ export function createSendFixture() {
     if (req.method() === 'GET' && req.isNavigationRequest() && url.pathname === '/fictional-send') return page(moves);
     if (Object.hasOwn(wizard, url.pathname) && req.isNavigationRequest()) {
       if (req.method() === 'POST') posted.push([url.pathname, req.postData() ?? '']);
-      return page(head + wizard[url.pathname] + '</html>');
+      const body = wizard[url.pathname];
+      return page(head + (typeof body === 'function' ? body(req.postData() ?? '') : body) + '</html>');
     }
     if (req.method() !== 'POST') return deny();
-    if (url.pathname === '/mock-accept' && req.resourceType() === 'fetch') { ++attempts; accepted.push(req.postData() ?? ''); return page('ok'); }
+    if (url.pathname === '/mock-accept' && req.resourceType() === 'fetch') { ++attempts; accepted.push(req.postData() ?? '');
+      const status = /^OLD-/.test(req.postData()) ? 202 : /^NG-/.test(req.postData()) ? 500 : 200;
+      return route.fulfill({ status, contentType: 'text/html; charset=utf-8', body: 'ok' }); }
     if (url.pathname === '/mock-send' && req.isNavigationRequest()) { ++sends; return page(head + '<p>受付</p></html>'); }
     return deny();
   };

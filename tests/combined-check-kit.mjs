@@ -14,18 +14,24 @@ function swap(text, before, after) {
 const web = '<section id="webPane" hidden aria-label="通常Web転記">' +
   '<div id="webTop"><div class="web-row"><button id="webLoad">CSVを読み込む</button> <button id="webTable">表を開く</button></div>' +
   '<div class="web-row" id="webRowNav" hidden><button id="webRowPrev" aria-label="前の行">◀</button> <strong id="webRowLabel"></strong> ' +
-  '<button id="webRowNext" aria-label="次の行">▶</button></div><p id="webRowValues"></p><p id="webRowResult"></p><p id="webCsvStatus" role="status"></p></div>' +
+  '<button id="webRowNext" aria-label="次の行">▶</button></div><p id="webRowValues"></p><p id="webRowResult"></p>' +
+  '<div class="web-row" id="webSaveRow" hidden><button id="webSave">結果をCSVで保存</button> <span id="webSaveNote" role="status"></span></div>' +
+  '<p id="webCsvStatus" role="status"></p></div>' +
   '<p class="note">架空値と練習画面だけ。入力欄の値は上書きします。</p>' +
   '<p><button id="webGrant">ChromeでHTTP(S)を許可</button></p>' +
   // What is about to be written, shown after the check.
   '<div id="webSheet" hidden><pre id="webPreview" hidden></pre>' +
   '<p id="webPauseRow" hidden><label><input id="webPause" type="checkbox"> 行ごとに止める</label></p>' +
+  '<p id="webBlankRow" hidden><label><input id="webBlank" type="checkbox"> 空のセルは入力しない（元の値を残す）</label></p>' +
+  '<p id="webOnwardRow" hidden><label><input id="webOnward" type="checkbox"> 要確認でも次の行へ進む（3行続いたら止まります）</label></p>' +
   '<p id="webAgainRow" hidden><label><input id="webAgain" type="checkbox"> <span id="webAgainText"></span></label></p></div>' +
   // How to come back to the first page for the next row, asked only where it is needed.
   '<div id="webReturn" hidden><p id="webReturnText" role="status"></p><div class="web-row">' +
   '<button id="webReturnPress">戻るボタンを押す（おすすめ）</button> <button id="webReturnOpen">最初のページを開き直す</button> ' +
   '<button id="webReturnChange">戻り方を選び直す</button></div></div>' +
   '<section data-workflow-root aria-label="手順の編集"></section>' +
+  // The text that tells a success. Optional; kept only in this field.
+  '<p id="webMarkRow" hidden><label>成功の目印（任意）：最後の手順の後に、ページに出る文字<input id="webMark" type="text" autocomplete="off"></label></p>' +
   '<details><summary>許可と注意</summary><p>許可された練習画面だけで使ってください。クリックや入力でページが処理を行うことがあります。</p>' +
   '<p id="webPermission" role="status"></p><p><button id="webRevoke">HTTP(S)の許可を取り消す</button> ' +
   '<button id="webRelease" disabled>選んだ対象をすべて外す</button></p></details>' +
@@ -46,7 +52,7 @@ export async function buildCombinedCheck(root) {
   assert.deepEqual(fixed.optional_host_permissions, ['http://*/*', 'https://*/*']);
   manifest.permissions = fixed.permissions;
   manifest.optional_host_permissions = fixed.optional_host_permissions;
-  manifest.version = '0.1.8'; // Distinguishes this kit in exported diagnostics.
+  manifest.version = '0.1.9'; // Distinguishes this kit in exported diagnostics.
   manifest.name = 'csvbroin | Web転記と架空受付の私的検証';
   manifest.description = '通常Webの転記・操作とチュートリアル（架空デモ）を、練習画面と架空データで試す非配布キット。';
   await write('manifest.json', JSON.stringify(manifest, null, 2) + '\n');
@@ -126,7 +132,7 @@ export async function buildCombinedCheck(root) {
   webPage = swap(webPage, '<body spellcheck="false" translate="no">', '<body class="web-screen" spellcheck="false" translate="no">');
   webPage = swap(webPage, '<nav ', '<nav hidden ');
   webPage = swap(webPage, '<section id="dataPane" aria-label="表データ">',
-    '<section id="dataPane" aria-label="表データ" hidden><p><button id="webBack">手順に戻る</button></p>');
+    '<section id="dataPane" aria-label="表データ" hidden><p><button id="webBack">手順に戻る</button></p><p id="webTableResult" class="note"></p>');
   webPage = swap(webPage, '<section id="webPane" hidden ', '<section id="webPane" ');
   // The question before replacing a table must show on either screen.
   const confirm = /<dialog id="confirm"[\s\S]*?<\/dialog>/.exec(webPage)?.[0];
@@ -152,7 +158,8 @@ export async function buildCombinedCheck(root) {
   let data = await read('data.mjs');
   // On the ordinary Web screen, loading over a table is decided together with the steps.
   data = swap(data, "let generation = 0, pending = null;\n",
-    "let generation = 0, pending = null;\nlet edited = false, webReplace = null;\n" +
+    "let generation = 0, pending = null;\nlet edited = false, webReplace = null, webNote = () => '';\n" +
+    "export function setWebNote(note) { webNote = note; }\n" +
     "export function setWebReplace(handler) { webReplace = handler; }\n");
   // Only that a row was edited is kept, as a number. The results of a run are told apart by it.
   data = swap(data, "let generation = 0, pending = null;\n", "let generation = 0, pending = null;\nconst webRevisions = new Map();\n" +
@@ -162,10 +169,11 @@ export async function buildCombinedCheck(root) {
   data = swap(data, "function changed(text) {\n  dirty = true;\n", "function changed(text) {\n  dirty = edited = true;\n");
   data = swap(data, "function clearData() {\n  ++generation;\n", "function clearData() {\n  ++generation;\n  edited = false;\n  webRevisions.clear();\n");
   data = swap(data, "  if (!table) install();\n  else confirmAction('現在の表と未保存の変更を破棄して、別の表に入れ替えますか？', '入れ替える', install);\n",
-    "  const ask = action => confirmAction('現在の表と未保存の変更を破棄して、別の表に入れ替えますか？', '入れ替える', action);\n" +
+    "  const ask = action => confirmAction(webNote() + '現在の表と未保存の変更を破棄して、別の表に入れ替えますか？', '入れ替える', action);\n" +
     "  if (!table) install();\n" +
     "  else if (webReplace && document.body.classList.contains('web-screen')) webReplace({ values, header, edited, install, ask });\n" +
     "  else ask(install);\n");
+  data = swap(data, "$('discard').onclick = () => confirmAction(\n  'パネル内の", "$('discard').onclick = () => confirmAction(webNote() +\n  'パネル内の");
   // The Web screen follows the table and its messages, and moves between rows.
   data = swap(data, "  $('dataStatus').classList.toggle('error', error);\n",
     "  $('dataStatus').classList.toggle('error', error);\n  document.dispatchEvent(new Event('csv-changed'));\n");

@@ -12,6 +12,16 @@ body.web-screen #webLoad:disabled{color:#66747a;background:#eff2f3;border-color:
 body.web-screen #webSheet{border:2px solid #8a3b12;background:#fdeee4;border-radius:8px;padding:6px 8px;margin-block:8px}
 body.web-screen #webPreview{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;margin:0}
 body.web-screen #webSheet p{margin:6px 0 0}
+body.web-screen #webSaveNote{flex:1 1 10em;font-size:13px;color:var(--muted)}
+body.web-screen #webTableResult:empty{display:none}
+/* The result of a row in the table: always in words, the colour only helps. */
+.web-state{display:block;max-width:7em;padding:1px 4px;font-size:11px;line-height:1.3;font-weight:bold;white-space:normal;border-left:4px solid}
+.web-state[data-state=success]{color:#14532d;background:#dcf3e1}
+.web-state[data-state=done]{color:#0b4f5c;background:#e2f1f3}
+.web-state[data-state=skipped]{color:#48535f;background:#e8ecef}
+.web-state[data-state=review]{color:#8a3b12;background:#fdeee4}
+.web-state[data-state=pending]{color:#51626d;background:#fff}
+body.web-screen #webMarkRow{margin:8px 0;font-size:13px}
 body.web-screen #webReturn{border:2px solid var(--accent);background:var(--accent-weak);border-radius:8px;padding:6px 8px;margin-block:8px}
 body.web-screen #webReturn[hidden],body.web-screen #webReturn button[hidden]{display:none}
 body.web-screen #webReturnText{margin:0 0 6px;font-size:13px}

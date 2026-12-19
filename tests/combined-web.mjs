@@ -1,7 +1,8 @@
 import { verifyCombinedToolbarEntry } from './combined-entry.mjs';
 import { openCombinedToolbar } from './combined-toolbar-scope.mjs';
 import { verifyCombinedPages } from './combined-web-pages.mjs';
-import { verifyCombinedNewTab, verifyCombinedRows, verifyCombinedReopen, verifyCombinedManyRows } from './combined-web-rows.mjs';
+import { verifyCombinedNewTab, verifyCombinedRows, verifyCombinedReopen, verifyCombinedManyRows, verifyCombinedMark, verifyCombinedMarkMoves,
+  verifyCombinedSelfReload, verifyCombinedLongTable, verifyCombinedBlankCells } from './combined-web-rows.mjs';
 import assert from 'node:assert/strict';
 import { verifyCombinedWorkflowUi, verifyCombinedReselection, verifyCombinedEscape, verifyCombinedStay, verifyCombinedLongForm, prepareCombinedInvalidCell, verifyCombinedStaleCellReturn,
   verifyCombinedWorkflowCellReturn, readPageMarks, expectPageMarks } from './combined-final-ui.mjs';
@@ -300,7 +301,7 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   await prepare();
   await b.evaluate(() => document.getElementById('item').addEventListener('input', () => { location.href = '/moved-on'; }, { once: true }));
   await act('click', 'webStart');
-  await waitStatus('入力の途中でページが移動したか');
+  await waitStatus('ページが読み込み直され、入力した値が残っていません');
   await b.waitForURL('**/moved-on');
   await b.waitForTimeout(1000);
   assert.deepEqual(await values(b), ['', '', ''], 'nothing more may be written on the next page');
@@ -375,7 +376,20 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   c=await newScope(c,comboSites[0]+'/entry-done','name,kind\nTAB-1,N\n');
   await verifyCombinedNewTab({...rowTools,page:c,context});
   c=await newScope(c,comboSites[0]+'/fictional-demo','依頼番号\n'+Array.from({length:25},(_,i)=>'STAY-'+(i+1)+'\n').join(''));
-  await verifyCombinedManyRows({...rowTools,page:c,view,panelUrl:()=>panelUrl});
+  const panelTools={...rowTools,view,panelUrl:()=>panelUrl};
+  await verifyCombinedManyRows({...panelTools,page:c});
+  c=await newScope(c,comboSites[0]+'/fictional-demo','依頼番号\nM-1\nM-2\nOLD-3\nNG-4\nM-5\nM-6\n');
+  await verifyCombinedMark({...panelTools,page:c});
+  for (const how of ['open','button']) {
+    c=await newScope(c,comboSites[0]+'/slow-entry','name,kind\nSLOW-1,N\nSLOW-2,S\nSLOW-3,N\n');
+    await verifyCombinedMarkMoves({...rowTools,page:c,how});
+  }
+  c=await newScope(c,comboSites[0]+'/depend','name,kind\nLOAD-1,N\nLOAD-2,S\n');
+  await verifyCombinedSelfReload({...rowTools,page:c});
+  c=await newScope(c,comboSites[0]+'/edit','name,kind\nEDIT-1,\n,N\n');
+  await verifyCombinedBlankCells({...rowTools,page:c});
+  c=await newScope(c,entry,'kind\nN\n'+'OUTSIDE\n'.repeat(1997)+'S\n');
+  await verifyCombinedLongTable({...panelTools,page:c});
 
   let generic;
   async function freshCsv(text) {
@@ -439,6 +453,7 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   const moved='地区,備考,品名\nN,使わない,SAMPLE-003\n';
   await load(moved,state=>state.ask.includes('手順と対象を残しますか'));
   assert((await act()).values.includes('SAMPLE-002'),'nothing changes before the answer');
+  assert.match((await act()).ask,/^保存していない実行結果は消えます。/,'the results of the run before are told in the same question');
   await act('click','webReplaceCancel');
   assert((await act()).values.includes('SAMPLE-002'));
   await act('back');
