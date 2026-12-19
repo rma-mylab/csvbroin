@@ -841,3 +841,60 @@ test('a page that is loaded again a moment later is looked at before the next st
   await x.pass(1000);
   assert.deepEqual([other.told('stopped')[0].code, other.told('stopped')[0].unsure, x.everyPage.length], ['elsewhere', true, pages]);
 });
+
+// ---- Empty cells that are left alone ----
+const blanks = { ...typing, rows: [[[1, ''], [3, 'z']], [[1, 'y'], [3, '']]] };
+test('an empty cell is written only when it is not to be left alone; the other steps go on in order', async () => {
+  for (const keepBlank of [true, undefined]) {
+    const w = world(), kit = await ready(w, blanks);
+    for (const position of [1, 2]) {
+      await kit.panel.say({ action: 'fill', position, keepBlank });
+      await go(kit);
+      assert.equal(kit.last().kind, 'filled');
+    }
+    assert.deepEqual(acts(w), keepBlank ? ['last=z', 'go', 'first=y', 'go'] : ['first=', 'last=z', 'go', 'first=y', 'last=', 'go']);
+  }
+});
+
+test('the field of an empty cell must be there before the next step; a row that wrote nothing needs no look', async () => {
+  const w = world(), kit = await ready(w, blanks);
+  await kit.panel.say({ ...start, keepBlank: true, onward: true });
+  assert.deepEqual([asks(kit).action, asks(kit).blank], ['ready', true]);
+  await kit.answer({ kind: 'stuck', why: 'missing' }); // Another page: nothing of the row is done there.
+  assert.deepEqual(kit.last(), { kind: 'stopped', code: 'missing', position: 1, step: 1, done: 0, touched: false, unsure: false });
+  assert.deepEqual(acts(w), []);
+  // Stopped after the empty cell.
+  const x = world(), other = await ready(x, blanks);
+  await other.panel.say({ ...start, keepBlank: true });
+  await go(other, at('last', 'ready'));
+  await other.panel.say({ action: 'halt' });
+  assert.deepEqual([other.last().done, other.last().touched], [1, false]);
+});
+
+test('a page loaded again is not asked about a field that was left alone; the mark belongs to the last step that did something', async () => {
+  const w = world(), kit = await ready(w, { ...blanks, mark: '完了', steps: [{ kind: 'input', column: 1 }, { kind: 'click', target: '2' }, { kind: 'input', column: 3 }], rows: [[[1, 'x'], [3, '']]] });
+  await kit.panel.say({ ...start, keepBlank: true });
+  await go(kit, at('go', 'ready'));
+  assert.equal(asks(kit).mark, '完了');
+  await go(kit, isMark);
+  await kit.answer({ kind: 'ready' });
+  assert.equal(kit.last().success, true);
+  const x = world(), other = await ready(x, blanks);
+  await other.panel.say({ ...start, keepBlank: true });
+  await go(other, at('last'));
+  await x.move('https://a.invalid/p');
+  await x.pass(400);
+  assert.deepEqual(asks(other).fields.map(field => field.target.id), ['last']);
+});
+
+test('on the way from a result page the values of a row are judged without its empty cells', async () => {
+  for (const keepBlank of [true, false]) {
+    const w = world(), kit = await withReturn(w, blanks);
+    await kit.panel.say({ ...blanks, home: kit.home });
+    await kit.answer({ kind: 'checked', away: true });
+    await kit.panel.say({ ...start, keepBlank });
+    await kit.answer({ kind: 'ready', at: 'first' });
+    await kit.answer({ kind: 'checked', bad: [{ position: 1, step: 1, filled: 0 }] });
+    assert.equal(keepBlank ? asks(kit).action : kit.last().kind, keepBlank ? 'ready' : 'skipped');
+  }
+});

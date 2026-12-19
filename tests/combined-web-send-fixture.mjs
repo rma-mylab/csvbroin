@@ -2,7 +2,7 @@
 // All requests are fulfilled from memory or blocked. Never put this file in an extension ZIP.
 export const sendSites = ['http://combo-a.csvbroin.invalid', 'https://combo-b.csvbroin.invalid'];
 export const sendPaths = ['/fictional-demo', '/mock-accept', '/fictional-send', '/mock-send', '/wizard-1', '/wizard-2', '/wizard-done', '/wizard-away',
-  '/entry', '/entry-done', '/entry-menu', '/slow-entry', '/slow-done', '/depend', '/depend-lost'];
+  '/entry', '/entry-done', '/entry-menu', '/slow-entry', '/slow-done', '/depend', '/depend-lost', '/edit'];
 const head = '<!doctype html><html lang="ja"><meta charset="utf-8"><link rel="icon" href="data:,"><title>架空受付</title>';
 // The page handles the send itself and stays. It writes its words again without taking the
 // former ones away; they stay as they are for 202, and go for an error.
@@ -35,6 +35,9 @@ const depend = (own, keeps) => body => { const sent = new URLSearchParams(body);
 const wizard = {
   '/depend': depend('/depend', true),
   '/depend-lost': depend('/depend-lost', false),
+  // Fields that hold something already; the list has no empty choice. Saving shows the form again.
+  '/edit': `<form action="/edit" method="post"><label>氏名<input id="name" name="name" value="FORMER"></label>
+<label>区分<select id="kind" name="kind"><option value="N">北</option><option value="S" selected>南</option></select></label><button>保存する</button></form>`,
   // The send leaves two seconds after the press.
   '/slow-entry': `<form action="/slow-done" method="post"><label>氏名<input id="name" name="name"></label>
 <label>区分<select id="kind" name="kind">${options('')}</select></label><button>登録する</button></form><script>

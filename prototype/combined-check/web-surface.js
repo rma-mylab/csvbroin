@@ -278,9 +278,11 @@
   // The check before a run. Nothing is written. A target that is not on this page is no
   // defect, except the one that is operated first, unless the way back to it is known. Rows
   // whose values do not fit are told by place only; it is a refusal when no row is left.
+  // Empty cells may be left alone instead, as the user chooses after this check. So both are
+  // told: filled is the step that does not fit when they are (0: none), if it differs.
   function check(s, m) {
-    const later = [], blocked = [], here = [], bad = [];
-    let overwrite = 0, first = true, away = false;
+    const later = [], blocked = [], here = [], bad = [], holds = [];
+    let first = true, away = false;
     for (const [index, op] of m.steps.entries()) {
       if (!op.target) continue;
       const step = index + 1, { el, why } = resolve(op.target);
@@ -292,16 +294,18 @@
       else if (why) later.push(step);
       else if (op.values) {
         here.push({ step, el, type: op.target.type, values: op.values, choices: op.target.type === 'select' ? choicesOf(el) : null });
-        if (el.value !== '') ++overwrite; // Only the number leaves the page.
+        if (el.value !== '') holds.push(step); // Never what it holds.
       }
     }
     for (let row = 0; row < m.rows; row++) {
-      const unfit = here.find(({ el, type, values, choices }) => !valueAllowed(el, type, values[row], choices));
-      if (unfit) bad.push({ position: row + 1, step: unfit.step });
+      const unfit = here.filter(({ el, type, values, choices }) => !valueAllowed(el, type, values[row], choices));
+      if (!unfit.length) continue;
+      const [{ step }] = unfit, filled = unfit.find(({ values }) => values[row] !== '')?.step ?? 0;
+      bad.push({ position: row + 1, step, ...(filled === step ? {} : { filled }) });
     }
-    if (bad.length === m.rows) return answer(s, m, 'refused', { code: 'value', ...bad[0] });
+    if (bad.length === m.rows && bad.every(x => x.filled !== 0)) return answer(s, m, 'refused', { code: 'value', ...bad[0] });
     s.checked = true;
-    answer(s, m, 'checked', { overwrite, later, blocked, ...(bad.length ? { bad } : {}), ...(away ? { away } : {}),
+    answer(s, m, 'checked', { overwrite: holds.length, ...(holds.length ? { holds } : {}), later, blocked, ...(bad.length ? { bad } : {}), ...(away ? { away } : {}),
       ...(m.mark && showsText(m.mark) ? { shown: true } : {}) });
   }
   // Lets queued page work run. Chrome runs the timers of a background tab at most once a
@@ -479,8 +483,11 @@
     };
   }
   // Why the step cannot be done now. Nothing is written; a field is brought into view.
-  function hindrance({ target, value }) {
+  // blank: an empty cell that is left alone. The field must be there, so that the steps after
+  // it are not done on a former page, but it need not be usable and is not brought into view.
+  function hindrance({ target, value, blank }) {
     const { el, why } = resolve(target);
+    if (blank && el) return { el };
     if (why) return { why };
     if (target.role !== 'input') return { el };
     // The choices of a list may still arrive. Nothing else about a value changes by waiting.

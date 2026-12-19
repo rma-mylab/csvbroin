@@ -22,6 +22,7 @@ const web = '<section id="webPane" hidden aria-label="通常Web転記">' +
   // What is about to be written, shown after the check.
   '<div id="webSheet" hidden><pre id="webPreview" hidden></pre>' +
   '<p id="webPauseRow" hidden><label><input id="webPause" type="checkbox"> 行ごとに止める</label></p>' +
+  '<p id="webBlankRow" hidden><label><input id="webBlank" type="checkbox"> 空のセルは入力しない（元の値を残す）</label></p>' +
   '<p id="webOnwardRow" hidden><label><input id="webOnward" type="checkbox"> 要確認でも次の行へ進む（3行続いたら止まります）</label></p>' +
   '<p id="webAgainRow" hidden><label><input id="webAgain" type="checkbox"> <span id="webAgainText"></span></label></p></div>' +
   // How to come back to the first page for the next row, asked only where it is needed.

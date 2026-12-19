@@ -270,3 +270,17 @@ export async function verifyCombinedLongTable(scope) {
   assert.match((await act()).result, /飛ばした1998$/, 'nothing changes before the answer');
   console.log('COMBO_WEB_LONG_TABLE_PASS: 2000 rows with a result each; 100 pages of the table in ' + Math.round(ms) + ' ms');
 }
+
+// Empty cells keep what the fields hold, also in the first step.
+export async function verifyCombinedBlankCells(scope) {
+  const { page, act, sendFixture } = scope, { says, prepare, setup } = tools(scope), from = sendFixture.posts().length;
+  await setup();
+  assert.match(await prepare('最後まで実行'), /／1件\n[^]*値が欄に合わないため飛ばす行：1件（1行目）/);
+  await act('configure', { webBlank: true });
+  assert.match((await act()).preview, /／2件\n[^]*2列目: （空欄：入力しません）/);
+  await act('click', 'webStart');
+  await says('最後の行まで終わりました。実行済み（未確認）2件。');
+  await page.waitForTimeout(1000);
+  assert.deepEqual(sendFixture.posts().slice(from), [['/edit', 'name=EDIT-1&kind=S'], ['/edit', 'name=FORMER&kind=N']]);
+  console.log('COMBO_WEB_BLANK_PASS: the fields of empty cells keep their values and are sent with them');
+}

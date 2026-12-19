@@ -2,7 +2,7 @@ import { verifyCombinedToolbarEntry } from './combined-entry.mjs';
 import { openCombinedToolbar } from './combined-toolbar-scope.mjs';
 import { verifyCombinedPages } from './combined-web-pages.mjs';
 import { verifyCombinedNewTab, verifyCombinedRows, verifyCombinedReopen, verifyCombinedManyRows, verifyCombinedMark, verifyCombinedMarkMoves,
-  verifyCombinedSelfReload, verifyCombinedLongTable } from './combined-web-rows.mjs';
+  verifyCombinedSelfReload, verifyCombinedLongTable, verifyCombinedBlankCells } from './combined-web-rows.mjs';
 import assert from 'node:assert/strict';
 import { verifyCombinedWorkflowUi, verifyCombinedReselection, verifyCombinedEscape, verifyCombinedStay, verifyCombinedLongForm, prepareCombinedInvalidCell, verifyCombinedStaleCellReturn,
   verifyCombinedWorkflowCellReturn, readPageMarks, expectPageMarks } from './combined-final-ui.mjs';
@@ -386,6 +386,8 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   }
   c=await newScope(c,comboSites[0]+'/depend','name,kind\nLOAD-1,N\nLOAD-2,S\n');
   await verifyCombinedSelfReload({...rowTools,page:c});
+  c=await newScope(c,comboSites[0]+'/edit','name,kind\nEDIT-1,\n,N\n');
+  await verifyCombinedBlankCells({...rowTools,page:c});
   c=await newScope(c,entry,'kind\nN\n'+'OUTSIDE\n'.repeat(1998)+'S\n');
   await verifyCombinedLongTable({...panelTools,page:c});
 

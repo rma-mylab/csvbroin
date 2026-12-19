@@ -95,7 +95,7 @@ export async function verifyCombinedEntry({ context, origin }) {
     }
     await page.setViewportSize(narrow);
     // What is shown before the start and between rows, with everything it can hold.
-    const parts = ['webSaveRow', 'webMarkRow', 'webSheet', 'webPauseRow', 'webOnwardRow', 'webAgainRow', 'webReturn', 'webReturnPress', 'webReturnOpen', 'webReturnChange'];
+    const parts = ['webSaveRow', 'webMarkRow', 'webSheet', 'webPauseRow', 'webBlankRow', 'webOnwardRow', 'webAgainRow', 'webReturn', 'webReturnPress', 'webReturnOpen', 'webReturnChange'];
     await page.evaluate(ids => {
       for (const id of ids) document.getElementById(id).hidden = false;
       document.getElementById('webAgainText').textContent = '成功・実行済み・要確認の行（2000件）も実行する。もう一度実行すると、二重に入力・送信されることがあります。';

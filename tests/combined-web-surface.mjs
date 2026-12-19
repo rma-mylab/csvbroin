@@ -486,7 +486,7 @@ test('fields that hold something are overwritten, an empty cell empties the fiel
     choice = new HTMLSelectElement(['', 'N', 'S'], { id: 'choice' }), empty = input('empty');
   text.current = 'SECRET-OLD'; area.current = 'former row'; choice.current = 'S';
   const port = fields(text, area, choice, empty), marks = [1, 2, 3, 4], rows = [['new', '', '', 'x'], ['next', 'y', 'N', '']];
-  assert.deepEqual(port.check(marks, rows), { kind: 'checked', overwrite: 3, later: [], blocked: [] });
+  assert.deepEqual(port.check(marks, rows), { kind: 'checked', overwrite: 3, holds: [1, 2, 3], later: [], blocked: [] });
   assert.deepEqual(await port.run(marks, rows[0], 1), { kind: 'filled', changed: 0 });
   assert.deepEqual([text, area, choice, empty].map(x => x.value), ['new', '', '', 'x']);
   assert.deepEqual(await port.run(marks, rows[1], 2), { kind: 'filled', changed: 0 }, 'the next row simply replaces it');
@@ -861,5 +861,31 @@ test('after the page was loaded again the typed values must still be there; they
   setTimeout(() => { onPage = [first, second]; }, 150);
   assert.deepEqual(await held({ limit: 5000 }), came, 'it may come late');
   assert.deepEqual([first.events, second.events], [[], []], 'nothing is typed or told to the page');
+  close(port);
+});
+
+// ---- Empty cells that are left alone ----
+test('an empty cell that is left alone waits for its field, and neither writes nor tells the page anything', async () => {
+  const first = input('first'), port = fields(first);
+  first.current = 'former';
+  const ask = extra => port.ask('ready', { target: port.targets.get(1), value: '', blank: true, limit: 200, ...extra });
+  first.rect = { ...below };
+  assert.deepEqual(await ask(), came);
+  first.hiddenBy = 'hidden'; // It need not be usable.
+  assert.deepEqual(await ask(), came);
+  assert.deepEqual([first.value, first.events, first.scrolls], ['former', [], 0]);
+  onPage = [];
+  assert.deepEqual(await ask(), no('missing'));
+  close(port);
+});
+
+test('the check tells at once which rows fit with and without writing empty cells', () => {
+  const list = new HTMLSelectElement(['N', 'S'], { id: 'list' }), text = input('text'), port = fields(text, list);
+  list.current = 'S';
+  text.maxLength = 3;
+  assert.deepEqual(port.check([1, 2], [['a', ''], ['long', ''], ['a', 'X'], ['', 'N']]), { kind: 'checked', overwrite: 1, holds: [2], later: [], blocked: [],
+    bad: [{ position: 1, step: 2, filled: 0 }, { position: 2, step: 1 }, { position: 3, step: 2 }] });
+  assert.equal(port.check([1, 2], [['a', '']]).kind, 'checked', 'the user can still choose to leave it alone');
+  assert.equal(port.check([1, 2], [['a', 'X']]).kind, 'refused');
   close(port);
 });

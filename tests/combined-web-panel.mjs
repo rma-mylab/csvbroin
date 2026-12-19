@@ -1370,7 +1370,7 @@ test('a stop, the end of the table and a page without the first target end the r
   look(away);
   away.reply({ kind: 'stopped', code: 'lost', position: 2, step: 0, done: 0, touched: false, unsure: false });
   assert.deepEqual([fills(away), counts(away)], [[1, 2], '要確認1・未実行2']);
-  assert.match(away.status(), /2行目の前で止まりました.*何も入力していません/);
+  assert.match(away.status(), /2行目の前で止まりました.*何も入力していません。要確認の行：1件（1行目）/);
   const closed = await begin(3);
   look(closed);
   closed.reply({ kind: 'end', code: 'unknown' }); // The tab was closed.
@@ -1463,4 +1463,48 @@ test('a page that was loaded again without the values needs a look', async () =>
   ui.reply({ kind: 'stopped', code: 'reload', position: 1, step: 1, done: 0, touched: true, unsure: true });
   assert.match(ui.status(), /手順1で止まりました：ページが読み込み直され、入力した値が残っていません/);
   assert.equal(counts(ui), '要確認1');
+});
+
+// ---- Empty cells that are left alone ----
+test('choosing to leave empty cells alone changes the rows, the numbers and the start at once, without another check', async () => {
+  const ui = await open([['a', ''], ['b', 'w'], ['', 'w']]);
+  ui.add('fill', 0);
+  ui.choose('name');
+  ui.add('fill');
+  ui.choose('list');
+  const set = on => { ui.$('webBlank').checked = on; ui.$('webBlank').onchange(); }, checks = () => ui.page.sent.filter(x => x.action === 'workflow').length;
+  checkAll(ui, { overwrite: 1, holds: [2], bad: [{ position: 1, step: 2, filled: 0 }, { position: 2, step: 2 }] });
+  assert.deepEqual([ui.$('webBlankRow').hidden, ui.$('webBlank').checked], [false, false]);
+  assert.match(sheet(ui), /／1件\n.*\n3行目\n1列目: （空欄）\n[^]*値が欄に合わないため飛ばす行：2件（1、2行目）[^]*欄が1件あります/);
+  set(true);
+  assert.match(sheet(ui), /／2件\n.*\n1行目\n1列目: a\n2列目: （空欄：入力しません）[^]*値が欄に合わないため飛ばす行：1件（2行目）[^]*欄が1件あります/);
+  set(false);
+  set(true);
+  ui.$('webStart').onclick();
+  done(ui);
+  done(ui);
+  assert.equal(checks(), 1);
+  assert.deepEqual(ui.page.sent.filter(x => x.action === 'fill'), [{ action: 'fill', position: 1, keepBlank: true }, { action: 'fill', position: 3, keepBlank: true }]);
+  // One row alone, which can only be run this way. A field that no row writes is not overwritten.
+  const one = await open([['a', '']]);
+  one.add('fill', 0);
+  one.choose('name');
+  one.add('fill');
+  one.choose('list');
+  one.press('1行だけ試す');
+  one.reply({ kind: 'checked', overwrite: 1, holds: [2], bad: [{ position: 1, step: 2, filled: 0 }] });
+  assert.match(sheet(one), /／0件\n[^]*実行する行がありません/);
+  assert.deepEqual([one.$('webStart').disabled, one.$('webBlankRow').hidden], [true, false]);
+  one.$('webBlank').checked = true;
+  one.$('webBlank').onchange();
+  assert.equal(one.$('webStart').disabled, false);
+  assert.doesNotMatch(sheet(one), /上書き/);
+});
+
+test('without an empty cell in the rows nothing is offered; white space is a value', async () => {
+  const ui = await inputAndSend([['a', ''], [' ', '']]); // The second column is not used.
+  checkAll(ui);
+  assert.equal(ui.$('webBlankRow').hidden, true);
+  ui.$('webStart').onclick();
+  assert.equal(ui.page.sent.at(-1).keepBlank, undefined);
 });

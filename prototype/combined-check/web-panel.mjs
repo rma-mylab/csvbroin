@@ -228,14 +228,18 @@ function showRow(busy) {
 }
 const places = (text, steps) => steps?.length ? text+'手順'+steps.join('、') : '';
 const rowList = rows => rows.length+'件（'+rows.slice(0,5).map(row=>row.number).join('、')+'行目'+(rows.length>5 ? 'ほか' : '')+'）';
+// Empty cells write nothing, if the user chose so after the check.
+const keepBlank = () => $('webBlank').checked;
+// The step whose value does not fit in this row, or 0.
+const badStep = (s, at) => { const bad=s.bad.get(at); return !bad ? 0 : keepBlank() ? bad.filled : bad.step; };
 // Rows that were run already are passed over, unless the user takes them in.
 const passed = (s,row) => s.mode==='all' && !$('webAgain').checked && row.id!==s.force && results.settled(row.id);
 // The place of the next row to run, or 0. note: rows whose values do not fit are written down.
 function nextPlace(s, from, note) {
   for (let at=from; at<=s.rows.length; at++) {
-    const row=s.rows[at-1], step=s.bad.get(at);
+    const row=s.rows[at-1], step=badStep(s,at);
     if (passed(s,row)) continue;
-    if (step===undefined) return at;
+    if (!step) return at;
     if (note) skip(s,row,step);
   }
   return 0;
@@ -248,15 +252,18 @@ function skip(s, row, step) {
 function preview(s) {
   const stage=s.stage, cols=scenarioTableView()?.columns ?? [], all=s.mode==='all';
   const at=stage==='ready' ? nextPlace(s,1) : s.position, row=s.rows[at-1];
-  const bad=s.rows.filter((x,i)=>s.bad.has(i+1) && !passed(s,x)), left=s.rows.filter(x=>passed(s,x));
+  const bad=s.rows.filter((x,i)=>badStep(s,i+1) && !passed(s,x)), left=s.rows.filter(x=>passed(s,x));
   const group=(text,rows)=>rows.length ? '\n'+text+rowList(rows) : '';
   const own=row && (!all || row.id===s.force) ? results.get(row.id) : null;
+  // Fields that hold something and that a row to run writes.
+  const overwrite=!keepBlank() ? s.overwrite : s.holds.filter(step=>s.rows.some((x,i)=>!badStep(s,i+1) && !passed(s,x) &&
+    x.cells.find(([col])=>col===s.plan[step-1]?.column)?.[1]!=='')).length;
   const inState=state=>left.filter(x=>results.get(x.id).state===state);
-  return '対象: '+s.origin+'／'+(all ? s.rows.length-bad.length-left.length : 1)+'件\n'+
+  return '対象: '+s.origin+'／'+(all ? s.rows.length-bad.length-left.length : row ? 1 : 0)+'件\n'+
     s.plan.map(x=>x.kind==='wait' ? '待機'+waitText(x) : targetText(s.entries.find(y=>y.map===(x.column ?? x.target)))).join(' → ')+'\n'+
     (s.mark ? '成功の目印：「'+s.mark+'」（最後の手順の後、最大30秒待ちます）\n' : '')+
     (!row ? '実行する行がありません。' : (all ? row.number+'行目\n' : '')+
-      row.cells.map(([col,value])=>(cols.indexOf(col)+1)+'列目: '+(value||'（空欄）')).join('\n'))+
+      row.cells.map(([col,value])=>(cols.indexOf(col)+1)+'列目: '+(value||(keepBlank() ? '（空欄：入力しません）' : '（空欄）'))).join('\n'))+
     (stage!=='ready' ? '' : group('値が欄に合わないため飛ばす行：',bad)+group('成功のため飛ばす行：',inState('success'))+group('実行済み（未確認）のため飛ばす行：',inState('done'))+
       group('要確認のため飛ばす行：',inState('review'))+
       group('実行した後に値を変えた行：',s.rows.filter(x=>results.settled(x.id) && results.get(x.id).revision!==x.revision))+
@@ -264,7 +271,7 @@ function preview(s) {
       (s.shown ? '\n目印の文字は、今のページにも出ています。最後の手順の後に新しく出たときだけ「成功」にします。' : '')+
       (s.home && all ? '\n次の行への戻り方：'+homeText(s) : '')+(s.away ? '\n開始すると、先に最初のページへ戻ります（'+homeText(s)+'）。' : '')+
       places('\nあとのページで探す対象：', s.later)+places('\nまだ操作できない対象（使えるまで待ちます）：', s.blocked)+
-      (s.overwrite ? '\nすでに値が入っている欄が'+s.overwrite+'件あります。上書きします。' : ''));
+      (overwrite ? '\nすでに値が入っている欄が'+overwrite+'件あります。上書きします。' : ''));
 }
 // ---- The way back to the first page, for the next row ----
 const returnEntry = s => s.entries.find(x=>x.id===returnId);
@@ -326,6 +333,7 @@ function state() {
   $('webPauseRow').hidden = stage !== 'ready' || s.mode !== 'all';
   $('webAgainRow').hidden = !settled;
   $('webOnwardRow').hidden = $('webPauseRow').hidden;
+  $('webBlankRow').hidden = stage !== 'ready' || !s.rows.some(row => row.cells.some(([, value]) => value === ''));
   $('webMarkRow').hidden = !listedSteps.length;
   $('webMark').disabled = Boolean(s && stage !== 'mapping');
   $('webAgainText').textContent = settled ? '成功・実行済み・要確認の行（'+settled+'件）も実行する。'+again : '';
@@ -436,7 +444,8 @@ function read(s, message) {
     s.stage = 'ready';
     s.overwrite = Number.isSafeInteger(message.overwrite) ? message.overwrite : 0;
     s.later = message.later ?? []; s.blocked = message.blocked ?? [];
-    s.bad = new Map((message.bad ?? []).map(x=>[x.position,x.step]));
+    s.bad = new Map((message.bad ?? []).map(({ position, step, filled=step })=>[position,{ step, filled }]));
+    s.holds = message.holds ?? [];
     s.away = message.away === true;
     s.shown = message.shown === true;
     say('対象・行・値を確認し、よければ「開始」を押してください。');
@@ -537,7 +546,7 @@ function stopped(s, { code, step, done, touched, unsure }) {
     if (id!==null && id===s.force) halted={id,mode:s.mode}; // Still the row to do again.
     toSettings(s);
     say(row+'行目の前で'+(byUser ? '中止しました。' : '止まりました：'+(homeProblems[code] ?? reasons[code] ?? reasons.unknown)+'。')+
-      'この行には何も入力していません。選んだ対象は残っています。'+(homeProblems[code] ? '次の行への戻り方を選ぶと、この行から続けられます。' : ''));
+      'この行には何も入力していません。'+reviewText(s)+'選んだ対象は残っています。'+(homeProblems[code] ? '次の行への戻り方を選ぶと、この行から続けられます。' : ''));
     return state();
   }
   const reason=reasonOf(s,{code,step}), review=touched || unsure;
@@ -632,7 +641,7 @@ function review(steps, mode='one', force=null){
   try { rows=inputs.length?webRunRows(mode==='all'):[{number:1,id:null,revision:0,values:[],columns:[]}]; }
   catch { return refuse('データ行と列を確認してください。'); }
   const back=s.home==='button' ? returnEntry(s) : null;
-  $('webAgain').checked=$('webOnward').checked=false;
+  $('webAgain').checked=$('webOnward').checked=$('webBlank').checked=false;
   reviewNotice=''; pickFeedback=null; preflightProblem=null;
   Object.assign(s,{result:null,homeFailed:false,mode:inputs.length?mode:'one',force,bad:new Map(),away:false,sum:{success:0,done:0,skipped:0,review:0,reshaped:0},mark:bareText($('webMark').value) ? $('webMark').value.trim() : '',shown:false,onward:false,streak:0,reviews:[],entries:back?[...updated,back]:updated,advanced:inputs.length!==steps.length,generation:scenarioTableView()?.generation,
     plan:steps.map(step=>{
@@ -808,11 +817,11 @@ function startRow(s, position) {
   state();
   // The worker may pass over this row if it ends on the way, unless it is the last of three or of all.
   const onward=s.onward && s.streak<maxReviews-1 && nextPlace(s,position+1)>0;
-  post(s,{action:'fill',position,...(onward?{onward}:{})});
+  post(s,{action:'fill',position,...(onward?{onward}:{}),...(keepBlank()?{keepBlank:true}:{})});
 }
 $('webStart').onclick = () => { if (live?.stage==='ready') startRow(live,nextPlace(live,1,true)); };
 $('webNext').onclick = () => { if (live?.stage==='next') startRow(live,live.position); };
-$('webAgain').onchange = state;
+$('webAgain').onchange = $('webBlank').onchange = state;
 $('webSave').onclick = saveResults;
 $('webReturnPress').onclick = () => chooseReturn('button');
 $('webReturnOpen').onclick = () => chooseReturn('open');
