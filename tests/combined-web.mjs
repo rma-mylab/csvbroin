@@ -2,7 +2,8 @@ import { verifyCombinedToolbarEntry } from './combined-entry.mjs';
 import { openCombinedToolbar } from './combined-toolbar-scope.mjs';
 import { verifyCombinedPages } from './combined-web-pages.mjs';
 import { verifyCombinedNewTab, verifyCombinedRows, verifyCombinedReopen, verifyCombinedManyRows, verifyCombinedMark, verifyCombinedMarkMoves,
-  verifyCombinedSelfReload, verifyCombinedLook, verifyCombinedLongTable, verifyCombinedBlankCells } from './combined-web-rows.mjs';
+  verifyCombinedSelfReload, verifyCombinedLook, verifyCombinedLongTable, verifyCombinedBlankCells,
+  verifyCombinedFields, fieldsCsv, keepCombinedShots } from './combined-web-rows.mjs';
 import assert from 'node:assert/strict';
 import { verifyCombinedWorkflowUi, verifyCombinedReselection, verifyCombinedEscape, verifyCombinedStay, verifyCombinedLongForm, prepareCombinedInvalidCell, verifyCombinedStaleCellReturn,
   verifyCombinedWorkflowCellReturn, readPageMarks, expectPageMarks } from './combined-final-ui.mjs';
@@ -128,6 +129,7 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
       seen: ['webRowResult', 'webReturn'].filter(id => { const r = el(id).getBoundingClientRect();
         return r.height > 0 && r.top >= 0 && r.bottom <= el('webBar').getBoundingClientRect().top + 1; }),
       size: panel.innerWidth + 'x' + panel.innerHeight, returnText: el('webReturn').hidden ? '' : el('webReturnText').textContent,
+      wait: el('webWait').hidden ? '' : el('webWaitText').textContent + el('webWaitLeft').textContent,
       start: !el('webStart').disabled, next: !el('webNext').disabled,
       pick: [...el('webPane').querySelectorAll('[data-workflow-pick]')].some(
         button => !button.disabled && button.getClientRects().length) };
@@ -396,7 +398,11 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
     await verifyCombinedMarkMoves({...rowTools,page:c,how});
   }
   c=await newScope(c,entry,'name,kind\nLOOK-1,N\nLOOK-2,S\n,N\nLOOK-4,OUTSIDE\n');
-  await verifyCombinedLook({...panelTools,page:c,context,origin:grantedOrigin});
+  const pictures={...panelTools,context,origin:grantedOrigin,shots:[]};
+  await verifyCombinedLook({...pictures,page:c});
+  c=await newScope(c,comboSites[0]+'/fields',fieldsCsv);
+  await verifyCombinedFields({...pictures,page:c});
+  if (process.env.CSVBROIN_SHOTS) await keepCombinedShots(pictures,process.env.CSVBROIN_SHOTS);
   c=await newScope(c,comboSites[0]+'/depend','name,kind\nLOAD-1,N\nLOAD-2,S\n');
   await verifyCombinedSelfReload({...rowTools,page:c});
   c=await newScope(c,comboSites[0]+'/edit','name,kind\nEDIT-1,\n,N\n');

@@ -10,7 +10,7 @@ const widths = [280, 360, 400];
 export async function fits(page, where) {
   const over = await page.evaluate(() => {
     const width = document.documentElement.clientWidth;
-    const out = [...document.querySelectorAll('h1, h2, h3, p, a, button, summary, select, li, ol, ul, label, input, #webSheet, #webSheet *, #webRowResult, #webReturn')]
+    const out = [...document.querySelectorAll('h1, h2, h3, p, a, button, summary, select, li, ol, ul, label, input, #webSheet, #webSheet *, #webRowResult, #webReturn, #webWait')]
       .filter(el => !el.closest('.grid') && el.getClientRects().length)
       .filter(el => { const r = el.getBoundingClientRect(); return r.left < 0 || r.right > width + 0.5; })
       .map(el => el.id || el.textContent.slice(0, 20));

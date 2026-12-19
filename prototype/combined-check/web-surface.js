@@ -3,26 +3,23 @@
   globalThis.csvbroinComboWebSurface = true;
   /* COMBO_PURE_MODULES */
   // ---- Finding a target by its clues ----
-  // The worker keeps the clues { role, type, id, name, label } and sends them with every
+  // The worker keeps the clues { role, type, id, name, label, form } and sends them with every
   // command, so an element that was built again, or is on the next page, is found again.
   function typeOf(el, role) {
     if (role === 'scroll') return el.tagName;
     // Links and buttons that send a form are ordinary click targets; reset buttons are not.
     if (role === 'click') return el.tagName === 'A' ? 'A' : ['BUTTON', 'INPUT'].includes(el.tagName) && ['button', 'submit'].includes(el.type) ?
       el.tagName + ':' + el.type : null;
-    if (el instanceof HTMLInputElement && el.type === 'text') return 'text';
+    if (el instanceof HTMLInputElement) return isInputType(el.type) ? el.type : null;
     if (el instanceof HTMLTextAreaElement) return 'textarea';
     if (el instanceof HTMLSelectElement && !el.multiple && el.type === 'select-one') return 'select';
     return null;
   }
   // What is written on a button, to tell "next" from "send". Not shown anywhere.
   const captionOf = el => String((el.tagName === 'INPUT' ? el.value : el.textContent) ?? '').replace(/\s+/g, ' ').trim().slice(0, 256);
-  // Something the user could operate now, wherever the page is scrolled to.
-  function usable(el, role) {
-    if (!el.isConnected || el.getRootNode() !== document || !el.getClientRects().length) return false;
-    if (role !== 'input') return !el.closest('[hidden],[inert],[contenteditable=true],dialog') &&
-      getComputedStyle(el).visibility === 'visible' && !el.matches(':disabled,[aria-disabled=true]');
-    if (el.matches(':disabled, [readonly]') || el.closest('[hidden], [inert], [aria-hidden="true"]')) return false;
+  // Shown to the user, wherever the page is scrolled to.
+  function visible(el) {
+    if (!el.getClientRects().length || el.closest('[hidden], [inert], [aria-hidden="true"]')) return false;
     for (let parent = el; parent; parent = parent.parentElement) {
       const style = getComputedStyle(parent);
       if (style.display === 'none' || style.visibility !== 'visible' || Number(style.opacity) === 0) return false;
@@ -30,13 +27,52 @@
     const rect = el.getBoundingClientRect();
     return rect.width > 0 && rect.height > 0;
   }
+  // What the user sees and presses of a checkbox or radio button: itself, or else its label.
+  // Many pages hide the real one (one pixel, or far outside the page) and draw another in the label.
+  const faceOf = el => [el, ...Array.from(el.labels ?? [])].find(node => {
+    if (!visible(node)) return false;
+    const r = node.getBoundingClientRect();
+    return r.width > 1 && r.height > 1 && r.right + (window.scrollX || 0) > 0 && r.bottom + (window.scrollY || 0) > 0;
+  }) ?? null;
+  // Something the user could operate now.
+  function usable(el, role) {
+    if (!el.isConnected || el.getRootNode() !== document) return false;
+    if (role !== 'input') return el.getClientRects().length > 0 && !el.closest('[hidden],[inert],[contenteditable=true],dialog') &&
+      getComputedStyle(el).visibility === 'visible' && !el.matches(':disabled,[aria-disabled=true]');
+    if (isPressed(el.type)) return !el.matches(':disabled') && !el.closest('[inert]') && Boolean(faceOf(el));
+    return !el.matches(':disabled, [readonly]') && visible(el);
+  }
+  // ---- Radio buttons ----
+  // A group is one target: the buttons with the same name in the same form. Each has an id of
+  // its own, so ids are not used. Its first button stands for the group.
+  const formKey = form => !form ? '' : form.getAttribute('id') ? '#' + form.getAttribute('id') :
+    form.getAttribute('name') ? '@' + form.getAttribute('name') : '?';
+  function groupOf({ name, form }) {
+    const groups = new Map();
+    for (const el of document.getElementsByName(name)) if (typeOf(el, 'input') === 'radio' && formKey(el.form) === form)
+      groups.set(el.form, [...(groups.get(el.form) ?? []), el]);
+    if (groups.size !== 1) return { why: groups.size ? 'many' : 'missing' };
+    const [options] = groups.values(), found = { el: options[0], options };
+    return options.some(option => usable(option, 'input')) ? found : { ...found, why: 'blocked' };
+  }
+  // What is written beside a radio button: its label. Text that is only near it is not taken,
+  // because it cannot be told to which of two buttons it belongs.
+  function wordsOf(option) {
+    const all = Array.from(option.labels ?? [], label => foldText(plainText(label).join(''))).filter(Boolean);
+    return new Set(all).size === 1 ? all[0] : '';
+  }
   // Buttons and links without an id: of the same kind, with exactly the same words. Those that
   // are not shown count too, so that another one is never taken for the chosen one.
   const worded = (type, label) => Array.from(document.querySelectorAll(type.split(':')[0].toLowerCase()))
     .filter(el => typeOf(el, 'click') === type && captionOf(el) === label);
   // One element, or why there is none. Never a guess by place or likeness.
-  function resolve({ role, type, id, name, label }) {
-    const found = id ? document.querySelectorAll('#' + CSS.escape(id)) : name ? document.getElementsByName(name) :
+  // For a group of radio buttons also its options.
+  function resolve(clue) {
+    const { role, type, id, name, label } = clue;
+    if (type === 'radio') return groupOf(clue);
+    const found = id ? document.querySelectorAll('#' + CSS.escape(id)) : name ?
+      // Many sites put a hidden field of the same name beside a checkbox.
+      type === 'checkbox' ? Array.from(document.getElementsByName(name)).filter(el => typeOf(el, role) === type) : document.getElementsByName(name) :
       role === 'click' && label ? worded(type, label) : [];
     if (found.length !== 1) return { why: found.length ? 'many' : 'missing' };
     const el = found[0];
@@ -45,14 +81,29 @@
   }
   // The clues of an element the user points at, or null if it cannot be a target.
   function cluesOf(node, role) {
-    const el = role === 'click' ? node?.closest('button,input[type=button],input[type=submit],a') : node;
+    let el = role === 'click' ? node?.closest('button,input[type=button],input[type=submit],a') : node;
+    if (role === 'input' && node && !typeOf(node, role)) {
+      const { control } = node.closest('label') ?? {};
+      if (control && isPressed(typeOf(control, role))) el = control;
+    }
     if (!(el instanceof HTMLElement)) return null;
-    const type = typeOf(el, role), id = el.id, name = role === 'input' ? el.getAttribute('name') ?? '' : '';
+    const type = typeOf(el, role), radio = type === 'radio', id = radio ? '' : el.id, name = role === 'input' ? el.getAttribute('name') ?? '' : '';
     const label = role === 'click' ? captionOf(el) : '';
     if (!type || (!id && !name && !label)) return null;
-    const clue = { role, type, id, name, label };
+    const clue = { role, type, id, name, label, ...(radio ? { form: formKey(el.form) } : {}) };
     const now = resolve(clue);
-    return now.el === el && !now.why ? { el, clue } : null;
+    if (now.why || (radio ? !now.options.includes(el) || !now.options.some(wordsOf) : now.el !== el)) return null;
+    return { el: now.el, faces: facesOf(now), clue };
+  }
+  // Where a target is seen on the page: for a group of radio buttons, all of them.
+  const facesOf = ({ el, options }) => !isPressed(typeOf(el, 'input')) ? [el] : (options ?? [el]).map(option => faceOf(option) ?? option);
+  // The one rectangle around them, or null when none is shown.
+  function areaOf(faces) {
+    const all = faces.filter(el => el.isConnected).map(el => el.getBoundingClientRect()).filter(r => r.width > 0 && r.height > 0);
+    if (!all.length) return null;
+    const left = Math.min(...all.map(r => r.left)), top = Math.min(...all.map(r => r.top));
+    const right = Math.max(...all.map(r => r.right)), bottom = Math.max(...all.map(r => r.bottom));
+    return { left, top, right, bottom, width: right - left, height: bottom - top };
   }
   // Brings a field into view before it is written. False if it cannot be shown at all.
   function reveal(el) {
@@ -89,7 +140,11 @@
     clearMarks(s);
     if (s !== live || s.marksOff) return;
     const groups = new Map();
-    for (const { el, mark } of s.drawn) groups.set(el, [...(groups.get(el) ?? []), mark].sort((a, b) => a - b));
+    for (const { el, mark, faces } of s.drawn) {
+      const former = groups.get(faces[0]);
+      groups.set(faces[0], { faces: former?.faces.length > faces.length ? former.faces : faces,
+        numbers: [...(former?.numbers ?? []), mark].sort((a, b) => a - b) });
+    }
     if (!groups.size) return;
     const host = document.createElement('div');
     host.setAttribute('data-csvbroin-marks', '');
@@ -97,7 +152,7 @@
       ['display', 'block'], ['visibility', 'visible'], ['opacity', '1'], ['margin', '0'], ['padding', '0'], ['border', '0'],
       ['background', 'none'], ['transform', 'none'], ['overflow', 'visible']]) host.style.setProperty(name, value, 'important');
     const root = host.attachShadow({ mode: 'open' });
-    const items = [...groups].map(([el, numbers]) => {
+    const items = [...groups.values()].map(({ faces, numbers }) => {
       const box = document.createElement('div'), badge = document.createElement('span');
       Object.assign(box.style, { position: 'fixed', display: 'none', pointerEvents: 'none', boxSizing: 'border-box',
         border: '2px dashed #0b6777', margin: '0', padding: '0' });
@@ -107,16 +162,15 @@
       box.dataset.mark = numbers.join(',');
       box.append(badge);
       root.append(box);
-      return { el, box, rect: '' };
+      return { faces, box, rect: '' };
     });
     document.documentElement.append(host);
     s.markHost = host;
     const place = () => {
       if (s !== live || s.markHost !== host) return;
       for (const item of items) {
-        let show = item.el.isConnected;
-        const r = show ? item.el.getBoundingClientRect() : null;
-        if (r && (r.width <= 0 || r.height <= 0 || r.right <= 0 || r.bottom <= 0 || r.left >= innerWidth || r.top >= innerHeight)) show = false;
+        const r = areaOf(item.faces);
+        const show = Boolean(r) && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight;
         const next = show ? [r.left, r.top, r.width, r.height].join() : '';
         if (next === item.rect) continue;
         item.rect = next;
@@ -140,8 +194,10 @@
       s.missing = missing.join();
       answer(s, null, 'present', { missing });
     }
-    const drawn = found.filter(x => x.el);
-    if (s.marksOff || (drawn.length === s.drawn.length && drawn.every((x, i) => x.el === s.drawn[i].el && x.mark === s.drawn[i].mark))) return;
+    if (s.marksOff) return;
+    const drawn = found.filter(x => x.el).map(x => ({ el: x.el, mark: x.mark, faces: facesOf(x) }));
+    const same = (a, b) => a.mark === b.mark && a.faces.length === b.faces.length && a.faces.every((el, i) => el === b.faces[i]);
+    if (drawn.length === s.drawn.length && drawn.every((x, i) => same(x, s.drawn[i]))) return;
     s.drawn = drawn;
     renderMarks(s);
   }
@@ -197,7 +253,7 @@
       if (event.buttons === 0) down = false; // Let go outside the window.
       const selected = s.choice ? cluesOf(under(event), s.choice.role) : null;
       if (!selected) { outline.style.display = 'none'; return; }
-      const r = selected.el.getBoundingClientRect();
+      const r = areaOf(selected.faces);
       Object.assign(outline.style, { display: 'block', left: r.left + 'px', top: r.top + 'px',
         width: r.width + 'px', height: r.height + 'px' });
     }, options);
@@ -246,19 +302,58 @@
     refresh(s);
   }
   // ---- Values ----
-  // The values a list offers now, each with how often it does.
-  function choicesOf(el) {
-    const found = new Map();
-    for (const option of Array.from(el.options)) if (!option.matches(':disabled')) found.set(option.value, (found.get(option.value) ?? 0) + 1);
-    return found;
+  // Finds the choice a cell means among those that are offered now. Null for other fields.
+  function finderOf({ el, options }, type) {
+    const open = option => !option.matches(':disabled');
+    return type === 'select' ? choiceFinder(Array.from(el.options).filter(open).map(option => ({ option, value: option.value, words: foldText(option.label) }))) :
+      type === 'radio' ? choiceFinder(options.filter(open).map(option => ({ option, words: wordsOf(option) }))) : null;
   }
-  // choices: from choicesOf, when many values are looked at.
-  function valueAllowed(el, type, value, choices) {
-    if (typeof value !== 'string' || value.includes('\r') ||
-        /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\ud800-\udfff]/u.test(value) ||
-        (type !== 'textarea' && value.includes('\n')) ||
-        (type !== 'select' && el.maxLength >= 0 && value.length > el.maxLength)) return false;
-    return type !== 'select' || (choices ?? choicesOf(el)).get(value) === 1;
+  // What a field of this kind makes of a text. The browser empties it if it does not take it.
+  let sample = null;
+  function taken(el, type, text) {
+    if (!['number', 'date', 'email', 'url'].includes(type)) return text;
+    sample ??= document.createElement('input'); // Never in the page.
+    sample.type = type;
+    sample.multiple = el.multiple === true;
+    sample.value = text;
+    return sample.value;
+  }
+  // What a cell means for a field: { text } to write, { on } for a checkbox, or { option, worded }
+  // to choose; null if it does not fit. find: from finderOf, when many values are looked at.
+  function aim(found, type, value, find) {
+    if (typeof value !== 'string' || value.includes('\r') || (type !== 'textarea' && value.includes('\n')) ||
+        /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\ud800-\udfff]/u.test(value)) return null;
+    if (type === 'checkbox') {
+      const on = switchValue(value);
+      return on === null ? null : { on };
+    }
+    if (type === 'select' || type === 'radio') {
+      const choice = (find ?? finderOf(found, type))(value);
+      return choice && { option: choice.item.option, worded: choice.worded };
+    }
+    const { el } = found, fit = fitValue(type, value), text = fit === null ? null : taken(el, type, fit);
+    if (text === null || (text === '' && value !== '')) return null;
+    // A limit of the length means nothing to a number or a date.
+    return !['number', 'date'].includes(type) && el.maxLength >= 0 && text.length > el.maxLength ? null : { text };
+  }
+  // What a field holds, as one text. Two choices of a list may have the same value inside.
+  const choiceState = (el, option) => Array.from(el.options).filter(other => other.value === option.value).length > 1 ?
+    option.value + '\n' + foldText(option.label) : option.value;
+  function stateOf({ el, options }, type) {
+    if (type === 'checkbox') return el.checked ? 'on' : '';
+    if (type === 'radio') {
+      const on = options.find(option => option.checked);
+      return on ? 'on:' + wordsOf(on) : '';
+    }
+    const chosen = type === 'select' ? el.options[el.selectedIndex] : null;
+    return chosen ? choiceState(el, chosen) : el.value;
+  }
+  // What it will hold once it has what is aimed at.
+  const goalOf = ({ el }, type, { text, on, option }) => type === 'checkbox' ? (on ? 'on' : '') :
+    type === 'radio' ? 'on:' + wordsOf(option) : type === 'select' ? choiceState(el, option) : text;
+  function goalFor(found, type, value) {
+    const aimed = aim(found, type, value);
+    return aimed && goalOf(found, type, aimed);
   }
   // A value without the marks a site adds or removes when it formats: width, spaces,
   // digit grouping and date separators. A decimal point and a minus sign stay.
@@ -269,16 +364,21 @@
   }
   // A written field may be reformatted by the page. It must not be empty, or back to what it
   // held before, unless that is only another way of writing the data.
-  const lost = (el, { value, before }) => el.value !== value &&
-    (el.value === '' || (el.value === before && unformatted(el.value) !== unformatted(value)));
+  // A checkbox or a radio button has no other way of writing.
+  function lost(found, { target: { type }, value, before }) {
+    const now = stateOf(found, type);
+    return now !== value && (isPressed(type) || now === '' || (now === before && unformatted(now) !== unformatted(value)));
+  }
   // What was written since the last click still stands. A field that is gone (the page shows
   // something else now) is not judged. After a click the page may empty its form.
   function intact(s) {
     for (const [mark, entry] of s.written) {
-      const { el } = resolve(entry.target);
-      if (!el) continue;
-      if (lost(el, entry)) return false;
-      if (el.value !== entry.value) s.reshaped.add(mark);
+      const found = resolve(entry.target), { type } = entry.target;
+      if (!found.el) continue;
+      // Written on a former page, and not on this one until now.
+      if (entry.value === undefined) entry.value = entry.before = goalFor(found, type, entry.raw);
+      if (entry.value === null || lost(found, entry)) return false;
+      if (stateOf(found, type) !== entry.value) s.reshaped.add(mark);
     }
     return true;
   }
@@ -288,12 +388,13 @@
   // whose values do not fit are told by place only; it is a refusal when no row is left.
   // Empty cells may be left alone instead, as the user chooses after this check. So both are
   // told: filled is the step that does not fit when they are (0: none), if it differs.
+  // worded: the rows for which a choice of a list is found by its words, by place only.
   function check(s, m) {
     const later = [], blocked = [], here = [], bad = [], holds = [];
     let first = true, away = false;
     for (const [index, op] of m.steps.entries()) {
       if (!op.target) continue;
-      const step = index + 1, { el, why } = resolve(op.target);
+      const step = index + 1, { target: { type } } = op, found = resolve(op.target), { why } = found;
       const absent = why === 'missing' || why === 'changed';
       if (why === 'many' || (first && absent && !m.home)) return answer(s, m, 'refused', { code: 'target', step, why });
       away ||= first && absent;
@@ -301,18 +402,29 @@
       if (why === 'blocked') blocked.push(step);
       else if (why) later.push(step);
       else if (op.values) {
-        here.push({ step, el, type: op.target.type, values: op.values, choices: op.target.type === 'select' ? choicesOf(el) : null });
-        if (el.value !== '') holds.push(step); // Never what it holds.
+        const find = finderOf(found, type);
+        here.push({ step, found, type, values: op.values, find, rows: [] });
+        // Never what it holds. A box that is pressed only where it differs is not written over otherwise.
+        const now = stateOf(found, type);
+        if (now !== '' && (!isPressed(type) || op.values.some(value => {
+          const aimed = aim(found, type, value, find);
+          return aimed && goalOf(found, type, aimed) !== now;
+        }))) holds.push(step);
       }
     }
     for (let row = 0; row < m.rows; row++) {
-      const unfit = here.filter(({ el, type, values, choices }) => !valueAllowed(el, type, values[row], choices));
+      const unfit = here.filter(({ found, type, values, find, rows }) => {
+        const aimed = aim(found, type, values[row], find);
+        if (aimed?.worded && type === 'select') rows.push(row + 1);
+        return !aimed;
+      });
       if (!unfit.length) continue;
       const [{ step }] = unfit, filled = unfit.find(({ values }) => values[row] !== '')?.step ?? 0;
       bad.push({ position: row + 1, step, ...(filled === step ? {} : { filled }) });
     }
     if (bad.length === m.rows && bad.every(x => x.filled !== 0)) return answer(s, m, 'refused', { code: 'value', ...bad[0] });
-    answer(s, m, 'checked', { overwrite: holds.length, ...(holds.length ? { holds } : {}), later, blocked, ...(bad.length ? { bad } : {}), ...(away ? { away } : {}),
+    const worded = here.filter(({ rows }) => rows.length).map(({ step, rows }) => ({ step, rows }));
+    answer(s, m, 'checked', { overwrite: holds.length, ...(holds.length ? { holds } : {}), later, blocked, ...(bad.length ? { bad } : {}), ...(away ? { away } : {}), ...(worded.length ? { worded } : {}),
       ...(m.mark && showsText(m.mark) ? { shown: true } : {}) });
   }
   // Lets queued page work run. Chrome runs the timers of a background tab at most once a
@@ -341,6 +453,7 @@
   }
   // Looks again and again until check finds nothing missing, or the limit is over. The time
   // the page stood still (a dialog, a sleeping tab) does not count. at, lines: for the worker.
+  // left: how much of the limit remains, to be shown.
   async function wait(s, m, every, check) {
     s.job = m.id;
     let spent = 0, told = -1000, last = performance.now();
@@ -349,7 +462,7 @@
       const extra = { ...(at ? { at } : {}), ...(lines ? { lines } : {}) };
       if (!why) return answer(s, m, 'ready', extra);
       if (final || spent >= m.limit) return answer(s, m, 'stuck', { why });
-      if (spent - told >= 1000) { told = spent; answer(s, m, 'waiting', { why, ...extra }); }
+      if (spent - told >= 1000) { told = spent; answer(s, m, 'waiting', { why, left: Math.max(0, m.limit - spent), ...extra }); }
       await rest(every);
       if (s !== live || s.job !== m.id) return;
       const now = performance.now();
@@ -449,15 +562,19 @@
   function heldWait(s, { fields, must }) {
     let off = null;
     return spent => {
-      const found = fields.map(field => ({ ...field, el: resolve(field.target).el }));
-      if (found.some(({ el, value }) => el && el.value !== value && unformatted(el.value) !== unformatted(value))) {
+      const found = fields.map(field => {
+        const { target: { type }, value } = field, now = resolve(field.target), el = now.el;
+        const goal = el ? goalFor(now, type, value) : undefined, state = el ? stateOf(now, type) : undefined;
+        return { ...field, el, goal, off: state !== goal && (goal === null || isPressed(type) || unformatted(state) !== unformatted(goal)) };
+      });
+      if (found.some(({ off }) => off)) {
         off ??= spent;
         return { why: 'reload', final: spent - off >= 3000 };
       }
       off = null;
       if (found.some(({ el, target }) => !el && target.mark === must)) return { why: 'reload' };
       // From here on they are looked after like fields written on this page.
-      for (const { target, value } of found) s.written.set(target.mark, { target, value, before: value });
+      for (const { target, value, goal } of found) s.written.set(target.mark, { target, raw: value, value: goal, before: goal });
       return {};
     };
   }
@@ -492,13 +609,15 @@
   // blank: an empty cell that is left alone. The field must be there, so that the steps after
   // it are not done on a former page, but it need not be usable and is not brought into view.
   function hindrance({ target, value, blank }) {
-    const { el, why } = resolve(target);
+    const found = resolve(target), { el, why } = found;
     if (blank && el) return { el };
     if (why) return { why };
     if (target.role !== 'input') return { el };
-    // The choices of a list may still arrive. Nothing else about a value changes by waiting.
-    if (!valueAllowed(el, target.type, value)) return { why: 'value', final: target.type !== 'select' };
-    return reveal(el) ? { el } : { why: 'blocked' };
+    // Choices may still arrive. Nothing else about a value changes by waiting.
+    const aimed = aim(found, target.type, value);
+    if (!aimed) return { why: 'value', final: !['select', 'radio'].includes(target.type) };
+    const own = target.type === 'radio' ? aimed.option : el; // The one to press.
+    return usable(own, 'input') && reveal(isPressed(target.type) ? faceOf(own) : own) ? { el: own, found, aimed } : { why: 'blocked' };
   }
   // Operates the page once. "notyet" is the only answer that says nothing was done.
   async function act(s, m) {
@@ -508,7 +627,7 @@
       await rest();
       if (s !== live || s.job !== m.id) return;
     }
-    const { target, value } = m, { el, why } = hindrance(m);
+    const { target } = m, { type } = target, { el, why, found, aimed } = hindrance(m);
     if (why) return answer(s, m, 'notyet');
     if (!intact(s)) return answer(s, m, 'reverted');
     const mark = m.mark ? followMark(s, m, markLines(m.mark), false) : null;
@@ -541,15 +660,20 @@
       } finally { watch.abort(); }
       return done();
     }
-    const prototype = target.type === 'text' ? HTMLInputElement.prototype :
-      target.type === 'textarea' ? HTMLTextAreaElement.prototype : HTMLSelectElement.prototype;
-    const entry = { target, value, before: el.value };
-    Object.getOwnPropertyDescriptor(prototype, 'value').set.call(el, value);
+    const entry = { target, value: goalOf(found, type, aimed), before: stateOf(found, type) };
     s.written.set(target.mark, entry);
-    el.dispatchEvent(new Event('input', { bubbles: true }));
-    // The page may have built the field again because of it.
-    const now = resolve(target);
-    if (now.el && !lost(now.el, entry)) now.el.dispatchEvent(new Event('change', { bubbles: true }));
+    if (isPressed(type)) {
+      // As the user does it: one press, with every event that belongs to it. Not if it is so already.
+      if (entry.before !== entry.value) el.click();
+    } else {
+      const { prototype } = type === 'textarea' ? HTMLTextAreaElement : type === 'select' ? HTMLSelectElement : HTMLInputElement;
+      const [key, next] = type === 'select' ? ['selectedIndex', Array.from(el.options).indexOf(aimed.option)] : ['value', aimed.text];
+      Object.getOwnPropertyDescriptor(prototype, key).set.call(el, next);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      // The page may have built the field again because of it.
+      const now = resolve(target);
+      if (now.el && !lost(now, entry)) now.el.dispatchEvent(new Event('change', { bubbles: true }));
+    }
     await arm();
     // Let queued page effects run before any later field is touched.
     await rest(20);
@@ -557,8 +681,8 @@
     if (leaving) return answer(s, m, 'leaving'); // The next page tells whether the value arrived.
     for (let tries = 0; tries < 20 && resolve(target).why === 'missing'; tries++) await rest(50);
     if (s !== live || s.job !== m.id) return;
-    const after = resolve(target).el;
-    if (!after || lost(after, entry) || !intact(s)) return answer(s, m, 'reverted');
+    const after = resolve(target);
+    if (!after.el || lost(after, entry) || !intact(s)) return answer(s, m, 'reverted');
     done();
   }
   function connected(port) {

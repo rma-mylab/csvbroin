@@ -38,11 +38,15 @@ const web = '<section id="webPane" hidden aria-label="通常Web転記">' +
   '<button id="webReturnChange">戻り方を選び直す</button> <button id="webReturnCancel" hidden>対象選択を取り消す</button></div></div>' +
   '<section data-workflow-root aria-label="手順の編集"></section>' +
   // The text that tells a success. Optional; kept only in this field.
-  '<p id="webMarkRow" hidden><label>成功の目印（任意）：最後の手順の後に、ページに出る文字<input id="webMark" type="text" autocomplete="off"></label></p>' +
+  '<p id="webMarkRow" hidden><label>成功の目印（任意）：最後の手順の後に、ページに出る文字<input id="webMark" type="text" autocomplete="off"></label>' +
+  '<label>待つ秒数<input id="webMarkSeconds" type="number" min="1" max="300" value="30" autocomplete="off"></label></p>' +
   '<details><summary>許可と注意</summary><p>許可された練習画面だけで使ってください。クリックや入力でページが処理を行うことがあります。</p>' +
   '<p id="webPermission" role="status"></p><p><button id="webRevoke">HTTP(S)の許可を取り消す</button> ' +
   '<button id="webRelease" disabled>選んだ対象をすべて外す</button></p></details>' +
-  '<div id="webBar"><p id="webStatus" role="status">CSVを読み込み、「連続で選ぶ」でページの欄を順にクリックします。</p>' +
+  '<div id="webBar">' +
+  // What is being waited for and for how long. Not a live region: read aloud, it would speak every second.
+  '<div id="webWait" hidden><p id="webWaitText"></p><p id="webWaitLeft"></p></div>' +
+  '<p id="webStatus" role="status">CSVを読み込み、「連続で選ぶ」でページの欄を順にクリックします。</p>' +
   '<div data-workflow-bar></div>' +
   '<div class="web-run"><button id="webStart" hidden disabled>開始</button> <button id="webNext" hidden disabled>次の行へ</button> ' +
   '<button id="webCancel" hidden disabled>中止</button></div></div></section>\n';
@@ -59,7 +63,7 @@ export async function buildCombinedCheck(root) {
   assert.deepEqual(fixed.optional_host_permissions, ['http://*/*', 'https://*/*']);
   manifest.permissions = fixed.permissions;
   manifest.optional_host_permissions = fixed.optional_host_permissions;
-  manifest.version = '0.1.10'; // Distinguishes this kit in exported diagnostics.
+  manifest.version = '0.1.11'; // Distinguishes this kit in exported diagnostics.
   manifest.name = 'csvbroin | Web転記と架空受付の私的検証';
   manifest.description = '通常Webの転記・操作とチュートリアル（架空デモ）を、練習画面と架空データで試す非配布キット。';
   await write('manifest.json', JSON.stringify(manifest, null, 2) + '\n');
@@ -67,7 +71,7 @@ export async function buildCombinedCheck(root) {
   for (const [input, output] of [['web-router.js', 'combo-web-router.js'], ['web-surface.js', 'combo-web-surface.js']]) {
     const source = (await readFile(new URL(input, local), 'utf8')).replace(/\r\n/g, '\n');
     // The router and the page script check and describe targets with the same pure module as the panel.
-    const pure = (await Promise.all(['web-workflow.mjs','web-target-name.mjs',
+    const pure = (await Promise.all(['web-workflow.mjs','web-target-name.mjs','web-values.mjs',
       ...(input==='web-router.js' ? ['web-steps.mjs'] : [])].map(async name =>
       (await readFile(new URL(name,local),'utf8')).replace(/\r\n/g,'\n').replace(/^export (?=function )/gm,'')))).join('\n');
     // Source checkouts may use CRLF on Windows. Normalize the inlined pure modules too.
@@ -226,7 +230,7 @@ export async function buildCombinedCheck(root) {
       "['dataTab', 'opsTab', 'planTab', 'runTab', 'webTab'].map($)"));
   }
   await write('combo-web-panel.mjs', (await readFile(new URL('web-panel.mjs', local), 'utf8')).replace(/\r\n/g, '\n'));
-  for (const name of ['workflow-ui.css', 'workflow-ui.mjs', 'workflow-adapter.mjs', 'combo-workflow-entry.mjs', 'web-preflight.mjs', 'web-target-name.mjs', 'web-reload.mjs', 'web-workflow.mjs', 'web-results.mjs']) {
+  for (const name of ['workflow-ui.css', 'workflow-ui.mjs', 'workflow-adapter.mjs', 'combo-workflow-entry.mjs', 'web-preflight.mjs', 'web-target-name.mjs', 'web-reload.mjs', 'web-workflow.mjs', 'web-results.mjs', 'web-values.mjs']) {
     await write(name, (await readFile(new URL(name, local), 'utf8')).replace(/\r\n/g, '\n'));
   }
   await writeFile(join(root, 'README.txt'), (await readFile(new URL('README.txt', local), 'utf8')).replace(/\r\n/g, '\n'));

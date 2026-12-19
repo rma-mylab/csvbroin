@@ -46,7 +46,7 @@ export function connectWorkflowUI(root, bridge, { readContext, onReturnToCell, b
     current = { ...current, replaceSteps: false, remap: undefined, clearSteps: false };
     // Last: the view may start the next selection, which calls back into this function.
     view.render({ problem, stage: current.stage, halted: current.halted, mappings: current.mappings,
-      reviewNotice: current.reviewNotice, pickingStepId: current.pickingStepId,
+      reviewNotice: current.reviewNotice, settingProblem: current.settingProblem, pickingStepId: current.pickingStepId,
       pickFeedback: current.pickFeedback, remap, clearSteps,
       columns: workflowColumns(context.table, context.record),
       ...(first ? { steps } : {}),

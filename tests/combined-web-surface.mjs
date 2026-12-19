@@ -66,7 +66,39 @@ class Button extends Field {
 class HTMLTextAreaElement extends Field { constructor(...args) { super('TEXTAREA', 'textarea', ...args); } }
 class HTMLSelectElement extends Field {
   constructor(options, ...args) { super('SELECT', 'select-one', ...args); this.multiple = false;
-    this.options = options.map(value => ({ value, matches: () => false })); }
+    this.options = options.map(value => ({ value, label: value, matches: () => false })); }
+  get selectedIndex() { return this.options.findIndex(option => option.value === this.current); }
+  set selectedIndex(at) { this.current = this.options[at].value; }
+}
+// A checkbox or radio button, pressed as a browser does it: the state changes and the page hears of it once.
+class Press extends HTMLInputElement {
+  constructor(type, attrs, form = null) { super(attrs); Object.assign(this, { type, form, checked: false, name: attrs.name ?? '' }); }
+  click() {
+    const former = onPage.filter(x => x.checked);
+    if (this.type === 'radio') for (const x of onPage) if (x.type === 'radio' && x.name === this.name && x.form === this.form) x.checked = false;
+    this.checked = this.type === 'radio' || !this.checked;
+    this.dispatchEvent({ type: 'click' });
+    if (this.prevented) { for (const x of onPage) if (x.checked !== undefined) x.checked = former.includes(x); return; }
+    this.dispatchEvent({ type: 'input' });
+    this.dispatchEvent({ type: 'change' });
+  }
+}
+class Label extends Field {
+  constructor(text, control) {
+    super('LABEL', '');
+    Object.assign(this, { control, nodes: [{ nodeType: 3, data: text }] });
+    control.labels = [...control.labels, this];
+  }
+  closest(selector) { return selector === 'label' ? this : super.closest(selector); }
+}
+// What a browser makes of a text that is put into one of these fields.
+class Sample {
+  set value(text) {
+    const number = /^-?(\d+(\.\d+)?|\.\d+)(e[-+]?\d+)?$/i;
+    this.held = this.type === 'number' ? (number.test(text) && Number.isFinite(Number(text)) ? text : '') :
+      this.type === 'date' ? (/^\d{4}-\d\d-\d\d$/.test(text) ? text : '') : text.trim();
+  }
+  get value() { return this.held; }
 }
 for (const type of [HTMLInputElement, HTMLTextAreaElement, HTMLSelectElement]) Object.defineProperty(type.prototype, 'value', value);
 let onPage = [];
@@ -77,7 +109,7 @@ target.isConnected = true;
 let frames = [], listeners = {}, onConnect, scrolled = [], beats = new Set();
 const document = {
   documentElement: html, visibilityState: 'visible',
-  createElement: tag => new Node(tag.toUpperCase()),
+  createElement: tag => tag === 'input' ? new Sample() : new Node(tag.toUpperCase()),
   querySelectorAll: selector => selector === '#deep' ? [target] : onPage.filter(field => '#' + field.id === selector || field.tagName.toLowerCase() === selector),
   querySelector: selector => document.querySelectorAll(selector)[0] ?? null,
   getElementById: id => onPage.find(field => field.id === id) ?? null,
@@ -512,7 +544,7 @@ test('a step waits for a field that comes late, at most for its limit', async ()
   assert.deepEqual(await port.ask('ready', { ...step, limit: 150 }), { kind: 'stuck', why: 'missing' });
   // Choices that arrive later are waited for; a text that is too long is not.
   const list = new HTMLSelectElement([''], { id: 'list' }), other = fields(list), want = { target: other.targets.get(1), value: 'N', limit: 10000 };
-  setTimeout(() => { list.options.push({ value: 'N', matches: () => false }); }, 120);
+  setTimeout(() => { list.options.push({ value: 'N', label: 'N', matches: () => false }); }, 120);
   assert.equal((await other.ask('ready', want)).kind, 'ready');
   const short = input('short'), limited = fields(short);
   short.maxLength = 2;
@@ -944,5 +976,210 @@ test('the check tells at once which rows fit with and without writing empty cell
     bad: [{ position: 1, step: 2, filled: 0 }, { position: 2, step: 1 }, { position: 3, step: 2 }] });
   assert.equal(port.check([1, 2], [['a', '']]).kind, 'checked', 'the user can still choose to leave it alone');
   assert.equal(port.check([1, 2], [['a', 'X']]).kind, 'refused');
+  close(port);
+});
+
+// ---- More kinds of fields (#51 C-1a) ----
+const kind = (type, id, current = '') => Object.assign(new HTMLInputElement({ id }), { type, current });
+const first1 = port => ({ target: port.targets.get(1) });
+test('mail, phone, number, date, search and URL fields are chosen, written over and emptied like text', async () => {
+  const cases = [['email', 'a@example.invalid', 'a@example.invalid'], ['email', ' b@example.invalid ', 'b@example.invalid'], ['email', 'no mail', 'no mail'],
+    ['tel', '03-0000-0000', '03-0000-0000'], ['number', '1,000', '1000'], ['number', '－１２．５', '-12.5'], ['date', '2026/1/5', '2026-01-05'],
+    ['search', ' x ', ' x '], ['url', 'anything', 'anything']];
+  for (const [type, data, expected] of cases) {
+    const field = kind(type, 'f', 'former'), port = fields(field);
+    assert.equal(port.sent.find(x => x.kind === 'mapped').field, type);
+    assert.deepEqual(port.check([1], [[data], ['']]), { kind: 'checked', overwrite: 1, holds: [1], later: [], blocked: [] }, type);
+    assert.deepEqual(await port.run([1], [data]), { kind: 'filled', changed: 0 }, type);
+    assert.deepEqual([field.value, field.events], [expected, ['input', 'change']], type);
+    assert.deepEqual(await port.run([1], [''], 2), { kind: 'filled', changed: 0 });
+    assert.equal(field.value, '');
+    close(port);
+  }
+});
+
+test('only a value the field cannot hold is passed over; limits of the site are left to the site', async () => {
+  for (const [type, data] of [['number', '千円'], ['number', '1e999'], ['date', '1/5/2026'], ['date', '2026/2/30'], ['email', '  ']]) {
+    const field = kind(type, 'f'), port = fields(field);
+    assert.deepEqual(port.check([1], [[data]]), { kind: 'refused', code: 'value', step: 1, position: 1 }, type + ' ' + data);
+    assert.deepEqual(await port.ask('ready', { ...first1(port), value: data, limit: 5000 }), { kind: 'stuck', why: 'value' });
+    assert.deepEqual([field.value, field.events], ['', []]);
+    close(port);
+  }
+  const limits = Object.assign(kind('number', 'f'), { max: '5', step: '1', pattern: '[a-z]', maxLength: 2 }), port = fields(limits);
+  assert.equal((await run(port, '1234.5')).kind, 'filled');
+  close(port);
+});
+
+test('a date and a checkbox are still there after the page was loaded again, in the form of the field', async () => {
+  const day = kind('date', 'day'), box = new Press('checkbox', { id: 'box' }), port = fields(day, box);
+  const held = value => port.ask('held', { fields: [{ target: port.targets.get(1), value }, { target: port.targets.get(2), value: '1' }], must: null, limit: 100 });
+  day.current = '2026-01-05';
+  assert.deepEqual(await held('2026/1/5'), no('reload'), 'the box is off');
+  box.checked = true;
+  assert.deepEqual(await held('2026/1/5'), came);
+  assert.deepEqual(await held('2026/1/6'), no('reload'));
+  // The box comes a moment later: it is looked after as well.
+  onPage = [day];
+  assert.deepEqual(await held('2026/1/5'), came);
+  onPage = [day, box];
+  assert.equal((await port.ask('act', { ...first1(port), value: '2026/1/5' })).kind, 'done');
+  box.checked = false;
+  assert.equal((await port.ask('act', { ...first1(port), value: '2026/1/5' })).kind, 'reverted');
+  assert.deepEqual(box.events, []);
+  close(port);
+});
+
+const tick1 = (id, checked) => Object.assign(new Press('checkbox', { id }), { checked });
+test('a checkbox is pressed once, and only when it is not so already', async () => {
+  for (const [data, on] of [['1', true], ['１', true], ['はい', true], ['○', true], ['〇', true], ['◯', true], ['0', false], ['０', false], ['いいえ', false], ['', false]])
+    for (const before of [true, false]) {
+      const field = tick1('b', before), port = fields(field), over = before && !on;
+      assert.deepEqual(port.check([1], [[data]]), { kind: 'checked', overwrite: over ? 1 : 0, ...(over ? { holds: [1] } : {}), later: [], blocked: [] });
+      assert.deepEqual(await port.run([1], [data]), { kind: 'filled', changed: 0 }, data);
+      assert.deepEqual([field.checked, field.events], [on, on === before ? [] : ['click', 'input', 'change']], data + ' from ' + before);
+      close(port);
+    }
+  for (const data of ['×', 'TRUE', 'on', 'yes', '2', '済', ' ']) {
+    const field = tick1('b', true), port = fields(field);
+    assert.equal(port.check([1], [[data]]).code, 'value', data);
+    assert.equal((await port.ask('act', { ...first1(port), value: data })).kind, 'notyet');
+    assert.deepEqual([field.checked, field.events], [true, []]);
+    close(port);
+  }
+});
+
+test('a checkbox that the page does not let change, or changes back, stops the row; it is not pressed again', async () => {
+  for (const later of [false, true]) {
+    const field = tick1('b', false), port = fields(field);
+    if (later) field.effect = type => { if (type === 'change') setTimeout(() => { field.checked = false; }, 1); };
+    else field.prevented = true;
+    assert.equal((await port.run([1], ['1'])).kind, 'reverted');
+    assert.equal(field.events.filter(type => type === 'click').length, 1);
+    close(port);
+  }
+});
+
+test('a checkbox with a hidden field of the same name is found; two checkboxes with one name are not told apart', () => {
+  const hidden = Object.assign(new HTMLInputElement({ name: 'agree' }), { type: 'hidden' }), own = new Press('checkbox', { name: 'agree' });
+  const port = connect();
+  onPage = [hidden, own];
+  assert.equal(port.choose(1, 'input', own).kind, 'mapped');
+  onPage = [hidden, own, new Press('checkbox', { name: 'agree' })];
+  assert.equal(port.check([1], [['1']]).why, 'many');
+  assert.equal(port.choose(2, 'input', own).kind, 'rejected');
+  close(port);
+});
+
+test('a box that is hidden behind its label is chosen, marked, scrolled to and pressed through it', async () => {
+  for (const cover of [x => { x.computed = { display: 'none' }; x.getClientRects = () => []; }, x => { x.computed = { opacity: '0' }; },
+    x => { x.rect = { left: 10, top: 40, width: 1, height: 1 }; }, x => { x.rect = { left: -9999, top: 40, width: 16, height: 16 }; }, x => { x.hiddenBy = 'hidden'; }]) {
+    const field = tick1('b', false), label = new Label('同意する', field), port = connect();
+    cover(field);
+    label.rect = { left: 200, top: 100, width: 90, height: 30 };
+    onPage = [field, label];
+    assert.deepEqual(port.choose(1, 'input', label), { kind: 'mapped', field: 'checkbox', shape: 'input', name: '同意する' });
+    assert.equal(field.checked, false, 'choosing does not press it');
+    tick();
+    assert.equal(boxes()[0].style.left, '200px', 'the mark is where it is seen');
+    label.rect = { ...label.rect, top: 4000 };
+    assert.equal((await port.run([1], ['1'])).kind, 'filled');
+    assert.deepEqual([field.checked, label.scrolls, field.events.length], [true, 1, 3]);
+    label.computed = { display: 'none' }; // Nothing of it is shown any more.
+    assert.deepEqual(await port.ask('ready', { ...first1(port), value: '' }), no('blocked'));
+    close(port);
+  }
+  // A label of a text field, or no label at all: not chosen.
+  const text = input('t'), bare = tick1('c', false), port = connect();
+  onPage = [text, bare];
+  assert.equal(port.choose(1, 'input', new Label('氏名', text)).kind, 'rejected');
+  bare.computed = { opacity: '0' };
+  assert.equal(port.choose(1, 'input', bare).kind, 'rejected');
+  close(port);
+});
+
+// Radio buttons, each with its own id and label.
+const group = (name, words, form = null) => words.map((text, i) => {
+  const el = new Press('radio', { name, id: name + i }, form);
+  if (text) new Label(text, el);
+  return el;
+});
+test('radio buttons of one name are one target, chosen by the words beside them', async () => {
+  const options = group('plan', ['標準', '急ぎ\n 便', '保留']), port = connect();
+  onPage = options;
+  const chosen = port.choose(1, 'input', options[2]);
+  assert.deepEqual([chosen.kind, chosen.field, options[2].checked], ['mapped', 'radio', false]);
+  assert.deepEqual(port.targets.get(1), { role: 'input', type: 'radio', id: '', name: 'plan', label: '', form: '', mark: 1 });
+  for (const other of [options[0], options[1].labels[0]]) assert.equal(port.choose(2, 'input', other).kind, 'rejected', 'the same group for another step');
+  assert.deepEqual(port.check([1], [['標準'], ['なし'], [''], ['急ぎ 便']]), { kind: 'checked', overwrite: 0, later: [], blocked: [],
+    bad: [{ position: 2, step: 1 }, { position: 3, step: 1, filled: 0 }] });
+  assert.deepEqual(await port.run([1], ['急ぎ 便']), { kind: 'filled', changed: 0 });
+  assert.deepEqual([options.map(x => x.checked), options.map(x => x.events.length)], [[false, true, false], [0, 3, 0]]);
+  assert.equal((await port.run([1], ['急ぎ 便'], 2)).kind, 'filled');
+  assert.equal(options[1].events.length, 3, 'it is so already');
+  assert.equal(port.check([1], [['標準']]).overwrite, 1);
+  assert.equal((await port.run([1], ['標準'], 3)).kind, 'filled');
+  assert.deepEqual(options.map(x => x.checked), [true, false, false]);
+  // The same after the page was loaded again.
+  const held = value => port.ask('held', { fields: [{ ...first1(port), value }], must: 1, limit: 100 });
+  assert.deepEqual([await held('標準'), await held('保留')], [came, no('reload')]);
+  close(port);
+});
+
+test('words that are missing, double or only near a radio button are never guessed', async () => {
+  const options = group('plan', ['標準', '標準', '急ぎ', '']), port = connect();
+  onPage = options;
+  port.choose(1, 'input', options[0]);
+  for (const data of ['標準', '急', 'なし']) assert.equal(port.check([1], [[data]]).code, 'value', data);
+  options[2].matches = () => true; // Cannot be used now.
+  assert.deepEqual(await port.ask('ready', { ...first1(port), value: '急ぎ' }), no('value'));
+  assert(options.every(x => !x.checked && !x.events.length));
+  onPage = group('bare', ['', '']);
+  assert.equal(port.choose(2, 'input', onPage[0]).kind, 'rejected', 'without words no row could ever fit');
+  close(port);
+});
+
+test('the same name in another form is another group; two that cannot be told apart stop', async () => {
+  const formOf = attrs => new Node('FORM', attrs), words = ['新規', '変更'], port = connect();
+  const one = group('kind', words, formOf({ id: 'a' })), two = group('kind', words, formOf({ name: 'b' }));
+  onPage = [...one, ...two];
+  port.choose(1, 'input', one[0]);
+  assert.equal(port.choose(2, 'input', two[1]).kind, 'mapped');
+  assert.deepEqual([port.targets.get(1).form, port.targets.get(2).form], ['#a', '@b']);
+  assert.equal((await port.run([1, 2], ['変更', '新規'])).kind, 'filled');
+  assert.deepEqual([...one, ...two].map(x => x.checked), [false, true, true, false]);
+  onPage = two; // The first form is gone: the other one is not taken for it.
+  assert.deepEqual(await port.ask('ready', { ...first1(port), value: '新規' }), no('missing'));
+  onPage = [...group('x', words, formOf({})), ...group('x', words, formOf({}))];
+  assert.equal(port.choose(3, 'input', onPage[0]).kind, 'rejected');
+  close(port);
+});
+
+function listOf(...options) {
+  const el = new HTMLSelectElement([], { id: 'list' });
+  el.options = options.map(([value, label, off]) => ({ value, label, matches: () => Boolean(off) }));
+  return el;
+}
+test('a list is chosen from by the value inside, then by the words shown; two that are the same are none', async () => {
+  const list = listOf(['', '選択してください'], ['10', '営業'], ['20', '総務\u3000部'], ['30', '10'], ['40', '経理'], ['41', '経理'], ['50', '休止', true]), port = fields(list);
+  assert.deepEqual(port.check([1], [['10'], ['営業'], ['総務 部'], ['経理'], ['休止'], ['なし'], ['']]), { kind: 'checked', overwrite: 0, later: [], blocked: [],
+    bad: [4, 5, 6].map(position => ({ position, step: 1 })), worded: [{ step: 1, rows: [2, 3] }] });
+  for (const [data, value] of [['10', '10'], ['営業', '10'], ['総務 部', '20'], ['', '']]) {
+    assert.deepEqual(await port.run([1], [data]), { kind: 'filled', changed: 0 });
+    assert.equal(list.value, value, data);
+  }
+  list.current = '20';
+  assert.deepEqual(await port.ask('held', { fields: [{ ...first1(port), value: '総務 部' }], must: 1, limit: 100 }), came);
+  assert(!JSON.stringify(port.sent).includes('総務'), 'the words stay on the page');
+  close(port);
+});
+
+test('while a text is waited for, the time that is left is told', async () => {
+  const port = connect();
+  pageText();
+  await port.ask('mark', { mark: '受付', lines: [], limit: 1300 });
+  const left = port.sent.filter(x => x.kind === 'waiting').map(x => x.left);
+  assert.equal(left[0], 1300);
+  assert(left.length === 2 && left[1] >= 0 && left[1] <= 300, String(left));
   close(port);
 });

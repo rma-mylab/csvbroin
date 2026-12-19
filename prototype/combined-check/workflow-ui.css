@@ -61,7 +61,10 @@ body.web-screen #webTableResult:empty{display:none}
 .web-state[data-state=skipped]{color:#48535f;background:#e8ecef}
 .web-state[data-state=review]{color:#8a3b12;background:#fdeee4}
 .web-state[data-state=pending]{color:#51626d;background:#fff}
-body.web-screen #webMarkRow{margin:8px 0;font-size:13px}
+body.web-screen #webMarkRow{display:flex;gap:8px;align-items:flex-end;margin:8px 0;font-size:13px}
+body.web-screen #webMarkRow[hidden]{display:none}
+body.web-screen #webMarkRow label{flex:1 1 0;min-width:0}
+body.web-screen #webMarkRow label+label{flex:none;width:5.5em}
 body.web-screen #webReturn{border:2px solid var(--accent);background:var(--accent-weak);border-radius:8px;padding:6px 8px;margin-block:8px}
 body.web-screen #webReturn[hidden],body.web-screen #webReturn button[hidden]{display:none}
 body.web-screen #webReturnText{margin:0 0 6px;font-size:15px}
@@ -73,6 +76,12 @@ body.web-screen #webReplaceText{white-space:pre-line}
 body.web-screen .web-answers{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}
 /* The bar: the message, what can be done next, and stop. A second run button fits beside the first. */
 body.web-screen #webBar{position:fixed;left:0;right:0;bottom:0;z-index:5;background:var(--canvas);border-top:2px solid var(--line);padding:6px 12px}
+/* What is being waited for, while a row runs. */
+body.web-screen #webWait{margin:0 0 6px;padding:6px 10px;border:2px solid var(--accent);border-left-width:8px;border-radius:8px;background:var(--accent-weak)}
+body.web-screen #webWait[hidden]{display:none}
+body.web-screen #webWait p{margin:0;font-size:15px;line-height:1.5}
+body.web-screen #webWait #webWaitLeft{font-size:18px;font-weight:bold;font-variant-numeric:tabular-nums}
+body.web-screen #webWaitLeft:empty{display:none}
 body.web-screen #webStatus{margin:0 0 6px;font-size:15px;line-height:1.5;max-height:7.5em;overflow-y:auto}
 body.web-screen .web-run{display:flex;gap:6px}
 body.web-screen .web-run button{flex:1 1 0;min-width:0}

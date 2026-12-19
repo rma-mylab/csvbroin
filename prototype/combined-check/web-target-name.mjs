@@ -67,9 +67,21 @@ function plainText(node, parts = [], used = { n: 0 }) {
   }
   return parts;
 }
+// The name of a group of radio buttons: what its own frame is called. Never one of its choices,
+// and never the name of a frame that holds other fields too.
+function groupName(el) {
+  const box = el.closest?.('fieldset, [role=radiogroup]');
+  if (!box) return '';
+  const aria = cleanTargetName(nameAttr(box, 'aria-label'));
+  if (aria || nameUpper(box.tagName) !== 'FIELDSET') return aria;
+  if (!Array.from(box.elements).every(other => other.type === 'radio' && other.name === el.name)) return '';
+  const legend = Array.from(box.children).find(child => nameUpper(child.tagName) === 'LEGEND');
+  return legend ? cleanTargetName(plainText(legend).join('')) : '';
+}
 export function targetNameOf(el) {
   try {
     const tag = nameUpper(el.tagName), type = (nameAttr(el, 'type') || String(el.type ?? '')).toLowerCase();
+    if (tag === 'INPUT' && type === 'radio') return groupName(el);
     const aria = cleanTargetName(nameAttr(el, 'aria-label'));
     if (aria) return aria;
     // The caption of a button-type input is its value. No other value is read.

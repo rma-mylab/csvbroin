@@ -76,7 +76,7 @@ export function mountWorkflowUI(root, actions = {}, bar = null) {
     if (unset) return '対象が未選択の手順：' + unset + '。その行の「選ぶ」を押してください。';
     const wait = problem => numbers(step => step.kind === 'wait' && waitProblem(waitOf(step)) === problem);
     if (wait('text')) return '待つ文字が未入力の手順：' + wait('text') + '。';
-    return wait('seconds') ? '待つ秒数を1〜300にする手順：' + wait('seconds') + '。' : '';
+    return wait('seconds') ? '待つ秒数を1〜300にする手順：' + wait('seconds') + '。' : model.settingProblem ?? '';
   }
   const unusedColumn = skipped => columns().find(column => !skipped?.has(column.id) &&
     !steps.some(step => requiresColumn(step.kind) && step.columnId === column.id));

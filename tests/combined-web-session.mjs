@@ -584,7 +584,7 @@ test('a wait step: seconds pass in the worker, a text is waited for across pages
   const w = world(), kit = await ready(w, { action: 'workflow', steps, rows: [[[1, 'x']]] });
   await kit.panel.say(start);
   await go(kit);
-  assert.deepEqual(kit.last(), { kind: 'progress', step: 2, waiting: 'seconds' });
+  assert.deepEqual(kit.last(), { kind: 'progress', step: 2, waiting: 'seconds', left: 5 });
   await w.pass(4999);
   assert.equal(kit.last().step, 2);
   await w.pass(1);
@@ -897,4 +897,74 @@ test('on the way from a result page the values of a row are judged without its e
     await kit.answer({ kind: 'checked', bad: [{ position: 1, step: 1, filled: 0 }] });
     assert.equal(keepBlank ? asks(kit).action : kit.last().kind, keepBlank ? 'ready' : 'skipped');
   }
+});
+
+// ---- More kinds of fields, and how long a text is waited for (#51 C-1a) ----
+test('a group of radio buttons is known by its form too; an unknown kind of field is not taken', async () => {
+  const radio = { ...chosen('', 'input'), field: 'radio', clue: { ...clue('', 'input'), type: 'radio', name: 'plan', form: '#a' } };
+  const w = world(), kit = await w.open(1, 'input', 1);
+  await kit.answer(radio);
+  assert.equal(kit.last().field, 'radio');
+  assert(!JSON.stringify(kit.last()).includes('#a'), 'the clues stay in the worker');
+  assert.deepEqual(kit.page().sent.at(-1).targets, [{ ...radio.clue, mark: 1 }]);
+  for (const wrong of [{ ...radio, field: 'password' }, { ...radio, clue: { ...radio.clue, form: undefined } },
+    { ...chosen('a', 'input'), clue: { ...clue('a', 'input'), form: '#a' } }]) {
+    const x = world(), other = await x.open(1, 'input', 1);
+    await other.answer(wrong);
+    assert.deepEqual(other.codes(), ['context']);
+  }
+});
+
+test('rows whose choice is found by its words are told by place only', async () => {
+  const w = world(), kit = await ready(w);
+  await kit.panel.say({ action: 'reset' });
+  await kit.panel.say(plan);
+  await kit.answer({ kind: 'checked', worded: [{ step: 1, rows: [2, 9, 'x'] }, { step: 2, rows: [1] }, { step: 9, rows: [1] }, null] });
+  assert.deepEqual(kit.last().worded, [{ step: 1, rows: [2] }]);
+});
+
+test('the text that tells a success is waited for as long as chosen, and the seconds left are told', async () => {
+  const w = world(), kit = await ready(w, { ...marked, markSeconds: 90 });
+  await kit.panel.say(start);
+  await go(kit, isMark);
+  assert.equal(asks(kit).limit, 90000);
+  assert.deepEqual(kit.last(), { kind: 'progress', step: 2, waiting: 'mark', left: 90 });
+  await kit.answer({ kind: 'waiting', why: 'mark', left: 88900, lines: [] });
+  assert.deepEqual(kit.last(), { kind: 'progress', step: 2, waiting: 'mark', left: 89 });
+  // A dialog of the page, then another page: neither time is taken off.
+  await w.pass(60000);
+  assert.equal(kit.last().waiting, 'page');
+  await w.move('https://a.invalid/next', 'loading');
+  await w.pass(400);
+  assert.deepEqual(kit.last(), { kind: 'progress', step: 2, waiting: 'load' });
+  w.tabs.get(1).status = 'complete';
+  for (let i = 0; i < 5; i++) await w.pass(400);
+  assert.deepEqual([asks(kit).action, asks(kit).limit], ['mark', 86900]);
+  assert.deepEqual(kit.last(), { kind: 'progress', step: 2, waiting: 'mark', left: 87 });
+  await kit.answer({ kind: 'ready' });
+  assert.equal(kit.last().success, true);
+});
+
+test('a number of seconds that cannot be used is refused before anything is done', async () => {
+  for (const markSeconds of [0, 301, 1.5, 'x']) {
+    const w = world(), kit = await ready(w, marked);
+    await kit.panel.say({ action: 'reset' });
+    await kit.panel.say({ ...marked, markSeconds });
+    assert.deepEqual(kit.last(), { kind: 'refused', code: 'target' });
+    assert.deepEqual(acts(w), []);
+  }
+});
+
+test('the seconds of a wait step are counted down, and a stop ends the count', async () => {
+  const steps = [{ kind: 'input', column: 1 }, { kind: 'wait', mode: 'seconds', seconds: 3 }, { kind: 'click', target: '2' }];
+  const w = world(), kit = await ready(w, { action: 'workflow', steps, rows: [[[1, 'x']]] });
+  await kit.panel.say(start);
+  await go(kit);
+  for (let i = 0; i < 2; i++) await w.pass(1000);
+  assert.deepEqual(kit.told('progress').filter(x => x.waiting === 'seconds').map(x => x.left), [3, 2, 1]);
+  await kit.panel.say({ action: 'halt' });
+  const { length } = kit.panel.sent;
+  await w.pass(5000);
+  assert.equal(kit.panel.sent.length, length);
+  assert.deepEqual(acts(w), ['first=x']);
 });
