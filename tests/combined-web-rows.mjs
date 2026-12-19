@@ -250,12 +250,12 @@ export async function verifyCombinedSelfReload(scope) {
   console.log('COMBO_WEB_SELF_RELOAD_PASS: goes on where the page kept the values, stops where it did not');
 }
 
-// 2000 rows, nearly all passed over at once.
+// The longest table, 2000 rows with its header; nearly all rows are passed over at once.
 export async function verifyCombinedLongTable(scope) {
   const { page, act, choose, until } = scope, { says, run } = tools(scope);
   await choose(page, { index: 0, kind: 'fill', column: 'A' }, '#kind', 1);
   await run('最後まで実行');
-  await says('最後の行まで終わりました。実行済み（未確認）2件・飛ばした1998件。');
+  await says('最後の行まで終わりました。実行済み（未確認）2件・飛ばした1997件。');
   await act('click', 'webTable');
   const last = await inPanel(scope, 'states');
   assert.equal(last.states.at(-1), '実行済み（未確認）');
@@ -267,8 +267,8 @@ export async function verifyCombinedLongTable(scope) {
   await act('csv', 'kind\nN\n');
   await until(async () => (await inPanel(scope, 'states')).question.startsWith('保存していない実行結果は消えます。'), 'the loss was not told');
   await act('back');
-  assert.match((await act()).result, /飛ばした1998$/, 'nothing changes before the answer');
-  console.log('COMBO_WEB_LONG_TABLE_PASS: 2000 rows with a result each; 100 pages of the table in ' + Math.round(ms) + ' ms');
+  assert.match((await act()).result, /飛ばした1997$/, 'nothing changes before the answer');
+  console.log('COMBO_WEB_LONG_TABLE_PASS: 1999 rows and a header, with a result each; 100 pages of the table in ' + Math.round(ms) + ' ms');
 }
 
 // Empty cells keep what the fields hold, also in the first step.

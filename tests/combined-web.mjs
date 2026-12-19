@@ -388,7 +388,7 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   await verifyCombinedSelfReload({...rowTools,page:c});
   c=await newScope(c,comboSites[0]+'/edit','name,kind\nEDIT-1,\n,N\n');
   await verifyCombinedBlankCells({...rowTools,page:c});
-  c=await newScope(c,entry,'kind\nN\n'+'OUTSIDE\n'.repeat(1998)+'S\n');
+  c=await newScope(c,entry,'kind\nN\n'+'OUTSIDE\n'.repeat(1997)+'S\n');
   await verifyCombinedLongTable({...panelTools,page:c});
 
   let generic;
