@@ -263,7 +263,7 @@ async function look({ view, panelUrl, context, origin, shots }, name) {
   } finally { await page.close(); }
 }
 // All pictures side by side in one file, so that it can be opened as it is.
-async function keepShots({ context, shots }, file) {
+export async function keepCombinedShots({ context, shots }, file) {
   const page = await context.newPage();
   try {
     await page.setViewportSize({ width: shots.reduce((sum, { width }) => sum + width + 24, 24), height: 800 });
@@ -273,8 +273,7 @@ async function keepShots({ context, shots }, file) {
     await page.screenshot({ path: file, fullPage: true });
   } finally { await page.close(); }
 }
-export async function verifyCombinedLook(tested) {
-  const scope = { ...tested, shots: [] };
+export async function verifyCombinedLook(scope) {
   const { page, act, choose, until } = scope, { says, names, run, prepare } = tools(scope);
   await choose(page, { index: 0, kind: 'fill', column: 'A' }, '#name', 1);
   await act('step', { index: 1, kind: 'fill', column: 'B' });
@@ -317,7 +316,6 @@ export async function verifyCombinedLook(tested) {
   assert.match(shown, /実行する行：1件（3行目から）[^]* ← （空欄：欄を空にします）[^]*飛ばす行\n値が欄に合わない行：1件（4行目）\n成功の行：1件（1行目）\n要確認の行：1件（2行目）/);
   assert.deepEqual([state.boxes, state.start], [['webPause', 'webBlank', 'webOnward', 'webAgain'], true]);
   await look(scope, '6-confirm-all-rows');
-  if (process.env.CSVBROIN_SHOTS) await keepShots(scope, process.env.CSVBROIN_SHOTS);
   await act('configure', { webBlank: true, webAgain: true });
   assert.match((await act()).preview, /実行する行：3件（1行目から）/);
   await act('click', 'webCancel');
@@ -380,4 +378,54 @@ export async function verifyCombinedBlankCells(scope) {
   await page.waitForTimeout(1000);
   assert.deepEqual(sendFixture.posts().slice(from), [['/edit', 'name=EDIT-1&kind=S'], ['/edit', 'name=FORMER&kind=N']]);
   console.log('COMBO_WEB_BLANK_PASS: the fields of empty cells keep their values and are sent with them');
+}
+
+// Every kind of field in one form, sent row after row (#51 C-1a). The page logs each change it hears of.
+export const fieldsCsv = 'メール,電話,数量,希望日,検索語,参考URL,同意,連絡,便,地域,部署\n' +
+  'one@example.invalid,03-0000-0001,"1,000",2026/1/5,りんご,https://one.example.invalid/a,1,はい,急ぎ,東日本,営業\n' +
+  'two@example.invalid,03-0000-0002,２５,2026年12月19日,みかん,https://two.example.invalid/,0,いいえ,標準,西日本,20\n' +
+  'bad@example.invalid,03-0000-0003,3,1/5/2026,なし,https://bad.example.invalid/,1,はい,標準,東日本,営業\n' +
+  'last@example.invalid,,,,,,○,,急ぎ,西日本,総務\n';
+export async function verifyCombinedFields(scope) {
+  const { page, act, choose, until, sendFixture } = scope, { says, prepare } = tools(scope), from = sendFixture.posts().length;
+  const targets = ['#mail', '#tel', '[name=count]', '#day', '#word', '#site', '#agree', 'label.switch', 'label.card:nth-of-type(2)', '#west', '#dept'];
+  for (const [index, selector] of targets.entries()) {
+    if (selector === '#west') {
+      // Another button of the group that was chosen for the step before: not for a second step.
+      await act('step', { index, kind: 'fill', column: 'J' });
+      await act('pick');
+      await until(() => page.evaluate(() => [...document.documentElement.children].some(node => node.style?.cursor === 'crosshair')), 'choosing did not start');
+      const box = await page.locator('label.card').first().boundingBox();
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      await says('対象外または重複');
+    }
+    await choose(page, { index, kind: 'fill', column: String.fromCharCode(65 + index) }, selector, index + 1, selector === 'label.switch');
+  }
+  await choose(page, { index: 11, kind: 'click' }, '#send', 12);
+  const untouched = await page.evaluate(() => [window.changes, [...document.querySelectorAll('input:checked')].map(el => el.id)]);
+  assert.deepEqual(untouched, [[], ['normal']], 'choosing must not press anything');
+  const list = (await act()).list.join('\n');
+  for (const name of ['メール欄「メール」', '電話番号欄「電話」', '数値欄「数量」', '日付欄「希望日」', '検索欄「検索語」', 'URL欄「参考URL」', 'チェックボックス「同意する」',
+    'チェックボックス「連絡を受け取る」', 'ラジオボタン「配送」', 'ラジオボタン「地域」', '選択肢「部署」']) assert(list.includes(name), name + ' / ' + list);
+  await act('configure', { webMark: '受付番号', webMarkSeconds: '20' });
+  const shown = await prepare('最後まで実行');
+  for (const line of ['← 1000（「1,000」を欄の形に直します）', '← 2026-01-05（「2026/1/5」を欄の形に直します）', '「同意する」 ← オンにする', '「配送」 ← 急ぎ（表示文字で選びます）',
+    '「部署」 ← 営業（表示文字で選びます）', '最大20秒待ちます', '値が欄に合わない行：1件（3行目）']) assert(shown.includes(line), line + ' / ' + shown);
+  await look(scope, '7-confirm-fields');
+  await act('click', 'webStart');
+  await until(async () => /^登録の結果を待っています。「受付番号」が出れば次へ進みます。あと\d+秒$/.test((await act()).wait), 'the wait was not shown');
+  await look(scope, '8-waiting-for-the-text');
+  await says('最後の行まで終わりました。成功3件・飛ばした1件。');
+  assert.equal((await act()).wait, '');
+  await page.waitForTimeout(1000);
+  const posts = sendFixture.posts().slice(from);
+  const row = (mail, tel, count, day, word, site, agree, news, plan, area, dept, changes) => ({ mail, tel, count, day, word, site, agree, news, plan, area, dept, changes });
+  assert.deepEqual(posts.map(([path, body]) => [path, Object.fromEntries(new URLSearchParams(body))]), [
+    row('one@example.invalid', '03-0000-0001', '1000', '2026-01-05', 'りんご', 'https://one.example.invalid/a', '1', 'on', 'fast', 'e', '10',
+      'mail tel count day word site agree news fast east dept'),
+    row('two@example.invalid', '03-0000-0002', '25', '2026-12-19', 'みかん', 'https://two.example.invalid/', '0', undefined, 'normal', 'w', '20',
+      'mail tel count day word site west dept'),
+    row('last@example.invalid', '', '', '', '', '', '1', undefined, 'fast', 'w', '20', 'mail tel count day word site agree fast west dept'),
+  ].map(sent => ['/fields', JSON.parse(JSON.stringify(sent))]), 'each row is sent exactly once, with every change made once');
+  console.log('COMBO_WEB_FIELDS_PASS: eleven kinds of fields, hidden boxes behind their labels, four rows; each sent once, the bad one passed over');
 }

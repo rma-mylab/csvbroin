@@ -11,7 +11,7 @@ const kit = await mkdtemp(join(tmpdir(), 'csvbroin-web-panel-'));
 after(() => rm(kit, { recursive: true, force: true }));
 const prototype = new URL('../prototype/combined-check/', import.meta.url);
 for (const name of ['web-panel.mjs', 'web-preflight.mjs', 'web-target-name.mjs', 'web-reload.mjs', 'web-workflow.mjs', 'web-results.mjs',
-  'workflow-adapter.mjs', 'workflow-ui.mjs'])
+  'web-values.mjs', 'workflow-adapter.mjs', 'workflow-ui.mjs'])
   await copyFile(new URL(name, prototype), join(kit, name));
 await writeFile(join(kit, 'data.mjs'), `
 const table = () => globalThis.csvbroinTestTable;
@@ -90,6 +90,7 @@ async function open(data = [['SAMPLE-A', 'SAMPLE-B']]) {
     addEventListener(type, fn) { listeners.set(type, fn); },
   };
   const $ = id => document.getElementById(id);
+  $('webMarkSeconds').value = '30'; // As the page has it.
   // The page keeps what it was told to keep, like web-surface.js.
   const page = { inputs: new Map(), actions: new Map(), marks: new Map(), pending: null, sent: [], receive: null };
   const reply = message => { if (message.kind === 'end') page.pending = null; page.receive(message); };
@@ -1582,4 +1583,115 @@ test('without an empty cell in the rows nothing is offered; white space is a val
   assert.equal(ui.$('webBlankRow').hidden, true);
   ui.$('webStart').onclick();
   assert.equal(ui.page.sent.at(-1).keepBlank, undefined);
+});
+
+// ---- More kinds of fields, and what is being waited for (#51 C-1a) ----
+test('the confirmation says what each kind of field gets, in the form that goes in', async () => {
+  const ui = await open([['2026/1/5', '○'], ['1,000', ''], ['営業', '標準']]);
+  ui.add('fill', 0);
+  ui.choose('day', 'date', { shape: 'input', name: '希望日' });
+  ui.add('fill');
+  ui.choose('agree', 'checkbox', { shape: 'input', name: '同意' });
+  assert.deepEqual(ui.list(), ['入力｜印1：日付欄「希望日」 ← A列：品名', '入力｜印2：チェックボックス「同意」 ← B列：地区']);
+  review(ui);
+  assert.match(sheet(ui), /印1：日付欄「希望日」 ← 2026-01-05（「2026\/1\/5」を欄の形に直します）\n入力｜印2：チェックボックス「同意」 ← オンにする/);
+  ui.press('やめる');
+  ui.$('webRowNext').onclick();
+  ui.select(0);
+  ui.choose('count', 'number');
+  review(ui);
+  assert.match(sheet(ui), /数値欄 ← 1000（「1,000」を欄の形に直します）\n[^\n]* ← （空欄：オフにします）/);
+  ui.$('webBlank').checked = true;
+  ui.$('webBlank').onchange();
+  assert.match(sheet(ui), / ← （空欄：入力しません。元の値を残します）/);
+  ui.press('やめる');
+  ui.$('webRowNext').onclick();
+  ui.select(0);
+  ui.choose('dept', 'select');
+  ui.select(1);
+  ui.choose('plan', 'radio');
+  ui.press(ui.runName());
+  ui.reply({ kind: 'checked', overwrite: 0, worded: [{ step: 1, rows: [1] }] });
+  assert.match(sheet(ui), /選択肢 ← 営業（表示文字で選びます）\n入力｜印2：ラジオボタン ← 標準（表示文字で選びます）/);
+  ui.press('やめる');
+  review(ui);
+  assert.match(sheet(ui), /選択肢 ← 営業\n/, 'found by the value inside');
+});
+
+const waiting = ui => ui.$('webWait').hidden ? '' : ui.$('webWaitText').textContent + '｜' + ui.$('webWaitLeft').textContent;
+test('while the text that tells a success is waited for, it and the seconds left are shown; they are not read aloud each second', async () => {
+  const ui = await open([['A', ''], ['B', '']]);
+  ui.add('fill', 0);
+  ui.choose('field');
+  ui.add('click');
+  ui.choose('send');
+  ui.$('webMark').value = '受付番号';
+  ui.$('webMarkSeconds').value = '90';
+  review(ui, 0, '最後まで実行');
+  assert.match(sheet(ui), /成功の目印：「受付番号」（最後の手順の後、最大90秒待ちます）/);
+  assert.equal(ui.page.sent.at(-1).markSeconds, 90);
+  ui.$('webStart').onclick();
+  assert.equal(waiting(ui), '');
+  let spoken = [];
+  const status = ui.$('webStatus');
+  let text = status.textContent;
+  Object.defineProperty(status, 'textContent', { get: () => text, set: next => { text = next; spoken.push(next); } });
+  for (const left of [18, 17, 16]) ui.reply({ kind: 'progress', step: 2, waiting: 'mark', left });
+  assert.equal(waiting(ui), '登録の結果を待っています。「受付番号」が出れば次へ進みます。｜あと16秒');
+  assert.equal(spoken.length, 1);
+  ui.reply({ kind: 'progress', step: 2, waiting: 'load' });
+  assert.equal(waiting(ui), '登録の結果を待っています。「受付番号」が出れば次へ進みます。｜ページの読み込み中です（残り16秒。この間は数えません）');
+  ui.reply({ kind: 'progress', step: 2, waiting: 'page' });
+  assert.match(waiting(ui), /ページの応答を待っています（残り16秒/);
+  ui.reply({ kind: 'progress', step: 2, waiting: 'stale', left: 15 });
+  assert.match(waiting(ui), /が新しく出れば次へ進みます。｜あと15秒$/);
+  ui.reply({ kind: 'filled', position: 1, changed: 0, success: true });
+  assert.equal(waiting(ui), '', 'gone as soon as the next row begins');
+  ui.reply({ kind: 'progress', step: 2, waiting: 'mark', left: 30 });
+  assert.match(waiting(ui), /出れば完了です。/, 'the last row');
+  ui.page.halted = null;
+  ui.$('webCancel').onclick();
+  assert.equal(waiting(ui), '');
+  ui.reply({ kind: 'stopped', code: 'cancel', position: 2, step: 2, done: 2, touched: true, unsure: false });
+  assert.equal(waiting(ui), '');
+});
+
+test('a wait step shows what it waits for in the same place', async () => {
+  const ui = await open();
+  ui.add('click');
+  ui.choose('go');
+  for (const mode of ['appear', 'seconds']) {
+    ui.add('wait');
+    const { item } = ui.rows().at(-1), field = name => descendants(item).find(x => x.attrs['aria-label']?.endsWith('：' + name));
+    field('待機の種類').value = mode;
+    field('待機の種類').onchange();
+    const now = name => descendants(ui.rows().at(-1).item).find(x => x.attrs['aria-label']?.endsWith('：' + name));
+    if (mode === 'appear') { now('待つ文字').value = '完了'; now('待つ文字').oninput(); }
+  }
+  review(ui);
+  ui.$('webStart').onclick();
+  ui.reply({ kind: 'progress', step: 2, waiting: 'text', left: 12 });
+  assert.equal(waiting(ui), '「完了」が出るのを待っています。｜あと12秒');
+  ui.reply({ kind: 'progress', step: 3, waiting: 'load' });
+  assert.equal(waiting(ui), '', 'another step that only waits for the page');
+  ui.reply({ kind: 'progress', step: 3, waiting: 'seconds', left: 3 });
+  assert.equal(waiting(ui), '3秒待っています。｜あと3秒');
+});
+
+test('a number of seconds for the text that cannot be used is told before the run, only where there is a text', async () => {
+  const ui = await open();
+  ui.add('click');
+  ui.choose('go');
+  for (const seconds of ['0', '301', '1.5', '']) {
+    ui.$('webMark').value = '受付';
+    ui.$('webMarkSeconds').value = seconds;
+    ui.$('webMarkSeconds').oninput();
+    assert.equal(ui.button('実行').disabled, true, seconds);
+    assert.match(ui.text(), /成功の目印を待つ秒数を、1〜300にしてください。/);
+    ui.$('webMark').value = '';
+    ui.$('webMark').oninput();
+    assert.equal(ui.button('実行').disabled, false);
+  }
+  review(ui);
+  assert.equal(ui.page.sent.at(-1).mark, undefined);
 });

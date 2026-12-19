@@ -147,12 +147,15 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     });
   }
   // What a check or a run is waiting for, for the panel to show.
-  function note(s, waiting) {
+  // ms: how long it goes on at most, told in whole seconds. Time that does not count is not in it.
+  function note(s, waiting, ms) {
     if (!['preflight', 'running'].includes(s.stage)) return;
     const step = s.run && !s.run.home ? s.run.progress.state().step : 0;
-    if (s.noted === step + ':' + waiting) return;
-    s.noted = step + ':' + waiting;
-    tell(s, { kind: 'progress', step, waiting });
+    const left = Number.isFinite(ms) ? Math.min(300, Math.max(0, Math.ceil(ms / 1000))) : undefined;
+    const key = [step, waiting, left].join(':');
+    if (s.noted === key) return;
+    s.noted = key;
+    tell(s, { kind: 'progress', step, waiting, ...(left === undefined ? {} : { left }) });
   }
   const hindrances = ['missing', 'many', 'changed', 'blocked', 'value', 'text', 'mark', 'stale', 'reload'];
   // Where the text that tells a success was shown before, as numbers. Never the text itself.
@@ -168,7 +171,8 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
       if (m.kind === 'waiting') {
         listen(s);
         keepLines(s, m);
-        return note(s, hindrances.includes(m.why) ? m.why : 'missing');
+        s.heard = Number.isFinite(m.left) ? { left: m.left, at: Date.now() } : null;
+        return note(s, hindrances.includes(m.why) ? m.why : 'missing', ['text', 'mark', 'stale'].includes(m.why) ? m.left : undefined);
       }
       const { done } = s.asked;
       clearTimeout(s.quiet);
@@ -207,16 +211,17 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     post(s, { action: 'select', id: s.pick.id, role, mark });
   }
   const clueValid = (c, role) => c?.role === role && typeof c.type === 'string' && c.type.length <= 40 &&
-    ['id', 'name', 'label'].every(key => typeof c[key] === 'string' && c[key].length <= 5000) && Boolean(c.id || c.name || (role === 'click' && c.label));
+    ['id', 'name', 'label'].every(key => typeof c[key] === 'string' && c[key].length <= 5000) && Boolean(c.id || c.name || (role === 'click' && c.label)) &&
+    (c.type === 'radio' && role === 'input' ? typeof c.form === 'string' && c.form.length <= 5000 : c.form === undefined);
   function picked(s, m) {
     const { column, role, mark } = s.pick;
     if (m.kind === 'pick-cancelled') return cancelled(s);
     if (m.kind === 'rejected') { s.stage = 'mapping'; return tell(s, { kind: 'rejected', column }); }
-    if (m.kind !== 'mapped' || !(role === 'input' ? ['text', 'textarea', 'select'].includes(m.field) : m.field === role) ||
+    if (m.kind !== 'mapped' || !(role === 'input' ? isFieldType(m.field) : m.field === role) ||
         !clueValid(m.clue, role)) return finish(s, 'context');
-    const key = keyOf(column, role), { type, id, name, label } = m.clue;
+    const key = keyOf(column, role), { type, id, name, label, form } = m.clue;
     s.undo = { key, former: s.targets.get(key) };
-    s.targets.set(key, { role, mark, type, id, name, label });
+    s.targets.set(key, { role, mark, type, id, name, label, ...(form === undefined ? {} : { form }) });
     s.stage = 'mapping';
     shared(s);
     // The name is page text. Pass it on only if it is exactly a short, clean
@@ -269,7 +274,8 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     }
     const home = m.home ?? null;
     if (home && !homeValid(s, home)) return refuse({ code: 'target' });
-    const mark = bareText(m.mark) || null;
+    const mark = bareText(m.mark) || null, markSeconds = m.markSeconds ?? 30;
+    if (mark && waitProblem({ mode: 'seconds', seconds: markSeconds })) return refuse({ code: 'target' });
     const rows = plan.rows.map(row => new Map(row));
     const steps = plan.steps.map(op => ({ target: targetOf(s, op) ?? null,
       ...(op.kind === 'input' ? { values: rows.map(row => row.get(op.column)) } : {}) }));
@@ -297,14 +303,16 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     const places = list => Array.isArray(list) ? list.filter(x => count(x, steps.length)) : [];
     const bad = (Array.isArray(found.bad) ? found.bad : []).filter(x => count(x?.position, rows.length) && count(x.step, steps.length))
       .map(({ position, step, filled }) => ({ position, step, ...(filled === undefined ? {} : { filled: count(filled, steps.length) }) }));
+    const worded = (Array.isArray(found.worded) ? found.worded : []).filter(x => plan.steps[count(x?.step, steps.length) - 1]?.kind === 'input' && Array.isArray(x.rows))
+      .map(({ step, rows: list }) => ({ step, rows: list.filter(x => count(x, rows.length)) }));
     const away = found.away === true;
     // The page with the first target. Its address stays here and is never shown.
     if (!away) s.start = url;
     s.stage = 'ready';
     s.position = 1;
-    s.plan = { steps: plan.steps, rows, home, away, mark, begun: false };
+    s.plan = { steps: plan.steps, rows, home, away, mark, markSeconds, begun: false };
     tell(s, { kind: 'checked', overwrite: count(found.overwrite, 30), ...(found.holds ? { holds: places(found.holds) } : {}), later: places(found.later), blocked: places(found.blocked),
-      ...(bad.length ? { bad } : {}), ...(away ? { away } : {}), ...(found.shown === true ? { shown: true } : {}) });
+      ...(bad.length ? { bad } : {}), ...(worded.length ? { worded } : {}), ...(away ? { away } : {}), ...(found.shown === true ? { shown: true } : {}) });
   }
   // Another document is shown than the one that was typed into. What was typed since the last
   // click must still be there before anything else is done; it is never typed again. must: the
@@ -377,24 +385,29 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
   // Waits for a text, also on the pages that follow, or for some seconds.
   async function pause(s, turn, op) {
     if (op.mode === 'seconds') {
-      note(s, 'seconds');
-      await sleep(op.seconds * 1000);
+      const end = Date.now() + op.seconds * 1000;
+      for (let left = op.seconds * 1000; left > 0 && live.has(s) && s.turn === turn; left = end - Date.now()) {
+        note(s, 'seconds', left);
+        await sleep(Math.min(left, 1000));
+      }
       return null;
     }
     return watch(s, turn, op.seconds, 'text', () => ({ action: 'watch', mode: op.mode, text: op.text }));
   }
   // After the last step: the text that tells a success, and only if it is new for this row.
-  const succeeded = (s, turn, mark) => watch(s, turn, 30, 'mark', () => ({ action: 'mark', mark, lines: s.run.lines }));
+  const succeeded = (s, turn, mark) => watch(s, turn, s.plan.markSeconds, 'mark', () => ({ action: 'mark', mark, lines: s.run.lines }));
   async function watch(s, turn, seconds, why, command) {
     const over = () => !live.has(s) || s.turn !== turn;
     for (let limit = seconds * 1000, tries = 0; tries < 100; tries++) {
       if (!await linked(s, turn)) return null;
-      note(s, why);
+      note(s, why, limit);
       const from = Date.now();
+      s.heard = null;
       const found = await ask(s, { ...command(), row: s.run.position, limit });
       if (over() || found.kind === 'ready') return null;
       if (found.kind !== 'moved') return found.why === 'stale' ? 'stale' : why;
-      limit = Math.max(0, limit - (Date.now() - from));
+      // Goes on from what the page told last. The time it stood still does not count, as there.
+      limit = Math.max(0, s.heard ? s.heard.left - Math.min(Date.now() - s.heard.at, 2000) : limit - (Date.now() - from));
     }
     return why;
   }
@@ -569,7 +582,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     const s = { port, stage: 'initial', origin: null, page: null, attaching: null, restoring: false,
       // Targets by column or slot: the clues to find them again. In memory only.
       targets: new Map(), pick: null, undo: null, plan: null, run: null, position: 1, start: null,
-      turn: 0, serial: 0, asked: null, quiet: 0, noted: null };
+      turn: 0, serial: 0, asked: null, quiet: 0, noted: null, heard: null };
     live.add(s);
     keepAwake();
     // Only until the first page is connected. Waiting for the user has no limit.

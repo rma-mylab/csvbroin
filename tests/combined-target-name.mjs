@@ -55,6 +55,17 @@ test('kinds of element', () => {
   assert.equal(targetShapeOf(null), 'other');
 });
 
+test('a group of radio buttons is named by its own frame, never by one of its choices', () => {
+  const inside = (box, name = 'plan') => Object.assign(field('INPUT', { type: 'radio', 'aria-label': '急ぎ' }, label('急ぎ')), { name, closest: () => box });
+  const frame = (children, elements) => Object.assign(node('FIELDSET', {}, ...children), { children, elements });
+  const legend = node('LEGEND', {}, '配送 方法'), button = { type: 'radio', name: 'plan' };
+  assert.equal(targetNameOf(inside(frame([legend], [button, button]))), '配送 方法');
+  assert.equal(targetNameOf(inside(frame([legend], [button, { type: 'text', name: 'memo' }]))), '', 'the frame of a whole section');
+  assert.equal(targetNameOf(inside(frame([], [button]))), '');
+  assert.equal(targetNameOf(inside(node('DIV', { role: 'radiogroup', 'aria-label': '配送' }))), '配送');
+  assert.equal(targetNameOf(inside(null)), '');
+});
+
 test('a button is named by its caption, or the value of a button-type input', () => {
   assert.equal(targetNameOf(node('BUTTON', {}, '次へ')), '次へ');
   assert.equal(targetNameOf(node('BUTTON', {}, node('SPAN', {}, '詳細'), '　を表示')), '詳細 を表示');

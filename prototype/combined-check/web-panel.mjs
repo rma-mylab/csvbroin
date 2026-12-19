@@ -3,6 +3,7 @@ import { compareTables } from './web-reload.mjs';
 import { locateWebPreflightIssue, webCellReturnPosition } from './web-preflight.mjs';
 import { bareText, waitProblem } from './web-workflow.mjs';
 import { createRowResults, resultsFile } from './web-results.mjs';
+import { fitValue, foldText, switchValue } from './web-values.mjs';
 import { acceptTargetName, acceptTargetShape, targetNameAllowed } from './web-target-name.mjs';
 
 const $ = id => document.getElementById(id);
@@ -27,7 +28,7 @@ const reasons = Object.freeze({
   many: '対象が複数あり、1つに決められません',
   changed: '対象の種類かボタンの文字が、選んだときと違います',
   blocked: '対象が表示されていないか、操作できません',
-  value: '値の文字数・改行・選択肢が、対象の欄に合いません',
+  value: '値の文字数・改行・選択肢・日付や数値の形などが、対象の欄に合いません',
   reverted: '入力した欄が、空になったか、元の値に戻ったか、なくなりました',
   elsewhere: '別のサイトへ移動しました。元のサイトへ戻ると続けて使えます',
   loading: 'ページの読み込みが60秒以内に終わりませんでした',
@@ -54,14 +55,15 @@ const waits = Object.freeze({
 // Found by the check before the run. Nothing was written and every target is still set.
 const problems = Object.freeze({
   target: '対象が見つからないか、複数あります。この手順の「選び直す」を押すか、対象のあるページを開いてください。',
-  value: '文字数・改行・選択肢が対象の欄に合いません。値を直すか、対象を選び直してください。',
+  value: '文字数・改行・選択肢・日付や数値の形などが対象の欄に合いません。値を直すか、対象を選び直してください。',
 });
 // Why the next row could not begin. Nothing of it was done.
 const homeProblems = Object.freeze({
   lost: '次の行の最初の対象が見つかりません',
   back: 'ページ内の戻るボタンかリンクが、見つからないか、押せません',
 });
-const labels = { text: '入力欄', textarea: '複数行入力欄', select: '選択肢', click:'クリック', scroll:'スクロール' };
+const labels = { text: '入力欄', textarea: '複数行入力欄', select: '選択肢', email: 'メール欄', tel: '電話番号欄', number: '数値欄', date: '日付欄',
+  search: '検索欄', url: 'URL欄', checkbox: 'チェックボックス', radio: 'ラジオボタン', click:'クリック', scroll:'スクロール' };
 const pickNotices = Object.freeze({
   checking: '対象のタブ・ページを確認しています。',
   selecting: 'このパネルを開いたタブのページで、青い枠が出る要素をクリックしてください。',
@@ -138,11 +140,16 @@ const listeners=new Set(), emitted=()=> {
   const snapshot={mappings:s?.entries?.map(x=>({id:x.id,kind:x.kind==='input'?'fill':x.kind,
     columnId:x.kind==='input'?x.map:undefined,label:targetText(x),
     absent:Boolean(s.elsewhere || s.missing.includes(x.mark))}))??[],
+    settingProblem:markProblem(),
     halted:halted ? { next:webRowIds().at(-1)!==halted.id } : null,reviewNotice,
     stage:s?.stage??null,pickingStepId:s?.pickingId??null,problem,pickFeedback,...listEdit};
   listEdit=null;
   for (const fn of listeners) { try { fn(snapshot); } catch {} }
 };
+// The seconds count only together with a text.
+const markSeconds = () => $('webMarkSeconds').value.trim()==='' ? NaN : Number($('webMarkSeconds').value);
+const markProblem = () => bareText($('webMark').value) && waitProblem({mode:'seconds',seconds:markSeconds()}) ?
+  '成功の目印を待つ秒数を、1〜300にしてください。' : '';
 // stopping: the stop was sent; the row may still have ended by itself.
 const inFlight = s => ['applying', 'stopping'].includes(s?.stage);
 const columnUsed = (id, stepId) => Boolean(live?.entries.some(x => x.kind==='input' && x.map===id && x.id!==stepId));
@@ -260,14 +267,25 @@ function node(tag, text, cls) {
   if (cls) made.className=cls;
   return made;
 }
-// One step on one line: what is done, to what, and the value that goes in.
-function planLine(s, op, row) {
-  const line=node('li');
-  line.append(node('strong',kindWords[op.kind]),node('span','｜'+(op.kind==='wait' ? waitText(op) : targetText(s.entries.find(x=>x.map===(op.column ?? op.target))))));
+// What goes into a field of this kind, as { value, note }. worded: a choice of a list that the
+// page found by its words.
+function written(field, text, worded) {
+  if (text==='') return { value:'', note:keepBlank() ? '（空欄：入力しません。元の値を残します）' : field==='checkbox' ? '（空欄：オフにします）' : '（空欄：欄を空にします）' };
+  if (field==='checkbox' && switchValue(text)!==null) return { value:switchValue(text) ? 'オンにする' : 'オフにする', note:'' };
+  if (text.trim()==='') return { value:'', note:'（空白だけの値）' };
+  if (field==='radio' || (field==='select' && worded)) return { value:foldText(text), note:'（表示文字で選びます）' };
+  const value=fitValue(field,text);
+  return value===null || value===text ? { value:text, note:'' } : { value, note:'（「'+text+'」を欄の形に直します）' };
+}
+// One step on one line: what is done, to what, and the value that goes in. at: the place of the row.
+function planLine(s, op, row, step, at) {
+  const line=node('li'), entry=s.entries.find(x=>x.map===(op.column ?? op.target));
+  line.append(node('strong',kindWords[op.kind]),node('span','｜'+(op.kind==='wait' ? waitText(op) : targetText(entry))));
   if (op.kind!=='input' || !row) return line;
-  const value=row.cells.find(([col])=>col===op.column)[1];
-  const note=value==='' ? keepBlank() ? '（空欄：入力しません。元の値を残します）' : '（空欄：欄を空にします）' : value.trim()==='' ? '（空白だけの値）' : '';
-  line.append(node('span',' ← '),node('span',note || value,note ? 'web-plan-note' : 'web-plan-value'));
+  const { value, note }=written(entry.field,row.cells.find(([col])=>col===op.column)[1],s.worded.get(step)?.has(at));
+  line.append(node('span',' ← '));
+  if (value) line.append(node('span',value,'web-plan-value'));
+  if (note) line.append(node('span',note,'web-plan-note'));
   return line;
 }
 function factList(title, facts, cls) {
@@ -291,7 +309,7 @@ function preview(s) {
     all ? s.rows.length-bad.length-left.length+'件（'+row.number+'行目から）' : row.number+'行目だけ';
   const plan=node('ol',undefined,'web-plan');
   plan.setAttribute('aria-label','実行する手順');
-  plan.append(...s.plan.map(op=>planLine(s,op,row)));
+  plan.append(...s.plan.map((op,i)=>planLine(s,op,row,i+1,at)));
   return [node('p','対象のサイト：'+s.origin),
     which ? node('p','実行する行：'+which,'web-plan-rows') : node('p','実行する行がありません。','web-plan-rows'),
     ...(row && row.id!==null && all ? [node('p',row.number+'行目の手順と、入力する値','web-plan-caption')] : []),plan,
@@ -309,7 +327,7 @@ function preview(s) {
       ...(ready && s.away ? ['開始すると、先に最初のページへ戻ります（'+homeText(s)+'）。'] : []),
       ...(ready && s.later?.length ? [places('あとのページで探す対象：',s.later)] : []),
       ...(ready && s.blocked?.length ? [places('まだ操作できない対象（使えるまで待ちます）：',s.blocked)] : []),
-      ...(s.mark ? ['成功の目印：「'+s.mark+'」（最後の手順の後、最大30秒待ちます）'] : []),
+      ...(s.mark ? ['成功の目印：「'+s.mark+'」（最後の手順の後、最大'+s.markSeconds+'秒待ちます）'] : []),
       ...(ready && s.home && all ? ['次の行への戻り方：'+homeText(s)] : []),
     ],'web-facts')];
 }
@@ -391,7 +409,8 @@ function state() {
   $('webOnwardRow').hidden = $('webPauseRow').hidden;
   $('webBlankRow').hidden = stage !== 'ready' || !s.rows.some(row => row.cells.some(([, value]) => value === ''));
   $('webMarkRow').hidden = !listedSteps.length;
-  $('webMark').disabled = Boolean(s && stage !== 'mapping');
+  $('webMark').disabled = $('webMarkSeconds').disabled = Boolean(s && stage !== 'mapping');
+  showWait(s);
   $('webAgainText').textContent = settled ? '成功・実行済み・要確認の行（'+settled+'件）も実行する' : '';
   $('webOptions').hidden = ['webPauseRow', 'webBlankRow', 'webOnwardRow', 'webAgainRow'].every(id => $(id).hidden);
   // After a run the result is at the top, while the screen may still be where the confirmation was.
@@ -515,6 +534,7 @@ function read(s, message) {
     s.later = message.later ?? []; s.blocked = message.blocked ?? [];
     s.bad = new Map((message.bad ?? []).map(({ position, step, filled=step })=>[position,{ step, filled }]));
     s.holds = message.holds ?? [];
+    s.worded = new Map((message.worded ?? []).map(({ step, rows })=>[step,new Set(rows)]));
     s.away = message.away === true;
     s.shown = message.shown === true;
     say('対象・行・値を確認し、よければ「開始」を押してください。');
@@ -595,17 +615,40 @@ function place(s, { at, missing }) {
   state();
 }
 const stepName = step => '手順'+step;
-function progress(s, { step, waiting }) {
+// Never the same words again: they would be read aloud once more.
+const sayOnce = text => { if ($('webStatus').textContent!==text) say(text); };
+const shorten = text => Array.from(text).length>40 ? Array.from(text).slice(0,39).join('')+'…' : text;
+// What is waited for and how long still, in a place of its own. The seconds come from where the
+// time is counted. While a page loads or does not answer they stand still.
+function showWait(s) {
+  const box=inFlight(s) && s.stage!=='stopping' ? s.wait : null;
+  $('webWait').hidden=!box;
+  for (const [id,text] of [['webWaitText',box?.text ?? ''],['webWaitLeft',box?.left ?? '']]) if ($(id).textContent!==text) $(id).textContent=text;
+}
+function waitFor(s, op, { step, waiting, left }) {
+  if (['load','page'].includes(waiting) && s.wait?.step===step) {
+    s.wait.left=(waiting==='load' ? 'ページの読み込み中です' : 'ページの応答を待っています')+(s.wait.seconds===undefined ? '' : '（残り'+s.wait.seconds+'秒。この間は数えません）');
+    return showWait(s);
+  }
+  const marked=['mark','stale'].includes(waiting), next=s.mode==='all' && nextPlace(s,s.position+1);
+  const text=marked ? '登録の結果を待っています。「'+shorten(s.mark)+'」が'+(waiting==='stale' ? '新しく' : '')+'出れば'+(next ? '次へ進みます。' : '完了です。') :
+    op.kind!=='wait' || !['text','seconds'].includes(waiting) ? null : op.mode==='seconds' ? op.seconds+'秒待っています。' :
+      '「'+shorten(op.text)+'」が'+(op.mode==='appear' ? '出る' : '消える')+'のを待っています。';
+  s.wait=text===null ? null : { step, text, seconds:left, left:left===undefined ? '' : 'あと'+left+'秒' };
+  showWait(s);
+}
+function progress(s, { step, waiting, left }) {
   if (s.stage==='preflight' && waiting) return say(waits[waiting] ?? waits.page);
   if (s.stage==='returning') return say('戻り方を試しています。'+(waits[waiting] ?? ''));
   if (s.stage!=='applying') return;
   const row=s.rows[s.position-1], at=row.id===null ? '' : row.number+'／'+webRowInfo()?.rows+'行目・';
-  if (step===0) return say(at+'最初の対象のあるページを確かめています。'+(waiting==='missing' ? '' : waits[waiting] ?? ''));
   const op=s.plan[step-1];
+  if (op) waitFor(s,op,{ step, waiting, left });
+  if (step===0) return say(at+'最初の対象のあるページを確かめています。'+(waiting==='missing' ? '' : waits[waiting] ?? ''));
   if (!op) return;
   if (op.kind==='wait' && ['text','seconds'].includes(waiting))
-    return say(at+stepName(step)+'／'+s.plan.length+'（待機）：'+waitText(op)+'、待っています。');
-  say(at+stepName(step)+'／'+s.plan.length+'（'+kindWords[op.kind]+'）：'+(waits[waiting] ?? '実行しています。'));
+    return sayOnce(at+stepName(step)+'／'+s.plan.length+'（待機）：'+waitText(op)+'、待っています。');
+  sayOnce(at+stepName(step)+'／'+s.plan.length+'（'+kindWords[op.kind]+'）：'+(waits[waiting] ?? '実行しています。'));
 }
 // The row ended on the way. It is never started again by itself; the targets stay.
 function stopped(s, { code, step, done, touched, unsure }) {
@@ -705,6 +748,7 @@ function review(steps, mode='one', force=null){
     return refuse('手順を確認できません。手順を追加し直してください。');
   const waiting=steps.filter(x=>x.kind==='wait');
   if (waiting.some(waitProblem)) return refuse('待機の手順の、文字か秒数を確認してください。');
+  if (markProblem()) return refuse(markProblem());
   const updated=steps.filter(x=>x.kind!=='wait').map(x=>s.entries.find(y=>y.id===x.id && y.kind===(x.kind==='fill'?'input':x.kind) &&
       (y.kind!=='input'||y.map===x.columnId)));
   if (updated.some(x=>!x)) return refuse('すべての手順で対象を指定してください。');
@@ -715,7 +759,7 @@ function review(steps, mode='one', force=null){
   const back=s.home==='button' ? returnEntry(s) : null;
   $('webAgain').checked=$('webOnward').checked=$('webBlank').checked=false;
   reviewNotice=''; pickFeedback=null; preflightProblem=null;
-  Object.assign(s,{result:null,homeFailed:false,mode:inputs.length?mode:'one',force,bad:new Map(),away:false,sum:{success:0,done:0,skipped:0,review:0,reshaped:0},mark:bareText($('webMark').value) ? $('webMark').value.trim() : '',shown:false,onward:false,streak:0,reviews:[],entries:back?[...updated,back]:updated,advanced:inputs.length!==steps.length,generation:scenarioTableView()?.generation,
+  Object.assign(s,{result:null,homeFailed:false,mode:inputs.length?mode:'one',force,bad:new Map(),away:false,sum:{success:0,done:0,skipped:0,review:0,reshaped:0},mark:bareText($('webMark').value) ? $('webMark').value.trim() : '',markSeconds:markSeconds(),worded:new Map(),shown:false,onward:false,streak:0,reviews:[],entries:back?[...updated,back]:updated,advanced:inputs.length!==steps.length,generation:scenarioTableView()?.generation,
     plan:steps.map(step=>{
       if (step.kind==='wait') return { kind:'wait', mode:step.mode, text:step.text, seconds:step.seconds };
       const x=updated.find(y=>y.id===step.id);
@@ -727,7 +771,7 @@ function review(steps, mode='one', force=null){
   // Targets of deleted steps leave the page first, marks included.
   post(s,{action:'keep',keep:keepSet(s)});
   if (live!==s) return;
-  post(s,{action:'workflow',rows:s.rows.map(row=>row.cells),steps:s.plan,...(s.home?{home:homeOf(s,s.home)}:{}),...(s.mark?{mark:s.mark}:{})});
+  post(s,{action:'workflow',rows:s.rows.map(row=>row.cells),steps:s.plan,...(s.home?{home:homeOf(s,s.home)}:{}),...(s.mark?{mark:s.mark,markSeconds:s.markSeconds}:{})});
 }
 // Drops what was checked, not what was chosen.
 function toSettings(s) {
@@ -829,6 +873,7 @@ function dropAll(install) {
   const text='手順と、選んだ対象をすべて消しました。';
   listedSteps=[]; marks.clear(); nextMark=1;
   $('webMark').value='';
+  $('webMarkSeconds').value='30';
   preflightProblem=null; reviewNotice=''; pickFeedback=null;
   listEdit={clearSteps:true};
   if (live) return finish('cancel',text);
@@ -882,6 +927,7 @@ function startRow(s, position) {
   if (!row) return;
   if (s.stage==='ready') Object.assign(s,{pause:$('webPause').checked,onward:s.mode==='all' && $('webOnward').checked});
   s.position=position;
+  s.wait=null;
   s.stage='applying';
   halted=null;
   if (row.id!==null) webShowRow(row.id);
@@ -893,6 +939,7 @@ function startRow(s, position) {
 }
 $('webStart').onclick = () => { if (live?.stage==='ready') startRow(live,nextPlace(live,1,true)); };
 $('webNext').onclick = () => { if (live?.stage==='next') startRow(live,live.position); };
+$('webMark').oninput = $('webMarkSeconds').oninput = state;
 $('webAgain').onchange = $('webBlank').onchange = state;
 $('webSave').onclick = saveResults;
 $('webReturnPress').onclick = () => chooseReturn('button');

@@ -2,7 +2,7 @@
 // All requests are fulfilled from memory or blocked. Never put this file in an extension ZIP.
 export const sendSites = ['http://combo-a.csvbroin.invalid', 'https://combo-b.csvbroin.invalid'];
 export const sendPaths = ['/fictional-demo', '/mock-accept', '/fictional-send', '/mock-send', '/wizard-1', '/wizard-2', '/wizard-done', '/wizard-away',
-  '/entry', '/entry-done', '/entry-menu', '/slow-entry', '/slow-done', '/depend', '/depend-lost', '/edit'];
+  '/entry', '/entry-done', '/entry-menu', '/slow-entry', '/slow-done', '/depend', '/depend-lost', '/edit', '/fields'];
 const head = '<!doctype html><html lang="ja"><meta charset="utf-8"><link rel="icon" href="data:,"><title>架空受付</title>';
 // The page handles the send itself and stays. It writes its words again without taking the
 // former ones away; they stay as they are for 202, and go for an error.
@@ -32,7 +32,27 @@ const depend = (own, keeps) => body => { const sent = new URLSearchParams(body);
 <label>氏名<input id="name" name="name" value="${keeps ? plain(sent.get('name') ?? '') : ''}"></label>
 <label>区分<select id="kind" name="kind" onchange="this.form.submit()">${options(sent.get('kind') ?? '')}</select></label>
 <button formaction="/entry-done">登録する</button></form>`; };
+// Every kind of field. Some real boxes are hidden, as many sites do it, and drawn in their labels.
+// Sending shows the form again, and a moment later a receipt with a number of its own.
+let receipts = 0;
+const fields = body => `<style>form{display:grid;grid-template-columns:repeat(3,1fr);gap:6px} fieldset{margin:0}
+.switch input{position:absolute;width:1px;height:1px;margin:-1px;clip-path:inset(50%)} .switch span::before{content:'\\2610  '} .switch input:checked+span::before{content:'\\2611  '}
+.card{display:inline-block;padding:6px 12px;border:1px solid #567} .card input{display:none}</style>
+<form action="/fields" method="post"><label>メール<input id="mail" name="mail" type="email"></label><label>電話<input id="tel" name="tel" type="tel"></label>
+<label>数量<input name="count" type="number" max="5"></label><label>希望日<input id="day" name="day" type="date"></label>
+<label>検索語<input id="word" name="word" type="search"></label><label>参考URL<input id="site" name="site" type="url"></label>
+<div><input type="hidden" name="agree" value="0"><input id="agree" name="agree" type="checkbox" value="1"><label for="agree">同意する</label></div>
+<label class="switch"><input id="news" name="news" type="checkbox"><span>連絡を受け取る</span></label>
+<fieldset><legend>配送</legend><label class="card"><input id="normal" name="plan" type="radio" value="normal" checked>標準</label><label class="card"><input id="fast" name="plan" type="radio" value="fast">急ぎ</label></fieldset>
+<fieldset><legend>地域</legend><input id="east" name="area" type="radio" value="e"><label for="east">東日本</label><input id="west" name="area" type="radio" value="w"><label for="west">西日本</label></fieldset>
+<label>部署<select id="dept" name="dept"><option value="">選択してください</option><option value="10">営業</option><option value="20">総務</option></select></label>
+<input type="hidden" name="changes"><button id="send" formnovalidate>登録する</button></form>
+<form id="search"><label><input name="plan" type="radio">急ぎ</label></form><p id="receipt"></p><script>window.changes = [];
+  const form = document.querySelector('form');
+  form.addEventListener('change', ev => { window.changes.push(ev.target.id || ev.target.name); form.elements.changes.value = window.changes.join(' '); });
+  ${body ? `setTimeout(() => { document.getElementById('receipt').textContent = '受付番号 ${++receipts}'; }, 1500);` : ''}</script>`;
 const wizard = {
+  '/fields': fields,
   '/depend': depend('/depend', true),
   '/depend-lost': depend('/depend-lost', false),
   // Fields that hold something already; the list has no empty choice. Saving shows the form again.
