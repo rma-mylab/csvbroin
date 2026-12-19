@@ -10,15 +10,19 @@ import { pathToFileURL } from 'node:url';
 const kit = await mkdtemp(join(tmpdir(), 'csvbroin-web-panel-'));
 after(() => rm(kit, { recursive: true, force: true }));
 const prototype = new URL('../prototype/combined-check/', import.meta.url);
-for (const name of ['web-panel.mjs', 'web-preflight.mjs', 'web-target-name.mjs', 'workflow-adapter.mjs', 'workflow-ui.mjs'])
+for (const name of ['web-panel.mjs', 'web-preflight.mjs', 'web-target-name.mjs', 'web-reload.mjs',
+  'workflow-adapter.mjs', 'workflow-ui.mjs'])
   await copyFile(new URL(name, prototype), join(kit, name));
 await copyFile(new URL('../src/batch-state.mjs', import.meta.url), join(kit, 'batch-state.mjs'));
 await writeFile(join(kit, 'data.mjs'), `
-const columns = [17, 21], values = ['SAMPLE-A', 'SAMPLE-B'];
-export const scenarioTableView = () => ({ generation: 1, header: true, columns: columns.slice(), rows: [{ values: ['品名', '地区'] }] });
-export const batchDataRows = () => [{ number: 2, id: 2, columns: columns.slice(), values: values.slice() }];
+const table = () => globalThis.csvbroinTestTable;
+export const setWebReplace = handler => { globalThis.csvbroinTestReplace = handler; };
+export const scenarioTableView = () => ({ generation: table().generation, header: table().header,
+  columns: table().columns.slice(), rows: table().header ? [{ values: table().names.slice() }] : [] });
+export const batchDataRows = () => [{ number: 2, id: 2, columns: table().columns.slice(), values: table().values.slice() }];
 export const focusWebDataCell = () => true;
-export const webRowInfo = () => ({ row: globalThis.csvbroinTestRow?.row ?? 1, rows: globalThis.csvbroinTestRow?.rows ?? 1, values: values.slice() });
+export const webRowInfo = () => ({ row: globalThis.csvbroinTestRow?.row ?? 1, rows: globalThis.csvbroinTestRow?.rows ?? 1,
+  values: table().values.slice() });
 export const webMoveRow = by => { if (globalThis.csvbroinTestRow) globalThis.csvbroinTestRow.row += by; return true; };
 `);
 
@@ -32,20 +36,26 @@ class Element {
   setAttribute(name, value) { this.attrs[name] = value; }
   addEventListener() {}
   querySelector() { return null; }
+  showModal() { this.open = true; }
+  close() { this.open = false; }
 }
 const event = () => ({ addListener() {} });
 const descendants = node => [node, ...(node.children ?? []).flatMap(descendants)];
 let loads = 0;
 
 async function open() {
-  const ids = new Map();
+  const ids = new Map(), listeners = new Map();
+  globalThis.csvbroinTestReplace = null;
+  globalThis.csvbroinTestTable = { generation: 1, header: true, columns: [17, 21], names: ['品名', '地区'],
+    values: ['SAMPLE-A', 'SAMPLE-B'] };
+  let nextColumn = 30;
   const document = {
     createElement: tag => new Element(document, tag),
     getElementById(id) {
       if (!ids.has(id)) ids.set(id, new Element(document, 'div'));
       return ids.get(id);
     },
-    addEventListener() {},
+    addEventListener(type, fn) { listeners.set(type, fn); },
   };
   const $ = id => document.getElementById(id);
   $('webRange').value = 'selected';
@@ -113,7 +123,22 @@ async function open() {
       select: parts.find(x => x.tagName === 'select'), up: parts.find(x => x.textContent === '↑ 上へ'), down: parts.find(x => x.textContent === '↓ 下へ') };
   });
   let current = 0; // The row the next action is about.
+  const asked = [];
   const ui = {
+    asked,
+    // Another table replaces the one on screen, as the data screen does it: new column ids.
+    load(rows, { header = true, edited = false } = {}) {
+      const install = () => {
+        globalThis.csvbroinTestTable = { generation: globalThis.csvbroinTestTable.generation + 1, header,
+          columns: rows[0].map(() => ++nextColumn), names: rows[0], values: rows[header ? 1 : 0] };
+        listeners.get('csv-changed')();
+      };
+      (globalThis.csvbroinTestReplace ?? (next => next.install()))({ values: rows, header, edited, install,
+        ask: action => asked.push(action) });
+    },
+    installed: () => globalThis.csvbroinTestTable.generation > 1,
+    dialog: () => $('webReplace').open ? $('webReplaceText').textContent : '',
+    answer(name) { $('webReplace' + name).onclick(); },
     // Which settings are on screen: the CSV column belongs to the step, the range to the panel.
     settings: () => ({ column: all().some(x => x.tagName === 'select'), range: !$('webRangeRow').hidden }),
     $, page, press, button, reply, rows,
@@ -779,3 +804,129 @@ test('the order of the steps can be changed in their rows', async () => {
   assert.deepEqual(ui.prepared(), ['click:second', 'click:first']);
 });
 
+
+// ---- Loading another table while there are steps (#62) ----
+async function twoFields() {
+  const ui = await open();
+  ui.add('fill', 0);
+  ui.choose('name-field');
+  ui.add('fill');
+  ui.choose('area-field');
+  return ui;
+}
+const chosen = ['入力｜印1：入力欄 ← A列：品名', '入力｜印2：入力欄 ← B列：地区'];
+
+test('a table with the same headers keeps the steps and fields without a question, and runs at once', async () => {
+  const ui = await twoFields();
+  ui.load([['品名', '地区'], ['SAMPLE-C', 'SAMPLE-D']]);
+  assert.equal(ui.dialog(), '');
+  assert.deepEqual(ui.asked, []);
+  assert.deepEqual(ui.list(), chosen);
+  assert.match(ui.$('webStatus').textContent, /手順と対象はそのまま使えます/);
+  review(ui);
+  assert.deepEqual(ui.prepared(), ['name-field=SAMPLE-C', 'area-field=SAMPLE-D']);
+});
+
+test('keeping the steps for another layout assigns columns by header name, also on the page', async () => {
+  const ui = await twoFields();
+  ui.load([['地区', '備考', '品名'], ['SAMPLE-S', 'SAMPLE-X', 'SAMPLE-N']]);
+  assert.match(ui.dialog(), /^列の見出しが前の表と違います。手順と対象を残しますか？$/);
+  assert.equal(ui.installed(), false, 'nothing changes before the answer');
+  ui.answer('Keep');
+  assert.equal(ui.dialog(), '');
+  assert.match(ui.$('webStatus').textContent, /列を2件割り当て直しました。$/);
+  assert.deepEqual(ui.list(), ['入力｜印1：入力欄 ← C列：品名', '入力｜印2：入力欄 ← A列：地区']);
+  review(ui);
+  assert.deepEqual(ui.prepared(), ['name-field=SAMPLE-N', 'area-field=SAMPLE-S']);
+});
+
+test('a header that is missing or appears twice is never assigned by itself; the field stays', async () => {
+  const ui = await twoFields();
+  ui.load([['地区', '品名', '品名'], ['SAMPLE-S', 'SAMPLE-1', 'SAMPLE-2']]);
+  ui.answer('Keep');
+  assert.match(ui.$('webStatus').textContent, /列を1件割り当て直しました。列を選び直す手順：1。/);
+  assert.deepEqual(ui.list(), ['入力｜印1：入力欄 ← 列を選択', '入力｜印2：入力欄 ← A列：地区']);
+  assert.equal(ui.button('実行').disabled, true);
+  assert.match(ui.text(), /CSVの列が未選択の手順：1。/);
+  ui.select(0);
+  ui.column(2); // Choosing the column is enough: the field is not chosen again.
+  review(ui);
+  assert.deepEqual(ui.prepared(), ['name-field=SAMPLE-2', 'area-field=SAMPLE-S']);
+});
+
+test('removing everything empties the steps, the targets and the page; not loading changes nothing', async () => {
+  const ui = await twoFields();
+  ui.load([['別1', '別2'], ['SAMPLE-1', 'SAMPLE-2']]);
+  ui.answer('Cancel');
+  assert.equal(ui.installed(), false);
+  assert.deepEqual(ui.list(), chosen);
+  assert.match(ui.$('webStatus').textContent, /読み込みをやめました/);
+  ui.load([['別1', '別2'], ['SAMPLE-1', 'SAMPLE-2']]);
+  ui.answer('Clear');
+  assert.equal(ui.installed(), true);
+  assert.deepEqual(ui.list(), []);
+  assert.equal(ui.page.closed, true, 'closing the connection removes the marks of the page');
+  assert.match(ui.$('webStatus').textContent, /すべて消しました/);
+  ui.add('click');
+  ui.page.pending = null;
+});
+
+test('a table without headers carries over by position, and asks only when the width differs', async () => {
+  const ui = await twoFields();
+  ui.load([['SAMPLE-1', 'SAMPLE-2']], { header: false });
+  assert.match(ui.dialog(), /手順と対象を残しますか/, 'headers on one side only');
+  ui.answer('Keep');
+  assert.match(ui.$('webStatus').textContent, /列を0件割り当て直しました。列を選び直す手順：1、2。/);
+  ui.select(0); ui.column(0);
+  ui.select(1); ui.column(1);
+  ui.load([['SAMPLE-3', 'SAMPLE-4']], { header: false });
+  assert.equal(ui.dialog(), '');
+  review(ui);
+  assert.deepEqual(ui.prepared(), ['name-field=SAMPLE-3', 'area-field=SAMPLE-4']);
+  ui.press('やめる');
+  ui.load([['SAMPLE-5', 'SAMPLE-6', 'SAMPLE-7']], { header: false });
+  assert.match(ui.dialog(), /手順と対象を残しますか/);
+  ui.answer('Keep');
+  review(ui);
+  assert.deepEqual(ui.prepared(), ['name-field=SAMPLE-5', 'area-field=SAMPLE-6']);
+});
+
+test('without steps nothing is asked about targets; unsaved changes are asked about once', async () => {
+  const empty = await open();
+  empty.load([['別'], ['SAMPLE-1']]);
+  assert.equal(empty.dialog(), '');
+  assert.equal(empty.installed(), true);
+  empty.load([['別2'], ['SAMPLE-2']], { edited: true });
+  assert.equal(empty.asked.length, 1, 'the question of the data screen stays for unsaved changes');
+
+  const same = await twoFields();
+  same.load([['品名', '地区'], ['SAMPLE-C', 'SAMPLE-D']], { edited: true });
+  assert.equal(same.asked.length, 1);
+  assert.equal(same.installed(), false);
+  same.asked[0]();
+  assert.deepEqual(same.list(), chosen);
+
+  const other = await twoFields();
+  other.load([['別1', '別2'], ['SAMPLE-1', 'SAMPLE-2']], { edited: true });
+  assert.match(other.dialog(), /未保存の変更は破棄されます。\n列の見出しが前の表と違います/);
+  assert.deepEqual(other.asked, [], 'one question only');
+});
+
+test('steps whose targets were already given up also move to the new columns', async () => {
+  const ui = await twoFields();
+  ui.$('webRelease').onclick();
+  ui.load([['地区', '品名'], ['SAMPLE-S', 'SAMPLE-N']]);
+  ui.answer('Keep');
+  assert.deepEqual(ui.list(), ['入力｜選び直しが必要 ← B列：品名', '入力｜選び直しが必要 ← A列：地区']);
+});
+
+test('a table cannot be replaced while a target is being chosen or the page is checked', async () => {
+  const ui = await twoFields();
+  ui.pickAgain();
+  ui.load([['品名', '地区'], ['SAMPLE-C', 'SAMPLE-D']]);
+  assert.equal(ui.installed(), false);
+  ui.press('対象選択を取り消す');
+  review(ui);
+  ui.load([['品名', '地区'], ['SAMPLE-C', 'SAMPLE-D']]);
+  assert.equal(ui.installed(), false);
+});

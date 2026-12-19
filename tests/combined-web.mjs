@@ -96,6 +96,8 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
       el('sourceFile').dispatchEvent(new panel.Event('change', { bubbles: true }));
     }
     return { data: el('dataStatus').textContent, status: el('webStatus').textContent,
+      // The row in view, and the question asked when another kind of table is loaded.
+      values: el('webRowValues').textContent, ask: el('webReplace')?.open ? el('webReplaceText').textContent : '',
       pickStatus: el('webPane').querySelector('[data-workflow-pick-status]')?.textContent ?? '',
       count: [...el('webPane').querySelectorAll('button[data-workflow-selected]')].filter(node => /印[0-9]/.test(node.textContent)).length,
       // Settings that are really on screen.
@@ -337,12 +339,7 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   await verifyCombinedStaleCellReturn({viewer:view,panelUrl,until,readEffects:()=>effects(generic),
     replaceTable:async()=>{
       await act('csv','品名,メモ,地区\nREPLACEMENT,,N\nSAMPLE-002,,S\n');
-      await until(()=>view.evaluate(panelUrl=>{
-        const side=chrome.extension.getViews().find(w=>w!==window&&w.location.href===panelUrl);
-        return Boolean(side?.document.getElementById('confirm')?.open &&
-          side.document.getElementById('accept')?.textContent==='入れ替える');
-      },panelUrl), 'replacement CSV confirmation was not shown');
-      await act('click','accept');
+      // The same headers: the table is replaced without a question.
       await until(()=>view.evaluate(panelUrl=>{
         const side=chrome.extension.getViews().find(w=>w!==window&&w.location.href===panelUrl);
         return Boolean(side?.document.getElementById('grid')?.textContent.includes('REPLACEMENT'));
@@ -367,5 +364,53 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
     await verifyCombinedStay({...tools,panelUrl,page:generic,beside,place});
   }
   await beside.close();
+
+  // Another table loaded over chosen targets (#62).
+  await freshCsv('品名,メモ,地区\nSAMPLE-001,架空,N\n');
+  await choose(generic,{index:0,kind:'fill',column:'A'},'#item',1);
+  await choose(generic,{index:1,kind:'fill',column:'B'},'#note',2);
+  await choose(generic,{index:2,kind:'fill',column:'C'},'#region',3);
+  const marked={'#item':'1','#note':'2','#region':'3'};
+  const load=async(text,shown)=>{
+    await until(async()=>(await act())?.pick,'the steps are not open for another table');
+    await act('csv',text);
+    await until(async()=>shown(await act()),'the other table did not arrive');
+  };
+  const ran=async expected=>{
+    await runRow();
+    await waitStatus('最後の行まで終わりました');
+    assert.deepEqual(await values(generic),expected);
+  };
+  await load('品名,メモ,地区\nSAMPLE-002,別の架空,S\n',state=>state.values.includes('SAMPLE-002'));
+  assert.equal((await act()).ask,'','the same headers must not ask');
+  await act('back');
+  assert.equal((await act()).count,3);
+  await ran(['SAMPLE-002','別の架空','S']);
+  const moved='地区,備考,品名\nN,使わない,SAMPLE-003\n';
+  await load(moved,state=>state.ask.includes('手順と対象を残しますか'));
+  assert((await act()).values.includes('SAMPLE-002'),'nothing changes before the answer');
+  await act('click','webReplaceCancel');
+  assert((await act()).values.includes('SAMPLE-002'));
+  await act('back');
+  assert.equal((await act()).count,3);
+  await load(moved,state=>state.ask.includes('手順と対象を残しますか'));
+  await act('click','webReplaceKeep');
+  await act('back');
+  await waitStatus('列を2件割り当て直しました。列を選び直す手順：2。');
+  await expectPageMarks(generic,until,marked,'keeping the steps must keep the marks');
+  await act('step',{index:1,kind:'fill'});
+  await act('workflow','この手順を削除');
+  // Each field gets the value of the column with its own header; the memo field is not written.
+  await ran(['SAMPLE-003','別の架空','N']);
+  const written=(await effects(generic)).length;
+  await load('別の列,もう一つ\n1,2\n',state=>state.ask.includes('手順と対象を残しますか'));
+  await act('click','webReplaceClear');
+  await act('back');
+  await waitStatus('すべて消しました');
+  assert.equal((await act()).count,0);
+  await expectPageMarks(generic,until,{},'removing everything must remove the marks');
+  assert.equal(await overlay(generic),false);
+  assert.equal((await effects(generic)).length,written);
+  console.log('COMBO_WEB_RELOAD_PASS: same headers run at once; other headers keep by name or remove everything');
   await Promise.all([generic.close(), c.close(), b.close(), a.close(), view.close()]);
 }

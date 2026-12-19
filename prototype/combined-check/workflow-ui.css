@@ -13,6 +13,8 @@ body.web-screen #webSheet{border:2px solid #8a3b12;background:#fdeee4;border-rad
 body.web-screen #webPreview{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;margin:0}
 body.web-screen select,body.web-screen input{max-width:100%}
 body.web-screen label select,body.web-screen label input:not([type=checkbox]){display:block;width:100%}
+body.web-screen #webReplaceText{white-space:pre-line}
+body.web-screen .web-answers{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}
 /* The bar: the message, what can be done next, and stop. A second run button fits beside the first. */
 body.web-screen #webBar{position:fixed;left:0;right:0;bottom:0;z-index:5;background:var(--canvas);border-top:2px solid var(--line);padding:6px 12px}
 body.web-screen #webStatus{margin:0 0 4px;font-size:13px;max-height:4.8em;overflow-y:auto}

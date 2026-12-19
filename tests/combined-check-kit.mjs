@@ -41,7 +41,7 @@ export async function buildCombinedCheck(root) {
   assert.deepEqual(fixed.optional_host_permissions, ['http://*/*', 'https://*/*']);
   manifest.permissions = fixed.permissions;
   manifest.optional_host_permissions = fixed.optional_host_permissions;
-  manifest.version = '0.1.5'; // Distinguishes this kit in exported diagnostics.
+  manifest.version = '0.1.6'; // Distinguishes this kit in exported diagnostics.
   manifest.name = 'csvbroin | Web転記と架空受付の私的検証';
   manifest.description = '通常Webの転記・操作とチュートリアル（架空デモ）を、練習画面と架空データで試す非配布キット。';
   await write('manifest.json', JSON.stringify(manifest, null, 2) + '\n');
@@ -128,6 +128,10 @@ export async function buildCombinedCheck(root) {
   assert(confirm, 'the confirm dialog of the data screen changed');
   webPage = swap(webPage, confirm, '');
   webPage = swap(webPage, '  <footer>', '  ' + confirm + '\n  <footer>');
+  // Asked when another kind of table is loaded while there are steps.
+  webPage = swap(webPage, '  <footer>', '  <dialog id="webReplace" aria-labelledby="webReplaceText"><p id="webReplaceText"></p>' +
+    '<div class="web-answers"><button id="webReplaceKeep">残す</button> <button id="webReplaceClear">すべて消す</button> ' +
+    '<button id="webReplaceCancel" autofocus>読み込みをやめる</button></div></dialog>\n  <footer>');
   await write('panel-tab.html', webPage);
   await write('offline-panel.css', await read('offline-panel.css') +
     '#tutorialBanner { margin: 8px 0; padding: 0 10px; border: 2px solid var(--accent); border-radius: var(--radius); ' +
@@ -141,6 +145,17 @@ export async function buildCombinedCheck(root) {
   await write('offline-demo.html', demo);
 
   let data = await read('data.mjs');
+  // On the ordinary Web screen, loading over a table is decided together with the steps.
+  data = swap(data, "let generation = 0, pending = null;\n",
+    "let generation = 0, pending = null;\nlet edited = false, webReplace = null;\n" +
+    "export function setWebReplace(handler) { webReplace = handler; }\n");
+  data = swap(data, "function changed(text) {\n  dirty = true;\n", "function changed(text) {\n  dirty = edited = true;\n");
+  data = swap(data, "function clearData() {\n  ++generation;\n", "function clearData() {\n  ++generation;\n  edited = false;\n");
+  data = swap(data, "  if (!table) install();\n  else confirmAction('現在の表と未保存の変更を破棄して、別の表に入れ替えますか？', '入れ替える', install);\n",
+    "  const ask = action => confirmAction('現在の表と未保存の変更を破棄して、別の表に入れ替えますか？', '入れ替える', action);\n" +
+    "  if (!table) install();\n" +
+    "  else if (webReplace && document.body.classList.contains('web-screen')) webReplace({ values, header, edited, install, ask });\n" +
+    "  else ask(install);\n");
   // The Web screen follows the table and its messages, and moves between rows.
   data = swap(data, "  $('dataStatus').classList.toggle('error', error);\n",
     "  $('dataStatus').classList.toggle('error', error);\n  document.dispatchEvent(new Event('csv-changed'));\n");
@@ -178,7 +193,7 @@ export async function buildCombinedCheck(root) {
       "['dataTab', 'opsTab', 'planTab', 'runTab', 'webTab'].map($)"));
   }
   await write('combo-web-panel.mjs', (await readFile(new URL('web-panel.mjs', local), 'utf8')).replace(/\r\n/g, '\n'));
-  for (const name of ['workflow-ui.css', 'workflow-ui.mjs', 'workflow-adapter.mjs', 'combo-workflow-entry.mjs', 'web-preflight.mjs', 'web-target-name.mjs']) {
+  for (const name of ['workflow-ui.css', 'workflow-ui.mjs', 'workflow-adapter.mjs', 'combo-workflow-entry.mjs', 'web-preflight.mjs', 'web-target-name.mjs', 'web-reload.mjs']) {
     await write(name, (await readFile(new URL(name, local), 'utf8')).replace(/\r\n/g, '\n'));
   }
   await writeFile(join(root, 'README.txt'), (await readFile(new URL('README.txt', local), 'utf8')).replace(/\r\n/g, '\n'));

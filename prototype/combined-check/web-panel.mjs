@@ -1,4 +1,5 @@
-import { batchDataRows, focusWebDataCell, scenarioTableView, webMoveRow, webRowInfo } from './data.mjs';
+import { batchDataRows, focusWebDataCell, scenarioTableView, setWebReplace, webMoveRow, webRowInfo } from './data.mjs';
+import { compareTables } from './web-reload.mjs';
 import { locateWebPreflightIssue, webCellReturnPosition } from './web-preflight.mjs';
 import { createBatch } from './batch-state.mjs';
 import { acceptTargetName, acceptTargetShape, targetNameAllowed } from './web-target-name.mjs';
@@ -70,6 +71,8 @@ const maxTargets = 30; // Same limit as the page script.
 let live=null, needsReview=false, nextSlot=1, preflightProblem=null, pickFeedback=null;
 // Steps shown in the workflow list. Their targets live only in live.entries.
 let listedSteps=[], reviewNotice='';
+// What the list has to change because another table was loaded. Reported once.
+let listEdit=null;
 const listed = kind => listedSteps.some(x => x.kind===kind);
 function pickNotice(id, code) {
   const known = Object.hasOwn(pickNotices, code) ? code : 'context';
@@ -90,7 +93,8 @@ const listeners=new Set(), emitted=()=> {
   const snapshot={mappings:s?.entries?.map(x=>({id:x.id,kind:x.kind==='input'?'fill':x.kind,
     columnId:x.kind==='input'?x.map:undefined,label:targetText(x)}))??[],
     halted:needsReview,reviewNotice,
-    stage:s?.stage??null,pickingStepId:s?.pickingId??null,problem,pickFeedback};
+    stage:s?.stage??null,pickingStepId:s?.pickingId??null,problem,pickFeedback,...listEdit};
+  listEdit=null;
   for (const fn of listeners) { try { fn(snapshot); } catch {} }
 };
 const inFlight = s => s?.stage === 'applying';
@@ -385,6 +389,75 @@ function cancelPick() {
     post(live,{action:'cancel-pick'});
   }
 }
+// ---- Loading a table over another one ----
+// Puts the new table in place and moves the steps and their fields to its columns.
+// map: for each former column, the place of its column in the new table, or null.
+// A step without one keeps its field and its former column, shown as "列を選択".
+function carryOver(former, map, install) {
+  install();
+  const columns=scenarioTableView().columns;
+  const moved=new Map(former.flatMap((id,i)=>map[i]===null?[]:[[id,columns[map[i]]]]));
+  preflightProblem=null; reviewNotice=''; pickFeedback=null;
+  let count=0;
+  const unset=[];
+  listedSteps=listedSteps.map((step,i)=>{
+    if (step.kind!=='fill') return step;
+    if (moved.has(step.columnId)) { ++count; return {...step,columnId:moved.get(step.columnId)}; }
+    if (!columns.includes(step.columnId)) unset.push(i+1);
+    return step;
+  });
+  const s=live;
+  for (const entry of s?.entries ?? []) {
+    if (entry.kind!=='input' || !moved.has(entry.map)) continue;
+    const from=entry.map;
+    entry.map=moved.get(from);
+    post(s,{action:'move',from,to:entry.map});
+  }
+  listEdit={remap:[...moved]};
+  state();
+  return { count, unset };
+}
+// Every step, chosen target and mark goes.
+function dropAll(install) {
+  install();
+  const text='手順と、選んだ対象をすべて消しました。';
+  listedSteps=[]; marks.clear(); nextMark=1;
+  preflightProblem=null; reviewNotice=''; pickFeedback=null;
+  listEdit={clearSteps:true};
+  if (live) return finish('cancel',text);
+  say(text);
+  state();
+}
+// One question with three answers. Escape is the same as not loading.
+function askReplace(text, keep, clear) {
+  const dialog=$('webReplace');
+  const answer=work=>()=>{ dialog.close(); $('webReplaceText').textContent=''; work(); };
+  $('webReplaceText').textContent=text;
+  $('webReplaceKeep').onclick=answer(keep);
+  $('webReplaceClear').onclick=answer(clear);
+  $('webReplaceCancel').onclick=dialog.oncancel=answer(()=>say('読み込みをやめました。表、手順、対象は変えていません。'));
+  dialog.showModal();
+}
+// The ordinary Web screen decides what happens to the steps. edited: the former
+// table has changes that are not saved. ask: the data screen's own question.
+function replaceTable({ values, header, edited, install, ask }) {
+  if (live && live.stage!=='mapping') return say('対象の選択中や実行中は、表を入れ替えられません。');
+  if (!listedSteps.length) return edited ? ask(install) : install();
+  const former=scenarioTableView();
+  const { same, map }=compareTables(former,values,header);
+  const carry=()=>carryOver(former.columns,map,install);
+  if (same) {
+    const keep=()=>{ carry(); say('同じ形式の表を読み込みました。手順と対象はそのまま使えます。'); };
+    return edited ? ask(keep) : keep();
+  }
+  askReplace((edited?'現在の表の未保存の変更は破棄されます。\n':'')+
+    '列の見出しが前の表と違います。手順と対象を残しますか？', ()=>{
+    const { count, unset }=carry();
+    say('手順と対象を残しました。列を'+count+'件割り当て直しました。'+
+      (unset.length?'列を選び直す手順：'+unset.join('、')+'。':''));
+  }, ()=>dropAll(install));
+}
+setWebReplace(replaceTable);
 window.csvbroinComboWorkflow=Object.freeze({
   pick,review,syncSteps,moveColumn,returnToCell(rowNumber,columnId) {
     const table = scenarioTableView(), issue = preflightProblem;
