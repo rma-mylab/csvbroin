@@ -785,7 +785,9 @@
   }
   function connected(port) {
     if (port.name !== 'combo-web-top' || port.sender?.id !== chrome.runtime.id || port.sender.tab) {
-      port.disconnect();
+      // The practice page belongs to the extension, so it also hears the panels calling the worker.
+      // Closing such a call here would close it for the worker too.
+      if (location.protocol !== 'chrome-extension:') port.disconnect();
       return;
     }
     // The worker keeps one session per tab. A newer connection replaces one it gave up.

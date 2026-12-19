@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width">
+  <title>チュートリアル（練習ページ） | csvbroin</title>
+  <link rel="stylesheet" href="tutorial.css">
+</head>
+<body spellcheck="false" translate="no">
+  <main>
+    <h1>練習ページ（架空の受付）</h1>
+    <p class="note">このパソコンの中だけで動く練習用のページです。登録を押しても、どこにも送信しません。</p>
+    <section class="start" aria-labelledby="startTitle">
+      <h2 id="startTitle">はじめかた</h2>
+      <p>下のボタンを押すと、横にパネルが開きます。あとは、パネルの案内と「ここ」の目印に沿って進めます。</p>
+      <p><button id="openPanel" type="button">練習用のパネルを開く</button></p>
+      <p class="note">実際のWebページでは、そのページを表示して、Chromeのツールバーのcsvbroinアイコンを押して開きます。</p>
+      <p id="openNote" role="status"></p>
+    </section>
+    <form id="practice" autocomplete="off">
+      <h2>受付の入力</h2>
+      <div class="field" data-guide="practice-name"><label for="practice-name">氏名</label><input id="practice-name" type="text" maxlength="40"></div>
+      <div class="field" data-guide="practice-count"><label for="practice-count">数量</label><input id="practice-count" type="text" inputmode="numeric" maxlength="6"></div>
+      <div class="field" data-guide="practice-kind"><label for="practice-kind">区分</label><select id="practice-kind"><option value="">選んでください</option><option value="n">新規</option><option value="c">継続</option></select></div>
+      <div class="field" data-guide="practice-send"><button id="practice-send" type="submit">登録する</button></div>
+      <p id="formNote" role="status"></p>
+    </form>
+    <section class="received" data-guide="received" aria-labelledby="receivedTitle">
+      <h2 id="receivedTitle">届いた登録：<span id="receivedCount">0</span>件</h2>
+      <table><thead><tr><th scope="col">番号</th><th scope="col">氏名</th><th scope="col">数量</th><th scope="col">区分</th></tr></thead><tbody id="receivedRows"></tbody></table>
+    </section>
+  </main>
+  <script src="tutorial.js"></script>
+  <script src="combo-web-surface.js"></script>
+</body>
+</html>

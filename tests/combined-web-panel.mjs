@@ -12,7 +12,7 @@ const kit = await mkdtemp(join(tmpdir(), 'csvbroin-web-panel-'));
 after(() => rm(kit, { recursive: true, force: true }));
 const prototype = new URL('../prototype/combined-check/', import.meta.url);
 for (const name of ['web-panel.mjs', 'web-preflight.mjs', 'web-target-name.mjs', 'web-reload.mjs', 'web-workflow.mjs', 'web-results.mjs',
-  'web-values.mjs', 'web-plans.mjs', 'web-store.mjs', 'web-saved.mjs', 'workflow-adapter.mjs', 'workflow-ui.mjs'])
+  'web-values.mjs', 'web-plans.mjs', 'web-store.mjs', 'web-saved.mjs', 'web-tutorial.mjs', 'workflow-adapter.mjs', 'workflow-ui.mjs'])
   await copyFile(new URL(name, prototype), join(kit, name));
 await writeFile(join(kit, 'data.mjs'), `
 const table = () => globalThis.csvbroinTestTable;
@@ -2032,4 +2032,33 @@ test('the way back is saved and used again; a page that cannot be reached keeps 
   assert.match(lost.status(), /は開きましたが、ページにつながりませんでした/);
   assert.equal(lost.list().length, 3);
   assert.equal(kept(lost.storage)[0].plan.steps.filter(x => x.target).length, 3);
+});
+
+// ---- The tutorial (#72) ----
+test('sizes are taken over in the next frame, never while they are reported', async () => {
+  const watched = [], frames = [], set = [];
+  globalThis.ResizeObserver = class { constructor(fn) { this.fn = fn; watched.push(this); } observe(el) { (this.seen ??= []).push(el); } };
+  globalThis.requestAnimationFrame = fn => frames.push(fn);
+  try {
+    const ui = await open();
+    document.documentElement = { style: { setProperty: (...args) => set.push(args) } };
+    Object.assign(ui.$('webBar'), { offsetHeight: 120 });
+    Object.assign(ui.$('webGuide'), { offsetHeight: 0 });
+    assert.deepEqual(watched[0].seen, [ui.$('webBar'), ui.$('webGuide')]);
+    watched[0].fn(); watched[0].fn();
+    assert.deepEqual([set.length, frames.length], [0, 1]);
+    frames.shift()();
+    assert.deepEqual(set, [['--web-bar', '120px'], ['--web-guide', '0px']]);
+    watched[0].fn();
+    assert.equal(frames.length, 1, 'the next change is taken over too');
+  } finally { delete globalThis.ResizeObserver; delete globalThis.requestAnimationFrame; }
+});
+test('the steps of the practice page are not kept; on a site there is no guide', async () => {
+  const storage = memory(), ui = await open(undefined, { storage, url: 'https://combo-b.csvbroin.invalid/entry' });
+  assert(!ui.$('webSaved').hidden && ui.$('webGuideNote').hidden);
+  ui.page.origin = 'chrome-extension://fictional-id';
+  ui.add('click');
+  ui.reply({ kind: 'mapped', column: ui.page.pending.column, field: 'click', shape: 'button', clue: { role: 'click', type: 'BUTTON:submit', id: 'practice-send', name: '', label: 7 } });
+  assert.match(ui.list()[0], /印1/);
+  assert.equal(storage.length, 0);
 });

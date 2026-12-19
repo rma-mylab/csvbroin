@@ -1,0 +1,25 @@
+:root{color:#17232b;background:#f3f6f7;font-family:system-ui,"Yu Gothic UI",sans-serif;line-height:1.6}
+body{margin:0}
+main{max-width:34rem;margin:0 auto;padding:16px}
+h1{margin:0;font-size:22px}
+h2{margin:0 0 8px;font-size:17px}
+p{margin:4px 0}
+.note{color:#51626d;font-size:14px}
+section,form{margin-top:16px;padding:12px 14px;border:1px solid #d3dde2;border-radius:8px;background:#fff}
+.start{border:2px solid #0b6777}
+.guided .start{border:1px solid #d3dde2}
+button,input,select{box-sizing:border-box;font:inherit;padding:6px 10px;border:1px solid #6c808b;border-radius:6px;background:#fff;color:inherit}
+button{font-weight:bold;cursor:pointer}
+#openPanel{color:#fff;background:#0b6777;border-color:#0b6777}
+.guided #openPanel{color:inherit;background:#fff;border-color:#6c808b}
+:focus-visible{outline:3px solid #0b6777;outline-offset:2px}
+.field{position:relative;margin:0 0 14px;padding:6px;border-radius:8px}
+.field label{display:block;font-weight:bold}
+.field input,.field select{width:100%}
+#formNote{min-height:1.6em}
+.received{position:relative}
+table{width:100%;border-collapse:collapse}
+th,td{padding:4px 6px;border-bottom:1px solid #d3dde2;text-align:left;overflow-wrap:anywhere}
+/* Where the guide points at: a frame, and the word for it. */
+[data-here]{outline:4px solid #c2410c;outline-offset:1px;background:#fff4ec}
+[data-here]::after{content:'ここ' / '';position:absolute;top:-12px;right:10px;padding:0 8px;border-radius:6px;background:#c2410c;color:#fff;font-size:13px;font-weight:bold;line-height:20px;pointer-events:none}

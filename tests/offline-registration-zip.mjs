@@ -13,6 +13,7 @@ import { buildCombinedCheck } from './combined-check-kit.mjs';
 import { comboSites, comboFixture, verifyComboWeb } from './combined-web.mjs';
 import { verifyCombinedEntry } from './combined-entry.mjs';
 import { verifyCombinedToolbarScope } from './combined-toolbar-scope.mjs';
+import { verifyCombinedTutorial } from './combined-tutorial.mjs';
 import {createSendFixture,sendPaths} from './combined-web-send-fixture.mjs';
 const combined = process.env.CSVBROIN_COMBINED === '1';
 
@@ -35,7 +36,7 @@ try {
   execFileSync('python', [archiver, 'pack', source, zip], { stdio: 'inherit' });
   execFileSync('python', [archiver, 'extract', extract, zip], { stdio: 'inherit' });
   const root = join(extract, 'csvbroin-registration-check'), extension = join(root, 'extension');
-  assert.deepEqual((await readdir(root)).sort(), ['LICENSE', 'README.txt', 'demo-data.csv', 'extension', 'trial-plan.json']);
+  assert.deepEqual((await readdir(root)).sort(), ['LICENSE', 'README.txt', 'demo-data.csv', 'extension', 'trial-plan.json', ...(combined ? ['tutorial-data.csv'] : [])]);
   const runtimeFiles = (await readdir(extension)).sort();
   assert(!runtimeFiles.some(name => /playwright|fixture-client\.js|content\.js$|test|node_modules/.test(name) &&
     !['run-content.js', 'terminal-content.js', 'offline-fixture-client.js'].includes(name)));
@@ -298,6 +299,8 @@ try {
   assert.deepEqual(errors, []);
   console.log('OFFLINE_REG_UNKNOWN_PASS: withheld receipt, no next/retry, no observed HTTP(S)/WS');
   if (combined) {
+    const shots = [];
+    await verifyCombinedTutorial({ context, viewer, origin, csv: await readFile(join(root, 'tutorial-data.csv'), 'utf8'), until, shots });
     const granted = workers.find(entry => entry.granted)?.worker;
     assert(granted);
     const grantedOrigin = 'chrome-extension://' + new URL(granted.url()).hostname + '/';
@@ -323,7 +326,7 @@ try {
     await grantedViewer.goto(grantedOrigin+'panel.html');
     await verifyCombinedToolbarScope({context,viewer:grantedViewer,until,sites:comboSites});
     await grantedViewer.close();
-    await verifyComboWeb({ context, ungrantedViewer:viewer, grantedOrigin, csv, until, sendFixture });
+    await verifyComboWeb({ context, ungrantedViewer:viewer, grantedOrigin, csv, until, sendFixture, shots });
     assert.deepEqual(outside, []);
     assert.deepEqual(errors, []);
     console.log('COMBO_ZIP_PASS: unpacked kit, shared CSV, both modes, no outside requests or non-fixture submission');
