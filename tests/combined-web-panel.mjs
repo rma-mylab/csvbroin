@@ -598,6 +598,12 @@ test('a row that stopped is tried again or left out in the same kind of run', as
     ui.press(name);
     ui.reply({ kind: 'checked', overwrite: 0 });
     ui.$('webStart').onclick();
+    if (rows.length === 2) { // The page could not be reached: the same row is still the one to do again.
+      ui.reply({ kind: 'stopped', code: 'elsewhere', position: 1, step: 0, done: 0, touched: false, unsure: false });
+      ui.press(name);
+      ui.reply({ kind: 'checked', overwrite: 0 });
+      ui.$('webStart').onclick();
+    }
     for (const row of rows) { assert.match(ui.status(), new RegExp('^' + row + '／3行目')); done(ui); }
     assert.match(ui.status(), /最後の行まで終わりました/);
   }

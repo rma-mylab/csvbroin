@@ -214,7 +214,7 @@ const firstEntry = s => s.entries.find(x=>x.id===listedSteps.find(step=>step.kin
 // Asked only after a row, when its first target is not on the page that is shown now.
 function showReturn(s) {
   const first=s?.stage==='mapping' && firstEntry(s), info=webRowInfo();
-  const needed=Boolean(first && s.ran && info && !s.elsewhere && s.missing.includes(first.mark) && (halted || !results.settled(info.id)));
+  const needed=Boolean(first && s.ran && listedSteps.some(x=>x.kind==='fill') && info && !s.elsewhere && s.missing.includes(first.mark) && (halted || !results.settled(info.id)));
   const choose=needed && (!s.home || s.homeFailed), shown=Boolean(first && (choose || s.home));
   $('webReturn').hidden=!shown;
   $('webReturnPress').hidden=$('webReturnOpen').hidden=!choose;
@@ -448,6 +448,7 @@ function stopped(s, { code, step, done, touched, unsure }) {
   const { id, number:row }=s.rows[s.position-1], byUser=code==='cancel';
   if (step===0) { // Before the row: nothing of it was done.
     if (Object.hasOwn(homeProblems,code)) s.homeFailed=true;
+    if (id!==null && id===s.force) halted={id,mode:s.mode}; // Still the row to do again.
     toSettings(s);
     say(row+'行目の前で'+(byUser ? '中止しました。' : '止まりました：'+(homeProblems[code] ?? reasons[code] ?? reasons.unknown)+'。')+
       'この行には何も入力していません。選んだ対象は残っています。'+(homeProblems[code] ? '次の行への戻り方を選ぶと、この行から続けられます。' : ''));
