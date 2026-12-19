@@ -35,11 +35,11 @@ export async function verifyCombinedPages({ page, act, choose, until, sendFixtur
     await dialog.accept();
   });
   const start = async () => {
-    await press('実行');
+    await press('1行だけ試す');
     await until(async () => (await act()).start, 'the first page did not pass the check');
     await act('click', 'webStart');
   };
-  await press('実行');
+  await press('1行だけ試す');
   await until(async () => (await act()).start, 'the first page did not pass the check');
   assert.match((await act()).preview, /あとのページで探す対象：手順4、5、7/);
   await act('click', 'webStart');
@@ -71,7 +71,7 @@ export async function verifyCombinedPages({ page, act, choose, until, sendFixtur
   assert.deepEqual(await readPageMarks(page), []);
   assert.deepEqual(posts().slice(4), [['/wizard-away', 'name=SAMPLE-103']]);
   assert.equal((await act()).count, 5, 'the targets must stay');
-  await press('ページを確認しました');
+  assert.match((await act()).values, /SAMPLE-103/);
   await page.goto(site + '/wizard-1');
   await expectPageMarks(page, until, { '#name': '1', '#go': '2' }, 'the targets do not work again on the first site');
   assert.equal(posts().length, 5);

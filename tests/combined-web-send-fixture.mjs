@@ -1,7 +1,8 @@
 // CI only. Install on an isolated Playwright browser context with serviceWorkers:'block'.
 // All requests are fulfilled from memory or blocked. Never put this file in an extension ZIP.
 export const sendSites = ['http://combo-a.csvbroin.invalid', 'https://combo-b.csvbroin.invalid'];
-export const sendPaths = ['/fictional-demo', '/mock-accept', '/fictional-send', '/mock-send', '/wizard-1', '/wizard-2', '/wizard-done', '/wizard-away'];
+export const sendPaths = ['/fictional-demo', '/mock-accept', '/fictional-send', '/mock-send', '/wizard-1', '/wizard-2', '/wizard-done', '/wizard-away',
+  '/entry', '/entry-done', '/entry-menu'];
 const head = '<!doctype html><html lang="ja"><meta charset="utf-8"><link rel="icon" href="data:,"><title>架空受付</title>';
 // The page handles the send itself and stays.
 const stays = head + `<style>#result{display:inline-block;min-width:5em;min-height:1.5em} #deep{position:absolute;top:150vh}</style>
@@ -35,12 +36,18 @@ const wizard = {
   document.getElementById('go').onclick = () => confirm('送信しますか');
 </script>`,
   '/wizard-done': `<p>処理しています</p><script>setTimeout(() => { document.querySelector('p').innerHTML = '受付<b>しました</b>'; }, 800);</script>`,
+  // One form for each row. After the send another page is shown; its links have no id, nor has the button.
+  '/entry': `<form action="/entry-done" method="post"><label>氏名<input id="name" name="name"></label>
+<label>区分<select id="kind" name="kind"><option value="">-</option><option value="N">北</option><option value="S">南</option></select></label><button>登録する</button></form>`,
+  '/entry-done': `<p>受付しました</p><p><a href="/entry">続けて登録</a></p><p><a href="/entry-menu">一覧へ戻る</a></p>
+<p><a class="twin" href="/entry">詳細</a></p><p><a class="twin" href="/entry">詳細</a></p>`,
+  '/entry-menu': `<p>一覧</p>`,
   '/wizard-away': `<form><label>メモ<input id="memo" name="memo"></label></form><script>window.seen = [];
   for (const type of ['input', 'change', 'click']) document.addEventListener(type, () => window.seen.push(type), true);</script>`,
 };
 
 export function createSendFixture() {
-  const posted = [];
+  const posted = [], accepted = [];
   let attempts = 0, sends = 0, blocked = 0;
   const routeRequest = async route => {
     const req = route.request(), url = new URL(req.url());
@@ -54,9 +61,9 @@ export function createSendFixture() {
       return page(head + wizard[url.pathname] + '</html>');
     }
     if (req.method() !== 'POST') return deny();
-    if (url.pathname === '/mock-accept' && req.resourceType() === 'fetch') { ++attempts; return page('ok'); }
+    if (url.pathname === '/mock-accept' && req.resourceType() === 'fetch') { ++attempts; accepted.push(req.postData() ?? ''); return page('ok'); }
     if (url.pathname === '/mock-send' && req.isNavigationRequest()) { ++sends; return page(head + '<p>受付</p></html>'); }
     return deny();
   };
-  return Object.freeze({routeRequest, counts:() => ({attempts, sends, blocked}), posts:() => posted.slice()});
+  return Object.freeze({routeRequest, counts:() => ({attempts, sends, blocked}), posts:() => posted.slice(), accepted:() => accepted.slice()});
 }

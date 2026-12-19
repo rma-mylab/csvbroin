@@ -1,6 +1,7 @@
 import { verifyCombinedToolbarEntry } from './combined-entry.mjs';
 import { openCombinedToolbar } from './combined-toolbar-scope.mjs';
 import { verifyCombinedPages } from './combined-web-pages.mjs';
+import { verifyCombinedRows, verifyCombinedReopen, verifyCombinedManyRows } from './combined-web-rows.mjs';
 import assert from 'node:assert/strict';
 import { verifyCombinedWorkflowUi, verifyCombinedReselection, verifyCombinedEscape, verifyCombinedStay, verifyCombinedLongForm, prepareCombinedInvalidCell, verifyCombinedStaleCellReturn,
   verifyCombinedWorkflowCellReturn, readPageMarks, expectPageMarks } from './combined-final-ui.mjs';
@@ -115,8 +116,10 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
       count: [...el('webPane').querySelectorAll('button[data-workflow-selected]')].filter(node => /印[0-9]/.test(node.textContent)).length,
       list: [...el('webPane').querySelectorAll('[data-workflow-selected]')].map(node => node.textContent),
       // Settings that are really on screen.
-      settings: ['webRange'].filter(id => el(id).getClientRects().length)
-        .concat(el('webPane').querySelector('[data-workflow-column]') ? ['column'] : []),
+      settings: el('webPane').querySelector('[data-workflow-column]') ? ['column'] : [],
+      // The question how to come back to the first page, with the buttons that are shown.
+      back: [...el('webReturn').querySelectorAll('button')].filter(node => node.getClientRects().length).map(node => node.textContent),
+      result: el('webRowResult').textContent,
       preview: el('webPreview').hidden ? '' : el('webPreview').textContent,
       start: !el('webStart').disabled, next: !el('webNext').disabled,
       pick: [...el('webPane').querySelectorAll('[data-workflow-pick]')].some(
@@ -216,9 +219,9 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
     assert.deepEqual(await effects(page), [], 'mapping must swallow the double-click gesture');
     await choose(page, { index: 1, kind: 'fill', column: 'B' }, '#note', 2);
     await choose(page, { index: 2, kind: 'fill', column: 'C' }, '#region', 3);
-    await act('configure', { webRange: 'all' });
-    await act('workflow', '実行');
+    await act('workflow', '最後まで実行');
     await until(async () => (await act()).start, 'all-field preflight did not pass');
+    await act('configure', { webPause: true });
   }
   const values = page => page.evaluate(() => ['item', 'note', 'region'].map(id => document.getElementById(id).value));
   const effects = page => page.evaluate(() => window.comboEvents);
@@ -272,7 +275,7 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   assert.equal((await act()).count,3);
   assert.deepEqual(await effects(b), []);
   assert.deepEqual(await values(b), ['', '', '']);
-  const prepare = async () => { await act('workflow','実行'); await until(async()=>(await act()).start,'the kept targets did not pass the check'); };
+  const prepare = async () => { await act('workflow','最後まで実行'); await until(async()=>(await act()).start,'the kept targets did not pass the check'); };
   // Built again after the check, and the address changes inside the page while it runs.
   await prepare();
   await b.evaluate(() => {
@@ -287,7 +290,7 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   await waitStatus('中止しました');
   // Two fields with the same id: never a guess.
   await b.evaluate(() => { const note = document.getElementById('note'); note.after(note.cloneNode()); });
-  await act('workflow', '実行');
+  await act('workflow', '最後まで実行');
   await waitStatus('不備が見つかりました');
   await b.evaluate(() => document.querySelectorAll('#note')[1].remove());
   console.log('COMBO_WEB_REFIND_PASS: reload, another page, a rebuilt field and a changed address keep the targets; a double stops');
@@ -302,15 +305,19 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   await b.waitForTimeout(1000);
   assert.deepEqual(await values(b), ['', '', ''], 'nothing more may be written on the next page');
   assert.equal((await act()).next, false);
-  assert.equal((await act()).pick, false);
-  await act('workflow', 'ページを確認しました');
+  await act('workflow', 'この行をやり直す');
+  await until(async () => (await act()).start, 'the row could not be prepared again');
+  assert.match((await act()).preview, /この行は要確認です。もう一度実行すると、二重に/);
+  assert.deepEqual(await values(b), ['', '', ''], 'nothing runs before the start');
+  await act('click', 'webCancel');
+  await waitStatus('中止しました');
   assert.equal((await act()).pick, true);
   assert.equal((await act()).count, 3, 'the targets must stay');
   console.log('COMBO_WEB_UNKNOWN_PASS: navigation during the first field stops later fields and rows, no retry; the user goes on after a look');
   if (!sendFixture) return;
   // A button that sends the form is an ordinary click target: pressed once per started row.
   const runRow = async () => {
-    await act('workflow','実行');
+    await act('workflow','1行だけ試す');
     await until(async()=>(await act()).start,'the row did not pass the check');
     await act('click','webStart');
   };
@@ -323,7 +330,7 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   await sent(1);
   assert.equal((await act()).count,2,'the targets must stay after a send');
   await waitStatus('次の行へ進みました');
-  await act('workflow','実行');
+  await act('workflow','1行だけ試す');
   await until(async()=>(await act()).start,'the next row did not pass the check');
   await act('click','webCancel');
   await waitStatus('中止しました');
@@ -359,13 +366,22 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   c=await newScope(c,comboSites[0]+'/wizard-1','氏名,メモ,番号\nSAMPLE-101,memo-1,code-1\nSAMPLE-102,memo-2,code-2\nSAMPLE-103,memo-3,code-3\n');
   await verifyCombinedPages({page:c,act,choose,until,sendFixture,sites:comboSites});
 
+  const rowTools={act,choose,until,sendFixture,site:comboSites[0]};
+  const entry=comboSites[0]+'/entry';
+  c=await newScope(c,entry,'name,kind\nROW-1,N\nROW-2,S\nROW-3,OUTSIDE\nROW-4,N\nROW-5,S\n');
+  await verifyCombinedRows({...rowTools,page:c});
+  c=await newScope(c,entry,'name,kind\nOPEN-1,N\nOPEN-2,S\nOPEN-3,N\n');
+  await verifyCombinedReopen({...rowTools,page:c});
+  c=await newScope(c,comboSites[0]+'/fictional-demo','依頼番号\n'+Array.from({length:25},(_,i)=>'STAY-'+(i+1)+'\n').join(''));
+  await verifyCombinedManyRows({...rowTools,page:c,view,panelUrl:()=>panelUrl});
+
   let generic;
   async function freshCsv(text) {
     generic=await newScope(generic,comboSites[0]+'/without-receipt',text);
   }
 
   const badCsv='品名,メモ,地区\nSAMPLE-001,,N\nSAMPLE-002,,OUTSIDE_OPTIONS\n';
-  const startChecks=async()=>{ await act('configure',{webRange:'all'}); };
+  const startChecks=async()=>{ await act('click','webRowNext'); };
   await freshCsv(badCsv);
   await prepareCombinedInvalidCell({viewer:view,panelUrl,page:generic,until,startChecks});
   await verifyCombinedStaleCellReturn({viewer:view,panelUrl,until,readEffects:()=>effects(generic),

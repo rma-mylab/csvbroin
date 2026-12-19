@@ -28,10 +28,10 @@ export function acceptTargetName(value) {
 export function acceptTargetShape(value) {
   return typeof value === 'string' && targetShapes.includes(value) ? value : 'other';
 }
-// A name is shown only for controls. Never for a heading, a section, a link,
-// or any other element whose text is page content.
-export function targetNameAllowed(shape) {
-  return namedShapes.includes(shape);
+// A name is shown only for controls, and for a link that is to be clicked. Never for a
+// heading, a section, or any other element whose text is page content.
+export function targetNameAllowed(shape, role) {
+  return namedShapes.includes(shape) || (shape === 'link' && role === 'click');
 }
 
 const nameUpper = value => String(value ?? '').toUpperCase();
@@ -74,7 +74,7 @@ export function targetNameOf(el) {
     if (aria) return aria;
     // The caption of a button-type input is its value. No other value is read.
     if (tag === 'INPUT' && ['button', 'submit', 'reset'].includes(type)) return cleanTargetName(el.value);
-    if (tag === 'BUTTON' || nameAttr(el, 'role').toLowerCase() === 'button') return cleanTargetName(plainText(el).join(''));
+    if (tag === 'BUTTON' || tag === 'A' || nameAttr(el, 'role').toLowerCase() === 'button') return cleanTargetName(plainText(el).join(''));
     if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) {
       const labels = Array.from(el.labels ?? []);
       return labels.length === 1 ? cleanTargetName(plainText(labels[0]).join('')) : '';
@@ -85,6 +85,6 @@ export function targetNameOf(el) {
 export function describeTarget(el, role) {
   try {
     const shape = targetShapeOf(el);
-    return { shape, name: targetNameAllowed(shape) ? targetNameOf(el) : '' };
+    return { shape, name: targetNameAllowed(shape, role) ? targetNameOf(el) : '' };
   } catch { return { shape: 'other', name: '' }; }
 }

@@ -71,7 +71,7 @@ let frames = [], listeners = {}, onConnect, scrolled = [], beats = new Set();
 const document = {
   documentElement: html, visibilityState: 'visible',
   createElement: tag => new Node(tag.toUpperCase()),
-  querySelectorAll: selector => selector === '#deep' ? [target] : onPage.filter(field => '#' + field.id === selector),
+  querySelectorAll: selector => selector === '#deep' ? [target] : onPage.filter(field => '#' + field.id === selector || field.tagName.toLowerCase() === selector),
   querySelector: selector => document.querySelectorAll(selector)[0] ?? null,
   getElementById: id => onPage.find(field => field.id === id) ?? null,
   getElementsByName: name => onPage.filter(field => field.getAttribute('name') === name),
@@ -516,11 +516,12 @@ test('a hidden page, or one that loses the focus, goes on: choosing, checking an
   close(port);
 });
 
-test('a value problem is found for every row before anything is written', () => {
+test('a value problem is found for every row before anything is written; it is a refusal only when no row is left', () => {
   const field = input('first');
   field.maxLength = 3;
   const port = fields(field);
-  assert.deepEqual(port.check([1], [['ok'], ['long']]), { kind: 'refused', code: 'value', step: 1, position: 2 });
+  assert.deepEqual(port.check([1], [['ok'], ['long']]), { kind: 'checked', overwrite: 0, later: [], blocked: [], bad: [{ position: 2, step: 1 }] });
+  assert.deepEqual(port.check([1], [['long'], ['longer']]), { kind: 'refused', code: 'value', step: 1, position: 1 });
   assert.equal(marksOnPage().length, 1);
   assert.equal(field.value, '');
   close(port);
@@ -561,7 +562,85 @@ test('a site that writes back the old formatting of the same value continues; a 
   }
 });
 
-// ---- Buttons ----
+test('two thousand rows with a long list are checked without holding up the page', () => {
+  const list = new HTMLSelectElement(Array.from({ length: 1000 }, (_, i) => 'v' + i), { id: 'list' });
+  let looked = 0;
+  for (const option of list.options) option.matches = () => { looked++; return false; };
+  const port = fields(list), rows = Array.from({ length: 2000 }, (_, i) => [i === 5 ? 'none' : 'v' + i % 1000]);
+  assert.deepEqual(port.check([1], rows).bad, [{ position: 6, step: 1 }]);
+  assert.equal(looked, 1000, 'the list is read once, not once for every row');
+  close(port);
+});
+
+// ---- Buttons and links ----
+class Link extends Button {
+  constructor(text, attrs = {}) { super(text, attrs); this.tagName = 'A'; this.type = ''; this.nodes = [{ nodeType: 3, data: text }]; }
+}
+test('links, and buttons without an id, are found by kind and words; never when there are two', async () => {
+  for (const make of [text => new Link(text), text => new Button(text, {}), text => new Button(text, { name: 'go' }, 'button')]) {
+    const one = make(' 続けて\n登録 '), other = make('一覧へ戻る');
+    onPage = [one, other];
+    const port = connect();
+    assert.equal(port.choose(1, 'click', one).kind, 'mapped');
+    assert.deepEqual(port.targets.get(1), { role: 'click', type: one.tagName === 'A' ? 'A' : 'BUTTON:' + one.type, id: '', name: '', label: '続けて 登録', mark: 1 });
+    const step = { target: port.targets.get(1) }, again = make('続けて 登録');
+    onPage = [other, again]; // Another document.
+    assert.deepEqual(await port.run([1]), { kind: 'filled', changed: 0 });
+    assert.equal(again.clicks, 1);
+    const twin = make('続けて 登録');
+    onPage = [again, twin];
+    assert.deepEqual(await port.ask('ready', step), { kind: 'stuck', why: 'many' });
+    assert.deepEqual(await port.ask('act', step), { kind: 'notyet' });
+    twin.getClientRects = () => []; // Not shown, but it might be the one that was chosen.
+    assert.deepEqual(await port.ask('ready', step), { kind: 'stuck', why: 'many' });
+    assert.equal(port.choose(2, 'click', again).kind, 'rejected', 'it cannot be chosen either');
+    onPage = [other];
+    assert.deepEqual(await port.ask('ready', step), { kind: 'stuck', why: 'missing' });
+    assert.deepEqual([again.clicks, twin.clicks, other.clicks], [1, 0, 0]);
+    close(port);
+  }
+  // Without words there is nothing to find it by. With an id, the id alone counts, as before.
+  const bare = new Link(''), port = connect(), known = new Link('開く', { id: 'a' });
+  onPage = [bare, known, new Link('開く')];
+  assert.equal(port.choose(1, 'click', bare).kind, 'rejected');
+  assert.deepEqual(port.choose(1, 'click', known), { kind: 'mapped', field: 'click', shape: 'link', name: '開く' });
+  close(port);
+});
+
+test('between two rows the first target counts, then the button back; the old page may take a moment to go', async () => {
+  const first = input('first'), back = new Link('続けて登録'), port = fields(first);
+  onPage = [first, back];
+  port.choose(2, 'click', back);
+  const home = extra => port.ask('home', { first: port.targets.get(1), back: port.targets.get(2), stay: 0, patience: 10000, limit: 10000, ...extra });
+  assert.deepEqual(await home(), { kind: 'ready', at: 'first' });
+  // The first field is still there, because the page has not moved on yet.
+  let from = performance.now();
+  setTimeout(() => { onPage = [back]; }, 150);
+  assert.deepEqual(await home({ stay: 1500 }), { kind: 'ready', at: 'back' });
+  assert(performance.now() - from >= 140);
+  onPage = [first, back];
+  from = performance.now();
+  assert.deepEqual(await home({ stay: 300 }), { kind: 'ready', at: 'first' });
+  assert(performance.now() - from >= 290);
+  onPage = [];
+  from = performance.now();
+  assert.deepEqual(await home({ back: null, patience: 200 }), { kind: 'stuck', why: 'missing' });
+  assert(performance.now() - from < 5000);
+  assert.deepEqual([first.value, back.clicks], ['', 0], 'looking does nothing');
+  close(port);
+});
+
+test('the first target may be on another page only when the way back is known', () => {
+  const first = input('first'), second = input('second'), port = fields(first, second);
+  onPage = [second];
+  const ask = home => { port.say({ action: 'check', id: ++port.id, rows: 2, home, steps: [1, 2].map(mark => ({ target: port.targets.get(mark), values: ['a', 'b'] })) }); return told(port.last()); };
+  assert.equal(ask(false).kind, 'refused');
+  assert.deepEqual(ask(true), { kind: 'checked', overwrite: 0, later: [1], blocked: [], away: true });
+  onPage = [first, input('first'), second];
+  assert.deepEqual(ask(true), { kind: 'refused', code: 'target', step: 1, why: 'many' });
+  close(port);
+});
+
 test('a button is pressed once, and only with the same kind and caption', async () => {
   const button = new Button(' 次へ\n', { id: 'go' });
   onPage = [button];

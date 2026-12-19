@@ -4,13 +4,17 @@ body.web-screen nav[hidden]{display:none}
 body.web-screen #webPane{min-width:0}
 body.web-screen .web-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:6px}
 body.web-screen .web-row[hidden]{display:none}
-body.web-screen #webRowValues,body.web-screen #webCsvStatus{margin:2px 0;color:var(--muted);font-size:13px}
+body.web-screen #webRowValues,body.web-screen #webRowResult,body.web-screen #webCsvStatus{margin:2px 0;color:var(--muted);font-size:13px}
 body.web-screen #webRowValues{max-height:3.2em;overflow:hidden}
-body.web-screen #webCsvStatus:empty,body.web-screen #webRowValues:empty{display:none}
+body.web-screen #webCsvStatus:empty,body.web-screen #webRowResult:empty,body.web-screen #webRowValues:empty{display:none}
 body.web-screen #webLoad{color:#fff;background:var(--accent);border-color:var(--accent)}
 body.web-screen #webLoad:disabled{color:#66747a;background:#eff2f3;border-color:var(--control-border)}
 body.web-screen #webSheet{border:2px solid #8a3b12;background:#fdeee4;border-radius:8px;padding:6px 8px;margin-block:8px}
 body.web-screen #webPreview{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;margin:0}
+body.web-screen #webSheet p{margin:6px 0 0}
+body.web-screen #webReturn{border:2px solid var(--accent);background:var(--accent-weak);border-radius:8px;padding:6px 8px;margin-block:8px}
+body.web-screen #webReturn[hidden],body.web-screen #webReturn button[hidden]{display:none}
+body.web-screen #webReturnText{margin:0 0 6px;font-size:13px}
 body.web-screen select,body.web-screen input{max-width:100%}
 body.web-screen label select,body.web-screen label input:not([type=checkbox]){display:block;width:100%}
 body.web-screen #webReplaceText{white-space:pre-line}

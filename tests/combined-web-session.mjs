@@ -26,7 +26,7 @@ function world() {
   const panels = new Map([[1, { windowId: 5, documentId: 'panel-1', tabId: 1 }], [2, { windowId: 6, documentId: 'panel-2', tabId: 2 }]]);
   const timers = new Map(), pages = new Map();
   const beats = new Map();
-  const w = { tabs, docs, panels, pages, beats, everyPage: [], awake: 0, asked: [], demo: false, allowed: true, now: 0, gate: null };
+  const w = { tabs, docs, panels, pages, beats, opened: [], everyPage: [], awake: 0, asked: [], demo: false, allowed: true, now: 0, gate: null };
   let serial = 0;
   const port = (name, sender) => {
     const p = { name, sender, sent: [], handlers: [], gone: [], closed: false };
@@ -47,6 +47,7 @@ function world() {
     chrome: {
       runtime: { id: 'ext', getPlatformInfo: async () => { w.awake++; } },
       tabs: { get: async id => { w.asked.push(id); return { ...tabs.get(id) }; }, onUpdated: events.updated,
+        update: async (id, { url }) => { w.opened.push([id, url]); },
         onDetached: events.detached, onRemoved: events.removed,
         connect: id => { const page = port('combo-web-top'); pages.set(id, page); w.everyPage.push(page); return page; } },
       scripting: { executeScript: async ({ target, files }) => [{ frameId: 0, documentId: docs.get(target.tabId),
@@ -174,8 +175,8 @@ async function ready(w, command = plan, tab = 1) {
 async function go(kit, stop = () => false) {
   for (let i = 0; i < 40; i++) {
     const asked = kit.page().sent.at(-1);
-    if (!['ready', 'act', 'watch'].includes(asked?.action) || stop(asked)) return asked;
-    await kit.answer(asked.action === 'act' ? { kind: 'done', reshaped: 0 } : { kind: 'ready' });
+    if (!['ready', 'act', 'watch', 'home'].includes(asked?.action) || stop(asked)) return asked;
+    await kit.answer(asked.action === 'home' ? { kind: 'ready', at: 'first' } : asked.action === 'act' ? { kind: 'done', reshaped: 0 } : { kind: 'ready' });
     if (kit.page().sent.at(-1) === asked) return asked;
   }
 }
@@ -376,6 +377,182 @@ test('what the page says about a step that cannot be done is passed on as a fixe
     await go(kit, at('first'));
     await kit.answer({ kind });
     assert.equal(kit.last().code, kind === 'failed' ? 'unknown' : 'reverted');
+  }
+});
+
+// ---- Between two rows (#51 B-2a) ----
+// Three steps and a fourth target, which leads back to the first page.
+async function withReturn(w, command = plan) {
+  const kit = await ready(w);
+  await kit.panel.say({ action: 'reset' });
+  await kit.panel.say({ action: 'select', column: '4', role: 'click', repick: false, keep: { inputs: [1, 3], actions: ['2'] }, mark: 4 });
+  await kit.answer({ ...chosen('', 'click'), clue: { ...clue('', 'click'), type: 'A', label: '続けて登録' } });
+  kit.home = { how: 'button', back: '4' };
+  kit.begin = async (home = kit.home, found = {}) => {
+    await kit.panel.say({ ...command, home });
+    await kit.answer({ kind: 'checked', ...found });
+    await kit.panel.say(start);
+  };
+  return kit;
+}
+const asks = kit => kit.page().sent.at(-1);
+const pressed = w => acts(w).filter(x => x === '').length; // The link has no id.
+
+test('where the first target is on the page, the next row goes on without any way back', async () => {
+  const w = world(), kit = await ready(w);
+  await kit.panel.say(start);
+  await go(kit);
+  await kit.panel.say({ action: 'fill', position: 2 });
+  const { id, sent, ...asked } = asks(kit);
+  assert.deepEqual(asked, { action: 'home', first: { ...clue('first', 'input'), mark: 1 }, back: null, stay: 0, patience: 10000, row: 2, limit: 10000 });
+  await go(kit);
+  assert.deepEqual([kit.last(), w.opened], [{ kind: 'filled', position: 2, changed: 0 }, []]);
+});
+
+test('without a way back the next row is not begun: nothing is typed, opened or pressed', async () => {
+  const w = world(), kit = await ready(w);
+  await kit.panel.say(start);
+  await go(kit);
+  const before = acts(w).length;
+  await kit.panel.say({ action: 'fill', position: 2 });
+  await kit.answer({ kind: 'waiting', why: 'missing' });
+  assert.deepEqual(kit.last(), { kind: 'progress', step: 0, waiting: 'missing' });
+  await kit.answer({ kind: 'stuck', why: 'missing' });
+  assert.deepEqual(kit.last(), { kind: 'stopped', code: 'lost', position: 2, step: 0, done: 0, touched: false, unsure: false });
+  assert.deepEqual([acts(w).length, w.opened, kit.codes()], [before, [], []]);
+});
+
+test('the button back is pressed once for each row, also when its answer is lost by the page moving on', async () => {
+  for (const lost of [true, false]) {
+    const w = world(), kit = await withReturn(w);
+    await kit.begin();
+    await go(kit);
+    await w.move('https://a.invalid/done');
+    await w.pass(400);
+    await kit.panel.say({ action: 'fill', position: 2 });
+    assert.equal(asks(kit).back.label, '続けて登録');
+    assert.equal(asks(kit).stay, 1500, 'the page after a row may come a moment later');
+    await kit.answer({ kind: 'ready', at: 'back' });
+    assert.equal(asks(kit).action, 'ready');
+    await kit.answer({ kind: 'ready' });
+    assert.equal(asks(kit).action, 'act');
+    if (!lost) await kit.answer({ kind: 'done', reshaped: 0 });
+    await w.move('https://a.invalid/p');
+    await w.pass(400);
+    assert.deepEqual([asks(kit).action, asks(kit).back], ['home', null], 'only the first target is looked for now');
+    await go(kit);
+    assert.deepEqual(kit.last(), { kind: 'filled', position: 2, changed: 0 });
+    assert.deepEqual(acts(w), ['first=x', 'go', 'last=z', '', 'first=y', 'go', 'last=w']);
+  }
+});
+
+test('a button that leads nowhere is not pressed again, and the next row gets nothing', async () => {
+  const w = world(), kit = await withReturn(w);
+  await kit.begin();
+  await go(kit);
+  await kit.panel.say({ action: 'fill', position: 2 });
+  await kit.answer({ kind: 'ready', at: 'back' });
+  await kit.answer({ kind: 'ready' });
+  await kit.answer({ kind: 'done', reshaped: 0 });
+  await kit.answer({ kind: 'stuck', why: 'missing' });
+  assert.deepEqual([kit.last().code, kit.last().step, kit.last().touched], ['lost', 0, false]);
+  assert.equal(pressed(w), 1);
+  // And one that is not there.
+  await kit.begin();
+  await go(kit);
+  await kit.panel.say({ action: 'fill', position: 2 });
+  await kit.answer({ kind: 'stuck', why: 'missing' });
+  assert.equal(kit.last().code, 'back');
+  assert.equal(pressed(w), 1);
+});
+
+test('opening the first page again uses its address, in the same tab, and never tells it', async () => {
+  const w = world();
+  w.tabs.get(1).url = 'https://a.invalid/entry?SECRET=1';
+  const kit = await withReturn(w);
+  await kit.begin({ how: 'open' });
+  await go(kit);
+  await w.move('https://a.invalid/done');
+  await w.pass(400);
+  await kit.panel.say({ action: 'fill', position: 2 });
+  assert.deepEqual([asks(kit).back, asks(kit).patience], [null, 1000]);
+  assert.deepEqual(w.opened, [], 'not before the first target was looked for');
+  await kit.answer({ kind: 'stuck', why: 'missing' });
+  assert.deepEqual(w.opened, [[1, 'https://a.invalid/entry?SECRET=1']]);
+  await w.move('https://a.invalid/entry?SECRET=1');
+  await w.pass(400);
+  await go(kit);
+  assert.deepEqual(kit.last(), { kind: 'filled', position: 2, changed: 0 });
+  assert.equal(w.opened.length, 1);
+  assert(!JSON.stringify([kit.panel.sent, w.everyPage.map(page => page.sent)]).includes('SECRET'));
+  // It leads to another site: nothing is written there.
+  const x = world(), other = await withReturn(x);
+  await other.begin({ how: 'open' });
+  await go(other);
+  await other.panel.say({ action: 'fill', position: 2 });
+  await other.answer({ kind: 'stuck', why: 'missing' });
+  const pages = x.everyPage.length;
+  await x.move('https://b.invalid/login');
+  await x.pass(1000);
+  assert.deepEqual([other.told('stopped')[0].code, other.told('stopped')[0].step, x.everyPage.length], ['elsewhere', 0, pages]);
+});
+
+test('a way back is tried on the spot: what came of it is told, and the settings stay', async () => {
+  const first = { role: 'input', column: 1 };
+  for (const [home, steps, code, count] of [[{ how: 'button', back: '4' }, [{ kind: 'ready', at: 'back' }, { kind: 'ready' }, { kind: 'done' }, { kind: 'ready', at: 'first' }], null, 1],
+    [{ how: 'button', back: '4' }, [{ kind: 'ready', at: 'back' }, { kind: 'ready' }, { kind: 'done' }, { kind: 'stuck' }], 'lost', 1],
+    [{ how: 'open' }, [{ kind: 'stuck' }, { kind: 'ready', at: 'first' }], null, 0], [{ how: 'open' }, [{ kind: 'stuck' }, { kind: 'stuck' }], 'lost', 0]]) {
+    const w = world(), kit = await withReturn(w);
+    await kit.begin();
+    await go(kit);
+    await kit.panel.say({ action: 'reset' });
+    const before = kit.page().sent.length;
+    await kit.panel.say({ action: 'home', home, first });
+    for (const step of steps) await kit.answer(step);
+    assert.deepEqual(kit.last(), { kind: 'home', code });
+    assert.deepEqual([pressed(w), w.opened.length], [count, 1 - count]);
+    assert(!kit.page().sent.slice(before).some(m => m.action === 'act' && m.value !== undefined), 'trying types nothing');
+    await kit.panel.say({ ...plan, home });
+    assert.equal(asks(kit).action, 'check');
+  }
+  // Stopped while it is tried.
+  const w = world(), kit = await withReturn(w);
+  await kit.panel.say({ action: 'home', home: kit.home, first });
+  await kit.panel.say({ action: 'halt' });
+  assert.deepEqual([kit.last().kind, kit.last().code, kit.last().step], ['stopped', 'cancel', 0]);
+  await kit.answer({ kind: 'ready', at: 'back' });
+  assert.equal(pressed(w), 0);
+});
+
+test('a run may begin on the page after a row: it goes back first, and looks at the values of each row there', async () => {
+  const w = world(), kit = await withReturn(w);
+  await kit.begin(kit.home, { away: true, later: [1] });
+  assert.equal(kit.told('checked').at(-1).away, true);
+  assert.equal(asks(kit).action, 'home', 'nothing happens before the start');
+  await kit.answer({ kind: 'ready', at: 'back' });
+  await kit.answer({ kind: 'ready' });
+  await kit.answer({ kind: 'done' });
+  await kit.answer({ kind: 'ready', at: 'first' });
+  assert.deepEqual([asks(kit).action, asks(kit).rows, asks(kit).steps[0].values], ['check', 1, ['x']]);
+  await kit.answer({ kind: 'refused', code: 'value', step: 3, position: 1 });
+  assert.deepEqual(kit.last(), { kind: 'skipped', position: 1, step: 3 });
+  assert.deepEqual(acts(w), [''], 'nothing of that row was typed');
+  await kit.panel.say({ action: 'fill', position: 2 });
+  await kit.answer({ kind: 'ready', at: 'first' });
+  await kit.answer({ kind: 'checked' });
+  await go(kit);
+  assert.deepEqual(kit.last(), { kind: 'filled', position: 2, changed: 0 });
+});
+
+test('a value that does not fit passes over the row only while nothing of it was done', async () => {
+  for (const [id, kind] of [['first', 'skipped'], ['last', 'stopped']]) {
+    const w = world(), kit = await ready(w);
+    await kit.panel.say(start);
+    await go(kit, at(id, 'ready'));
+    await kit.answer({ kind: 'stuck', why: 'value' });
+    assert.equal(kit.last().kind, kind);
+    await kit.panel.say(kind === 'skipped' ? { action: 'fill', position: 2 } : plan);
+    assert.equal(asks(kit).action, kind === 'skipped' ? 'home' : 'check');
   }
 });
 

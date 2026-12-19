@@ -44,7 +44,7 @@ async function ui(viewer, panelUrl, command, value) {
       return row.querySelector('[data-workflow-selected]').textContent + (select ?
         ' ← ' + (select.selectedOptions[0]?.textContent ?? '').replace(/（[^）]*）$/, '') : '');
     };
-    const run = [...bar.querySelectorAll('button')].find(button => button.textContent === '実行');
+    const run = [...bar.querySelectorAll('button')].find(button => ['実行', '1行だけ試す', 'この行をやり直す'].includes(button.textContent));
     return {
       active: run ? '操作設定' : '実行前確認',
       dataAbsent: panel.document.getElementById('workspace')?.hidden === true,
@@ -305,7 +305,7 @@ export async function verifyCombinedReselection({ act, ...scope }) {
   await add('click');
   await selectTarget(scope, '#removed');
   await expectPageMarks(page, until, { '#case': '1', '#other': '2', '#removed': '3' }, 'marks after the third target');
-  await click('実行');
+  await click('1行だけ試す');
   await until(async () => (await get())?.active === '実行前確認' && (await act()).start, 'selected again but could not review');
   await click('やめる');
   assert.equal((await act()).start, false);
@@ -322,7 +322,7 @@ export async function verifyCombinedReselection({ act, ...scope }) {
   await ui(viewer, panelUrl, 'delete');
   assert.equal((await get()).list.length, 2);
   // The page still shows the deleted step's mark until the review reports the list.
-  await click('実行');
+  await click('1行だけ試す');
   await expectPageMarks(page, until, { '#case': '1', '#other': '2' }, 'the review did not remove the deleted step\'s mark');
   await until(async () => (await act())?.start, 'reviewed steps were not ready');
   assert.deepEqual(await effects(), untouched, 'nothing may run before the explicit start');
@@ -345,7 +345,7 @@ export async function verifyCombinedReselection({ act, ...scope }) {
   state = await get();
   assert(state.list.every(step => !step.includes('選び直し')), 'a target was lost by running: ' + state.list);
   await page.locator('#case').fill('');
-  await click('実行');
+  await click('1行だけ試す');
   await until(async () => (await act())?.start, 'the kept targets did not pass the next check');
   await act('click', 'webStart');
   await until(async () => (await get())?.canReview && (await page.locator('#case').inputValue()) === 'SAMPLE-003', 'the second run did not finish');
@@ -418,7 +418,7 @@ export async function verifyCombinedLongForm({ until, act, choose, values, page,
   await act('column', { index: 0, column: 'A' });
   assert.equal((await act()).count, 3, 'changing the column lost a target');
   // Two presses for the row: the check, then the start.
-  await act('workflow', '実行');
+  await act('workflow', '1行だけ試す');
   await until(async () => (await act()).start, 'a form longer than the screen did not pass the check');
   const { preview } = await act();
   assert.match(preview, /SAMPLE-001/);
@@ -476,7 +476,7 @@ export async function verifyCombinedStay({ view, until, act, choose, values, eff
     await page.mouse.click(box.x + 5, box.y + 5);
     await until(async () => (await act()).count === 2, 'the selection did not go on after coming back');
     await leave(); // While setting up, then through the check and the run.
-    await act('workflow', '実行');
+    await act('workflow', '1行だけ試す');
     await until(async () => (await act()).start, 'the check did not pass with another ' + place + ' in front: ' + (await act()).status);
     await act('click', 'webStart');
     await until(async () => (await act()).status.includes('指定した各行を転記'), 'the run did not finish with another ' + place + ' in front');
@@ -566,6 +566,6 @@ export async function prepareCombinedInvalidCell({ viewer, panelUrl, page, until
   assert((await ui(viewer, panelUrl)).list.some(step => /複数行入力欄/.test(step)), 'the same step did not take a new field');
   await selectTarget({ viewer, panelUrl, page, until }, '#region');
   await startChecks();
-  await click('実行');
+  await click('1行だけ試す');
   await until(async () => (await ui(viewer, panelUrl))?.problem.includes('2行目・3列目：'), 'Web preflight did not report row 2, column 3');
 }

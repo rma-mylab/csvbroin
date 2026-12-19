@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 const demoOnly = '#opsTab, #planTab, #runTab, #opsPane, #planPane, #runPane, #diagnostics, #runDiagnostics';
 // The ordinary Web panel is one screen: no tabs; these are the buttons it starts with.
-const mainButtons = ['CSVを読み込む', '表を開く', '＋追加', '連続で選ぶ', '実行'];
+const mainButtons = ['CSVを読み込む', '表を開く', '＋追加', '連続で選ぶ', '1行だけ試す', '最後まで実行'];
 const narrow = { width: 280, height: 700 };
 const widths = [280, 360, 400];
 
@@ -56,7 +56,7 @@ export async function verifyCombinedEntry({ context, origin }) {
     assert.equal(await page.locator('nav button:visible').count(), 0, 'the ordinary Web panel has no tabs to switch');
     for (const name of mainButtons) assert(await button(name).isVisible(), name + ' is missing');
     assert(await button('CSVを読み込む').isEnabled() && await button('＋追加').isEnabled());
-    assert(await button('実行').isDisabled() && await button('連続で選ぶ').isDisabled(), 'nothing to run or to assign yet');
+    assert(await button('最後まで実行').isDisabled() && await button('連続で選ぶ').isDisabled(), 'nothing to run or to assign yet');
     assert(await page.locator('#dataPane').isHidden());
     for (const name of ['操作確認', '操作設定', '同梱架空受付', 'デモの操作設定', 'デモの受付'])
       assert.equal(await button(name).count(), 0, name + ' is still reachable from the ordinary Web panel');
@@ -99,7 +99,7 @@ export async function verifyCombinedEntry({ context, origin }) {
     assert((await tabStops(page, demoOnly)).has('webBack'));
     await fits(page, 'table screen');
     await button('手順に戻る').click();
-    assert(await page.locator('#dataPane').isHidden() && await button('実行').isVisible());
+    assert(await page.locator('#dataPane').isHidden() && await button('最後まで実行').isVisible());
     // Another kind of table over these steps: one question, by keyboard, within the narrow panel.
     await page.locator('#sourceFile').setInputFiles({ name: 'other.csv', mimeType: 'text/csv',
       buffer: Buffer.from('別の長い見出しの列,もう一つの列\nSAMPLE-009,架空\n') });
