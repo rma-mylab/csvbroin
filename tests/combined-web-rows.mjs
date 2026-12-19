@@ -607,5 +607,22 @@ export async function verifyCombinedSaved(scope) {
   await act('click', 'webCancel');
   await says('中止しました');
   assert.equal(sendFixture.posts().length, from + 4);
+
+  // Another page with the panel open: only told after a change, and followed by steps that were just opened.
+  await scope.view.evaluate(() => {
+    const [key, text] = Object.entries(localStorage).find(([key]) => key.startsWith('csvbroin.web-plan.')), { plan } = JSON.parse(text);
+    localStorage.setItem(key + 'x', JSON.stringify({ used: 1, plan: { ...plan, name: '別のページの手順', path: '/fields' } }));
+  });
+  const go = path => page.goto(new URL(path, page.url()).href);
+  await go('/fields');
+  await says('このページには、保存した手順「別のページの手順」があります');
+  page = await reopen('/old', null);
+  await says('保存した手順「手順1」を開きました');
+  await go('/fields');
+  await says('保存した手順「別のページの手順」を開きました');
+  await go('/old');
+  await says('保存した手順「手順1」を開きました');
+  assert.equal(sendFixture.posts().length, from + 4, 'nothing is sent by it');
+  console.log('COMBO_WEB_SAVED_FOLLOW_PASS: with the panel open, the steps of the page take over only where nothing was changed');
   console.log('COMBO_WEB_SAVED_FILE_PASS: out to a file, deleted, in again; only the steps that were not found are chosen again');
 }

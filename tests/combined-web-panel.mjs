@@ -1893,10 +1893,61 @@ test('the steps of the page that is open come first, then those used last on the
   assert.equal(await opened('/address?id=SECRET'), '住所');
   assert.equal(await opened('/entry'), '受付');
   assert.equal(await opened('/elsewhere'), '受付', 'no steps for this page: as before');
-  // Steps on screen are not changed by going to another page.
-  const ui = await open(undefined, { storage: memoryOf(storage), url: site + '/entry' });
-  await ui.go({ url: site + '/address' });
-  assert.equal(ui.$('webSavedName').value, '受付');
+});
+test('going to another page with the panel open brings the steps of that page, unless the former ones are still needed', async () => {
+  const start = async () => {
+    const { storage } = await build(), [{ key, plan }] = kept(storage);
+    storage.map.clear();
+    for (const [i, [name, path]] of [['受付', '/entry'], ['住所', '/address']].entries()) storage.setItem(key + i, JSON.stringify({ used: 9 - i, plan: { ...plan, name, path } }));
+    const ui = await open([['1', '2']], { storage, url: site + '/entry' });
+    ui.reply({ kind: 'place', at: 'page', missing: [] });
+    return { ui, name: () => ui.$('webSavedName').value, to: async (path, missing) => {
+      await ui.go({ url: site + path, status: 'loading' });
+      await ui.go({ status: 'complete' });
+      ui.reply({ kind: 'place', at: 'page', missing });
+    } };
+  };
+  const { ui, name, to } = await start();
+  assert.equal(name(), '受付');
+  await ui.go({ url: site + '/address', status: 'loading' });
+  await ui.go({ status: 'complete' });
+  assert.equal(name(), '受付', 'not before the page was looked at');
+  ui.reply({ kind: 'place', at: 'page', missing: [1, 2, 3] });
+  assert.equal(name(), '住所');
+  assert.equal(ui.$('webSavedTitle').textContent, '手順「住所」（自動で保存しています）');
+  ui.reply({ kind: 'place', at: 'page', missing: [] });
+  assert.match(ui.status(), /^保存した手順「住所」を開きました。対象はすべて見つかりました。/);
+  // Taken back by hand: it stays so on this page.
+  savedRows(ui).find(x => x.name === '受付').press('この手順に切り替える');
+  ui.reply({ kind: 'place', at: 'page', missing: [1, 2, 3] });
+  assert.equal(name(), '受付');
+  // A second page of the same steps, and one without any steps.
+  await to('/address', [1, 2]);
+  assert.equal(name(), '受付', 'one of its targets is there');
+  await to('/nothing', [1, 2, 3]);
+  assert.equal(name(), '受付');
+  assert.match(ui.status(), /手順「受付」の対象は、このページにありません/);
+  assert(!ui.page.sent.some(x => ['workflow', 'fill'].includes(x.action)), 'nothing is run');
+  // Changed since it was opened: only told.
+  const changed = await start();
+  changed.ui.select(2);
+  changed.ui.remove();
+  await changed.to('/address', [1, 2]);
+  assert.equal(changed.name(), '受付');
+  assert.match(changed.ui.status(), /このページには、保存した手順「住所」があります/);
+  // Another column is no such change. A run is: the page after it may be the next one of the same steps.
+  const moved = await start();
+  moved.ui.select(0);
+  moved.ui.column(1);
+  await moved.to('/address', [1, 2, 3]);
+  assert.equal(moved.name(), '住所');
+  const ran = await start();
+  review(ran.ui);
+  ran.ui.$('webStart').onclick();
+  ran.ui.reply({ kind: 'filled', position: 1, changed: 0 });
+  await ran.to('/address', [1, 2, 3]);
+  assert.equal(ran.name(), '受付');
+  assert.match(ran.ui.status(), /保存した手順「住所」があります/);
 });
 test('steps that lost their page can look for it again', async () => {
   const ui = await build();
