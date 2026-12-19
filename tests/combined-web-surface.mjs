@@ -496,7 +496,9 @@ test('fields that hold something are overwritten, an empty cell empties the fiel
   // A list without an empty choice cannot take an empty cell.
   const strict = new HTMLSelectElement(['N'], { id: 'strict' });
   strict.current = 'N';
-  assert.deepEqual(await run(fields(strict), ''), { kind: 'refused', code: 'value', step: 1, position: 1 });
+  const refuses = fields(strict);
+  assert.deepEqual(refuses.check([1], [['']]).bad, [{ position: 1, step: 1, filled: 0 }]);
+  assert.deepEqual(await refuses.run([1], ['']), { kind: 'stuck', why: 'value' });
   assert.equal(strict.value, 'N');
 });
 

@@ -216,7 +216,8 @@ function showRow(busy) {
   }
   if (!results.size()) unsaved=false;
   $('webRowResult').textContent = showResults(info);
-  $('webTableResult').textContent = results.size() ? $('webRowResult').textContent.split('｜').at(-1) : '';
+  const total = $('webTableResult'); // Not in the panel of the demo.
+  if (total) total.textContent = results.size() ? $('webRowResult').textContent.split('｜').at(-1) : '';
   paintRows(results.size() ? webRowIds() : []);
   showSave(busy);
   $('webRowValues').textContent = info ? info.values.join('／') : '';
