@@ -2,6 +2,8 @@
 // cell of the local table. Only these numbers and a fixed code are kept. No field
 // value, column header, selector, DOM identity or URL belongs here.
 const codes = new Set(['target','value']);
+// Why a target was not accepted. A fixed word, never page text.
+const whys = new Set(['missing','many','changed','blocked']);
 const positive = n => Number.isSafeInteger(n) && n > 0;
 const revision = n => Number.isSafeInteger(n) && n >= 0;
 
@@ -14,7 +16,7 @@ export function locateWebPreflightIssue(message, rows, steps, generation) {
   const row = rows[position - 1];
   const cell = code === 'value' && revision(generation) && positive(row?.number) && positive(columnId) &&
     row.columns.filter(id => id === columnId).length === 1;
-  return Object.freeze({ code, generation, stepNumber,
+  return Object.freeze({ code, generation, stepNumber, ...(whys.has(message.why) ? { why: message.why } : {}),
     rowNumber: cell ? row.number : null, columnId: cell ? columnId : null });
 }
 
