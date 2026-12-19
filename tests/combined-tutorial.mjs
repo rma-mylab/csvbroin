@@ -17,15 +17,22 @@ export async function verifyCombinedTutorial({ context, viewer, origin, csv, unt
   const received = page => page.locator('#receivedRows tr').evaluateAll(rows => rows.map(row => [...row.children].map(cell => cell.textContent).join('|')));
   const pointed = page => page.locator('[data-here]').evaluateAll(all => all.map(el => el.dataset.guide));
   try {
-    const other = await open(), page = await open(), before = await panels();
+    const other = await open(), page = await open();
+    const tab = await page.evaluate(async () => (await chrome.tabs.getCurrent()).id), own = async () => (await panels()).find(url => url.includes('?webTab=' + tab + '&'));
     await page.setViewportSize({ width: 360, height: 700 });
     await fits(page, 'the practice page');
     await page.setViewportSize({ width: 900, height: 900 });
     assert.equal(await page.locator('#receivedRows tr').count(), 0);
     // The numbered marks are drawn up to 22px above a field. They must not hide its name.
     assert(await page.locator('.field label').evaluateAll(all => all.every(label => label.getBoundingClientRect().right <= label.control.getBoundingClientRect().left)), 'a mark would hide the name of its field');
+    // The side panel is open in this window with another pane: the one for the practice takes its place by itself.
+    await page.bringToFront();
+    const panelUrl = await until(own, 'an open side panel did not turn to the practice');
+    // Closed, it is opened by the button.
+    await viewer.evaluate(url => { for (const view of chrome.extension.getViews()) if (view.location.href === url) view.close(); }, panelUrl);
+    await until(async () => !await own(), 'the side panel did not close');
     await page.locator('#openPanel').click();
-    const panelUrl = await until(async () => (await panels()).find(url => !before.includes(url)), 'the button on the practice page did not open its panel');
+    assert.equal(await until(own, 'the button on the practice page did not open its panel'), panelUrl);
     // op: click what is marked, or load a table.
     const panel = (op, value) => viewer.evaluate(({ url, op, value }) => {
       const [side, more] = chrome.extension.getViews().filter(view => view !== window && view.location.href === url);

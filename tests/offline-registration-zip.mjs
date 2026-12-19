@@ -102,7 +102,13 @@ try {
   viewer.on('pageerror', error => errors.push(error.message));
   await viewer.goto(origin + 'panel.html');
   await viewer.bringToFront();
-  await viewer.evaluate(async () => chrome.sidePanel.open({ windowId: (await chrome.windows.getCurrent()).id }));
+  const openDefault = () => viewer.evaluate(async () => chrome.sidePanel.open({ windowId: (await chrome.windows.getCurrent()).id }));
+  if (combined) {
+    assert(!Object.hasOwn(manifest, 'side_panel'));
+    await assert.rejects(openDefault(), 'a tab without a panel of its own must not show the former demo');
+    await viewer.evaluate(() => chrome.sidePanel.setOptions({ path: 'panel.html', enabled: true })); // For these tests only.
+  }
+  await openDefault();
 
   const act = (action = 'state', payload) => viewer.evaluate(({ action, payload }) => {
     const views = chrome.extension.getViews().filter(v => v !== window && v.location.href === location.href);
@@ -301,6 +307,9 @@ try {
   if (combined) {
     const shots = [];
     await verifyCombinedTutorial({ context, viewer, origin, csv: await readFile(join(root, 'tutorial-data.csv'), 'utf8'), until, shots });
+    await viewer.bringToFront();
+    await openDefault();
+    await until(async () => Boolean(await act()), 'the default pane for the next tests did not open');
     const granted = workers.find(entry => entry.granted)?.worker;
     assert(granted);
     const grantedOrigin = 'chrome-extension://' + new URL(granted.url()).hostname + '/';

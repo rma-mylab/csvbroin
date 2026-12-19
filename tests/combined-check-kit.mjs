@@ -85,11 +85,15 @@ export async function buildCombinedCheck(root) {
   assert.deepEqual(fixed.optional_host_permissions, ['http://*/*', 'https://*/*']);
   manifest.permissions = fixed.permissions;
   manifest.optional_host_permissions = fixed.optional_host_permissions;
-  manifest.version = '0.1.16'; // Distinguishes this kit in exported diagnostics.
+  manifest.version = '0.1.17'; // Distinguishes this kit in exported diagnostics.
   // A fixed public key: the same extension, whatever folder it is loaded from, so that the saved
   // steps are still there with the next version. Nobody holds the private one; nothing is signed.
   manifest.key = 'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyEmq81MIBcmN4l2fI3lMaFQBg2lYVIN/SXR1Y5PfjrcbRx79RmhfJ4AHVPk9RTZSpYQ/gUYNwYucBVN/W1Lr3pX5JWxKyuJ5xToxEmNDYIrSjLOSbRPZ2/7bGI+otPkjE5WS7bcT7JEY2uwM2MklxXl0JNSZr/bWaNu24SYlfkecq305/D42Hnfsm01NOdBD8fWROWL4MmKX1q1Z2MUmqJGvvmrI3/BMDA+RjZk0Ku2hjqz95Im5ltsurof++6eTMtE7sEZ61uFILtK3j9LhjdWyFsuWGkwD+yg7PG5rObJhsbaIzCdhQRHlTnVRCs2PxbHtyp5BFwmnZdVkwD6KKwIDAQAB';
-  manifest.name = 'csvbroin | Web転記と架空受付の私的検証';
+  manifest.name = 'csvbroin（検証版）';
+  // No panel for tabs where none was opened. The default one was that of the former demo, which then
+  // appeared on any other tab, the practice page included (#72). Only the tests still open it.
+  assert.equal(manifest.side_panel.default_path, 'panel.html');
+  delete manifest.side_panel;
   manifest.description = '通常Webの転記・操作を試す検証版。練習ページ付き。正式版ではありません。';
   await write('manifest.json', JSON.stringify(manifest, null, 2) + '\n');
 
