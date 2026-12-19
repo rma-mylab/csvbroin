@@ -44,16 +44,14 @@
     document.body.classList.add('guided');
     point(typeof data.at === 'string' ? data.at : null);
   };
-  const panelOf = tab => ({ tabId: tab.id, path: 'panel-tab.html?webTab=' + tab.id + '&webWindow=' + tab.windowId, enabled: true });
-  // The panel of this tab is set at once: where the side panel is open already, it shows it by itself.
-  const look = async () => { here = await chrome.tabs.getCurrent(); await chrome.sidePanel.setOptions(panelOf(here)); };
+  const look = async () => { here = await chrome.tabs.getCurrent(); };
   look().then(() => channel.postMessage({ to: 'panel', tab: here.id })).catch(() => {});
   chrome.tabs.onAttached.addListener(id => { if (id === here?.id) void look(); });
   // Not awaited: only the click itself may open the panel.
   $('openPanel').onclick = () => {
     if (!here) return;
     const failed = () => { $('openNote').textContent = 'パネルを開けませんでした。Chromeのツールバーのcsvbroinアイコンを押してください。'; };
-    chrome.sidePanel.setOptions(panelOf(here)).catch(failed);
+    chrome.sidePanel.setOptions({ tabId: here.id, path: 'panel-tab.html?webTab=' + here.id + '&webWindow=' + here.windowId, enabled: true }).catch(failed);
     chrome.sidePanel.open({ tabId: here.id }).catch(failed);
   };
 })();

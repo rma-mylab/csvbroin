@@ -25,14 +25,10 @@ export async function verifyCombinedTutorial({ context, viewer, origin, csv, unt
     assert.equal(await page.locator('#receivedRows tr').count(), 0);
     // The numbered marks are drawn up to 22px above a field. They must not hide its name.
     assert(await page.locator('.field label').evaluateAll(all => all.every(label => label.getBoundingClientRect().right <= label.control.getBoundingClientRect().left)), 'a mark would hide the name of its field');
-    // The side panel is open in this window with another pane: the one for the practice takes its place by itself.
-    await page.bringToFront();
-    const panelUrl = await until(own, 'an open side panel did not turn to the practice');
-    // Closed, it is opened by the button.
-    await viewer.evaluate(url => { for (const view of chrome.extension.getViews()) if (view.location.href === url) view.close(); }, panelUrl);
-    await until(async () => !await own(), 'the side panel did not close');
+    assert(!await own(), 'nothing opens by itself');
+    // Another pane is open in this window: the button brings the one for the practice in its place.
     await page.locator('#openPanel').click();
-    assert.equal(await until(own, 'the button on the practice page did not open its panel'), panelUrl);
+    const panelUrl = await until(own, 'the button on the practice page did not open its panel');
     // op: click what is marked, or load a table.
     const panel = (op, value) => viewer.evaluate(({ url, op, value }) => {
       const [side, more] = chrome.extension.getViews().filter(view => view !== window && view.location.href === url);

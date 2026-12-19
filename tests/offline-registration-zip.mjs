@@ -307,9 +307,6 @@ try {
   if (combined) {
     const shots = [];
     await verifyCombinedTutorial({ context, viewer, origin, csv: await readFile(join(root, 'tutorial-data.csv'), 'utf8'), until, shots });
-    await viewer.bringToFront();
-    await openDefault();
-    await until(async () => Boolean(await act()), 'the default pane for the next tests did not open');
     const granted = workers.find(entry => entry.granted)?.worker;
     assert(granted);
     const grantedOrigin = 'chrome-extension://' + new URL(granted.url()).hostname + '/';
