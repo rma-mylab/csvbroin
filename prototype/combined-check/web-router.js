@@ -150,7 +150,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     clearTimeout(s.quiet);
     const { asked } = s;
     s.asked = null;
-    asked?.done({ kind });
+    asked?.done({ kind, ...(kind === 'moved' && asked.clicked ? { clicked: true } : {}) });
   }
   // A page that shows a dialog answers nothing. That is said, and waited for.
   function listen(s) {
@@ -161,7 +161,8 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     settle(s, 'stale');
     if (!s.page) return Promise.resolve({ kind: 'moved' });
     return new Promise(done => {
-      s.asked = { id: ++s.serial, done };
+      s.asked = { id: ++s.serial, done, commit: command.action === 'act' && command.target?.role !== 'scroll',
+        click: command.action === 'act' && command.target?.role === 'click' };
       listen(s);
       post(s, { ...command, id: s.serial, sent: Date.now() });
     });
@@ -177,7 +178,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     s.noted = key;
     tell(s, { kind: 'progress', step, waiting, ...(left === undefined ? {} : { left }) });
   }
-  const hindrances = ['missing', 'many', 'changed', 'blocked', 'value', 'text', 'mark', 'stale', 'reload'];
+  const hindrances = ['missing', 'many', 'changed', 'choice-changed', 'blocked', 'value', 'text', 'mark', 'stale', 'reload'];
   // Where the text that tells a success was shown before, as numbers. Never the text itself.
   const keepLines = (s, { lines }) => { if (s.run && Array.isArray(lines)) s.run.lines = lines.filter(Number.isSafeInteger); };
   const count = (n, most) => Number.isSafeInteger(n) && n > 0 && n <= most ? n : 0;
@@ -192,6 +193,15 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
       return tell(s, { kind: 'place', at: 'page', missing: among(m.missing), ...(m.placed ? { placed: among(m.placed) } : {}), ...(named.length ? { named } : {}) });
     }
     if (s.asked && m?.id === s.asked.id) {
+      if (m.kind === 'commit-request') {
+        if (!s.asked.commit) return;
+        s.asked.commit = false;
+        return post(s, { action: 'commit', id: m.id });
+      }
+      if (m.kind === 'clicked' && s.asked.click) {
+        s.asked.clicked = true;
+        return;
+      }
       if (m.kind === 'waiting') {
         listen(s);
         keepLines(s, m);
@@ -305,15 +315,17 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     const rows = plan.rows.map(row => new Map(row));
     const steps = plan.steps.map(op => ({ target: targetOf(s, op) ?? null,
       ...(op.kind === 'input' ? { values: rows.map(row => row.get(op.column)) } : {}) }));
-    let found, url;
+    let found, url, page;
     try {
       do {
         if (!await linked(s, turn)) return;
+        page = s.page;
+        url = s.origin === practicePage.origin ? practicePage.href : (await chrome.tabs.get(s.tabId)).url;
+        if (!live.has(s) || s.turn !== turn) return;
+        if (page !== s.page) { found = { kind: 'moved' }; continue; }
         found = await ask(s, { action: 'check', steps, rows: rows.length, home: Boolean(home), ...(mark ? { mark } : {}) });
         if (!live.has(s) || s.turn !== turn) return;
       } while (found.kind === 'moved');
-      url = s.origin === practicePage.origin ? practicePage.href : (await chrome.tabs.get(s.tabId)).url;
-      if (!live.has(s) || s.turn !== turn) return;
     } catch (err) {
       if (!live.has(s) || s.turn !== turn) return;
       return ['elsewhere', 'loading'].includes(err?.message) ? refuse({ code: err.message }) : finish(s, stopCode(err));
@@ -332,11 +344,16 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     const worded = (Array.isArray(found.worded) ? found.worded : []).filter(x => plan.steps[count(x?.step, steps.length) - 1]?.kind === 'input' && Array.isArray(x.rows))
       .map(({ step, rows: list }) => ({ step, rows: list.filter(x => count(x, rows.length)) }));
     const away = found.away === true;
+    const choices = new Map();
+    for (const { step, choices: list } of Array.isArray(found.choices) ? found.choices : []) {
+      if (steps[step - 1]?.target?.type !== 'select' || !Array.isArray(list)) continue;
+      choices.set(step - 1, new Map(list));
+    }
     // The page with the first target. Its address stays here and is never shown.
     if (!away) s.start = url;
     s.stage = 'ready';
     s.position = 1;
-    s.plan = { steps: plan.steps, rows, home, away, mark, markSeconds, begun: false };
+    s.plan = { steps: plan.steps, rows, home, away, mark, markSeconds, choices, page, url, begun: false };
     tell(s, { kind: 'checked', ...(away ? {} : { path: url === practicePage.href ? practicePage.pathname : new URL(url).pathname }), overwrite: count(found.overwrite, 30), ...(found.holds ? { holds: places(found.holds) } : {}), later: places(found.later), blocked: places(found.blocked),
       ...(bad.length ? { bad } : {}), ...(worded.length ? { worded } : {}), ...(found.placed ? { placed: places(found.placed) } : {}), ...(away ? { away } : {}), ...(found.shown === true ? { shown: true } : {}) });
   }
@@ -367,41 +384,51 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
   }
   // Does one step. Returns why the row cannot go on, or null. mark: the text that tells a
   // success, for the last step that operates the page. blank: only waits for the field.
-  async function perform(s, turn, op, value, progress, { mark = null, blank = false } = {}) {
+  async function perform(s, turn, op, value, progress, { mark = null, blank = false, option = null } = {}) {
     const target = targetOf(s, op), over = () => !live.has(s) || s.turn !== turn;
     for (let tries = 0; tries < 30; tries++) {
       if (!await linked(s, turn)) return null;
+      if (s.run.confirmedPage && s.page !== s.run.confirmedPage) return 'page-changed';
       const lost = await held(s, turn);
       if (over()) return null;
       if (lost) return lost;
       note(s, null);
       const { page, run } = s, row = run.position, told = mark ? { mark } : {};
       // Nothing is done to the page yet. If it moves on now, the next page is asked again.
-      const found = await ask(s, { action: 'ready', target, value, row, limit: 10000, ...told, ...(blank ? { blank } : {}) });
+      const expected = !blank && option !== null ? { option } : {};
+      const found = await ask(s, { action: 'ready', target, value, row, limit: 10000, ...told, ...expected, ...(blank ? { blank } : {}) });
       if (over()) return null;
       if (found.kind === 'moved') continue;
       if (found.kind !== 'ready') return hindrances.includes(found.why) ? found.why : 'blocked';
       if (blank) return null;
       if (!await linked(s, turn)) return null;
       if (s.page !== page) continue;
+      if (run.confirmedPage) {
+        const url = s.origin === practicePage.origin ? practicePage.href : (await chrome.tabs.get(s.tabId)).url;
+        if (over()) return null;
+        if (s.page !== run.confirmedPage || url !== s.plan.url) return 'page-changed';
+      }
       if (!progress.issue(op.kind !== 'scroll')) return 'unknown';
       if (mark) keepLines(s, { lines: [], ...found });
       if (op.kind === 'input') {
         run.typed.set(target.mark, { target, value });
         run.page = page;
       }
-      const done = await ask(s, { action: 'act', target, value, row, ...told });
+      const selected = target.type === 'select' && typeof found.option === 'string' ? { option: found.option } : expected;
+      const done = await ask(s, { action: 'act', target, value, row, ...told, ...selected });
       if (over()) return null;
       // Only the page's own word that nothing was done allows this step to be sent again.
       if (done.kind === 'notyet') { progress.notDone(); if (op.kind === 'input') run.typed.delete(target.mark); continue; }
+      run.confirmedPage = null;
       // After a click the page may empty its form.
       if (op.kind === 'click') run.typed.clear();
-      // The page moved on: a click is taken as done; what was typed is looked for on the next page.
+      // On navigation, carry on only when the page acknowledged the click itself.
       if (op.kind === 'input' && ['moved', 'leaving'].includes(done.kind)) {
         if (done.kind === 'leaving') await leaving(s, turn, page);
         return over() ? null : held(s, turn, target.mark);
       }
-      if (done.kind === 'moved') return null;
+      if (done.kind === 'moved') return op.kind === 'click' && !done.clicked ? 'unknown' : null;
+      if (done.kind === 'choice-changed') { progress.notDone(); return 'choice-changed'; }
       if (done.kind !== 'done') return done.kind === 'reverted' ? 'reverted' : 'unknown';
       s.run.reshaped += count(done.reshaped, 30);
       return null;
@@ -511,7 +538,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
   // onward: when the row ends on the way, the next one may still come; nothing is done again.
   // keepBlank: an empty cell writes nothing, and the field keeps what it holds.
   async function runRow(s, position, { onward, keepBlank }) {
-    const turn = ++s.turn, { steps, rows, home, away, mark, begun } = s.plan, progress = createStepRun(steps.length);
+    const turn = ++s.turn, { steps, rows, home, away, mark, begun, choices, page, url } = s.plan, progress = createStepRun(steps.length);
     const isBlank = op => keepBlank && op.kind === 'input' && rows[position - 1].get(op.column) === '';
     // The last step that operates the page. Only what is shown after it can tell a success.
     const last = steps.findLastIndex(op => ['input', 'click'].includes(op.kind) && !isBlank(op));
@@ -529,13 +556,20 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     };
     const ended = code => {
       const { step, done, touched, unsure } = progress.state();
-      if (!onward || !(touched || unsure)) return stopped(s, code);
+      if (code === 'unknown' || !onward || !(touched || unsure)) return stopped(s, code);
       s.stage = 'ready';
       s.position = position + 1;
       s.run = null;
       tell(s, { kind: 'review', code, position, step, done, touched, unsure });
     };
     try {
+      if (!begun) {
+        if (!await linked(s, turn)) return;
+        const currentUrl = s.origin === practicePage.origin ? practicePage.href : (await chrome.tabs.get(s.tabId)).url;
+        if (over()) return;
+        if (s.page !== page || currentUrl !== url) return stopped(s, 'page-changed');
+        if (!away) s.run.confirmedPage = page;
+      }
       const first = steps.find(op => targetOf(s, op));
       if ((begun || away) && first) {
         s.run.home = true;
@@ -553,7 +587,8 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
       while (progress.current() !== null) {
         const at = progress.current(), op = steps[at];
         const code = op.kind === 'wait' ? await pause(s, turn, op) :
-          await perform(s, turn, op, rows[position - 1].get(op.column), progress, { mark: at === last ? mark : null, blank: isBlank(op) });
+          await perform(s, turn, op, rows[position - 1].get(op.column), progress, { mark: at === last ? mark : null,
+            blank: isBlank(op), option: choices.get(at)?.get(position) ?? null });
         if (over()) return;
         const { touched, unsure, step } = progress.state();
         if (code === 'value' && !touched && !unsure) return pass(step);

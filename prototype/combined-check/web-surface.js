@@ -310,6 +310,8 @@
     clearMarks(s);
     releasePick(s);
     s.job = null;
+    s.commit?.done(false);
+    s.commit = null;
     s.targets = s.drawn = [];
     s.written.clear();
     forgetMark(s);
@@ -400,6 +402,8 @@
   // Back to the settings: after a run, a stop, or a check that is dropped.
   function reset(s) {
     s.job = s.choice = s.row = null;
+    s.commit?.done(false);
+    s.commit = null;
     s.marksOff = false;
     s.written.clear();
     s.reshaped.clear();
@@ -463,6 +467,7 @@
     const aimed = aim(found, type, value);
     return aimed && goalOf(found, type, aimed);
   }
+  const optionIdentity = option => option ? JSON.stringify([option.value, foldText(option.label)]) : null;
   // A value without the marks a site adds or removes when it formats: width, spaces,
   // digit grouping and date separators. A decimal point and a minus sign stay.
   function unformatted(text) {
@@ -477,12 +482,16 @@
     const now = stateOf(found, type);
     return now !== value && (isPressed(type) || now === '' || (now === before && unformatted(now) !== unformatted(value)));
   }
-  // What was written since the last click still stands. A field that is gone (the page shows
-  // something else now) is not judged. After a click the page may empty its form.
+  // Fields written on this document must still be identifiable until the next click.
+  // A field absent when we arrived from a different document may belong to that former page.
   function intact(s) {
     for (const [mark, entry] of s.written) {
       const found = again(entry.target, entry.el), { type } = entry.target;
-      if (!found.el) continue;
+      if (!found.el) {
+        if (entry.unseen && found.why === 'missing') continue;
+        return false;
+      }
+      entry.unseen = false;
       // Written on a former page, and not on this one until now.
       if (entry.value === undefined) entry.value = entry.before = goalFor(found, type, entry.raw);
       if (entry.value === null || lost(found, entry)) return false;
@@ -512,7 +521,7 @@
       else if (why) later.push(step);
       else if (op.values) {
         const find = finderOf(found, type);
-        here.push({ step, found, type, values: op.values, find, rows: [] });
+        here.push({ step, found, type, values: op.values, find, rows: [], choices: [] });
         // Never what it holds. A box that is pressed only where it differs is not written over otherwise.
         const now = stateOf(found, type);
         if (now !== '' && (!isPressed(type) || op.values.some(value => {
@@ -522,9 +531,12 @@
       }
     }
     for (let row = 0; row < m.rows; row++) {
-      const unfit = here.filter(({ found, type, values, find, rows }) => {
+      const unfit = here.filter(({ found, type, values, find, rows, choices }) => {
         const aimed = aim(found, type, values[row], find);
-        if (aimed?.worded && type === 'select') rows.push(row + 1);
+        if (aimed && type === 'select') {
+          choices.push([row + 1, optionIdentity(aimed.option)]);
+          if (aimed.worded) rows.push(row + 1);
+        }
         return !aimed;
       });
       if (!unfit.length) continue;
@@ -533,7 +545,9 @@
     }
     if (bad.length === m.rows && bad.every(x => x.filled !== 0)) return answer(s, m, 'refused', { code: 'value', ...bad[0] });
     const worded = here.filter(({ rows }) => rows.length).map(({ step, rows }) => ({ step, rows }));
+    const choices = here.filter(x => x.choices.length).map(({ step, choices }) => ({ step, choices }));
     answer(s, m, 'checked', { overwrite: holds.length, ...(holds.length ? { holds } : {}), later, blocked, ...(bad.length ? { bad } : {}), ...(away ? { away } : {}), ...(worded.length ? { worded } : {}), ...(placed.length ? { placed } : {}),
+      ...(choices.length ? { choices } : {}),
       ...(m.mark && showsText(m.mark) ? { shown: true } : {}) });
   }
   // Lets queued page work run. Chrome runs the timers of a background tab at most once a
@@ -567,8 +581,8 @@
     s.job = m.id;
     let spent = 0, told = -1000, last = performance.now();
     for (;;) {
-      const { why, final, at, lines } = check(spent);
-      const extra = { ...(at ? { at } : {}), ...(lines ? { lines } : {}) };
+      const { why, final, at, lines, option } = check(spent);
+      const extra = { ...(at ? { at } : {}), ...(lines ? { lines } : {}), ...(option ? { option } : {}) };
       if (!why) return answer(s, m, 'ready', extra);
       if (final || spent >= m.limit) return answer(s, m, 'stuck', { why });
       if (spent - told >= 1000) { told = spent; answer(s, m, 'waiting', { why, left: Math.max(0, m.limit - spent), ...extra }); }
@@ -663,7 +677,7 @@
       const view = pageView(), found = fields.map(field => {
         const { target: { type }, value } = field, now = resolve(field.target, view), el = now.el;
         const goal = el ? goalFor(now, type, value) : undefined, state = el ? stateOf(now, type) : undefined;
-        return { ...field, el, goal, off: state !== goal && (goal === null || isPressed(type) || unformatted(state) !== unformatted(goal)) };
+        return { ...field, el, goal, off: now.why === 'many' || (state !== goal && (goal === null || isPressed(type) || unformatted(state) !== unformatted(goal))) };
       });
       if (found.some(({ off }) => off)) {
         off ??= spent;
@@ -672,7 +686,7 @@
       off = null;
       if (found.some(({ el, target }) => !el && target.mark === must)) return { why: 'reload' };
       // From here on they are looked after like fields written on this page.
-      for (const { target, value, goal } of found) s.written.set(target.mark, { target, raw: value, value: goal, before: goal });
+      for (const { target, value, el, goal } of found) s.written.set(target.mark, { target, el, raw: value, value: goal, before: goal, unseen: !el });
       return {};
     };
   }
@@ -706,13 +720,14 @@
   // Why the step cannot be done now. Nothing is written; a field is brought into view.
   // blank: an empty cell that is left alone. The field must be there, so that the steps after
   // it are not done on a former page, but it need not be usable and is not brought into view.
-  function hindrance({ target, value, blank }) {
+  function hindrance({ target, value, blank, option }) {
     const found = resolve(target), { el, why } = found;
     if (blank && el) return { el };
     if (why) return { why };
     if (target.role !== 'input') return { el };
     // Choices may still arrive. Nothing else about a value changes by waiting.
     const aimed = aim(found, target.type, value);
+    if (option != null && optionIdentity(aimed?.option) !== option) return { why: 'choice-changed', final: true };
     if (!aimed) return { why: 'value', final: !['select', 'radio'].includes(target.type) };
     const own = target.type === 'radio' ? aimed.option : el; // The one to press.
     return usable(own, 'input') && reveal(isPressed(target.type) ? faceOf(own) : own) ? { el: own, found, aimed } : { why: 'blocked' };
@@ -720,13 +735,21 @@
   // Operates the page once. "notyet" is the only answer that says nothing was done.
   async function act(s, m) {
     s.job = m.id;
-    // Held up by a dialog: a stop that was sent meanwhile counts first.
-    if (Date.now() - m.sent > 1000) {
-      await rest();
-      if (s !== live || s.job !== m.id) return;
+    // A page resuming after a pause cannot act on a command that the worker
+    // cancelled while it was queued.
+    if (m.target.role !== 'scroll') {
+      const accepted = await new Promise(done => {
+        s.commit = { id: m.id, done };
+        answer(s, m, 'commit-request');
+      });
+      if (!accepted) return;
     }
+    // Let a queued reset or disconnect take effect before any DOM mutation, even
+    // when a busy page resumes less than a second after the command was sent.
+    await rest();
+    if (s !== live || s.job !== m.id) return;
     const { target } = m, { type } = target, { el, why, found, aimed } = hindrance(m);
-    if (why) return answer(s, m, 'notyet');
+    if (why) return answer(s, m, why === 'choice-changed' ? why : 'notyet');
     if (!intact(s)) return answer(s, m, 'reverted');
     const mark = m.mark ? followMark(s, m, markLines(m.mark), false) : null;
     // What the page does at once with the old message is no answer to what was sent.
@@ -752,6 +775,7 @@
       s.written.clear();
       try {
         el.click(); // Returns only after the user answered a dialog of the page.
+        answer(s, m, 'clicked');
         await arm();
         await rest(50);
         if (leaving) await rest(500); // So that the next step is not done on the old page.
@@ -814,14 +838,21 @@
           case 'cancel-pick': s.choice = null; return releasePick(s);
           case 'check': return check(s, m);
           case 'ready': operate(s, m); return void wait(s, m, 100, () => {
-            const { why, final } = hindrance(m);
-            return why ? { why, final } : m.mark ? { lines: markLines(m.mark) } : {};
+            const { why, final, aimed } = hindrance(m);
+            return why ? { why, final } : { ...(m.mark ? { lines: markLines(m.mark) } : {}),
+              ...(m.target.type === 'select' && aimed ? { option: optionIdentity(aimed.option) } : {}) };
           }).catch(failed);
           case 'home': operate(s, m); return void wait(s, m, 100, homeWait(m)).catch(failed);
           case 'watch': operate(s, m); return void wait(s, m, 200, textWait(m)).catch(failed);
           case 'mark': operate(s, m); return void wait(s, m, 200, markWait(s, m)).catch(failed);
           case 'held': operate(s, m); return void wait(s, m, 100, heldWait(s, m)).catch(failed);
           case 'act': operate(s, m); return void act(s, m).catch(failed);
+          case 'commit': {
+            if (s.commit?.id !== m.id || s.job !== m.id) return;
+            const { done } = s.commit;
+            s.commit = null;
+            return done(true);
+          }
           case 'reset': return reset(s);
           default: throw Error('command');
         }

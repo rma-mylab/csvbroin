@@ -293,6 +293,17 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   assert.deepEqual(await effects(b), []);
   assert.deepEqual(await values(b), ['', '', '']);
   const prepare = async () => { await act('workflow','最後まで実行'); await until(async()=>(await act()).start,'the kept targets did not pass the check'); };
+  // A same-origin document can have the exact same control IDs and still be a
+  // different destination from the one displayed in the confirmation.
+  await prepare();
+  await b.goto(comboSites[1] + '/different-form-after-preview');
+  await expectPageMarks(b,until,threeMarks,'the replacement form must have the same matching controls');
+  await act('click', 'webStart');
+  await waitStatus('確認したページが変わりました');
+  assert.deepEqual(await values(b), ['', '', '']);
+  assert.deepEqual(await effects(b), []);
+  await act('click', 'webRowNext');
+  await act('click', 'webRowPrev');
   // Built again after the check, and the address changes inside the page while it runs.
   await prepare();
   await b.evaluate(() => {

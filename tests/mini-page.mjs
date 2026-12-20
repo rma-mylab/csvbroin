@@ -93,7 +93,10 @@ export function openPage(code) {
   window.window = window.top = window;
   vm.createContext(window);
   vm.runInContext(code, window);
-  const port = { name: 'combo-web-top', sender: { id: 'ext' }, sent: [], postMessage: m => port.sent.push(structuredClone(m)), disconnect() {},
+  const port = { name: 'combo-web-top', sender: { id: 'ext' }, sent: [], postMessage(m) {
+    if (m.kind === 'commit-request') return queueMicrotask(() => port.say({ action: 'commit', id: m.id }));
+    port.sent.push(structuredClone(m));
+  }, disconnect() {},
     onMessage: { addListener: fn => { port.say = m => fn(structuredClone(m)); } }, onDisconnect: { addListener() {} } };
   onConnect(port);
   port.say({ action: 'begin', targets: [], marks: true });
@@ -119,7 +122,7 @@ export function openPage(code) {
       const own = ++id;
       port.say({ action, id: own, sent: Date.now(), row: 1, limit: 0, target: targets.get(mark), ...extra });
       for (;;) {
-        const found = port.sent.find(x => x.id === own && x.kind !== 'waiting');
+        const found = port.sent.find(x => x.id === own && !['waiting', 'clicked'].includes(x.kind));
         if (found) return found;
         await new Promise(done => setTimeout(done, 5));
       }
