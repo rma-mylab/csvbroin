@@ -147,7 +147,10 @@ let latest = null;
 function connect({ marks = true } = {}) {
   latest?.disconnects.forEach(fn => fn()); // The page serves one session at a time.
   const port = { name: 'combo-web-top', sender: { id: 'ext' }, sent: [], handlers: [], disconnects: [], targets: new Map(), id: 0, disconnect() { this.closed = true; } };
-  port.postMessage = message => port.sent.push(structuredClone(message));
+  port.postMessage = message => {
+    if (message.kind === 'commit-request') return queueMicrotask(() => port.say({ action: 'commit', id: message.id }));
+    port.sent.push(structuredClone(message));
+  };
   port.onMessage = { addListener: fn => port.handlers.push(fn) };
   port.onDisconnect = { addListener: fn => port.disconnects.push(fn) };
   onConnect(port);
@@ -179,7 +182,7 @@ function connect({ marks = true } = {}) {
   port.ask = async (action, extra = {}) => {
     const id = port.say({ action, id: ++port.id, sent: Date.now(), row: 1, limit: 0, ...extra });
     for (let i = 0; i < 1000; i++) {
-      const found = port.sent.find(x => x.id === id && x.kind !== 'waiting');
+      const found = port.sent.find(x => x.id === id && !['waiting', 'clicked'].includes(x.kind));
       if (found) return told(found);
       await new Promise(done => setTimeout(done, 5));
     }
@@ -204,6 +207,8 @@ function connect({ marks = true } = {}) {
 const cover = () => html.children.find(node => ['crosshair', 'default'].includes(node.style.cursor));
 const boxes = () => marksOnPage().flatMap(host => host.shadow.children);
 
+// How a choice of a list is told: the value inside and the words, as one number.
+const choiceNumber = (value, label) => wordsNumber(JSON.stringify([value, label]));
 const close = port => port.disconnects.forEach(fn => fn());
 const escape = () => fire('keydown', { key: 'Escape', preventDefault() {}, stopImmediatePropagation() {} });
 // One whole mouse click. Returns how many of its events would have reached the page.
@@ -574,7 +579,8 @@ test('fields that hold something are overwritten, an empty cell empties the fiel
     choice = new HTMLSelectElement(['', 'N', 'S'], { id: 'choice' }), empty = input('empty');
   text.current = 'SECRET-OLD'; area.current = 'former row'; choice.current = 'S';
   const port = fields(text, area, choice, empty), marks = [1, 2, 3, 4], rows = [['new', '', '', 'x'], ['next', 'y', 'N', '']];
-  assert.deepEqual(port.check(marks, rows), { kind: 'checked', overwrite: 3, holds: [1, 2, 3], later: [], blocked: [] });
+  assert.deepEqual(port.check(marks, rows), { kind: 'checked', overwrite: 3, holds: [1, 2, 3], later: [], blocked: [],
+    choices: [{ step: 3, choices: [[1, choiceNumber('', '')], [2, choiceNumber('N', 'N')]] }] });
   assert.deepEqual(await port.run(marks, rows[0], 1), { kind: 'filled', changed: 0 });
   assert.deepEqual([text, area, choice, empty].map(x => x.value), ['new', '', '', 'x']);
   assert.deepEqual(await port.run(marks, rows[1], 2), { kind: 'filled', changed: 0 }, 'the next row simply replaces it');
@@ -770,6 +776,34 @@ test('what was written is checked up to the click; the click may empty the form'
     assert.deepEqual([button.clicks, other.clicks], early ? [0, 0] : [1, 1]);
     close(port);
   }
+});
+
+test('submission stops if an input already written disappears or becomes ambiguous', async () => {
+  for (const replacement of [[], [input('item'), input('item')]]) {
+    const item = input('item'), send = new Button('登録', { id: 'send' }), port = fields(item);
+    onPage.push(send);
+    assert.equal(port.choose(2, 'click', send).kind, 'mapped');
+    assert.equal((await port.run([1], ['架空品'])).kind, 'filled');
+    item.isConnected = false;
+    onPage = [...replacement, send];
+    assert.deepEqual(await port.run([2]), { kind: 'reverted' });
+    assert.equal(send.clicks, 0);
+    close(port);
+  }
+});
+
+test('a queued reset prevents the click even when act was sent less than a second ago', async () => {
+  const button = new Button('登録', { id: 'send' }), port = connect();
+  onPage = [button];
+  port.choose(1, 'click', button);
+  const target = port.targets.get(1);
+  assert.equal((await port.ask('ready', { target })).kind, 'ready');
+  const id = port.say({ action: 'act', id: ++port.id, row: 1, target, sent: Date.now() - 500 });
+  port.say({ action: 'reset' });
+  await new Promise(done => setTimeout(done, 100));
+  assert.equal(button.clicks, 0);
+  assert(!port.sent.some(message => message.id === id));
+  close(port);
 });
 
 test('after a click that moves the page on, the answer waits, so that the next step is not done on the old page', async () => {
@@ -974,7 +1008,8 @@ test('the check tells at once which rows fit with and without writing empty cell
   list.current = 'S';
   text.maxLength = 3;
   assert.deepEqual(port.check([1, 2], [['a', ''], ['long', ''], ['a', 'X'], ['', 'N']]), { kind: 'checked', overwrite: 1, holds: [2], later: [], blocked: [],
-    bad: [{ position: 1, step: 2, filled: 0 }, { position: 2, step: 1 }, { position: 3, step: 2 }] });
+    bad: [{ position: 1, step: 2, filled: 0 }, { position: 2, step: 1 }, { position: 3, step: 2 }],
+    choices: [{ step: 2, choices: [[4, choiceNumber('N', 'N')]] }] });
   assert.equal(port.check([1, 2], [['a', '']]).kind, 'checked', 'the user can still choose to leave it alone');
   assert.equal(port.check([1, 2], [['a', 'X']]).kind, 'refused');
   close(port);
@@ -1161,10 +1196,40 @@ function listOf(...options) {
   el.options = options.map(([value, label, off]) => ({ value, label, matches: () => Boolean(off) }));
   return el;
 }
+
+// What the page tells about the choices of one row now, next to what the check told.
+const choicesOf = (port, value) => port.check([1], [[value]]).choices[0].choices[0][1];
+const choicesNow = async (port, value) => (await port.ask('choices', { fields: [{ step: 1, target: port.targets.get(1), value }] })).choices;
+test('a choice that is another one now has another number; one that is not there yet is left out', async () => {
+  const list = listOf(['A', '標準']), port = fields(list), number = choicesOf(port, '標準');
+  assert(Number.isSafeInteger(number));
+  assert.deepEqual(await choicesNow(port, '標準'), [[1, number]]);
+  list.options.push({ value: '標準', label: '特急', matches: () => false }); // The value inside counts first.
+  const [[, other]] = await choicesNow(port, '標準');
+  assert.notEqual(other, number);
+  list.options = [];
+  assert.deepEqual(await choicesNow(port, '標準'), []);
+  assert.deepEqual([list.value, list.events], ['', []]);
+  assert(!/標準|特急/.test(JSON.stringify(port.sent)), 'the words stay on the page');
+  close(port);
+});
+test('a list that another field fills again is waited for, also when the same words have another value inside', async () => {
+  for (const value of ['19', '29']) {
+    const list = listOf(['19', 'その他']), port = fields(list);
+    port.check([1], [['その他']]);
+    list.options = [];
+    setTimeout(() => { list.options = [{ value, label: 'その他', matches: () => false }]; }, 300);
+    assert.deepEqual(await port.ask('ready', { target: port.targets.get(1), value: 'その他', limit: 3000 }), { kind: 'ready' });
+    assert.deepEqual(await port.run([1], ['その他']), { kind: 'filled', changed: 0 });
+    assert.equal(list.value, value);
+    close(port);
+  }
+});
 test('a list is chosen from by the value inside, then by the words shown; two that are the same are none', async () => {
   const list = listOf(['', '選択してください'], ['10', '営業'], ['20', '総務\u3000部'], ['30', '10'], ['40', '経理'], ['41', '経理'], ['50', '休止', true]), port = fields(list);
   assert.deepEqual(port.check([1], [['10'], ['営業'], ['総務 部'], ['経理'], ['休止'], ['なし'], ['']]), { kind: 'checked', overwrite: 0, later: [], blocked: [],
-    bad: [4, 5, 6].map(position => ({ position, step: 1 })), worded: [{ step: 1, rows: [2, 3] }] });
+    bad: [4, 5, 6].map(position => ({ position, step: 1 })), worded: [{ step: 1, rows: [2, 3] }],
+    choices: [{ step: 1, choices: [[1, choiceNumber('10', '営業')], [2, choiceNumber('10', '営業')], [3, choiceNumber('20', '総務 部')], [7, choiceNumber('', '選択してください')]] }] });
   for (const [data, value] of [['10', '10'], ['営業', '10'], ['総務 部', '20'], ['', '']]) {
     assert.deepEqual(await port.run([1], [data]), { kind: 'filled', changed: 0 });
     assert.equal(list.value, value, data);

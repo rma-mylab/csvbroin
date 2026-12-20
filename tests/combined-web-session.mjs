@@ -203,11 +203,12 @@ test('one row goes step by step: wait, then do, each command once and in order',
   assert.deepEqual(acts(w), ['first=x', 'go', 'last=z', 'first=y', 'go', 'last=w']);
 });
 
-test('a click whose answer is lost by the page moving on is never sent again; the row goes on there', async () => {
+test('an acknowledged click is never sent again when navigation interrupts the final reply', async () => {
   for (const hops of [['/next'], ['/hop', '/hop', '/next']]) {
     const w = world(), kit = await ready(w);
     await kit.panel.say(start);
     await go(kit, at('go'));
+    await kit.answer({ kind: 'clicked' });
     for (const path of hops) await w.move('https://a.invalid' + path); // Redirects: each is another document.
     await w.pass(400);
     assert.equal(kit.page().sent[0].action, 'begin');
@@ -216,6 +217,89 @@ test('a click whose answer is lost by the page moving on is never sent again; th
     await go(kit);
     assert.deepEqual(kit.last(), { kind: 'filled', position: 1, changed: 0 });
     assert.deepEqual(acts(w), ['first=x', 'go', 'last=z']);
+  }
+});
+
+test('navigation before click acknowledgement leaves the row for review and sends nothing more', async () => {
+  for (const onward of [false, true]) {
+    const w = world(), kit = await ready(w);
+    await kit.panel.say({ ...start, ...(onward ? { onward } : {}) });
+    await go(kit, at('go'));
+    await w.move('https://a.invalid/reloaded');
+    assert.deepEqual(kit.last(), { kind: onward ? 'review' : 'stopped', code: 'unknown', position: 1, step: 2, done: 1, touched: true, unsure: true });
+    assert.deepEqual(acts(w), ['first=x', 'go']);
+    assert.equal(kit.told('filled').length, 0);
+    if (!onward) continue;
+    // As the user chose: the next row comes, and the one in doubt is not sent again.
+    await kit.panel.say({ action: 'fill', position: 2 });
+    await go(kit);
+    assert.deepEqual(acts(w), ['first=x', 'go', 'first=y', 'go', 'last=w']);
+    assert.equal(kit.last().kind, 'filled');
+  }
+});
+
+test('only the current act can commit a click, and cancellation revokes a queued request', async () => {
+  const w = world(), kit = await ready(w);
+  await kit.panel.say(start);
+  const { id } = await go(kit, at('go'));
+  await kit.page().say({ id: id - 1, kind: 'commit-request' });
+  assert.equal(kit.page().sent.at(-1).action, 'act');
+  await kit.page().say({ id, kind: 'commit-request' });
+  assert.deepEqual(kit.page().sent.at(-1), { action: 'commit', id });
+  await kit.panel.say({ action: 'halt' });
+  await kit.page().say({ id, kind: 'commit-request' });
+  assert.deepEqual(kit.page().sent.filter(x => x.action === 'commit'), [{ action: 'commit', id }]);
+  assert.equal(kit.last().code, 'cancel');
+});
+
+test('the first row cannot start after the checked document or URL has changed', async () => {
+  for (const move of ['reload', 'same document', 'while first target is waiting']) {
+    const w = world(), kit = await ready(w);
+    if (move === 'reload') await w.move('https://a.invalid/p');
+    if (move === 'same document') w.tabs.get(1).url += '#different';
+    await kit.panel.say(start);
+    if (move === 'while first target is waiting') {
+      await w.move('https://a.invalid/other');
+      await w.pass(400);
+    }
+    assert.deepEqual(kit.last(), { kind: 'stopped', code: 'page-changed', position: 1, step: 1, done: 0, touched: false, unsure: false }, move);
+    assert.deepEqual(acts(w), []);
+  }
+});
+
+test('the lists are compared with the check once, before the first step that operates the page', async () => {
+  const list = { role: 'input', type: 'select', id: 'list', name: '', label: 0 };
+  const listed = async () => {
+    const w = world(), kit = await w.open(1, 'input', 1);
+    await kit.answer(chosen('first', 'input'));
+    await kit.panel.say({ action: 'select', column: 3, role: 'input', repick: false, keep: { inputs: [1], actions: [] }, mark: 2 });
+    await kit.answer({ kind: 'mapped', field: 'select', shape: 'input', clue: list });
+    await kit.panel.say({ action: 'workflow', steps: [{ kind: 'input', column: 1 }, { kind: 'input', column: 3 }], rows: [[[1, 'x'], [3, 'A']], [[1, 'y'], [3, '']]] });
+    await kit.answer({ kind: 'checked', choices: [{ step: 2, choices: [[1, 501], [2, 502]] }] });
+    assert.equal(kit.last().kind, 'checked', JSON.stringify(kit.last()));
+    return { w, kit };
+  };
+  const { w, kit } = await listed();
+  await kit.panel.say(start);
+  const asked = await go(kit, x => x.action === 'choices');
+  assert.deepEqual([asked.action, asked.fields.map(x => [x.step, x.target.id, x.value])], ['choices', [[2, 'list', 'A']]]);
+  assert.deepEqual(acts(w), [], 'nothing was done before it');
+  await kit.answer({ kind: 'choices', choices: [[2, 501]] });
+  await go(kit);
+  assert.deepEqual([kit.last().kind, acts(w)], ['filled', ['first=x', 'list=A']]);
+  await kit.panel.say({ action: 'fill', position: 2 });
+  await go(kit);
+  assert.deepEqual([kit.last().kind, acts(w).length], ['filled', 4]);
+  assert.equal(kit.page().sent.filter(x => x.action === 'choices').length, 1);
+  // Another choice stops the row; one that has not come yet does not; a cell left alone is not looked at.
+  for (const [now, command, end, count] of [[[[2, 999]], start, 'stopped', 0], [[], start, 'filled', 2], [null, { action: 'fill', position: 2, keepBlank: true }, 'filled', 1]]) {
+    const { w, kit } = await listed();
+    await kit.panel.say(command);
+    const asked = await go(kit, x => x.action === 'choices');
+    assert.equal(asked.action === 'choices', now !== null);
+    if (now) { await kit.answer({ kind: 'choices', choices: now }); await go(kit); }
+    assert.deepEqual([kit.last().kind, acts(w).length], [end, count]);
+    if (end === 'stopped') assert.deepEqual([kit.last().code, kit.last().touched], ['choice-changed', false]);
   }
 });
 
@@ -265,6 +349,7 @@ test('another site gets nothing: the row stops, the targets stay, and they work 
   const w = world(), kit = await ready(w);
   await kit.panel.say(start);
   await go(kit, at('go'));
+  await kit.answer({ kind: 'clicked' });
   const pages = w.everyPage.length;
   await w.move('https://b.invalid/login');
   await w.pass(1000);
@@ -294,6 +379,7 @@ test('a page that does not finish loading stops the row after a minute', async (
   const w = world(), kit = await ready(w);
   await kit.panel.say(start);
   await go(kit, at('go'));
+  await kit.answer({ kind: 'clicked' });
   await w.move('https://a.invalid/slow', 'loading');
   for (let i = 0; i < 290; i++) await w.pass(200);
   assert.deepEqual(kit.told('stopped'), []);
@@ -358,6 +444,7 @@ test('a stop between steps, while waiting or in a step says how far the row came
   const w = world(), kit = await ready(w);
   await kit.panel.say(start);
   await go(kit, at('go'));
+  await kit.answer({ kind: 'clicked' });
   await w.move('https://a.invalid/next', 'loading');
   await kit.panel.say({ action: 'halt' });
   assert.equal(kit.last().code, 'cancel');
@@ -430,7 +517,7 @@ test('without a way back the next row is not begun: nothing is typed, opened or 
   assert.deepEqual([acts(w).length, w.opened, kit.codes()], [before, [], []]);
 });
 
-test('the button back is pressed once for each row, also when its answer is lost by the page moving on', async () => {
+test('the acknowledged button back is pressed once, even if navigation interrupts the final reply', async () => {
   for (const lost of [true, false]) {
     const w = world(), kit = await withReturn(w);
     await kit.begin();
@@ -444,7 +531,7 @@ test('the button back is pressed once for each row, also when its answer is lost
     assert.equal(asks(kit).action, 'ready');
     await kit.answer({ kind: 'ready' });
     assert.equal(asks(kit).action, 'act');
-    if (!lost) await kit.answer({ kind: 'done', reshaped: 0 });
+    await kit.answer(lost ? { kind: 'clicked' } : { kind: 'done', reshaped: 0 });
     await w.move('https://a.invalid/p');
     await w.pass(400);
     assert.deepEqual([asks(kit).action, asks(kit).back], ['home', null], 'only the first target is looked for now');
@@ -736,7 +823,8 @@ test('a text that came is a success; one that did not, or was there before, need
     const w = world(), kit = await ready(w, marked);
     await kit.panel.say(start);
     await go(kit, at('go'));
-    await w.move('https://a.invalid/hop'); // The answer of the click is lost; then one page more.
+    await kit.answer({ kind: 'clicked' });
+    await w.move('https://a.invalid/hop'); // The final answer is lost; then one page more.
     await w.pass(400);
     assert.equal(asks(kit).action, 'mark');
     await kit.answer({ kind: 'waiting', why: 'mark', lines: [] });
@@ -761,6 +849,7 @@ test('while the text is waited for, the way back is neither pressed nor opened',
     const w = world(), kit = await withReturn(w, marked);
     await kit.begin(how === 'open' ? { how } : kit.home);
     await go(kit, at('go'));
+    await kit.answer({ kind: 'clicked' });
     await w.move('https://a.invalid/done');
     await w.pass(400);
     for (let i = 0; i < 25; i++) { await kit.answer({ kind: 'waiting', why: 'mark', lines: [] }); await w.pass(1000); }
