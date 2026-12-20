@@ -31,6 +31,8 @@ const web = '<section id="webPane" hidden aria-label="通常Web転記">' +
   '<section id="webSheet" tabindex="-1" aria-labelledby="webSheetTitle" hidden><h2 id="webSheetTitle">実行する内容</h2><div id="webPreview" hidden></div>' +
   '<div id="webOptions" role="group" aria-labelledby="webOptionsTitle" aria-describedby="webOptionsNote" hidden><h2 id="webOptionsTitle">実行のしかた</h2>' +
   '<p id="webOptionsNote">選ばなくても、そのまま「開始」できます。</p>' +
+  '<div id="webSpeedRow" class="web-option" hidden><label for="webSpeed">実行速度</label>' +
+  '<select id="webSpeed"><option value="fast">早い</option><option value="normal">普通</option><option value="slow">遅い</option></select></div>' +
   [['webPause', '行ごとに止める', '1行終わるたびに止まり、「次の行へ」を押すと進みます。'],
     ['webBlank', '空のセルは入力しない（元の値を残す）', '空のセルの欄には触れません。選ばなければ、欄を空にします。'],
     ['webOnward', '要確認でも次の行へ進む', '途中で止まった行を「要確認」として残し、次の行へ進みます。3行続いたら止まります。'],

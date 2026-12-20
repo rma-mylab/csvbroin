@@ -629,7 +629,7 @@ test('every box of the confirmation shows only where it applies, and starts off'
   const boxes = ['webPause', 'webBlank', 'webOnward', 'webAgain'], ui = await inputAndSend([['a', 'w'], ['', 'w'], ['c', 'w']]);
   const shown = () => boxes.filter(id => !ui.$(id + 'Row').hidden);
   review(ui);
-  assert.deepEqual([shown(), ui.$('webOptions').hidden], [[], true], 'one row with a value: nothing to choose');
+  assert.deepEqual([shown(), ui.$('webOptions').hidden, ui.$('webSpeedRow').hidden, ui.$('webSpeed').value], [[], false, false, 'fast']);
   ui.$('webStart').onclick();
   done(ui);
   review(ui);

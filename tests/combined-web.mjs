@@ -368,9 +368,25 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   let c=await newScope(null,comboSites[0]+'/fictional-demo','依頼番号\nSAMPLE-001\nSAMPLE-002\n');
   await choose(c,{index:0,kind:'fill',column:'A'},'#case',1);
   await choose(c,{index:1,kind:'click'},'#submit',2);
+  await c.evaluate(() => {
+    window.fastRun = { events: [], marks: [] };
+    const record = event => window.fastRun.events.push([event.type, performance.now()]);
+    document.getElementById('case').addEventListener('input', record, { once: true });
+    document.getElementById('submit').addEventListener('click', record, { once: true });
+    new MutationObserver(changes => {
+      for (const change of changes) for (const node of change.addedNodes) {
+        const role = node.getAttribute?.('data-csvbroin-active');
+        if (role) window.fastRun.marks.push(role);
+      }
+    }).observe(document.documentElement, { childList: true });
+  });
   await runRow();
   await waitStatus('ページで結果を確認してください');
   await sent(1);
+  const fast = await c.evaluate(() => window.fastRun);
+  assert.deepEqual(fast.events.map(([kind]) => kind), ['input', 'click']);
+  assert.deepEqual(fast.marks, [], 'fast adds no paced mark or interval');
+  console.log(`COMBO_WEB_SPEED_PASS: fast, gap ${Math.round(fast.events[1][1] - fast.events[0][1])}ms, 1 clicked row`);
   assert.equal((await act()).count,2,'the targets must stay after a send');
   await waitStatus('次の行へ進みました');
   await act('workflow','1行だけ試す');
@@ -531,5 +547,68 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   assert.equal(await overlay(generic),false);
   assert.equal((await effects(generic)).length,written);
   console.log('COMBO_WEB_RELOAD_PASS: same headers run at once; other headers keep by name or remove everything');
+
+  // The new intervals must preserve the same cancellation and no-resend rules as the fast path.
+  const acceptedBeforePacing = sendFixture.accepted().length;
+  const paceCsv = '依頼番号,架空の照合番号\nPACE-1,CHECK-1\nPACE-2,CHECK-2\n';
+  async function preparePacedForm() {
+    c = await newScope(c, comboSites[0] + '/fictional-demo', paceCsv);
+    await choose(c, { index: 0, kind: 'fill', column: 'A' }, '#case', 1);
+    await choose(c, { index: 1, kind: 'fill', column: 'B' }, '#attempt', 2);
+    await choose(c, { index: 2, kind: 'click' }, '#submit', 3);
+  }
+  async function startPacedRun(mode = '1行だけ試す', speed = 'slow') {
+    await act('workflow', mode);
+    await until(async () => (await act()).start, 'the paced form did not pass the check');
+    await act('configure', { webSpeed: speed });
+    await act('click', 'webStart');
+  }
+  const pacedMark = (role, step) => c.locator(`[data-csvbroin-active="${role}"] [data-mark="${step}"]`);
+  await preparePacedForm();
+  await startPacedRun();
+  await pacedMark('input', 1).waitFor();
+  await act('click', 'webCancel');
+  await waitStatus('中止しました');
+  await pacedMark('input', 1).waitFor({ state: 'detached' });
+  // The full pacing interval must pass without the queued next operation starting.
+  await c.waitForTimeout(1600);
+  assert.equal(await c.locator('#case').inputValue(), 'PACE-1');
+  assert.equal(await c.locator('#attempt').inputValue(), '');
+
+  for (const change of ['replace', 'submit-method']) {
+    await preparePacedForm();
+    await startPacedRun();
+    await pacedMark('click', 3).waitFor();
+    await c.evaluate(change => {
+      const button = document.getElementById('submit');
+      if (change === 'replace') button.replaceWith(button.cloneNode(true));
+      else button.formMethod = 'get';
+    }, change);
+    await waitStatus('操作対象が変わりました');
+  }
+
+  await preparePacedForm();
+  await startPacedRun();
+  await pacedMark('click', 3).waitFor();
+  await c.reload();
+  await waitStatus('確認したページが変わりました');
+  assert.equal(await c.locator('#case').inputValue(), '');
+  assert.equal(await c.locator('#attempt').inputValue(), '');
+  assert.deepEqual(sendFixture.accepted().slice(acceptedBeforePacing), []);
+
+  await preparePacedForm();
+  await act('configure', { webMark: '現れない受付番号', webMarkSeconds: '1' });
+  await startPacedRun('最後まで実行', 'normal');
+  await waitStatus('目印の文字が出ませんでした');
+  assert.match((await act()).result, /要確認/);
+  assert.deepEqual(sendFixture.accepted().slice(acceptedBeforePacing), ['PACE-1']);
+  await act('configure', { webMark: '' });
+  // Starting from row 1 again must still skip the row with an unconfirmed result.
+  await act('click', 'webRowNext');
+  await act('click', 'webRowPrev');
+  await startPacedRun('最後まで実行', 'normal');
+  await waitStatus('最後の行まで終わりました');
+  assert.deepEqual(sendFixture.accepted().slice(acceptedBeforePacing), ['PACE-1', 'PACE-2']);
+  console.log('COMBO_WEB_SPEED_STOP_PASS: cancelled input, replaced click target, changed document, and a row with an unconfirmed result was not sent again');
   await Promise.all([generic.close(), c.close(), b.close(), a.close(), view.close()]);
 }
