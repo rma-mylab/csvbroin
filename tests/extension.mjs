@@ -114,6 +114,13 @@ try {
   assert.notEqual(configured.enabled, false);
   panel = context.pages()[0] ?? await context.newPage();
   await panel.goto('chrome-extension://' + id + '/panel.html');
+  const icon = await panel.evaluate(async () => {
+    const img = new Image();
+    img.src = chrome.runtime.getURL(chrome.runtime.getManifest().action.default_icon['16']);
+    await img.decode();
+    return [img.naturalWidth, img.naturalHeight];
+  });
+  assert.deepEqual(icon, [16, 16]);
   // Use the production panel document for keyboard and narrow-width checks.
   const about = panel.locator('#about');
   const aboutSummary = about.locator('summary');

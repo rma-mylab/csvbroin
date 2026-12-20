@@ -47,6 +47,19 @@ try {
   }
   const manifest = JSON.parse(await readFile(join(extension, 'manifest.json'), 'utf8'));
   const ordinary = JSON.parse(await readFile(new URL('../src/manifest.json', import.meta.url), 'utf8'));
+  const iconFiles = sizes => Object.fromEntries(sizes.map(size => [size, `icons/icon-${size}.png`]));
+  assert.deepEqual(manifest.icons, iconFiles([16, 32, 48, 128]));
+  assert.deepEqual(manifest.action.default_icon, iconFiles([16, 24, 32]));
+  assert.deepEqual(manifest.icons, ordinary.icons);
+  assert.deepEqual(manifest.action.default_icon, ordinary.action.default_icon);
+  for (const [size, path] of Object.entries({ ...manifest.icons, ...manifest.action.default_icon })) {
+    const image = await readFile(join(extension, path));
+    assert.deepEqual(image, await readFile(join(source, 'extension', path)), path);
+    assert.deepEqual(image, await readFile(new URL('../src/' + path, import.meta.url)), path);
+    assert.equal(image.subarray(0, 8).toString('hex'), '89504e470d0a1a0a', path);
+    assert.deepEqual([image.readUInt32BE(16), image.readUInt32BE(20)], [Number(size), Number(size)], path);
+  }
+  console.log('EXTENSION_ICONS_ZIP_PASS: all five manifest PNGs match src and staging');
   assert.deepEqual(manifest.permissions, combined ? ['sidePanel', 'scripting'] : ordinary.permissions);
   assert.deepEqual(manifest.content_security_policy, ordinary.content_security_policy);
   for (const key of ['host_permissions', 'optional_permissions', 'content_scripts']) assert(!Object.hasOwn(manifest, key));

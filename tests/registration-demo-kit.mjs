@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { copyFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { copyFile, cp, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 export const registrationDemo = 'http://127.0.0.1:41731/csvbroin-registration-demo.html';
@@ -171,7 +171,9 @@ function panel(text) {
 export async function buildRegistrationCheck(parent) {
   const extension = join(parent, 'extension');
   await mkdir(extension);
+  await cp(new URL('icons/', sources), join(extension, 'icons'), { recursive: true });
   for (const name of await readdir(sources)) {
+    if (name === 'icons') continue;
     let text = (await readFile(new URL(name, sources), 'utf8')).replace(/\r\n/g, '\n');
     text = text.replaceAll(originalDemo, registrationDemo);
     if (name === 'manifest.json') {
