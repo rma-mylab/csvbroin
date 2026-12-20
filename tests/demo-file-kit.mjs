@@ -1,6 +1,6 @@
 // Development-only kit. No build step or file access in the ordinary src/ extension.
 import assert from 'node:assert/strict';
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -23,9 +23,10 @@ export async function buildKit(parent) {
   const root = join(parent, 'csvbroin-check-local');
   const ext = join(root, 'extension');
   const demo = join(root, demoName);
-  assert.deepEqual((await readdir(new URL('../src/', import.meta.url))).sort(), inputs.slice().sort());
+  assert.deepEqual((await readdir(new URL('../src/', import.meta.url))).sort(), [...inputs, 'icons'].sort());
   await mkdir(root);
   await mkdir(ext);
+  await cp(new URL('../src/icons/', import.meta.url), join(ext, 'icons'), { recursive: true });
   const html = await readFile(new URL('csvbroin-demo.html', import.meta.url), 'utf8');
   await writeFile(demo, html);
   await writeFile(join(root, 'LICENSE'), await readFile(new URL('../LICENSE', import.meta.url)));

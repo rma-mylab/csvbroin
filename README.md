@@ -11,6 +11,8 @@ Excel・CSVのデータを、プログラミングなしでWeb業務システム
 - [ChatGPT開発環境リファレンス](docs/chatgpt-development-environment.md)
 - [共通開発マニュアル](https://github.com/rma-mylab/only-CGPT-manual)
 
+拡張機能アイコンは [Issue #77 の案A](https://github.com/rma-mylab/csvbroin/issues/77) をもとに、このプロジェクト用に作図しました。[作成元の SVG](docs/extension-icon.svg) と [配布用 PNG](src/icons/) はリポジトリの [MIT ライセンス](LICENSE) に従います。外部素材は使用していません。
+
 ## データタブ（[Issue #4](https://github.com/rma-mylab/csvbroin/issues/4)）
 **試作・架空データ専用。データタブは Node.js、ローカルサーバー、対象サイトを使いません。** 開発中の検証は Actions で行い、閉域端末・実際の Excel とツールバーでの確認は [#8](https://github.com/rma-mylab/csvbroin/issues/8) にまとめます。
 

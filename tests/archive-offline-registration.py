@@ -9,12 +9,13 @@ parser.add_argument("operation", choices=["pack", "extract"])
 parser.add_argument("folder", type=Path)
 parser.add_argument("archive", type=Path)
 args = parser.parse_args()
+max_files_exclusive = 65  # Previous limit of 60 plus the five extension icon PNGs.
 
 if args.operation == "pack":
     with zipfile.ZipFile(args.archive, "x", compression=zipfile.ZIP_STORED) as out:
         files = sorted((p for p in args.folder.rglob("*") if p.is_file()),
                        key=lambda p: p.relative_to(args.folder).as_posix())
-        assert 5 < len(files) < 60
+        assert 5 < len(files) < max_files_exclusive
         for file in files:
             assert not file.is_symlink()
             name = "csvbroin-registration-check/" + file.relative_to(args.folder).as_posix()
@@ -28,7 +29,7 @@ else:
     args.folder.mkdir(exist_ok=False)
     with zipfile.ZipFile(args.archive, "r") as src:
         names = set()
-        assert 5 < len(src.infolist()) < 60
+        assert 5 < len(src.infolist()) < max_files_exclusive
         for entry in src.infolist():
             name = entry.filename
             path = PurePosixPath(name)
