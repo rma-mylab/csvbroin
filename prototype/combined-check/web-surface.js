@@ -467,7 +467,8 @@
     const aimed = aim(found, type, value);
     return aimed && goalOf(found, type, aimed);
   }
-  const optionIdentity = option => option ? JSON.stringify([option.value, foldText(option.label)]) : null;
+  // Which choice of a list it is, as a number: the words of the page stay here.
+  const choiceNumber = option => wordsNumber(JSON.stringify([option.value, foldText(option.label)]));
   // A value without the marks a site adds or removes when it formats: width, spaces,
   // digit grouping and date separators. A decimal point and a minus sign stay.
   function unformatted(text) {
@@ -534,7 +535,7 @@
       const unfit = here.filter(({ found, type, values, find, rows, choices }) => {
         const aimed = aim(found, type, values[row], find);
         if (aimed && type === 'select') {
-          choices.push([row + 1, optionIdentity(aimed.option)]);
+          choices.push([row + 1, choiceNumber(aimed.option)]);
           if (aimed.worded) rows.push(row + 1);
         }
         return !aimed;
@@ -549,6 +550,15 @@
     answer(s, m, 'checked', { overwrite: holds.length, ...(holds.length ? { holds } : {}), later, blocked, ...(bad.length ? { bad } : {}), ...(away ? { away } : {}), ...(worded.length ? { worded } : {}), ...(placed.length ? { placed } : {}),
       ...(choices.length ? { choices } : {}),
       ...(m.mark && showsText(m.mark) ? { shown: true } : {}) });
+  }
+  // The choices of one row as they are now, to compare them with the check before the run. A
+  // list that is not here or has no such choice at the moment is left out: its step waits for it.
+  function choicesNow(s, m) {
+    const view = pageView();
+    answer(s, m, 'choices', { choices: m.fields.flatMap(({ step, target, value }) => {
+      const found = resolve(target, view), aimed = found.why ? null : aim(found, target.type, value);
+      return aimed ? [[step, choiceNumber(aimed.option)]] : [];
+    }) });
   }
   // Lets queued page work run. Chrome runs the timers of a background tab at most once a
   // second, and chained ones (no task in between) only once a minute after a while.
@@ -581,8 +591,8 @@
     s.job = m.id;
     let spent = 0, told = -1000, last = performance.now();
     for (;;) {
-      const { why, final, at, lines, option } = check(spent);
-      const extra = { ...(at ? { at } : {}), ...(lines ? { lines } : {}), ...(option ? { option } : {}) };
+      const { why, final, at, lines } = check(spent);
+      const extra = { ...(at ? { at } : {}), ...(lines ? { lines } : {}) };
       if (!why) return answer(s, m, 'ready', extra);
       if (final || spent >= m.limit) return answer(s, m, 'stuck', { why });
       if (spent - told >= 1000) { told = spent; answer(s, m, 'waiting', { why, left: Math.max(0, m.limit - spent), ...extra }); }
@@ -720,14 +730,13 @@
   // Why the step cannot be done now. Nothing is written; a field is brought into view.
   // blank: an empty cell that is left alone. The field must be there, so that the steps after
   // it are not done on a former page, but it need not be usable and is not brought into view.
-  function hindrance({ target, value, blank, option }) {
+  function hindrance({ target, value, blank }) {
     const found = resolve(target), { el, why } = found;
     if (blank && el) return { el };
     if (why) return { why };
     if (target.role !== 'input') return { el };
     // Choices may still arrive. Nothing else about a value changes by waiting.
     const aimed = aim(found, target.type, value);
-    if (option != null && optionIdentity(aimed?.option) !== option) return { why: 'choice-changed', final: true };
     if (!aimed) return { why: 'value', final: !['select', 'radio'].includes(target.type) };
     const own = target.type === 'radio' ? aimed.option : el; // The one to press.
     return usable(own, 'input') && reveal(isPressed(target.type) ? faceOf(own) : own) ? { el: own, found, aimed } : { why: 'blocked' };
@@ -749,7 +758,7 @@
     await rest();
     if (s !== live || s.job !== m.id) return;
     const { target } = m, { type } = target, { el, why, found, aimed } = hindrance(m);
-    if (why) return answer(s, m, why === 'choice-changed' ? why : 'notyet');
+    if (why) return answer(s, m, 'notyet');
     if (!intact(s)) return answer(s, m, 'reverted');
     const mark = m.mark ? followMark(s, m, markLines(m.mark), false) : null;
     // What the page does at once with the old message is no answer to what was sent.
@@ -837,10 +846,10 @@
           case 'select': return pointing(s, m);
           case 'cancel-pick': s.choice = null; return releasePick(s);
           case 'check': return check(s, m);
+          case 'choices': return choicesNow(s, m);
           case 'ready': operate(s, m); return void wait(s, m, 100, () => {
-            const { why, final, aimed } = hindrance(m);
-            return why ? { why, final } : { ...(m.mark ? { lines: markLines(m.mark) } : {}),
-              ...(m.target.type === 'select' && aimed ? { option: optionIdentity(aimed.option) } : {}) };
+            const { why, final } = hindrance(m);
+            return why ? { why, final } : m.mark ? { lines: markLines(m.mark) } : {};
           }).catch(failed);
           case 'home': operate(s, m); return void wait(s, m, 100, homeWait(m)).catch(failed);
           case 'watch': operate(s, m); return void wait(s, m, 200, textWait(m)).catch(failed);

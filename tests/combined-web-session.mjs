@@ -221,13 +221,21 @@ test('an acknowledged click is never sent again when navigation interrupts the f
 });
 
 test('navigation before click acknowledgement leaves the row for review and sends nothing more', async () => {
-  const w = world(), kit = await ready(w);
-  await kit.panel.say({ ...start, onward: true });
-  await go(kit, at('go'));
-  await w.move('https://a.invalid/reloaded');
-  assert.deepEqual(kit.last(), { kind: 'stopped', code: 'unknown', position: 1, step: 2, done: 1, touched: true, unsure: true });
-  assert.deepEqual(acts(w), ['first=x', 'go']);
-  assert.equal(kit.told('filled').length, 0);
+  for (const onward of [false, true]) {
+    const w = world(), kit = await ready(w);
+    await kit.panel.say({ ...start, ...(onward ? { onward } : {}) });
+    await go(kit, at('go'));
+    await w.move('https://a.invalid/reloaded');
+    assert.deepEqual(kit.last(), { kind: onward ? 'review' : 'stopped', code: 'unknown', position: 1, step: 2, done: 1, touched: true, unsure: true });
+    assert.deepEqual(acts(w), ['first=x', 'go']);
+    assert.equal(kit.told('filled').length, 0);
+    if (!onward) continue;
+    // As the user chose: the next row comes, and the one in doubt is not sent again.
+    await kit.panel.say({ action: 'fill', position: 2 });
+    await go(kit);
+    assert.deepEqual(acts(w), ['first=x', 'go', 'first=y', 'go', 'last=w']);
+    assert.equal(kit.last().kind, 'filled');
+  }
 });
 
 test('only the current act can commit a click, and cancellation revokes a queued request', async () => {
@@ -256,6 +264,42 @@ test('the first row cannot start after the checked document or URL has changed',
     }
     assert.deepEqual(kit.last(), { kind: 'stopped', code: 'page-changed', position: 1, step: 1, done: 0, touched: false, unsure: false }, move);
     assert.deepEqual(acts(w), []);
+  }
+});
+
+test('the lists are compared with the check once, before the first step that operates the page', async () => {
+  const list = { role: 'input', type: 'select', id: 'list', name: '', label: 0 };
+  const listed = async () => {
+    const w = world(), kit = await w.open(1, 'input', 1);
+    await kit.answer(chosen('first', 'input'));
+    await kit.panel.say({ action: 'select', column: 3, role: 'input', repick: false, keep: { inputs: [1], actions: [] }, mark: 2 });
+    await kit.answer({ kind: 'mapped', field: 'select', shape: 'input', clue: list });
+    await kit.panel.say({ action: 'workflow', steps: [{ kind: 'input', column: 1 }, { kind: 'input', column: 3 }], rows: [[[1, 'x'], [3, 'A']], [[1, 'y'], [3, '']]] });
+    await kit.answer({ kind: 'checked', choices: [{ step: 2, choices: [[1, 501], [2, 502]] }] });
+    assert.equal(kit.last().kind, 'checked', JSON.stringify(kit.last()));
+    return { w, kit };
+  };
+  const { w, kit } = await listed();
+  await kit.panel.say(start);
+  const asked = await go(kit, x => x.action === 'choices');
+  assert.deepEqual([asked.action, asked.fields.map(x => [x.step, x.target.id, x.value])], ['choices', [[2, 'list', 'A']]]);
+  assert.deepEqual(acts(w), [], 'nothing was done before it');
+  await kit.answer({ kind: 'choices', choices: [[2, 501]] });
+  await go(kit);
+  assert.deepEqual([kit.last().kind, acts(w)], ['filled', ['first=x', 'list=A']]);
+  await kit.panel.say({ action: 'fill', position: 2 });
+  await go(kit);
+  assert.deepEqual([kit.last().kind, acts(w).length], ['filled', 4]);
+  assert.equal(kit.page().sent.filter(x => x.action === 'choices').length, 1);
+  // Another choice stops the row; one that has not come yet does not; a cell left alone is not looked at.
+  for (const [now, command, end, count] of [[[[2, 999]], start, 'stopped', 0], [[], start, 'filled', 2], [null, { action: 'fill', position: 2, keepBlank: true }, 'filled', 1]]) {
+    const { w, kit } = await listed();
+    await kit.panel.say(command);
+    const asked = await go(kit, x => x.action === 'choices');
+    assert.equal(asked.action === 'choices', now !== null);
+    if (now) { await kit.answer({ kind: 'choices', choices: now }); await go(kit); }
+    assert.deepEqual([kit.last().kind, acts(w).length], [end, count]);
+    if (end === 'stopped') assert.deepEqual([kit.last().code, kit.last().touched], ['choice-changed', false]);
   }
 });
 

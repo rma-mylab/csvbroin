@@ -304,12 +304,27 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   assert.deepEqual(await effects(b), []);
   await act('click', 'webRowNext');
   await act('click', 'webRowPrev');
+  // The same value inside means something else than what was confirmed.
+  await prepare();
+  await b.evaluate(() => { document.querySelector('#region option[value="N"]').textContent = '北東'; });
+  await act('click', 'webStart');
+  await waitStatus('プルダウンの選択肢が確認したときと変わりました');
+  assert.deepEqual(await values(b), ['', '', '']);
+  assert.deepEqual(await effects(b), []);
+  await act('click', 'webRowNext');
+  await act('click', 'webRowPrev');
   // Built again after the check, and the address changes inside the page while it runs.
   await prepare();
   await b.evaluate(() => {
     const note = document.getElementById('note');
     note.replaceWith(note.cloneNode());
     document.getElementById('item').addEventListener('input', () => { location.hash = 'changed'; history.pushState(null, '', '#again'); }, { once: true });
+    // The list is emptied by the first field and filled a moment later, as towns follow a prefecture.
+    const region = document.getElementById('region');
+    document.getElementById('item').addEventListener('change', () => {
+      region.replaceChildren();
+      setTimeout(() => region.append(new Option('空欄', ''), new Option('北部', 'N')), 700);
+    }, { once: true });
   });
   await act('click', 'webStart');
   await until(async () => (await act()).next, 'a replaced field or a changed address stopped the row');

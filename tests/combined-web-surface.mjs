@@ -207,6 +207,8 @@ function connect({ marks = true } = {}) {
 const cover = () => html.children.find(node => ['crosshair', 'default'].includes(node.style.cursor));
 const boxes = () => marksOnPage().flatMap(host => host.shadow.children);
 
+// How a choice of a list is told: the value inside and the words, as one number.
+const choiceNumber = (value, label) => wordsNumber(JSON.stringify([value, label]));
 const close = port => port.disconnects.forEach(fn => fn());
 const escape = () => fire('keydown', { key: 'Escape', preventDefault() {}, stopImmediatePropagation() {} });
 // One whole mouse click. Returns how many of its events would have reached the page.
@@ -578,7 +580,7 @@ test('fields that hold something are overwritten, an empty cell empties the fiel
   text.current = 'SECRET-OLD'; area.current = 'former row'; choice.current = 'S';
   const port = fields(text, area, choice, empty), marks = [1, 2, 3, 4], rows = [['new', '', '', 'x'], ['next', 'y', 'N', '']];
   assert.deepEqual(port.check(marks, rows), { kind: 'checked', overwrite: 3, holds: [1, 2, 3], later: [], blocked: [],
-    choices: [{ step: 3, choices: [[1, '["",""]'], [2, '["N","N"]']] }] });
+    choices: [{ step: 3, choices: [[1, choiceNumber('', '')], [2, choiceNumber('N', 'N')]] }] });
   assert.deepEqual(await port.run(marks, rows[0], 1), { kind: 'filled', changed: 0 });
   assert.deepEqual([text, area, choice, empty].map(x => x.value), ['new', '', '', 'x']);
   assert.deepEqual(await port.run(marks, rows[1], 2), { kind: 'filled', changed: 0 }, 'the next row simply replaces it');
@@ -1007,7 +1009,7 @@ test('the check tells at once which rows fit with and without writing empty cell
   text.maxLength = 3;
   assert.deepEqual(port.check([1, 2], [['a', ''], ['long', ''], ['a', 'X'], ['', 'N']]), { kind: 'checked', overwrite: 1, holds: [2], later: [], blocked: [],
     bad: [{ position: 1, step: 2, filled: 0 }, { position: 2, step: 1 }, { position: 3, step: 2 }],
-    choices: [{ step: 2, choices: [[4, '["N","N"]']] }] });
+    choices: [{ step: 2, choices: [[4, choiceNumber('N', 'N')]] }] });
   assert.equal(port.check([1, 2], [['a', '']]).kind, 'checked', 'the user can still choose to leave it alone');
   assert.equal(port.check([1, 2], [['a', 'X']]).kind, 'refused');
   close(port);
@@ -1195,31 +1197,46 @@ function listOf(...options) {
   return el;
 }
 
-test('a changed select choice is refused both after review and immediately before writing', async () => {
-  const select = listOf(['A', '標準']), port = fields(select);
-  const target = port.targets.get(1), value = '標準';
-  const checked = port.check([1], [[value]]);
-  const [[, option]] = checked.choices[0].choices;
-  assert.deepEqual(await port.ask('ready', { target, value, option }), { kind: 'ready', option });
-  select.options.push({ value: '標準', label: '特急', matches: () => false });
-  assert.deepEqual(await port.ask('ready', { target, value, option }), { kind: 'stuck', why: 'choice-changed' });
-  assert.deepEqual(await port.ask('act', { target, value, option }), { kind: 'choice-changed' });
-  assert.deepEqual([select.value, select.events], ['', []]);
+// What the page tells about the choices of one row now, next to what the check told.
+const choicesOf = (port, value) => port.check([1], [[value]]).choices[0].choices[0][1];
+const choicesNow = async (port, value) => (await port.ask('choices', { fields: [{ step: 1, target: port.targets.get(1), value }] })).choices;
+test('a choice that is another one now has another number; one that is not there yet is left out', async () => {
+  const list = listOf(['A', '標準']), port = fields(list), number = choicesOf(port, '標準');
+  assert(Number.isSafeInteger(number));
+  assert.deepEqual(await choicesNow(port, '標準'), [[1, number]]);
+  list.options.push({ value: '標準', label: '特急', matches: () => false }); // The value inside counts first.
+  const [[, other]] = await choicesNow(port, '標準');
+  assert.notEqual(other, number);
+  list.options = [];
+  assert.deepEqual(await choicesNow(port, '標準'), []);
+  assert.deepEqual([list.value, list.events], ['', []]);
+  assert(!/標準|特急/.test(JSON.stringify(port.sent)), 'the words stay on the page');
   close(port);
+});
+test('a list that another field fills again is waited for, also when the same words have another value inside', async () => {
+  for (const value of ['19', '29']) {
+    const list = listOf(['19', 'その他']), port = fields(list);
+    port.check([1], [['その他']]);
+    list.options = [];
+    setTimeout(() => { list.options = [{ value, label: 'その他', matches: () => false }]; }, 300);
+    assert.deepEqual(await port.ask('ready', { target: port.targets.get(1), value: 'その他', limit: 3000 }), { kind: 'ready' });
+    assert.deepEqual(await port.run([1], ['その他']), { kind: 'filled', changed: 0 });
+    assert.equal(list.value, value);
+    close(port);
+  }
 });
 test('a list is chosen from by the value inside, then by the words shown; two that are the same are none', async () => {
   const list = listOf(['', '選択してください'], ['10', '営業'], ['20', '総務\u3000部'], ['30', '10'], ['40', '経理'], ['41', '経理'], ['50', '休止', true]), port = fields(list);
   assert.deepEqual(port.check([1], [['10'], ['営業'], ['総務 部'], ['経理'], ['休止'], ['なし'], ['']]), { kind: 'checked', overwrite: 0, later: [], blocked: [],
     bad: [4, 5, 6].map(position => ({ position, step: 1 })), worded: [{ step: 1, rows: [2, 3] }],
-    choices: [{ step: 1, choices: [[1, '["10","営業"]'], [2, '["10","営業"]'], [3, '["20","総務 部"]'], [7, '["","選択してください"]']] }] });
+    choices: [{ step: 1, choices: [[1, choiceNumber('10', '営業')], [2, choiceNumber('10', '営業')], [3, choiceNumber('20', '総務 部')], [7, choiceNumber('', '選択してください')]] }] });
   for (const [data, value] of [['10', '10'], ['営業', '10'], ['総務 部', '20'], ['', '']]) {
     assert.deepEqual(await port.run([1], [data]), { kind: 'filled', changed: 0 });
     assert.equal(list.value, value, data);
   }
   list.current = '20';
-  port.sent.length = 0;
   assert.deepEqual(await port.ask('held', { fields: [{ ...first1(port), value: '総務 部' }], must: 1, limit: 100 }), came);
-  assert(!JSON.stringify(port.sent).includes('総務'), 'the value check only reports the status');
+  assert(!JSON.stringify(port.sent).includes('総務'), 'the words stay on the page');
   close(port);
 });
 
