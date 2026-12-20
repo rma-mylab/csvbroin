@@ -113,12 +113,12 @@ export async function verifyCombinedTutorial({ context, viewer, origin, csv, unt
         shots.push({ name: 'the practice page', width: 900, data: shot.toString('base64') });
       }
       if (now.marked[0] === '開始') {
-        const speed = key.startsWith('3') ? 'normal' : way.includes('5／6 次の行から続ける') ? 'fast' : 'slow';
+        const speed = key.startsWith('3') ? 'normal' : 'slow';
         assert.deepEqual([now.speed, now.speeds], ['fast', ['早い', '普通', '遅い']]);
         await panel('speed', speed);
         await page.evaluate(speed => window.speedRuns.push({ speed, events: [], marks: [] }), speed);
         await panel('press');
-        if (process.env.CSVBROIN_SHOTS && speed !== 'fast') await captureSpeed(speed === 'normal' ? '普通' : '遅い');
+        if (process.env.CSVBROIN_SHOTS && !way.includes('5／6 次の行から続ける')) await captureSpeed(speed === 'normal' ? '普通' : '遅い');
       } else if (now.marked[0] === 'CSVを読み込む') await panel('csv', csv);
       else if (now.marked.length) await panel('press');
       else {
@@ -134,15 +134,14 @@ export async function verifyCombinedTutorial({ context, viewer, origin, csv, unt
     assert.deepEqual(await received(page), ['1|架空一郎|3|新規', '2|架空二郎|10|継続', '3|架空四郎|1|新規', '4|架空五郎|25|継続'], 'each row once, and the refused one never');
     assert.deepEqual(await received(other), []);
     const runs = await page.evaluate(() => window.speedRuns);
-    assert.deepEqual(runs.map(run => run.speed), ['normal', 'slow', 'fast']);
-    for (const [run, minimum] of runs.map((run, i) => [run, [450, 1450, 0][i]])) {
+    assert.deepEqual(runs.map(run => run.speed), ['normal', 'slow', 'slow']);
+    for (const [run, minimum, rows] of runs.map((run, i) => [run, i === 0 ? 450 : 1450, i === 2 ? 2 : 1])) {
       assert.deepEqual(run.events.slice(0, 4).map(([id]) => id), ['practice-name', 'practice-count', 'practice-kind', 'practice-send']);
       const gaps = run.events.slice(1, 4).map(([, time], i) => Math.round(time - run.events[i][1]));
-      if (minimum) {
-        assert.deepEqual(run.marks.slice(0, 4), ['input', 'input', 'input', 'click']);
-        assert(gaps[0] >= minimum && gaps[1] >= minimum && gaps[2] >= minimum * 2, `${run.speed}: ${gaps}`);
-      } else assert.deepEqual(run.marks, [], 'fast adds no paced mark or interval');
-      console.log(`COMBO_WEB_SPEED_PASS: ${run.speed}, gaps ${gaps.join('/')}ms, ${run.events.filter(([id]) => id === 'practice-send').length} clicked rows`);
+      assert.deepEqual(run.marks.slice(0, 4), ['input', 'input', 'input', 'click']);
+      assert(gaps[0] >= minimum && gaps[1] >= minimum && gaps[2] >= minimum * 2, `${run.speed}: ${gaps}`);
+      assert.equal(run.events.filter(([id]) => id === 'practice-send').length, rows);
+      console.log(`COMBO_WEB_SPEED_PASS: ${run.speed}, gaps ${gaps.join('/')}ms, ${rows} clicked rows`);
     }
     const end = await panel();
     assert.equal(end.total, '全体：実行済み（未確認）4・要確認1');

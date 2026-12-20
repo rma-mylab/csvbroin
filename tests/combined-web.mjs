@@ -368,9 +368,25 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   let c=await newScope(null,comboSites[0]+'/fictional-demo','依頼番号\nSAMPLE-001\nSAMPLE-002\n');
   await choose(c,{index:0,kind:'fill',column:'A'},'#case',1);
   await choose(c,{index:1,kind:'click'},'#submit',2);
+  await c.evaluate(() => {
+    window.fastRun = { events: [], marks: [] };
+    const record = event => window.fastRun.events.push([event.type, performance.now()]);
+    document.getElementById('case').addEventListener('input', record, { once: true });
+    document.getElementById('submit').addEventListener('click', record, { once: true });
+    new MutationObserver(changes => {
+      for (const change of changes) for (const node of change.addedNodes) {
+        const role = node.getAttribute?.('data-csvbroin-active');
+        if (role) window.fastRun.marks.push(role);
+      }
+    }).observe(document.documentElement, { childList: true });
+  });
   await runRow();
   await waitStatus('ページで結果を確認してください');
   await sent(1);
+  const fast = await c.evaluate(() => window.fastRun);
+  assert.deepEqual(fast.events.map(([kind]) => kind), ['input', 'click']);
+  assert.deepEqual(fast.marks, [], 'fast adds no paced mark or interval');
+  console.log(`COMBO_WEB_SPEED_PASS: fast, gap ${Math.round(fast.events[1][1] - fast.events[0][1])}ms, 1 clicked row`);
   assert.equal((await act()).count,2,'the targets must stay after a send');
   await waitStatus('次の行へ進みました');
   await act('workflow','1行だけ試す');
@@ -554,6 +570,8 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   await act('click', 'webCancel');
   await waitStatus('中止しました');
   await pacedMark('input', 1).waitFor({ state: 'detached' });
+  // The full pacing interval must pass without the queued next operation starting.
+  await c.waitForTimeout(1600);
   assert.equal(await c.locator('#case').inputValue(), 'PACE-1');
   assert.equal(await c.locator('#attempt').inputValue(), '');
 
@@ -582,6 +600,9 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   assert.match((await act()).result, /要確認/);
   assert.deepEqual(sendFixture.accepted().slice(acceptedBeforePacing), ['PACE-1']);
   await act('configure', { webMark: '' });
+  // Starting from row 1 again must still skip the row with an unconfirmed result.
+  await act('click', 'webRowNext');
+  await act('click', 'webRowPrev');
   await startPacedRun('最後まで実行', 'normal');
   await waitStatus('最後の行まで終わりました');
   assert.deepEqual(sendFixture.accepted().slice(acceptedBeforePacing), ['PACE-1', 'PACE-2']);
