@@ -744,9 +744,21 @@
     const own = target.type === 'radio' ? aimed.option : el; // The one to press.
     return usable(own, 'input') && reveal(isPressed(target.type) ? faceOf(own) : own) ? { el: own, found, aimed } : { why: 'blocked' };
   }
-  // A paced click must still point to the same element and destination when it is issued.
-  const clickPlace = el => JSON.stringify([el.href, el.target, el.getAttribute('formaction'), el.getAttribute('formtarget'),
-    el.form?.action, el.form?.method, el.form?.target]);
+  // Compare the resolved navigation/submit attributes, including any per-button overrides.
+  function clickDestination(el) {
+    const baseTarget = document.querySelector('base[target]')?.target;
+    if (el.tagName === 'A') return JSON.stringify([el.href, el.target || baseTarget]);
+    const { form } = el;
+    if (el.type !== 'submit' || !form) return null;
+    return JSON.stringify([
+      el.hasAttribute('formaction') ? el.formAction : form.action,
+      el.hasAttribute('formmethod') ? el.formMethod : form.method,
+      el.hasAttribute('formenctype') ? el.formEnctype : form.enctype,
+      (el.hasAttribute('formtarget') ? el.formTarget : form.target) || baseTarget,
+      el.formNoValidate || form.noValidate, el.name, el.value,
+    ]);
+  }
+  const sameClick = (shown, el) => shown.el === el && shown.form === el.form && shown.destination === clickDestination(el);
   async function pace(s, m) {
     s.job = m.id;
     s.pacedClick = null;
@@ -763,7 +775,7 @@
     };
     const el = locate();
     if (!el || !intact(s) || ![500, 1500].includes(m.delay)) return answer(s, m, 'stuck', { why: 'changed' });
-    const destination = isClick ? clickPlace(el) : null;
+    const shown = isClick ? { el, href, form: el.form, destination: clickDestination(el), mark: target.mark } : null;
     const face = !isClick && isPressed(target.type) ? faceOf(el) ?? el : el;
     if (isClick) reveal(face);
     renderMarks(s, { el, mark: target.mark, role: target.role, faces: [face] });
@@ -771,8 +783,8 @@
     if (s !== live || s.job !== m.id) return;
     clearMarks(s);
     if (location.href !== href) return answer(s, m, 'stuck', { why: 'page-changed' });
-    if (locate() !== el || !intact(s) || (isClick && clickPlace(el) !== destination)) return answer(s, m, 'stuck', { why: 'changed' });
-    if (isClick) s.pacedClick = { el, href, destination, mark: target.mark };
+    if (locate() !== el || !intact(s) || (shown && !sameClick(shown, el))) return answer(s, m, 'stuck', { why: 'changed' });
+    if (shown) s.pacedClick = shown;
     answer(s, m, 'paced');
   }
   // Operates the page once. "notyet" is the only answer that says nothing was done.
@@ -796,7 +808,7 @@
       const shown = s.pacedClick;
       s.pacedClick = null;
       if (shown && shown.href !== location.href) return answer(s, m, 'notyet', { why: 'page-changed' });
-      if (!shown || why || shown.el !== el || shown.mark !== target.mark || shown.destination !== clickPlace(el))
+      if (!shown || why || shown.mark !== target.mark || !sameClick(shown, el))
         return answer(s, m, 'notyet', { why: 'changed' });
     }
     if (why) return answer(s, m, 'notyet');

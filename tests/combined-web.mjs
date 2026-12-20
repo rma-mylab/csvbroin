@@ -575,14 +575,17 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   assert.equal(await c.locator('#case').inputValue(), 'PACE-1');
   assert.equal(await c.locator('#attempt').inputValue(), '');
 
-  await preparePacedForm();
-  await startPacedRun();
-  await pacedMark('click', 3).waitFor();
-  await c.evaluate(() => {
-    const button = document.getElementById('submit');
-    button.replaceWith(button.cloneNode(true));
-  });
-  await waitStatus('操作対象が変わりました');
+  for (const change of ['replace', 'submit-method']) {
+    await preparePacedForm();
+    await startPacedRun();
+    await pacedMark('click', 3).waitFor();
+    await c.evaluate(change => {
+      const button = document.getElementById('submit');
+      if (change === 'replace') button.replaceWith(button.cloneNode(true));
+      else button.formMethod = 'get';
+    }, change);
+    await waitStatus('操作対象が変わりました');
+  }
 
   await preparePacedForm();
   await startPacedRun();
