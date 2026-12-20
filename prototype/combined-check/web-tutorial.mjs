@@ -19,7 +19,7 @@ export function guideFor(f) {
   // While something is under way, whatever the part of the tutorial is.
   const part = !f.results ? 3 : f.results.pending || f.halted ? 5 : 6;
   const trying = part === 3 ? '1行だけ試す' : '残りの行を実行する';
-  if (f.stage === 'ready') return say(part, trying, '「実行する内容」で、入れる欄と値を確かめます。よければ「開始」を押します。', { mark: 'webStart' });
+  if (f.stage === 'ready') return say(part, trying, '入れる欄と値を確かめます。操作を目で追うには、実行速度を「普通」か「遅い」にして「開始」を押します。', { mark: 'webStart' });
   if (f.stage === 'next') return say(part, trying, '1行終わりました。続けるときは「次の行へ」を押します。', { mark: 'webNext' });
   if (['preflight', 'applying', 'stopping', 'resetting', 'returning'].includes(f.stage))
     return say(part, trying, f.stage === 'applying' ? '実行しています。やめるときは「中止」を押します。' : '確かめています。');

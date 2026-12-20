@@ -31,6 +31,7 @@ const reasons = Object.freeze({
   missing: '対象が見つかりません',
   many: '対象が複数あり、1つに決められません',
   changed: '対象の種類かボタンの文字が、選んだときと違います',
+  'pace-changed': '間を置いている間に操作対象が変わりました',
   'page-changed': '確認したページが変わりました。対象を確かめてから実行してください',
   'choice-changed': 'プルダウンの選択肢が確認したときと変わりました',
   blocked: '対象が表示されていないか、操作できません',
@@ -620,7 +621,8 @@ function state() {
   $('webMark').disabled = $('webMarkSeconds').disabled = Boolean(s && stage !== 'mapping');
   showWait(s);
   $('webAgainText').textContent = settled ? '成功・実行済み・要確認の行（'+settled+'件）も実行する' : '';
-  $('webOptions').hidden = ['webPauseRow', 'webBlankRow', 'webOnwardRow', 'webAgainRow'].every(id => $(id).hidden);
+  $('webSpeedRow').hidden = stage !== 'ready';
+  $('webOptions').hidden = stage !== 'ready';
   // After a run the result is at the top, while the screen may still be where the confirmation was.
   if (['applying', 'stopping'].includes(shownStage) && !['applying', 'stopping', 'next'].includes(stage)) $('webTop').scrollIntoView?.({ block: 'start' });
   showReturn(s);
@@ -878,6 +880,8 @@ function progress(s, { step, waiting, left }) {
   if (op) waitFor(s,op,{ step, waiting, left });
   if (step===0) return say(at+'最初の対象のあるページを確かめています。'+(waiting==='missing' ? '' : waits[waiting] ?? ''));
   if (!op) return;
+  if (waiting==='pace-input' || waiting==='pace-click') return sayOnce(at+stepName(step)+'／'+s.plan.length+'：'+
+    (waiting==='pace-input' ? '入力・選択を反映しました。' : 'まもなくクリックします。'));
   if (op.kind==='wait' && ['text','seconds'].includes(waiting))
     return sayOnce(at+stepName(step)+'／'+s.plan.length+'（待機）：'+waitText(op)+'、待っています。');
   sayOnce(at+stepName(step)+'／'+s.plan.length+'（'+kindWords[op.kind]+'）：'+(waits[waiting] ?? '実行しています。'));
@@ -993,6 +997,7 @@ function review(steps, mode='one', force=null){
   catch { return refuse('データ行と列を確認してください。'); }
   const back=s.home==='button' ? returnEntry(s) : null;
   $('webAgain').checked=$('webOnward').checked=$('webBlank').checked=false;
+  $('webSpeed').value='fast';
   reviewNotice=''; pickFeedback=null; preflightProblem=null;
   Object.assign(s,{result:null,homeFailed:false,mode:inputs.length?mode:'one',force,bad:new Map(),away:false,sum:{success:0,done:0,skipped:0,review:0,reshaped:0},mark:bareText($('webMark').value) ? $('webMark').value.trim() : '',markSeconds:markSeconds(),worded:new Map(),shown:false,onward:false,streak:0,reviews:[],entries:back?[...updated,back]:updated,advanced:inputs.length!==steps.length,generation:scenarioTableView()?.generation,
     plan:steps.map(step=>{
@@ -1164,7 +1169,7 @@ window.csvbroinComboWorkflow=Object.freeze({
 function startRow(s, position) {
   const row=s.rows[position-1];
   if (!row) return;
-  if (s.stage==='ready') Object.assign(s,{pause:$('webPause').checked,onward:s.mode==='all' && $('webOnward').checked});
+  if (s.stage==='ready') Object.assign(s,{pause:$('webPause').checked,onward:s.mode==='all' && $('webOnward').checked,speed:$('webSpeed').value});
   s.position=position;
   s.wait=null;
   s.stage='applying';
@@ -1174,7 +1179,7 @@ function startRow(s, position) {
   state();
   // The worker may pass over this row if it ends on the way, unless it is the last of three or of all.
   const onward=s.onward && s.streak<maxReviews-1 && nextPlace(s,position+1)>0;
-  post(s,{action:'fill',position,...(onward?{onward}:{}),...(keepBlank()?{keepBlank:true}:{})});
+  post(s,{action:'fill',position,...(s.speed==='normal'||s.speed==='slow'?{speed:s.speed}:{}),...(onward?{onward}:{}),...(keepBlank()?{keepBlank:true}:{})});
 }
 $('webStart').onclick = () => {
   if (live?.stage!=='ready') return;

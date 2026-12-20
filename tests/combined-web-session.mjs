@@ -182,8 +182,9 @@ async function ready(w, command = plan, tab = 1) {
 async function go(kit, stop = () => false) {
   for (let i = 0; i < 40; i++) {
     const asked = kit.page().sent.at(-1);
-    if (!['ready', 'act', 'watch', 'home'].includes(asked?.action) || stop(asked)) return asked;
-    await kit.answer(asked.action === 'home' ? { kind: 'ready', at: 'first' } : asked.action === 'act' ? { kind: 'done', reshaped: 0 } : { kind: 'ready' });
+    if (!['ready', 'act', 'watch', 'home', 'pace'].includes(asked?.action) || stop(asked)) return asked;
+    await kit.answer(asked.action === 'home' ? { kind: 'ready', at: 'first' } : asked.action === 'act' ? { kind: 'done', reshaped: 0 } :
+      asked.action === 'pace' ? { kind: 'paced' } : { kind: 'ready' });
     if (kit.page().sent.at(-1) === asked) return asked;
   }
 }
@@ -220,11 +221,12 @@ test('an acknowledged click is never sent again when navigation interrupts the f
   }
 });
 
-test('navigation before click acknowledgement leaves the row for review and sends nothing more', async () => {
-  for (const onward of [false, true]) {
+test('navigation before click acknowledgement leaves the row for review, also after a paced click', async () => {
+  for (const [onward, speed] of [[false, undefined], [true, undefined], [false, 'normal'], [true, 'slow']]) {
     const w = world(), kit = await ready(w);
-    await kit.panel.say({ ...start, ...(onward ? { onward } : {}) });
-    await go(kit, at('go'));
+    await kit.panel.say({ ...start, ...(onward ? { onward } : {}), ...(speed ? { speed } : {}) });
+    const click = await go(kit, at('go'));
+    assert.equal(click.paced, speed ? true : undefined);
     await w.move('https://a.invalid/reloaded');
     assert.deepEqual(kit.last(), { kind: onward ? 'review' : 'stopped', code: 'unknown', position: 1, step: 2, done: 1, touched: true, unsure: true });
     assert.deepEqual(acts(w), ['first=x', 'go']);

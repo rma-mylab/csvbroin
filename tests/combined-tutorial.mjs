@@ -40,6 +40,7 @@ export async function verifyCombinedTutorial({ context, viewer, origin, csv, unt
       }
       if (op === 'press') marked[0].click();
       if (op === 'click') $(value).click();
+      if (op === 'speed') $('webSpeed').value = value;
       if (op === 'csv') {
         const files = new side.DataTransfer();
         files.items.add(new side.File([value], 'tutorial-data.csv', { type: 'text/csv' }));
@@ -52,13 +53,36 @@ export async function verifyCombinedTutorial({ context, viewer, origin, csv, unt
         // On screen: in the guide or the bar, or between them.
         seen: !box || Boolean(marked[0].closest('#webGuide, #webBar')) || (box.top >= guide.bottom - 1 && box.bottom <= bar + 1),
         grant: $('webGrant').getClientRects().length, saved: $('webSaved').getClientRects().length, note: $('webGuideNote').getClientRects().length,
-        status: $('webStatus').textContent, total: $('webTotal').textContent, errors: side.csvbroinErrors,
+        status: $('webStatus').textContent, total: $('webTotal').textContent, speed: $('webSpeed').value,
+        speeds: [...$('webSpeed').options].map(option => option.text), errors: side.csvbroinErrors,
         kept: Object.keys(side.localStorage).filter(key => key.startsWith('csvbroin.web-plan.')).length };
     }, { url: panelUrl, op, value });
     const first = await until(async () => { const now = await panel(); return now?.shown && now.marked.length && now; }, 'the guide did not appear');
     assert.deepEqual([first.at, first.marked, first.grant, first.saved, first.note], ['練習 1／6', ['CSVを読み込む'], 0, 0, 1]);
     assert.match(first.badge, /ここ/);
     const kept = first.kept, way = [];
+    await page.evaluate(() => {
+      window.speedRuns = [];
+      const current = () => window.speedRuns.at(-1);
+      const record = event => current()?.events.push([event.target.id, performance.now()]);
+      document.getElementById('practice').addEventListener('input', record, true);
+      document.getElementById('practice').addEventListener('click', event => {
+        if (event.target.id === 'practice-send') record(event);
+      }, true);
+      new MutationObserver(changes => {
+        for (const change of changes) for (const node of change.addedNodes) {
+          const role = node.getAttribute?.('data-csvbroin-active');
+          if (role) current()?.marks.push(role);
+        }
+      }).observe(document.documentElement, { childList: true });
+    });
+    const captureSpeed = async label => {
+      for (const [role, mark, subject] of [['input', 3, '区分の選択後'], ['click', 4, '登録ボタンを押す前']]) {
+        await page.locator(`[data-csvbroin-active="${role}"] [data-mark="${mark}"]`).waitFor({ timeout: 15000 });
+        const shot = await page.screenshot();
+        shots.push({ name: `${label}／${subject}`, width: 900, data: shot.toString('base64') });
+      }
+    };
     const drawn = name => look({ view: viewer, panelUrl: () => panelUrl, context, origin, shots }, name);
     await drawn('T1-tutorial-start');
     for (let turn = 0; ; turn++) {
@@ -88,7 +112,14 @@ export async function verifyCombinedTutorial({ context, viewer, origin, csv, unt
         const shot = await page.screenshot({ fullPage: true });
         shots.push({ name: 'the practice page', width: 900, data: shot.toString('base64') });
       }
-      if (now.marked[0] === 'CSVを読み込む') await panel('csv', csv);
+      if (now.marked[0] === '開始') {
+        const speed = key.startsWith('3') ? 'normal' : way.includes('5／6 次の行から続ける') ? 'fast' : 'slow';
+        assert.deepEqual([now.speed, now.speeds], ['fast', ['早い', '普通', '遅い']]);
+        await panel('speed', speed);
+        await page.evaluate(speed => window.speedRuns.push({ speed, events: [], marks: [] }), speed);
+        await panel('press');
+        if (process.env.CSVBROIN_SHOTS && speed !== 'fast') await captureSpeed(speed === 'normal' ? '普通' : '遅い');
+      } else if (now.marked[0] === 'CSVを読み込む') await panel('csv', csv);
       else if (now.marked.length) await panel('press');
       else {
         // A real click at the place on the page, once the panel waits for it.
@@ -102,6 +133,17 @@ export async function verifyCombinedTutorial({ context, viewer, origin, csv, unt
       '3／6 1行だけ試す', '3／6 開始', '4／6 次へ', '5／6 最後まで実行', '5／6 開始', '5／6 次の行から続ける', '5／6 開始', '6／6 結果をCSVで保存', '6／6 練習はおわりです']);
     assert.deepEqual(await received(page), ['1|架空一郎|3|新規', '2|架空二郎|10|継続', '3|架空四郎|1|新規', '4|架空五郎|25|継続'], 'each row once, and the refused one never');
     assert.deepEqual(await received(other), []);
+    const runs = await page.evaluate(() => window.speedRuns);
+    assert.deepEqual(runs.map(run => run.speed), ['normal', 'slow', 'fast']);
+    for (const [run, minimum] of runs.map((run, i) => [run, [450, 1450, 0][i]])) {
+      assert.deepEqual(run.events.slice(0, 4).map(([id]) => id), ['practice-name', 'practice-count', 'practice-kind', 'practice-send']);
+      const gaps = run.events.slice(1, 4).map(([, time], i) => Math.round(time - run.events[i][1]));
+      if (minimum) {
+        assert.deepEqual(run.marks.slice(0, 4), ['input', 'input', 'input', 'click']);
+        assert(gaps[0] >= minimum && gaps[1] >= minimum && gaps[2] >= minimum * 2, `${run.speed}: ${gaps}`);
+      } else assert.deepEqual(run.marks, [], 'fast adds no paced mark or interval');
+      console.log(`COMBO_WEB_SPEED_PASS: ${run.speed}, gaps ${gaps.join('/')}ms, ${run.events.filter(([id]) => id === 'practice-send').length} clicked rows`);
+    }
     const end = await panel();
     assert.equal(end.total, '全体：実行済み（未確認）4・要確認1');
     assert.equal(end.kept, kept, 'the steps of the practice are not saved');

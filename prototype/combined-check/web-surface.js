@@ -229,11 +229,11 @@
     try { s.markHost?.remove(); } catch {}
     s.markHost = null;
   }
-  function renderMarks(s) {
+  function renderMarks(s, active) {
     clearMarks(s);
-    if (s !== live || s.marksOff) return;
+    if (s !== live || (s.marksOff && !active)) return;
     const groups = new Map();
-    for (const { el, mark, faces } of s.drawn) {
+    for (const { el, mark, faces } of active ? [active] : s.drawn) {
       const former = groups.get(faces[0]);
       groups.set(faces[0], { faces: former?.faces.length > faces.length ? former.faces : faces,
         numbers: [...(former?.numbers ?? []), mark].sort((a, b) => a - b) });
@@ -241,6 +241,7 @@
     if (!groups.size) return;
     const host = document.createElement('div');
     host.setAttribute('data-csvbroin-marks', '');
+    if (active) host.setAttribute('data-csvbroin-active', active.role);
     for (const [name, value] of [['position', 'fixed'], ['inset', '0'], ['pointer-events', 'none'], ['z-index', '2147483646'],
       ['display', 'block'], ['visibility', 'visible'], ['opacity', '1'], ['margin', '0'], ['padding', '0'], ['border', '0'],
       ['background', 'none'], ['transform', 'none'], ['overflow', 'visible']]) host.style.setProperty(name, value, 'important');
@@ -248,12 +249,13 @@
     const items = [...groups.values()].map(({ faces, numbers }) => {
       const box = document.createElement('div'), badge = document.createElement('span');
       Object.assign(box.style, { position: 'fixed', display: 'none', pointerEvents: 'none', boxSizing: 'border-box',
-        border: '2px dashed #0b6777', margin: '0', padding: '0' });
+        border: active ? '3px solid #0b6777' : '2px dashed #0b6777', margin: '0', padding: '0',
+        ...(active ? { boxShadow: '0 0 0 2px white' } : {}) });
       Object.assign(badge.style, { position: 'absolute', left: '-2px', top: '-22px', pointerEvents: 'none', font: 'bold 13px/18px sans-serif',
         color: '#fff', background: '#0b6777', padding: '0 6px', borderRadius: '4px', whiteSpace: 'nowrap' });
       badge.textContent = '印' + numbers.join('・');
       box.dataset.mark = numbers.join(',');
-      box.append(badge);
+      if (!active) box.append(badge);
       root.append(box);
       return { faces, box, rect: '' };
     });
@@ -271,7 +273,7 @@
         Object.assign(item.box.style, { display: 'block', left: r.left + 'px', top: r.top + 'px',
           width: r.width + 'px', height: r.height + 'px' });
         // Keep the badge on screen when the element starts at the top edge.
-        item.box.firstChild.style.top = r.top < 24 ? '2px' : '-22px';
+        if (item.box.firstChild) item.box.firstChild.style.top = r.top < 24 ? '2px' : '-22px';
       }
       s.markFrame = requestAnimationFrame(place);
     };
@@ -402,6 +404,7 @@
   // Back to the settings: after a run, a stop, or a check that is dropped.
   function reset(s) {
     s.job = s.choice = s.row = null;
+    s.pacedClick = null;
     s.commit?.done(false);
     s.commit = null;
     s.marksOff = false;
@@ -571,7 +574,7 @@
     await hop();
     await new Promise(resolve => setTimeout(resolve, ms));
   }
-  // The page is about to be operated: no mark may remain, and none is drawn until the end.
+  // Hide the setup marks while a run is working, including between rows.
   function operate(s, m) {
     if (s.row !== m.row) {
       s.row = m.row;
@@ -741,6 +744,37 @@
     const own = target.type === 'radio' ? aimed.option : el; // The one to press.
     return usable(own, 'input') && reveal(isPressed(target.type) ? faceOf(own) : own) ? { el: own, found, aimed } : { why: 'blocked' };
   }
+  // A paced click must still point to the same element and destination when it is issued.
+  const clickPlace = el => JSON.stringify([el.href, el.target, el.getAttribute('formaction'), el.getAttribute('formtarget'),
+    el.form?.action, el.form?.method, el.form?.target]);
+  async function pace(s, m) {
+    s.job = m.id;
+    s.pacedClick = null;
+    const { target } = m, isClick = target.role === 'click', href = location.href;
+    const locate = () => {
+      if (isClick) {
+        const found = resolve(target);
+        return found.why ? null : found.el;
+      }
+      const entry = s.written.get(target.mark);
+      if (!entry) return null;
+      const found = again(target, entry.el);
+      return target.type === 'radio' ? found.options?.find(option => option.checked) : found.el;
+    };
+    const el = locate();
+    if (!el || !intact(s) || ![500, 1500].includes(m.delay)) return answer(s, m, 'stuck', { why: 'changed' });
+    const destination = isClick ? clickPlace(el) : null;
+    const face = !isClick && isPressed(target.type) ? faceOf(el) ?? el : el;
+    if (isClick) reveal(face);
+    renderMarks(s, { el, mark: target.mark, role: target.role, faces: [face] });
+    await rest(m.delay);
+    if (s !== live || s.job !== m.id) return;
+    clearMarks(s);
+    if (location.href !== href) return answer(s, m, 'stuck', { why: 'page-changed' });
+    if (locate() !== el || !intact(s) || (isClick && clickPlace(el) !== destination)) return answer(s, m, 'stuck', { why: 'changed' });
+    if (isClick) s.pacedClick = { el, href, destination, mark: target.mark };
+    answer(s, m, 'paced');
+  }
   // Operates the page once. "notyet" is the only answer that says nothing was done.
   async function act(s, m) {
     s.job = m.id;
@@ -758,9 +792,17 @@
     await rest();
     if (s !== live || s.job !== m.id) return;
     const { target } = m, { type } = target, { el, why, found, aimed } = hindrance(m);
+    if (m.paced) {
+      const shown = s.pacedClick;
+      s.pacedClick = null;
+      if (shown && shown.href !== location.href) return answer(s, m, 'notyet', { why: 'page-changed' });
+      if (!shown || why || shown.el !== el || shown.mark !== target.mark || shown.destination !== clickPlace(el))
+        return answer(s, m, 'notyet', { why: 'changed' });
+    }
     if (why) return answer(s, m, 'notyet');
     if (!intact(s)) return answer(s, m, 'reverted');
-    const mark = m.mark ? followMark(s, m, markLines(m.mark), false) : null;
+    const lines = m.mark ? markLines(m.mark) : null;
+    const mark = lines ? followMark(s, m, lines, false) : null;
     // What the page does at once with the old message is no answer to what was sent.
     const arm = async () => {
       if (!mark) return;
@@ -784,7 +826,8 @@
       s.written.clear();
       try {
         el.click(); // Returns only after the user answered a dialog of the page.
-        answer(s, m, 'clicked');
+        // On navigation the next document needs the baseline from after the preview, just before the click.
+        answer(s, m, 'clicked', m.paced && lines ? { lines } : undefined);
         await arm();
         await rest(50);
         if (leaving) await rest(500); // So that the next step is not done on the old page.
@@ -826,7 +869,7 @@
     // The worker keeps one session per tab. A newer connection replaces one it gave up.
     if (live) dispose(live);
     const s = { port, life: new AbortController(), targets: [], unnamed: new Set(), drawn: [], told: null, choice: null, hold: 0,
-      marksOff: false, job: null, row: null, written: new Map(), reshaped: new Set(), mark: null, timer: 0 };
+      marksOff: false, job: null, row: null, written: new Map(), reshaped: new Set(), mark: null, pacedClick: null, timer: 0 };
     live = s;
     port.onDisconnect.addListener(() => { void chrome.runtime.lastError; dispose(s); });
     // Only another document ends this one. A change of the URL inside it does not.
@@ -847,6 +890,7 @@
           case 'cancel-pick': s.choice = null; return releasePick(s);
           case 'check': return check(s, m);
           case 'choices': return choicesNow(s, m);
+          case 'pace': operate(s, m); return void pace(s, m).catch(failed);
           case 'ready': operate(s, m); return void wait(s, m, 100, () => {
             const { why, final } = hindrance(m);
             return why ? { why, final } : m.mark ? { lines: markLines(m.mark) } : {};
