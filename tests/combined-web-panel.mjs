@@ -1899,6 +1899,24 @@ test('sharing a column found by number keeps one saved source and warns until st
   assert.deepEqual(columns(again), [[1, '追加見出し'], [1, '追加見出し']]);
   again.reply({ kind: 'filled', position: 1, changed: 0 });
 });
+test('moving a guessed column cannot merge it with a source left unassigned', async () => {
+  const { storage } = await build();
+  const [{ key, used, plan }] = kept(storage);
+  for (const step of plan.steps.slice(0, 2)) step.header = '共通';
+  storage.setItem(key, JSON.stringify({ used, plan }));
+  const ui = await open(undefined, { storage, url: site + '/entry', table: false });
+  ui.load([['一', '二'], ['A', 'B']]);
+  const replacement = [['二', '三'], ['B', 'C']];
+  ui.load(replacement);
+  ui.answer('Keep');
+  const choices = panel => panel.list().slice(0, 2).map(x => x.split(' ← ')[1]);
+  assert.deepEqual(choices(ui), ['列を選択', 'A列：二']);
+  assert.deepEqual(kept(storage)[0].plan.steps.slice(0, 2).map(x => [x.column, x.header]), [[null, '共通'], [1, '共通']]);
+  const reopened = await open(undefined, { storage: memoryOf(storage), url: site + '/entry', table: false });
+  reopened.load(replacement);
+  assert.deepEqual(choices(reopened), choices(ui));
+  assert.equal(reopened.button(reopened.runName()).disabled, true);
+});
 test('other sites, a list that is begun, and steps that were put away are left alone', async () => {
   const { storage } = await build();
   const other = await open(undefined, { storage, url: 'https://other.invalid/' });

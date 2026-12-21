@@ -548,6 +548,13 @@ export async function verifyCombinedSharedColumns(scope) {
     await until(async () => (await act()).data.includes('表を作成'), 'the shared-column CSV did not load');
     await act('back');
   };
+  const keepOnTable = async seed => {
+    await act('csv', seed);
+    await until(async () => Boolean((await act()).ask), 'keeping the assignments was not offered');
+    await act('click', 'webReplaceKeep');
+    await until(async () => (await act()).data.includes('表を作成'), 'the replacement CSV did not load');
+    await act('back');
+  };
   const importSaved = async file => {
     await savedAct(scope, 'import', file);
     await until(async () => (await savedAct(scope, 'state')).note.includes('1件の手順を読み込みました。'), 'saved JSON was not read');
@@ -662,11 +669,7 @@ export async function verifyCombinedSharedColumns(scope) {
   await importSaved(fallbackFile);
   await checkFallback();
   const swapped = '追加見出し,品名\nSAMPLE-B,SAMPLE-A\n';
-  await act('csv', swapped);
-  await until(async () => Boolean((await act()).ask), 'keeping the shared assignments was not offered');
-  await act('click', 'webReplaceKeep');
-  await until(async () => (await act()).data.includes('表を作成'), 'the reordered CSV did not load');
-  await act('back');
+  await keepOnTable(swapped);
   await checkFallback(1);
   await reopenSaved(swapped);
   await checkFallback(1);
@@ -695,6 +698,24 @@ export async function verifyCombinedSharedColumns(scope) {
   await importSaved(jsonOf(legacyUnassigned));
   await assertUnassigned();
   console.log('COMBO_WEB_LEGACY_UNASSIGNED_PASS: old storage and JSON leave same-header steps unassigned, with their targets retained');
+
+  await seedSaved({ ...plan, name: '同じ見出しの別々の列',
+    steps: plan.steps.map((step, index) => ({ ...step, column: index + 1, header: '共通' })) });
+  await reopenSaved('一,二\nSAMPLE-A,SAMPLE-B\n');
+  const conflicting = '二,三\nSAMPLE-B,SAMPLE-C\n';
+  await keepOnTable(conflicting);
+  const assertDistinct = async () => {
+    await assertSaved(['note', 'item'], [null, 1]);
+    assert.match((await act()).workflowReason, /CSVの列が未選択の手順：1。/);
+  };
+  await assertDistinct();
+  const distinctFile = (await savedAct(scope, 'export')).text;
+  await reopenSaved(conflicting);
+  await assertDistinct();
+  await savedAct(scope, 'press', '削除');
+  await importSaved(distinctFile);
+  await assertDistinct();
+  console.log('COMBO_WEB_FALLBACK_COLLISION_PASS: carrying one of two same-header sources never assigns the other source after restore');
 }
 
 export async function verifyCombinedSaved(scope) {

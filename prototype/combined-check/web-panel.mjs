@@ -182,15 +182,29 @@ const tableShape=table=>({ width:table.columns.length, names:table.header ? tabl
 function planNow() {
   const table=scenarioTableView(), names=table?.header ? table.rows[0].values : null;
   const target=id=>own.clues.get(id) ?? null;
-  return makePlan({ name:own.name, origin:own.origin, path:own.path, steps:listedSteps.map(step=>{
+  const assigned=new Set(), unassigned=[];
+  const steps=listedSteps.map(step=>{
     if (step.kind==='wait') return { kind:'wait', mode:step.mode, text:step.text, seconds:step.seconds };
     if (step.kind!=='fill') return { kind:step.kind, target:target(step.id) };
     const at=table ? table.columns.indexOf(step.columnId) : -1;
     // A header that did not agree is not taken over before the user has seen the values.
     if (at>=0 && own.guessed.get(step.id)!==step.columnId) own.columns.set(step.id,{ column:at+1, header:names ? names[at] : null });
     else if (step.columnId===undefined) own.columns.delete(step.id);
-    return { kind:'fill', column:null, header:null, ...own.columns.get(step.id), target:target(step.id) };
-  }), success:{ text:$('webMark').value, seconds:markSeconds() },
+    const saved={ kind:'fill', column:null, header:null, ...own.columns.get(step.id), target:target(step.id) };
+    if (saved.column!==null) {
+      const source=JSON.stringify([saved.column,saved.header]);
+      if (at>=0) assigned.add(source);
+      else unassigned.push({ id:step.id, source, saved });
+    }
+    return saved;
+  });
+  // A column that was carried to a former position cannot claim the step
+  // that lost its assignment there. Keep its header as a hint for future CSVs.
+  for (const {id,source,saved} of unassigned) if (assigned.has(source)) {
+    saved.column=null;
+    own.columns.set(id,{ column:null, header:saved.header });
+  }
+  return makePlan({ name:own.name, origin:own.origin, path:own.path, steps, success:{ text:$('webMark').value, seconds:markSeconds() },
   home:own.home==='button' ? target(returnId) && { how:'button', target:target(returnId) } : own.home && { how:own.home } });
 }
 // Saved with every change, once a target was chosen: before that the site is not known.
