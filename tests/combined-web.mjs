@@ -146,6 +146,7 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
       values: el('webRowValues').textContent, ask: el('webReplace')?.open ? el('webReplaceText').textContent : '',
       pickStatus: el('webPane').querySelector('[data-workflow-pick-status]')?.textContent ?? '',
       problem: el('webPane').querySelector('.workflow-problem')?.textContent ?? '',
+      workflowReason: el('webPane').querySelector('[data-workflow-next-status]')?.textContent ?? '',
       count: [...el('webPane').querySelectorAll('button[data-workflow-selected]')].filter(node => /印[0-9]/.test(node.textContent)).length,
       list: [...el('webPane').querySelectorAll('[data-workflow-selected]')].map(node => node.textContent),
       // Settings that are really on screen.

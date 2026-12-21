@@ -91,6 +91,8 @@ test('columns are matched by name, then by number, and what only the number tell
   assert.deepEqual(at(matchColumns(of([1, 'A'], [2, 'B'], [2, 'B']), table('A', 'X'))), ['0', '?1', '?1']);
   assert.deepEqual(at(matchColumns(of([1, 'A'], [2, 'A'], [1, 'A']), table('X', 'Y', 'A'))), ['?0', '?1', '?0'],
     'different saved columns with the same header stay distinct');
+  assert.deepEqual(at(matchColumns(of([2, 'A'], [4, 'C'], [null, 'B'], [null, 'B']), table('X', 'A', 'B', 'C'))),
+    ['1', '3', null, null], 'old unassigned steps offering the same header remain ambiguous');
 });
 test('the storage keeps each list for itself, the last used first, and survives what it cannot read', () => {
   const storage = memory(), store = createPlanStore(storage), { plan } = acceptPlan(whole());

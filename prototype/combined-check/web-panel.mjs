@@ -1111,9 +1111,20 @@ function edit() {
 }
 // The list reports every edit. A target stays with its step until it is deleted.
 function syncSteps(steps) {
-  for (const step of steps) {
-    if (own.guessed.has(step.id) && listedSteps.find(x=>x.id===step.id)?.columnId!==step.columnId)
-      own.guessed.delete(step.id);
+  const former=new Map(listedSteps.map(({id,columnId})=>[id,columnId]));
+  const guesses=new Map();
+  // Joining a column found by number also joins its saved source and warning.
+  for (const {id,columnId} of steps) {
+    if (columnId!==undefined && former.get(id)===columnId && own.guessed.get(id)===columnId)
+      guesses.set(columnId,own.columns.get(id));
+  }
+  for (const {id,kind,columnId} of steps) {
+    if (kind!=='fill' || former.get(id)===columnId) continue;
+    const source=guesses.get(columnId);
+    if (source) {
+      own.columns.set(id,source);
+      own.guessed.set(id,columnId);
+    } else own.guessed.delete(id);
   }
   listedSteps=steps; preflightProblem=null; reviewNotice=''; pickFeedback=null;
   if (live && ['binding','selecting','mapping'].includes(live.stage)) {
@@ -1147,7 +1158,12 @@ function carryOver(former, map, install) {
   const unset=[];
   listedSteps=listedSteps.map((step,i)=>{
     if (step.kind!=='fill') return step;
-    if (moved.has(step.columnId)) { ++count; return {...step,columnId:moved.get(step.columnId)}; }
+    if (moved.has(step.columnId)) {
+      const columnId=moved.get(step.columnId);
+      if (own.guessed.get(step.id)===step.columnId) own.guessed.set(step.id,columnId);
+      ++count;
+      return {...step,columnId};
+    }
     if (!columns.includes(step.columnId)) unset.push(i+1);
     return step;
   });

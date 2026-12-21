@@ -1865,6 +1865,29 @@ test('a column found only by its number is told before the run, and becomes the 
   few.answer('Keep');
   assert.deepEqual(few.list().map(x => x.split(' ← ')[1]), ['A列：品名', 'B列：地区', undefined]);
 });
+test('sharing a column found by number keeps one saved source and warns until start', async () => {
+  const { storage } = await build();
+  const csv = [['品名', '追加見出し'], ['P', 'Q']];
+  const reopen = async source => {
+    const ui = await open(undefined, { storage: memoryOf(source), url: site + '/entry', table: false });
+    ui.load(csv);
+    return ui;
+  };
+  const ui = await reopen(storage);
+  ui.select(0);
+  ui.column(1);
+  const columns = panel => kept(panel.storage)[0].plan.steps.slice(0, 2).map(({ column, header }) => [column, header]);
+  assert.deepEqual(columns(ui), [[2, '地区'], [2, '地区']], 'the explicit share joins the saved source without accepting the fallback');
+  const reloaded = await reopen(ui.storage);
+  reloaded.load([['品名', '追加見出し'], ['R', 'S']]);
+  review(reloaded);
+  assert.deepEqual(reloaded.prepared(), ['saved-a=S', 'saved-b=S', 'click:saved-go']);
+  assert.match(sheet(reloaded), /列の番号で合わせました：手順1、2。/);
+  assert.deepEqual(columns(reloaded), [[2, '地区'], [2, '地区']]);
+  reloaded.$('webStart').onclick();
+  assert.deepEqual(columns(reloaded), [[2, '追加見出し'], [2, '追加見出し']]);
+  reloaded.reply({ kind: 'filled', position: 1, changed: 0 });
+});
 test('other sites, a list that is begun, and steps that were put away are left alone', async () => {
   const { storage } = await build();
   const other = await open(undefined, { storage, url: 'https://other.invalid/' });

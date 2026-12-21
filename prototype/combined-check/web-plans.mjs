@@ -106,16 +106,16 @@ export function samePlan(a, b) {
 // number. names: the headers, or null. taken: places that are not free. Returns { at, sure }
 // or null for each; not sure: only the number agrees.
 export function matchColumns(wanted, { width, names }, taken = []) {
-  // Resolve each saved source column once. Distinct sources still compete for a
-  // destination so a name match cannot silently merge two formerly different columns.
+  // Resolve an explicitly saved source once. A step with no saved column number
+  // still counts separately when checking whether its header is unique.
   const bySource = new Map(), sources = [];
   const indices = wanted.map(item => {
-    const key = JSON.stringify([item.column, item.header]);
-    if (!bySource.has(key)) {
-      bySource.set(key, sources.length);
-      sources.push(item);
-    }
-    return bySource.get(key);
+    const key = item.column > 0 ? JSON.stringify([item.column, item.header]) : null;
+    if (key !== null && bySource.has(key)) return bySource.get(key);
+    const index = sources.length;
+    sources.push(item);
+    if (key !== null) bySource.set(key, index);
+    return index;
   });
   const used = new Set(taken), found = sources.map(() => null);
   const only = (list, name) => list.indexOf(name) === list.lastIndexOf(name);

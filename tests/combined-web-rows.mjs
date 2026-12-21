@@ -540,14 +540,24 @@ export async function verifyCombinedSharedColumns(scope) {
   const { act, choose, reopen, until, view, site } = scope, { prepare, says } = tools(scope);
   const csv = '品名,メモ,担当,共通\nSAMPLE-A,SAMPLE-B,SAMPLE-C,SAMPLE-D\n';
   let page = await reopen(csv);
-  const reopenSaved = async () => {
+  const reopenSaved = async (seed = csv) => {
     // Opening a saved plan locks the data button until target lookup completes.
     page = await reopen(null, true);
     await says('対象はすべて見つかりました');
-    await act('csv', csv);
+    await act('csv', seed);
     await until(async () => (await act()).data.includes('表を作成'), 'the shared-column CSV did not load');
     await act('back');
   };
+  const importSaved = async file => {
+    await savedAct(scope, 'import', file);
+    await until(async () => (await savedAct(scope, 'state')).note.includes('1件の手順を読み込みました。'), 'saved JSON was not read');
+    await savedAct(scope, 'press', 'この手順に切り替える');
+    await says('対象はすべて見つかりました');
+  };
+  const seedSaved = plan => view.evaluate(plan => {
+    localStorage.clear();
+    localStorage.setItem('csvbroin.web-plan.legacy', JSON.stringify({ used: 1, plan }));
+  }, plan);
   const pick = (index, selector, count, kind = 'fill') => choose(page, { index, kind }, selector, count);
   for (const [index, id] of ['item', 'note', 'owner', 'copy'].entries()) await pick(index, '#' + id, index + 1);
   await act('column', { index: 1, column: 'D' });
@@ -592,10 +602,7 @@ export async function verifyCombinedSharedColumns(scope) {
   await says('中止しました');
 
   await savedAct(scope, 'press', '削除');
-  await savedAct(scope, 'import', file);
-  await until(async () => (await savedAct(scope, 'state')).note.includes('1件の手順を読み込みました。'), 'shared-column JSON was not read');
-  await savedAct(scope, 'press', 'この手順に切り替える');
-  await says('対象はすべて見つかりました');
+  await importSaved(file);
   await assertSaved(ids, [1, 4, undefined, 3, 4]);
   checkSharedPreview(await prepare('1行だけ試す'));
   await act('click', 'webCancel');
@@ -622,17 +629,12 @@ export async function verifyCombinedSharedColumns(scope) {
       target: { role: 'input', type: 'textarea', id: 'note', name: '', label: 0 } },
     { kind: 'fill', column: 1, header: '品名', target: { role: 'input', type: 'text', id: 'item', name: '', label: 0 } }],
     success: null, home: null };
-  await view.evaluate(plan => {
-    localStorage.clear();
-    localStorage.setItem('csvbroin.web-plan.legacy', JSON.stringify({ used: 1, plan }));
-  }, plan);
+  await seedSaved(plan);
   await reopenSaved();
   await assertSaved(['note', 'item'], [2, 1]);
   await savedAct(scope, 'press', '削除');
-  await savedAct(scope, 'import', JSON.stringify({ format: 'csvbroin-web-plans', version: 1, plans: [plan] }));
-  await until(async () => (await savedAct(scope, 'state')).note.includes('1件の手順を読み込みました。'), 'legacy JSON was not read');
-  await savedAct(scope, 'press', 'この手順に切り替える');
-  await says('対象はすべて見つかりました');
+  const jsonOf = plan => JSON.stringify({ format: 'csvbroin-web-plans', version: 1, plans: [plan] });
+  await importSaved(jsonOf(plan));
   await assertSaved(['note', 'item'], [2, 1]);
   const legacy = await prepare('1行だけ試す');
   assert.match(legacy, /「メモ」 ← SAMPLE-B[\s\S]*「品名」 ← SAMPLE-A/);
@@ -640,6 +642,50 @@ export async function verifyCombinedSharedColumns(scope) {
   await says('指定した各行を転記');
   assert.deepEqual(await inputs(), ['note', 'item']);
   console.log('COMBO_WEB_SHARED_COLUMNS_PASS: insert in place, shared preview and writes, independent edit and deletion, save and JSON, missing and ambiguous targets, legacy storage and JSON');
+
+  const renamed = '品名,追加見出し\nSAMPLE-A,SAMPLE-B\n';
+  await reopenSaved(renamed);
+  await act('column', { index: 1, column: 'B' });
+  const checkFallback = async () => {
+    const shown = await prepare('1行だけ試す');
+    assert.match(shown, /「メモ」 ← SAMPLE-B[\s\S]*「品名」 ← SAMPLE-B/);
+    assert.match(shown, /列の番号で合わせました：手順1、2。/);
+    assert.deepEqual((await savedPlans(scope))[0].steps.map(({column,header})=>[column,header]), [[2, 'メモ'], [2, 'メモ']]);
+    await act('click', 'webCancel');
+    await says('中止しました');
+  };
+  await checkFallback();
+  const fallbackFile = (await savedAct(scope, 'export')).text;
+  await reopenSaved(renamed);
+  await checkFallback();
+  await savedAct(scope, 'press', '削除');
+  await importSaved(fallbackFile);
+  await checkFallback();
+  await reopenSaved('品名,追加見出し,メモ\nSAMPLE-A,SAMPLE-B,SAMPLE-MEMO\n');
+  assert.match(await prepare('1行だけ試す'), /「メモ」 ← SAMPLE-MEMO[\s\S]*「品名」 ← SAMPLE-MEMO/);
+  await act('click', 'webCancel');
+  await says('中止しました');
+  console.log('COMBO_WEB_SHARED_SAVED_FALLBACK_PASS: saved plan and JSON keep the shared source and show both fallback warnings until confirmed');
+
+  const legacyUnassigned = { ...plan, name: '従来の未割り当て', steps: [
+    { ...plan.steps[0], column: 2, header: 'A' }, { ...plan.steps[1], column: 4, header: 'C' },
+    ...['owner', 'copy'].map(id => ({ ...plan.steps[1], column: null, header: 'B', target: { ...plan.steps[1].target, id } })),
+  ] };
+  const assertUnassigned = async () => {
+    await assertSaved(['note', 'item', 'owner', 'copy'], [2, 4, null, null]);
+    const state = await act();
+    assert.match(state.workflowReason, /CSVの列が未選択の手順：3、4。/);
+    assert.equal(state.count, 4);
+    assert.equal(state.start, false);
+    assert.deepEqual(await inputs(), []);
+  };
+  await seedSaved(legacyUnassigned);
+  await reopenSaved('X,A,B,C\nSAMPLE-X,SAMPLE-A,SAMPLE-B,SAMPLE-C\n');
+  await assertUnassigned();
+  await savedAct(scope, 'press', '削除');
+  await importSaved(jsonOf(legacyUnassigned));
+  await assertUnassigned();
+  console.log('COMBO_WEB_LEGACY_UNASSIGNED_PASS: old storage and JSON leave same-header steps unassigned, with their targets retained');
 }
 
 export async function verifyCombinedSaved(scope) {
