@@ -92,24 +92,25 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     window.addEventListener(eventName, () => {
       const saved = Object.getOwnPropertyDescriptor(window, 'confirm');
       if (typeof saved?.value !== 'function' || !saved.writable) return;
-      let dismissed = false;
       const scope = new AbortController();
       function observed(...args) {
+        if (scope.signal.aborted) return Reflect.apply(saved.value, this, args);
         window.dispatchEvent(new Event(eventName + ':opening'));
         const answer = Reflect.apply(saved.value, this, args);
-        dismissed ||= answer === false;
+        if (answer === false) window.dispatchEvent(new Event(eventName + ':dismissed'));
         return answer;
       }
       const restore = () => {
         scope.abort();
-        if (window.confirm === observed) Object.defineProperty(window, 'confirm', saved);
+        const current = Object.getOwnPropertyDescriptor(window, 'confirm');
+        if (current?.value === observed && (current.writable || current.configurable))
+          Object.defineProperty(window, 'confirm', { value: saved.value });
       };
       Object.defineProperty(window, 'confirm', { ...saved, value: observed });
       const timer = setTimeout(restore, 0);
-      window.addEventListener(eventName + ':end', event => {
+      window.addEventListener(eventName + ':end', () => {
         clearTimeout(timer);
         restore();
-        if (dismissed) event.preventDefault();
       }, { once: true, signal: scope.signal });
     }, { signal: life.signal });
     return true;

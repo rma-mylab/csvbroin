@@ -897,15 +897,20 @@
       try {
         let dismissed = false;
         const opening = () => answer(s, m, 'confirm-wait');
+        const cancelled = () => { dismissed = true; };
         const event = s.confirmEvent;
-        if (event) window.addEventListener(event + ':opening', opening);
+        if (event) {
+          window.addEventListener(event + ':opening', opening);
+          window.addEventListener(event + ':dismissed', cancelled);
+        }
         try {
           if (event) window.dispatchEvent(new Event(event));
           el.click();
         } finally {
           if (event) {
             window.removeEventListener(event + ':opening', opening);
-            dismissed = !window.dispatchEvent(new Event(event + ':end', { cancelable: true }));
+            window.removeEventListener(event + ':dismissed', cancelled);
+            window.dispatchEvent(new Event(event + ':end'));
           }
         }
         if (dismissed) return answer(s, m, 'confirm-dismissed');

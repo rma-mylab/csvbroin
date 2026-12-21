@@ -684,7 +684,9 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
         assert.equal(await c.locator('#attempt').inputValue(), 'CHECK-1');
         assert.deepEqual(received(), [first]);
       } else {
-        await waitStatus('Chrome の確認でキャンセルされました');
+        await waitStatus('Chrome の確認でキャンセルされました').catch(async error => {
+          throw Error(error.message + ' / ' + (await act()).status);
+        });
         assert.deepEqual(received(), []);
         assert.equal(await c.locator('#attempt').inputValue(), '', 'no later step after dismissing confirm');
         assert.match((await act()).result, /要確認1/);
