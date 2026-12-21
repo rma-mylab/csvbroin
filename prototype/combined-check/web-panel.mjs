@@ -789,7 +789,7 @@ function read(s, message) {
     if (typeof message.path === 'string') {
       own.path = message.path;
       // A path alone cannot recover the original address if it had a query or fragment.
-      s.reopenPath=message.canReopen===true ? message.path : undefined;
+      s.reopenPath=message.canReopen===false ? undefined : message.path;
     }
     s.overwrite = Number.isSafeInteger(message.overwrite) ? message.overwrite : 0;
     s.later = message.later ?? []; s.blocked = message.blocked ?? [];

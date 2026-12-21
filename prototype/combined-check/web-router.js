@@ -355,7 +355,8 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     s.position = 1;
     s.plan = { steps: plan.steps, rows, home, away, mark, markSeconds, choices, page, url, begun: false };
     const path = url === practicePage.href ? practicePage.pathname : new URL(url).pathname;
-    tell(s, { kind: 'checked', ...(away ? {} : { path, canReopen: pageAddress(s.origin, path) === url }), overwrite: count(found.overwrite, 30), ...(found.holds ? { holds: places(found.holds) } : {}), later: places(found.later), blocked: places(found.blocked),
+    tell(s, { kind: 'checked', ...(away ? {} : { path, ...(pageAddress(s.origin, path) === url ? {} : { canReopen: false }) }),
+      overwrite: count(found.overwrite, 30), ...(found.holds ? { holds: places(found.holds) } : {}), later: places(found.later), blocked: places(found.blocked),
       ...(bad.length ? { bad } : {}), ...(worded.length ? { worded } : {}), ...(found.placed ? { placed: places(found.placed) } : {}), ...(away ? { away } : {}), ...(found.shown === true ? { shown: true } : {}) });
   }
   // Another document is shown than the one that was typed into. What was typed since the last
