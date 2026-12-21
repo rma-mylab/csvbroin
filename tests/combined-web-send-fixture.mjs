@@ -114,7 +114,8 @@ const wizard = {
     box.setAttribute('role', 'dialog');
     box.id = 'confirmation';
     box.setAttribute('aria-label', '確認');
-    box.innerHTML = '<p>' + (other ? '削除しますか？' : '架空処理完了') + '</p>';
+    box.innerHTML = '<p><a href="#" aria-hidden="true" style="display:contents">' +
+      (other ? '削除しますか？' : '架空処理完了') + '</a></p>';
     for (let i = 0; i < (twin ? 2 : 1); i++) {
       const button = document.createElement('button');
       button.type = 'button';

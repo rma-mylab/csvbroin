@@ -89,7 +89,7 @@
       .find(el => el.closest(dialogs) === dialog);
     const title = named || dialog.getAttribute('aria-label') || plainText(heading).join('');
     // A site can show different messages with the same title in one dialog element.
-    const body = shownText(dialog, dialog.childNodes, el => isUnsaid(el) || el.tagName === 'A' || el.matches(dialogs), String);
+    const body = shownText(dialog, dialog.childNodes, dialogTextRules);
     const fold = text => text.replace(/\s+/g, ' ').trim();
     return wordsNumber(JSON.stringify([dialog.tagName === 'DIALOG' ? 'dialog' : dialog.getAttribute('role'), dialog.id, fold(title), fold(body)]));
   }
@@ -642,20 +642,36 @@
   }
   // ---- Text on the page ----
   const unread = ['INPUT', 'SELECT', 'TEXTAREA', 'OPTION', 'DATALIST', 'SCRIPT', 'STYLE', 'TEMPLATE', 'NOSCRIPT'];
+  const skipWaitText = el => unread.includes(el.tagName.toUpperCase()) || el.isContentEditable;
+  const waitTextRules = {
+    skip: skipWaitText,
+    clean: bareText,
+    shown: el => el.checkVisibility({ opacityProperty: true, visibilityProperty: true, checkOpacity: true, checkVisibilityCSS: true }),
+  };
+  const dialogTextRules = {
+    skip: el => skipWaitText(el) || el.tagName === 'BUTTON' || el.matches(dialogs),
+    clean: String,
+    shown(el) {
+      // aria-hidden can leave text visually readable, and display:contents has no box of its own.
+      if (getComputedStyle(el).visibility !== 'visible') return false;
+      let box = el;
+      while (box && getComputedStyle(box).display === 'contents') box = box.parentElement;
+      return box?.checkVisibility({ opacityProperty: true, checkOpacity: true });
+    },
+  };
   // What is shown of these nodes of one parent, white space aside. Never what a field holds.
   // Text of separate blocks (two cells, two paragraphs) comes on separate lines.
-  const skipWaitText = el => unread.includes(el.tagName.toUpperCase()) || el.isContentEditable;
-  function shownText(parent, nodes, skip = skipWaitText, clean = bareText) {
+  function shownText(parent, nodes, rules = waitTextRules) {
     let all = '';
     for (const child of nodes) {
       if (child.nodeType === 3) {
-        const part = clean(child.data);
-        if (part && parent.checkVisibility({ opacityProperty: true, visibilityProperty: true, checkOpacity: true, checkVisibilityCSS: true })) all += part;
-      } else if (child.nodeType === 1 && !skip(child)) {
+        const part = rules.clean(child.data);
+        if (part && rules.shown(parent)) all += part;
+      } else if (child.nodeType === 1 && !rules.skip(child)) {
         const { display } = getComputedStyle(child);
         if (display === 'none') continue;
         const block = child.tagName !== 'BR' && !['inline', 'contents'].includes(display);
-        const inner = shownText(child, child.childNodes, skip, clean);
+        const inner = shownText(child, child.childNodes, rules);
         all += block ? '\n' + inner + '\n' : inner;
       }
     }

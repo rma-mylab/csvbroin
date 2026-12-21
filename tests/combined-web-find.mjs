@@ -76,6 +76,25 @@ test('an OK selected in a completion dialog waits for that dialog and never clic
     assert.deepEqual(page.find('button').map(button => button.clicks), [0, 0]);
   }
 
+  for (const [tag, attr] of [['a', 'href="#"'], ['span', 'aria-hidden="true"']]) {
+    const message = text => dialog('<' + tag + ' ' + attr + '>' + text + '</' + tag + '>', ok);
+    page.show(ok + message('処理完了'));
+    assert.equal(page.choose(1, page.find('button')[1], 'click').kind, 'mapped');
+    page.show(ok + message('削除しますか？'));
+    assert.equal(await page.step(1), 'missing');
+    assert.deepEqual(page.find('button').map(button => button.clicks), [0, 0]);
+
+    page.show(ok + message('処理完了'));
+    assert.equal((await page.ask('ready', 1)).kind, 'ready');
+    page.find(tag)[0].textContent = '削除しますか？';
+    const { kind, why } = await page.ask('act', 1);
+    assert.deepEqual([kind, why], ['notyet', 'changed']);
+    assert.deepEqual(page.find('button').map(button => button.clicks), [0, 0]);
+  }
+
+  page.show(ok + complete());
+  assert.equal(page.choose(1, page.find('button')[1], 'click').kind, 'mapped');
+
   for (const ambiguous of [complete(ok + ok), complete() + complete()]) {
     page.show(ok + ambiguous);
     assert.equal(await page.step(1), 'many');
