@@ -262,7 +262,7 @@ function openPlan({ id, plan }) {
     say('保存した手順「'+own.name+'」を開きました。対象を選んでください。');
     return state();
   }
-  const s=live=connection({ entries, home:own.home, opened:true });
+  const s=live=connection({ entries, home:own.home, reopenPath:plan.path, opened:true });
   say('保存した手順「'+own.name+'」を開きました。対象を探しています。');
   state();
   connect(s,{ action:'restore', origin:own.origin, path:own.path, targets });

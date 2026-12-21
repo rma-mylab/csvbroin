@@ -2078,6 +2078,26 @@ test('the way back is saved and used again; a page that cannot be reached keeps 
   assert.equal(kept(lost.storage)[0].plan.steps.filter(x => x.target).length, 3);
 });
 
+test('recovering a saved run started from a result page keeps its original way back', async t => {
+  const { storage } = await build();
+  const [{ key, plan }] = kept(storage);
+  storage.setItem(key, JSON.stringify({ plan:{...plan,home:{how:'open'}} }));
+  const ui = await open(letters(2), { storage, url:site+'/result' });
+  assert.equal(ui.page.sent[0].path, '/entry');
+  ui.reply({ kind:'place', at:'page', missing:[1,2,3] });
+  t.mock.timers.enable({ apis:['setTimeout'] });
+  checkAll(ui,{away:true});
+  ui.$('webStart').onclick();
+  ui.$('webCancel').onclick();
+  t.mock.timers.tick(5000);
+  ui.press('次の行から続ける');
+  assert.deepEqual(ui.page.sent.filter(x=>x.action==='restore').map(x=>x.path), ['/entry','/entry']);
+  assert.deepEqual(ui.page.sent.findLast(x=>x.action==='workflow').home, { how:'open' });
+  ui.reply({ kind:'checked', overwrite:0, away:true });
+  assert.match(sheet(ui), /2行目/);
+  assert.equal(counts(ui), '要確認1・未実行1');
+});
+
 // ---- The tutorial (#72) ----
 test('sizes are taken over in the next frame, never while they are reported', async () => {
   const watched = [], frames = [], set = [];
