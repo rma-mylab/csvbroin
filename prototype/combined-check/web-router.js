@@ -752,8 +752,13 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
             m.position >= s.position && m.position <= s.plan.rows.length) { // Rows may be passed over, never repeated.
           await runRow(s, m.position, { onward: m.onward === true, keepBlank: m.keepBlank === true, speed: m.speed });
         } else if (m?.action === 'halt') {
-          // May cross the end of the row. Then there is nothing left to stop.
           if (s.stage === 'running') stopped(s, 'cancel');
+          else if (s.stage === 'ready') {
+            // A row result may already be on its way to the panel. Drop the
+            // plan after that result and acknowledge the stop on the same port.
+            settings(s);
+            tell(s, { kind: 'reset' });
+          }
         } else finish(s, 'context');
       } catch (err) {
         finish(s, stopCode(err));

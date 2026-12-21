@@ -556,11 +556,30 @@ test('a stop between two rows leaves the rest alone, and the next run goes on th
   done(ui);
   ui.$('webCancel').onclick(); // Crosses the end of row 2.
   done(ui);
+  ui.reply({ kind: 'reset' });
   assert.deepEqual(fills(ui), [1, 2]);
   assert.match(ui.status(), /中止しました。残りの行は入力していません。実行済み（未確認）2件。/);
   assert.equal(ui.table().at, 2);
-  checkAll(ui);
+  assert.equal(ui.button('この行をやり直す'), undefined);
+  ui.press('次の行から続ける');
+  ui.reply({ kind: 'checked', overwrite: 0 });
   assert.match(sheet(ui), /実行する行：2件（3行目から）/);
+});
+
+test('a missing halt acknowledgement unlocks the panel and keeps the row for review', async t => {
+  const ui = await inputAndSend(letters(2));
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  checkAll(ui);
+  ui.$('webStart').onclick();
+  ui.$('webCancel').onclick();
+  assert.match(ui.status(), /中止しています/);
+  t.mock.timers.tick(5000);
+  assert.match(ui.status(), /実行中だった行は「要確認」/);
+  assert.equal(ui.page.closed, true);
+  assert.equal(ui.$('webRowNext').disabled, false);
+  assert.equal(counts(ui), '要確認1・未実行1');
+  done(ui); // A late result from the former connection changes nothing.
+  assert.equal(counts(ui), '要確認1・未実行1');
 });
 
 test('pausing after each row waits for a press; a stop there keeps what was done', async () => {
@@ -1205,7 +1224,8 @@ test('a stop that crosses the end of the row lets the finished row count', async
   ui.$('webCancel').onclick();
   assert.equal(ui.page.sent.filter(x => x.action === 'halt').length, 1);
   ui.reply({ kind: 'filled', position: 1, changed: 0 });
-  assert.match(ui.$('webStatus').textContent, /クリックまで実行しました/);
+  ui.reply({ kind: 'reset' });
+  assert.match(ui.$('webStatus').textContent, /中止しました。.*実行済み（未確認）1件/);
   review(ui);
 });
 
@@ -1454,6 +1474,7 @@ test('a stop, the end of the table and a page without the first target end the r
   const stopped = await begin(3);
   stopped.$('webCancel').onclick(); // Crosses the end of the row.
   look(stopped);
+  stopped.reply({ kind: 'reset' });
   assert.deepEqual(fills(stopped), [1]);
   assert.match(stopped.status(), /中止しました。残りの行は入力していません。要確認1件。/);
   const away = await begin(3);
