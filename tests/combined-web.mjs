@@ -89,7 +89,8 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
         .find(x=>x.getAttribute('aria-label').endsWith('：'+name));
       field('待機の種類').value=value.mode;
       field('待機の種類').dispatchEvent(new panel.Event('change'));
-      for (const [name,text] of [['待つ文字',value.text],['待つ秒数',value.seconds]]) if (text!==undefined) {
+      const secondsLabel=value.mode==='seconds' ? '待つ秒数' : '最大（秒）';
+      for (const [name,text] of [['待つ文字',value.text],[secondsLabel,value.seconds]]) if (text!==undefined) {
         field(name).value=String(text);
         field(name).dispatchEvent(new panel.Event('input',{bubbles:true}));
       }
