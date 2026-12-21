@@ -43,6 +43,7 @@ const reasons = Object.freeze({
   mark: '目印の文字が出ませんでした',
   stale: '目印の文字は前から出ていたため、この行で出たものか見分けられません',
   reload: 'ページが読み込み直され、入力した値が残っていません',
+  'confirm-dismissed': 'Chrome の確認でキャンセルされました',
   unknown: '入力の途中で応答が途切れました',
   context: 'タブ・パネル・接続が変わりました',
   cancel: '中止しました',
@@ -57,6 +58,7 @@ const waits = Object.freeze({
   stale: '目印の文字が新しく出るのを待っています。',
   reload: 'ページが読み込み直されたため、入力した値が残っているか確かめています。',
   load: 'ページの読み込みを待っています。',
+  confirm: 'Chrome の確認への応答を待っています。対象ページで OK またはキャンセルを選んでください。中止するときは、確認画面でもキャンセルしてください。',
   page: 'ページの応答を待っています。確認の画面が出ていれば、答えてください。',
 });
 // Found by the check before the run. Nothing was written and every target is still set.

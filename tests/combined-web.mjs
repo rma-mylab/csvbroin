@@ -650,7 +650,7 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   assert.deepEqual(sendFixture.accepted().slice(acceptedBeforePacing), ['PACE-1', 'PACE-2']);
   console.log('COMBO_WEB_SPEED_STOP_PASS: cancelled input, replaced click target, changed document, and a row with an unconfirmed result was not sent again');
 
-  for (const condition of ['wait', 'between', 'confirm']) {
+  for (const condition of ['wait', 'between', 'confirm', 'confirm-ok', 'confirm-dismiss']) {
     const from = sendFixture.accepted().length;
     const first = 'STOP-' + condition + '-1', second = 'STOP-' + condition + '-2';
     const received = () => sendFixture.accepted().slice(from);
@@ -658,20 +658,51 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
     await choose(c, { index: 0, kind: 'fill', column: 'A' }, '#case', 1);
     if (condition === 'wait') await act('wait', { mode: 'appear', text: '実行を続ける合図', seconds: 15 });
     await choose(c, { index: condition === 'wait' ? 2 : 1, kind: 'click' }, '#submit', 2);
-    if (condition === 'confirm') await choose(c, { index: 2, kind: 'fill', column: 'B' }, '#attempt', 3);
+    if (condition.startsWith('confirm')) await choose(c, { index: 2, kind: 'fill', column: 'B' }, '#attempt', 3);
     await c.evaluate(condition => {
       const field = document.getElementById('case');
-      if (condition === 'confirm') document.getElementById('submit').onclick = () =>
+      if (condition.startsWith('confirm')) document.getElementById('submit').onclick = () =>
         !field.value.endsWith('-1') || confirm('架空登録を送信しますか');
       if (condition === 'between') document.querySelector('form').addEventListener('submit', () => { field.hidden = true; }, { once:true });
     }, condition);
 
-    const dialog = condition === 'confirm' ? c.waitForEvent('dialog') : null;
+    const dialog = condition.startsWith('confirm') ? c.waitForEvent('dialog') : null;
+    if (condition === 'confirm-ok' || condition === 'confirm-dismiss') {
+      await startPacedRun('1行だけ試す', 'fast');
+      const prompt = await dialog;
+      try {
+        assert.equal(prompt.type(), 'confirm');
+        assert.equal(prompt.message(), '架空登録を送信しますか');
+        await waitStatus('Chrome の確認への応答を待っています');
+        assert.deepEqual(received(), []);
+      } finally {
+        if (condition === 'confirm-ok') await prompt.accept();
+        else await prompt.dismiss();
+      }
+      if (condition === 'confirm-ok') {
+        await waitStatus('次の行へ進みました');
+        assert.equal(await c.locator('#attempt').inputValue(), 'CHECK-1');
+        assert.deepEqual(received(), [first]);
+      } else {
+        await waitStatus('Chrome の確認でキャンセルされました').catch(async error => {
+          throw Error(error.message + ' / ' + (await act()).status);
+        });
+        assert.deepEqual(received(), []);
+        assert.equal(await c.locator('#attempt').inputValue(), '', 'no later step after dismissing confirm');
+        assert.match((await act()).result, /要確認1/);
+        await startPacedRun('次の行から続ける', 'fast');
+        await waitStatus('最後の行まで終わりました');
+        assert.deepEqual(received(), [second]);
+      }
+      console.log('COMBO_WEB_CONFIRM_PASS: ' + condition + ', received ' + received().length);
+      continue;
+    }
     await startPacedRun('最後まで実行', 'fast');
     if (dialog) {
       const prompt = await dialog;
       try {
         assert.equal(prompt.type(), 'confirm');
+        await waitStatus('Chrome の確認への応答を待っています');
         await act('click', 'webCancel');
         await waitStatus('中止しました');
         assert.match((await act()).result, /要確認/);
