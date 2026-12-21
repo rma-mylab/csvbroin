@@ -187,21 +187,22 @@ function planNow() {
     if (step.kind==='wait') return { kind:'wait', mode:step.mode, text:step.text, seconds:step.seconds };
     if (step.kind!=='fill') return { kind:step.kind, target:target(step.id) };
     const at=table ? table.columns.indexOf(step.columnId) : -1;
-    // A header that did not agree is not taken over before the user has seen the values.
-    if (at>=0 && own.guessed.get(step.id)!==step.columnId) own.columns.set(step.id,{ column:at+1, header:names ? names[at] : null });
-    else if (step.columnId===undefined) own.columns.delete(step.id);
+    const former=own.columns.get(step.id);
+    if (at>=0) {
+      // The position can move while the original heading is still awaiting confirmation.
+      const header=(own.guessed.get(step.id)===step.columnId ? former?.header : names?.[at]) ?? null;
+      own.columns.set(step.id,{ column:at+1, header });
+      assigned.add(at+1);
+    } else if (step.columnId===undefined) own.columns.delete(step.id);
     const saved={ kind:'fill', column:null, header:null, ...own.columns.get(step.id), target:target(step.id) };
-    if (saved.column!==null) {
-      const source=JSON.stringify([saved.column,saved.header]);
-      if (at>=0) assigned.add(source);
-      else unassigned.push({ id:step.id, source, saved });
-    }
+    if (table && at<0 && step.columnId!==undefined && former) unassigned.push({ id:step.id, pending:step.columnId>pendingFrom, saved });
     return saved;
   });
-  // A column that was carried to a former position cannot claim the step
-  // that lost its assignment there. Keep its header as a hint for future CSVs.
-  for (const {id,source,saved} of unassigned) if (assigned.has(source)) {
+  // With a table loaded, an obsolete column ID is unassigned. A pending
+  // saved step may keep its position only if no active step uses it.
+  for (const {id,pending,saved} of unassigned) if (!pending || assigned.has(saved.column)) {
     saved.column=null;
+    if (names?.includes(saved.header)) saved.header=null;
     own.columns.set(id,{ column:null, header:saved.header });
   }
   return makePlan({ name:own.name, origin:own.origin, path:own.path, steps, success:{ text:$('webMark').value, seconds:markSeconds() },
@@ -209,6 +210,7 @@ function planNow() {
 }
 // Saved with every change, once a target was chosen: before that the site is not known.
 function keepPlan() {
+  if (replacing) return; // The old steps have yet to be matched to the new table.
   if (!listedSteps.length) {
     // Nothing is left on screen. What was saved last stays, and is not opened again by itself.
     if (own.id) { own=blankPlan(); declined=true; }
@@ -1174,11 +1176,7 @@ function carryOver(former, map, install) {
     if (step.kind!=='fill') return step;
     if (moved.has(step.columnId)) {
       const columnId=moved.get(step.columnId);
-      if (own.guessed.get(step.id)===step.columnId) {
-        own.guessed.set(step.id,columnId);
-        // Keep the previous header, but remember where the user carried this column.
-        own.columns.set(step.id,{...own.columns.get(step.id),column:columns.indexOf(columnId)+1});
-      }
+      if (own.guessed.get(step.id)===step.columnId) own.guessed.set(step.id,columnId);
       ++count;
       return {...step,columnId};
     }

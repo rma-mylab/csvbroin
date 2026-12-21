@@ -1900,22 +1900,42 @@ test('sharing a column found by number keeps one saved source and warns until st
   again.reply({ kind: 'filled', position: 1, changed: 0 });
 });
 test('moving a guessed column cannot merge it with a source left unassigned', async () => {
+  for (const names of [['共通', '共通'], ['品名', '地区']]) {
+    const { storage } = await build();
+    const [{ key, used, plan }] = kept(storage);
+    plan.steps.slice(0, 2).forEach((step, i) => { step.header = names[i]; });
+    storage.setItem(key, JSON.stringify({ used, plan }));
+    const ui = await open(undefined, { storage, url: site + '/entry', table: false });
+    ui.load([['一', '二'], ['A', 'B']]);
+    const replacement = [['二', '三'], ['B', 'C']];
+    ui.load(replacement);
+    ui.answer('Keep');
+    const choices = panel => panel.list().slice(0, 2).map(x => x.split(' ← ')[1]);
+    assert.deepEqual(choices(ui), ['列を選択', 'A列：二']);
+    assert.deepEqual(kept(storage)[0].plan.steps.slice(0, 2).map(x => [x.column, x.header]), [[null, names[0]], [1, names[1]]]);
+    const reopened = await open(undefined, { storage: memoryOf(storage), url: site + '/entry', table: false });
+    reopened.load(replacement);
+    assert.deepEqual(choices(reopened), choices(ui));
+    assert.equal(reopened.button(reopened.runName()).disabled, true);
+  }
+});
+test('editing out a preceding column updates the saved position without accepting a guess', async () => {
   const { storage } = await build();
-  const [{ key, used, plan }] = kept(storage);
-  for (const step of plan.steps.slice(0, 2)) step.header = '共通';
-  storage.setItem(key, JSON.stringify({ used, plan }));
   const ui = await open(undefined, { storage, url: site + '/entry', table: false });
-  ui.load([['一', '二'], ['A', 'B']]);
-  const replacement = [['二', '三'], ['B', 'C']];
-  ui.load(replacement);
-  ui.answer('Keep');
-  const choices = panel => panel.list().slice(0, 2).map(x => x.split(' ← ')[1]);
-  assert.deepEqual(choices(ui), ['列を選択', 'A列：二']);
-  assert.deepEqual(kept(storage)[0].plan.steps.slice(0, 2).map(x => [x.column, x.header]), [[null, '共通'], [1, '共通']]);
+  ui.load([['一', '二', '三'], ['ONE', 'TWO', 'THREE']]);
+  ui.select(0);
+  ui.column(1);
+  // The data editor keeps the IDs of surviving columns.
+  const table = ui.table();
+  for (const row of [table.columns, table.names, table.list[0].values]) row.splice(0, 1);
+  globalThis.csvbroinTestChanged();
+  assert.deepEqual(kept(storage)[0].plan.steps.slice(0, 2).map(x => [x.column, x.header]), [[1, '地区'], [1, '地区']]);
   const reopened = await open(undefined, { storage: memoryOf(storage), url: site + '/entry', table: false });
-  reopened.load(replacement);
-  assert.deepEqual(choices(reopened), choices(ui));
-  assert.equal(reopened.button(reopened.runName()).disabled, true);
+  reopened.load([['二', '三'], ['TWO', 'THREE']]);
+  review(reopened);
+  assert.deepEqual(reopened.prepared(), ['saved-a=TWO', 'saved-b=TWO', 'click:saved-go']);
+  assert.match(sheet(reopened), /列の番号で合わせました：手順1、2。/);
+  reopened.$('webCancel').onclick();
 });
 test('other sites, a list that is begun, and steps that were put away are left alone', async () => {
   const { storage } = await build();

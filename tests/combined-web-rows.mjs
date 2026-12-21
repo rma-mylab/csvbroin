@@ -699,23 +699,25 @@ export async function verifyCombinedSharedColumns(scope) {
   await assertUnassigned();
   console.log('COMBO_WEB_LEGACY_UNASSIGNED_PASS: old storage and JSON leave same-header steps unassigned, with their targets retained');
 
-  await seedSaved({ ...plan, name: '同じ見出しの別々の列',
-    steps: plan.steps.map((step, index) => ({ ...step, column: index + 1, header: '共通' })) });
-  await reopenSaved('一,二\nSAMPLE-A,SAMPLE-B\n');
-  const conflicting = '二,三\nSAMPLE-B,SAMPLE-C\n';
-  await keepOnTable(conflicting);
-  const assertDistinct = async () => {
-    await assertSaved(['note', 'item'], [null, 1]);
-    assert.match((await act()).workflowReason, /CSVの列が未選択の手順：1。/);
-  };
-  await assertDistinct();
-  const distinctFile = (await savedAct(scope, 'export')).text;
-  await reopenSaved(conflicting);
-  await assertDistinct();
-  await savedAct(scope, 'press', '削除');
-  await importSaved(distinctFile);
-  await assertDistinct();
-  console.log('COMBO_WEB_FALLBACK_COLLISION_PASS: carrying one of two same-header sources never assigns the other source after restore');
+  for (const headers of [['共通', '共通'], ['旧メモ', '旧品名']]) {
+    await seedSaved({ ...plan, name: '別々の列',
+      steps: plan.steps.map((step, index) => ({ ...step, column: index + 1, header: headers[index] })) });
+    await reopenSaved('一,二\nSAMPLE-A,SAMPLE-B\n');
+    const conflicting = '二,三\nSAMPLE-B,SAMPLE-C\n';
+    await keepOnTable(conflicting);
+    const assertDistinct = async () => {
+      await assertSaved(['note', 'item'], [null, 1]);
+      assert.match((await act()).workflowReason, /CSVの列が未選択の手順：1。/);
+    };
+    await assertDistinct();
+    const distinctFile = (await savedAct(scope, 'export')).text;
+    await reopenSaved(conflicting);
+    await assertDistinct();
+    await savedAct(scope, 'press', '削除');
+    await importSaved(distinctFile);
+    await assertDistinct();
+  }
+  console.log('COMBO_WEB_FALLBACK_COLLISION_PASS: carrying a guessed column cannot restore a displaced step to that position');
 }
 
 export async function verifyCombinedSaved(scope) {
