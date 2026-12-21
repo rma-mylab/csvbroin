@@ -1160,7 +1160,11 @@ function carryOver(former, map, install) {
     if (step.kind!=='fill') return step;
     if (moved.has(step.columnId)) {
       const columnId=moved.get(step.columnId);
-      if (own.guessed.get(step.id)===step.columnId) own.guessed.set(step.id,columnId);
+      if (own.guessed.get(step.id)===step.columnId) {
+        own.guessed.set(step.id,columnId);
+        // Keep the previous header, but remember where the user carried this column.
+        own.columns.set(step.id,{...own.columns.get(step.id),column:columns.indexOf(columnId)+1});
+      }
       ++count;
       return {...step,columnId};
     }

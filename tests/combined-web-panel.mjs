@@ -1884,9 +1884,20 @@ test('sharing a column found by number keeps one saved source and warns until st
   assert.deepEqual(reloaded.prepared(), ['saved-a=S', 'saved-b=S', 'click:saved-go']);
   assert.match(sheet(reloaded), /列の番号で合わせました：手順1、2。/);
   assert.deepEqual(columns(reloaded), [[2, '地区'], [2, '地区']]);
-  reloaded.$('webStart').onclick();
-  assert.deepEqual(columns(reloaded), [[2, '追加見出し'], [2, '追加見出し']]);
-  reloaded.reply({ kind: 'filled', position: 1, changed: 0 });
+  reloaded.$('webCancel').onclick();
+
+  const reordered = [['追加見出し', '品名'], ['S', 'R']];
+  reloaded.load(reordered);
+  reloaded.answer('Keep');
+  assert.deepEqual(columns(reloaded), [[1, '地区'], [1, '地区']], 'carrying the selected column to another position preserves its new position and old heading');
+  const again = await open(undefined, { storage: memoryOf(reloaded.storage), url: site + '/entry', table: false });
+  again.load(reordered);
+  review(again);
+  assert.deepEqual(again.prepared(), ['saved-a=S', 'saved-b=S', 'click:saved-go']);
+  assert.match(sheet(again), /列の番号で合わせました：手順1、2。/);
+  again.$('webStart').onclick();
+  assert.deepEqual(columns(again), [[1, '追加見出し'], [1, '追加見出し']]);
+  again.reply({ kind: 'filled', position: 1, changed: 0 });
 });
 test('other sites, a list that is begun, and steps that were put away are left alone', async () => {
   const { storage } = await build();

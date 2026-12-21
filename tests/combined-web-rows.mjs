@@ -646,11 +646,11 @@ export async function verifyCombinedSharedColumns(scope) {
   const renamed = '品名,追加見出し\nSAMPLE-A,SAMPLE-B\n';
   await reopenSaved(renamed);
   await act('column', { index: 1, column: 'B' });
-  const checkFallback = async () => {
+  const checkFallback = async (column = 2) => {
     const shown = await prepare('1行だけ試す');
     assert.match(shown, /「メモ」 ← SAMPLE-B[\s\S]*「品名」 ← SAMPLE-B/);
     assert.match(shown, /列の番号で合わせました：手順1、2。/);
-    assert.deepEqual((await savedPlans(scope))[0].steps.map(({column,header})=>[column,header]), [[2, 'メモ'], [2, 'メモ']]);
+    assert.deepEqual((await savedPlans(scope))[0].steps.map(step=>[step.column,step.header]), [[column, 'メモ'], [column, 'メモ']]);
     await act('click', 'webCancel');
     await says('中止しました');
   };
@@ -661,6 +661,15 @@ export async function verifyCombinedSharedColumns(scope) {
   await savedAct(scope, 'press', '削除');
   await importSaved(fallbackFile);
   await checkFallback();
+  const swapped = '追加見出し,品名\nSAMPLE-B,SAMPLE-A\n';
+  await act('csv', swapped);
+  await until(async () => Boolean((await act()).ask), 'keeping the shared assignments was not offered');
+  await act('click', 'webReplaceKeep');
+  await until(async () => (await act()).data.includes('表を作成'), 'the reordered CSV did not load');
+  await act('back');
+  await checkFallback(1);
+  await reopenSaved(swapped);
+  await checkFallback(1);
   await reopenSaved('品名,追加見出し,メモ\nSAMPLE-A,SAMPLE-B,SAMPLE-MEMO\n');
   assert.match(await prepare('1行だけ試す'), /「メモ」 ← SAMPLE-MEMO[\s\S]*「品名」 ← SAMPLE-MEMO/);
   await act('click', 'webCancel');
