@@ -433,6 +433,13 @@ test('a problem found by the check names the step and the cell, and loses no tar
   assert.deepEqual([ui.active(), ui.list()], ['操作設定', list], 'the same targets wait while the cell is corrected');
   review(ui);
   assert.deepEqual(ui.prepared(), ['click:button', 'field=SAMPLE-B']);
+  ui.$('webCancel').onclick();
+  ui.press(ui.runName());
+  ui.reply({ kind: 'refused', code: 'value', position: 1, step: 2, columnId: 21 });
+  ui.press(ui.rows()[0].name);
+  ui.press('この後に追加');
+  ui.press(ui.all().find(x => x.dataset.workflowKind === 'wait'));
+  assert.equal(ui.button('該当セルへ戻る'), undefined, 'inserting a step clears the check for the former order');
 });
 
 test('nothing can be edited while the page is checked or operated, but it can be stopped; a normal end keeps the targets', async () => {

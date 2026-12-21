@@ -1111,9 +1111,11 @@ function edit() {
 }
 // The list reports every edit. A target stays with its step until it is deleted.
 function syncSteps(steps) {
-  if (steps.some(step=>step.kind==='fill' && listedSteps.find(x=>x.id===step.id)?.columnId!==step.columnId))
-    preflightProblem=null;
-  listedSteps=steps; reviewNotice=''; pickFeedback=null;
+  for (const step of steps) {
+    if (own.guessed.has(step.id) && listedSteps.find(x=>x.id===step.id)?.columnId!==step.columnId)
+      own.guessed.delete(step.id);
+  }
+  listedSteps=steps; preflightProblem=null; reviewNotice=''; pickFeedback=null;
   if (live && ['binding','selecting','mapping'].includes(live.stage)) {
     const before=live.entries;
     live.entries=before.filter(x=>x.id===returnId ? steps.length : steps.some(y=>y.id===x.id));
