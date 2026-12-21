@@ -10,12 +10,11 @@ const revision = n => Number.isSafeInteger(n) && n >= 0;
 // steps: the column of each checked step in order, or null for a step without one.
 export function locateWebPreflightIssue(message, rows, steps, generation) {
   if (!codes.has(message?.code)) return null;
-  const { code, position, columnId } = message;
-  const at = positive(columnId) ? steps.indexOf(columnId) + 1 : message.step;
+  const { code, position, columnId, step: at } = message;
   const stepNumber = positive(at) && at <= steps.length ? at : null;
   const row = rows[position - 1];
   const cell = code === 'value' && revision(generation) && positive(row?.number) && positive(columnId) &&
-    row.columns.filter(id => id === columnId).length === 1;
+    steps[at - 1] === columnId && row.columns.filter(id => id === columnId).length === 1;
   return Object.freeze({ code, generation, stepNumber, ...(whys.has(message.why) ? { why: message.why } : {}),
     rowNumber: cell ? row.number : null, columnId: cell ? columnId : null });
 }

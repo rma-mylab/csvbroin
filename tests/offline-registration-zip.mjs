@@ -94,8 +94,12 @@ try {
     const url = new URL(request.url());
     if (sendFixture && comboSites.includes(url.origin) && sendPaths.includes(url.pathname))
       return sendFixture.routeRequest(route);
-    if (combined && request.method() === 'GET' && comboSites.includes(url.origin))
-      return route.fulfill({ contentType: 'text/html; charset=utf-8', body: comboFixture });
+    if (combined && request.method() === 'GET' && comboSites.includes(url.origin)) {
+      const body = url.pathname === '/shared-fields' ? comboFixture.replace('<input id="pass"',
+        '<label>担当 <input id="owner"></label><label>控え <input id="copy"></label>' +
+        '<label>予備 <input id="spare"></label><div id="view-point">表示位置</div><input id="pass"') : comboFixture;
+      return route.fulfill({ contentType: 'text/html; charset=utf-8', body });
+    }
     outside.push(request.url());
     return route.abort();
   });
@@ -333,7 +337,7 @@ try {
       const timer=setTimeout(()=>{port.disconnect();reject(Error('default pane did not disconnect'));},4000);
       port.onDisconnect.addListener(()=>{void panel.chrome.runtime.lastError;clearTimeout(timer);done('disconnected');});
       port.onMessage.addListener(msg=>{if(msg.kind==='bound'){clearTimeout(timer);port.disconnect();done('bound');}});
-      port.postMessage({action:'bind',column:'1',role:'scroll',mark:1});
+      port.postMessage({action:'bind',target:'1',role:'scroll',mark:1});
     }));
     assert.equal(legacyResult,'disconnected');
     assert.deepEqual(await legacy.evaluate(()=>window.comboEvents),[]);

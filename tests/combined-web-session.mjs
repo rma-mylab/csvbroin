@@ -85,9 +85,9 @@ function world() {
       return { panel, page, answer: message => page().say({ id: page().sent.findLast(x => x.id)?.id, ...message }),
         told: kind => panel.sent.filter(x => x.kind === kind), last: () => panel.sent.at(-1), codes: () => panel.sent.filter(x => x.kind === 'end').map(x => x.code) };
     },
-    async open(tab = 1, role = 'click', column = '1') {
+    async open(tab = 1, role = 'click', target = '1') {
       const { panel, ...kit } = w.connect(tab);
-      await panel.say({ action: 'bind', column, role, mark: 1 });
+      await panel.say({ action: 'bind', target, role, mark: 1 });
       assert.equal(panel.sent[0]?.kind, 'bound', JSON.stringify(panel.sent));
       return { panel, ...kit };
     },
@@ -98,7 +98,7 @@ function world() {
 const clue = (id, role = 'click') => ({ role, type: role === 'input' ? 'text' : 'BUTTON:submit', id, name: '', label: role === 'click' ? 77 : 0 });
 const chosen = (id, role = 'click') => ({ kind: 'mapped', field: role === 'input' ? 'text' : role, shape: role === 'input' ? 'input' : 'button', clue: clue(id, role) });
 const keep = { inputs: [], actions: ['1'] };
-const second = { action: 'select', column: '2', role: 'click', repick: false, keep, mark: 2 };
+const second = { action: 'select', target: '2', role: 'click', repick: false, keep, mark: 2 };
 async function mapping(w, tab) {
   const kit = await w.open(tab);
   await kit.answer(chosen('a'));
@@ -125,12 +125,12 @@ test('cancelling a later selection while the tab is being checked cancels only t
   await panel.say(second); // And the next one works.
   assert.equal(page.sent.at(-1).action, 'select');
   await answer(chosen('b'));
-  assert.deepEqual(last(), { kind: 'mapped', column: '2', field: 'click', shape: 'button', clue: clue('b') });
+  assert.deepEqual(last(), { kind: 'mapped', target: '2', field: 'click', shape: 'button', clue: clue('b') });
   assert(w.router.active());
 });
 
 test('a cancel that crosses a finished selection undoes that selection', async () => {
-  const w = world(), kit = await mapping(w), again = { ...second, column: '1', repick: true, mark: 1 };
+  const w = world(), kit = await mapping(w), again = { ...second, target: '1', repick: true, mark: 1 };
   for (const [command, former] of [[second, ['a']], [again, ['a']]]) {
     await kit.panel.say(command);
     await kit.answer(chosen('b'));
@@ -164,14 +164,14 @@ test('whatever the page sent before it heard of the cancel stays void, and each 
 });
 
 // Input, click, input: the click moves to the page with the last field.
-const plan = { action: 'workflow', steps: [{ kind: 'input', column: 1 }, { kind: 'click', target: '2' }, { kind: 'input', column: 3 }],
+const plan = { action: 'workflow', steps: [{ kind: 'input', target: 1, column: 1 }, { kind: 'click', target: '2' }, { kind: 'input', target: 3, column: 3 }],
   rows: [[[1, 'x'], [3, 'z']], [[1, 'y'], [3, 'w']]] };
 async function ready(w, command = plan, tab = 1) {
   const kit = await w.open(tab, 'input', 1);
   await kit.answer(chosen('first', 'input'));
   await kit.panel.say({ ...second, keep: { inputs: [1], actions: [] } });
   await kit.answer(chosen('go'));
-  await kit.panel.say({ action: 'select', column: 3, role: 'input', repick: false, keep: { inputs: [1], actions: ['2'] }, mark: 3 });
+  await kit.panel.say({ action: 'select', target: 3, role: 'input', repick: false, keep: { inputs: [1], actions: ['2'] }, mark: 3 });
   await kit.answer(chosen('last', 'input'));
   await kit.panel.say(command);
   await kit.answer({ kind: 'checked', later: [3] });
@@ -285,9 +285,9 @@ test('the lists are compared with the check once, before the first step that ope
   const listed = async () => {
     const w = world(), kit = await w.open(1, 'input', 1);
     await kit.answer(chosen('first', 'input'));
-    await kit.panel.say({ action: 'select', column: 3, role: 'input', repick: false, keep: { inputs: [1], actions: [] }, mark: 2 });
+    await kit.panel.say({ action: 'select', target: 3, role: 'input', repick: false, keep: { inputs: [1], actions: [] }, mark: 2 });
     await kit.answer({ kind: 'mapped', field: 'select', shape: 'input', clue: list });
-    await kit.panel.say({ action: 'workflow', steps: [{ kind: 'input', column: 1 }, { kind: 'input', column: 3 }], rows: [[[1, 'x'], [3, 'A']], [[1, 'y'], [3, '']]] });
+    await kit.panel.say({ action: 'workflow', steps: [{ kind: 'input', target: 1, column: 1 }, { kind: 'input', target: 3, column: 3 }], rows: [[[1, 'x'], [3, 'A']], [[1, 'y'], [3, '']]] });
     await kit.answer({ kind: 'checked', choices: [{ step: 2, choices: [[1, 501], [2, 502]] }] });
     assert.equal(kit.last().kind, 'checked', JSON.stringify(kit.last()));
     return { w, kit };
@@ -370,7 +370,7 @@ test('another site gets nothing: the row stops, the targets stay, and they work 
   assert.deepEqual(kit.last(), { kind: 'place', at: 'elsewhere' });
   assert.equal(w.everyPage.length, pages, 'no script and no connection in another site');
   assert.deepEqual(acts(w), ['first=x', 'go']);
-  await kit.panel.say(second.keep && { ...second, column: '4', mark: 4, keep: { inputs: [1, 3], actions: ['2'] } });
+  await kit.panel.say(second.keep && { ...second, target: '4', mark: 4, keep: { inputs: [1, 3], actions: ['2'] } });
   assert.deepEqual(kit.last(), { kind: 'pick-cancelled', why: 'elsewhere' });
   await kit.panel.say(plan);
   assert.deepEqual(kit.last(), { kind: 'refused', code: 'elsewhere' });
@@ -493,7 +493,7 @@ test('what the page says about a step that cannot be done is passed on as a fixe
 async function withReturn(w, command = plan) {
   const kit = await ready(w);
   await kit.panel.say({ action: 'reset' });
-  await kit.panel.say({ action: 'select', column: '4', role: 'click', repick: false, keep: { inputs: [1, 3], actions: ['2'] }, mark: 4 });
+  await kit.panel.say({ action: 'select', target: '4', role: 'click', repick: false, keep: { inputs: [1, 3], actions: ['2'] }, mark: 4 });
   await kit.answer({ ...chosen('', 'click'), clue: { ...clue('', 'click'), type: 'A', label: 88 } });
   kit.home = { how: 'button', back: '4' };
   kit.begin = async (home = kit.home, found = {}) => {
@@ -606,7 +606,7 @@ test('opening the first page again uses its address, in the same tab, and never 
 });
 
 test('a way back is tried on the spot: what came of it is told, and the settings stay', async () => {
-  const first = { role: 'input', column: 1 };
+  const first = { role: 'input', target: 1 };
   for (const [home, steps, code, count] of [[{ how: 'button', back: '4' }, [{ kind: 'ready', at: 'back' }, { kind: 'ready' }, { kind: 'done' }, { kind: 'ready', at: 'first' }], null, 1],
     [{ how: 'button', back: '4' }, [{ kind: 'ready', at: 'back' }, { kind: 'ready' }, { kind: 'done' }, { kind: 'stuck' }], 'lost', 1],
     [{ how: 'open' }, [{ kind: 'stuck' }, { kind: 'ready', at: 'first' }], null, 0], [{ how: 'open' }, [{ kind: 'stuck' }, { kind: 'stuck' }], 'lost', 0]]) {
@@ -687,7 +687,7 @@ test('a page that shows a dialog is waited for without a limit, and that is said
 });
 
 test('a wait step: seconds pass in the worker, a text is waited for across pages within one limit', async () => {
-  const steps = [{ kind: 'input', column: 1 }, { kind: 'wait', mode: 'seconds', seconds: 5 }, { kind: 'wait', mode: 'vanish', text: '処理 中', seconds: 30 }, { kind: 'click', target: '2' }];
+  const steps = [{ kind: 'input', target: 1, column: 1 }, { kind: 'wait', mode: 'seconds', seconds: 5 }, { kind: 'wait', mode: 'vanish', text: '処理 中', seconds: 30 }, { kind: 'click', target: '2' }];
   const w = world(), kit = await ready(w, { action: 'workflow', steps, rows: [[[1, 'x']]] });
   await kit.panel.say(start);
   await go(kit);
@@ -802,7 +802,7 @@ test('two tabs work independently; one tab takes one session, and the demo stays
   assert.equal(one.page().sent.at(-1).action, 'select');
   assert.notEqual(two.page().sent.at(-1).action, 'select');
   await one.answer(chosen('b'));
-  assert.deepEqual([one.last().column, two.last().column], ['2', '1']);
+  assert.deepEqual([one.last().target, two.last().target], ['2', '1']);
   await assert.rejects(w.open(1)); // Never bound.
   assert.deepEqual([one.codes(), two.codes()], [[], []]);
   await two.panel.drop();
@@ -900,7 +900,7 @@ test('a row that needs a look is passed over only when asked to, only after some
   }
 });
 
-const typing = { ...plan, steps: [{ kind: 'input', column: 1 }, { kind: 'input', column: 3 }, { kind: 'click', target: '2' }] };
+const typing = { ...plan, steps: [{ kind: 'input', target: 1, column: 1 }, { kind: 'input', target: 3, column: 3 }, { kind: 'click', target: '2' }] };
 test('a page loaded again by a field goes on only when what was typed is still there, and types nothing again', async () => {
   for (const how of ['moved', 'leaving']) for (const kept of [true, false]) {
     const w = world(), kit = await ready(w, typing);
@@ -981,7 +981,7 @@ test('the field of an empty cell must be there before the next step; a row that 
 });
 
 test('a page loaded again is not asked about a field that was left alone; the mark belongs to the last step that did something', async () => {
-  const w = world(), kit = await ready(w, { ...blanks, mark: '完了', steps: [{ kind: 'input', column: 1 }, { kind: 'click', target: '2' }, { kind: 'input', column: 3 }], rows: [[[1, 'x'], [3, '']]] });
+  const w = world(), kit = await ready(w, { ...blanks, mark: '完了', steps: [{ kind: 'input', target: 1, column: 1 }, { kind: 'click', target: '2' }, { kind: 'input', target: 3, column: 3 }], rows: [[[1, 'x'], [3, '']]] });
   await kit.panel.say({ ...start, keepBlank: true });
   await go(kit, at('go', 'ready'));
   assert.equal(asks(kit).mark, '完了');
@@ -1065,7 +1065,7 @@ test('a number of seconds that cannot be used is refused before anything is done
 });
 
 test('the seconds of a wait step are counted down, and a stop ends the count', async () => {
-  const steps = [{ kind: 'input', column: 1 }, { kind: 'wait', mode: 'seconds', seconds: 3 }, { kind: 'click', target: '2' }];
+  const steps = [{ kind: 'input', target: 1, column: 1 }, { kind: 'wait', mode: 'seconds', seconds: 3 }, { kind: 'click', target: '2' }];
   const w = world(), kit = await ready(w, { action: 'workflow', steps, rows: [[[1, 'x']]] });
   await kit.panel.say(start);
   await go(kit);
@@ -1086,7 +1086,7 @@ test('a field is kept by its heading or its place; clues of another make are ref
     await kit.answer({ ...field(rest), clue: { ...field(rest).clue, extra: 'SECRET' } });
     assert.equal(kit.last().kind, 'mapped');
     assert.deepEqual(kit.last().clue, field(rest).clue, 'what is known of the clues goes to the panel, to be saved');
-    assert.deepEqual(Object.keys(kit.last()).sort(), ['clue', 'column', 'field', 'kind', 'shape']);
+    assert.deepEqual(Object.keys(kit.last()).sort(), ['clue', 'field', 'kind', 'shape', 'target']);
     assert.deepEqual(kit.page().sent.at(-1).targets, [{ ...field(rest).clue, mark: 1 }]);
   }
   for (const rest of [{}, { heading: 0 }, { heading: '氏名', buttons: 7 }, { heading: -5 }, { heading: 99, place }, { place }, { heading: 0, place: { ...place, at: 4 } },
@@ -1100,7 +1100,7 @@ test('a field is kept by its heading or its place; clues of another make are ref
 test('a double is told as such, and which targets are looked for by place', async () => {
   const w = world(), one = await w.open(1, 'input', 1);
   await one.answer({ kind: 'rejected', why: 'many' });
-  assert.deepEqual(one.last(), { kind: 'rejected', column: 1, why: 'many' });
+  assert.deepEqual(one.last(), { kind: 'rejected', target: 1, why: 'many' });
   const x = world(), kit = await ready(x);
   await kit.page().say({ kind: 'present', missing: [], placed: [1, 9, 'x'] });
   assert.deepEqual(kit.last(), { kind: 'place', at: 'page', missing: [], placed: [1] });
@@ -1111,7 +1111,7 @@ test('a double is told as such, and which targets are looked for by place', asyn
 });
 
 // ---- Saved steps (#51 C-2) ----
-const savedTargets = () => [{ role: 'input', column: 1, mark: 1, clue: { ...clue('first', 'input'), heading: 99, buttons: 7 } }, { role: 'click', column: '1', mark: 2, clue: clue('go') }];
+const savedTargets = () => [{ role: 'input', target: 1, mark: 1, clue: { ...clue('first', 'input'), heading: 99, buttons: 7 } }, { role: 'click', target: '1', mark: 2, clue: clue('go') }];
 async function reopen(w, change = {}) {
   const kit = w.connect();
   await kit.panel.say({ action: 'restore', origin: 'https://a.invalid', path: '/first', targets: savedTargets(), ...change });
@@ -1133,7 +1133,7 @@ test('the targets of saved steps are looked for again; nothing is chosen, writte
   assert.deepEqual(kit.last().named, [{ mark: 2, shape: 'button' }]);
   assert.deepEqual(kit.codes(), []);
   // From here on it is a session like any other.
-  await kit.panel.say({ action: 'workflow', steps: [{ kind: 'input', column: 1 }, { kind: 'click', target: '1' }], rows: [[[1, 'x']]], home: { how: 'open' } });
+  await kit.panel.say({ action: 'workflow', steps: [{ kind: 'input', target: 1, column: 1 }, { kind: 'click', target: '1' }], rows: [[[1, 'x']]], home: { how: 'open' } });
   await kit.answer({ kind: 'checked', later: [1], away: true });
   assert.equal(kit.last().kind, 'checked');
   assert(!('path' in kit.last()), 'the first page is another one');
@@ -1191,12 +1191,12 @@ test('no other page of the extension or of Chrome is taken for the practice page
   for (const shown of [[], [{ tabId: 2, documentUrl: practiceUrl, documentId: 'x' }], [{ tabId: 1, documentUrl: 'chrome-extension://ext/offline-demo.html', documentId: 'x' }],
     [{ tabId: 1, documentUrl: practiceUrl }], [1, 2].map(n => ({ tabId: 1, documentUrl: practiceUrl, documentId: 'x' + n }))]) {
     const w = practiceWorld(shown), kit = w.connect();
-    await kit.panel.say({ action: 'bind', column: '1', role: 'click', mark: 1 });
+    await kit.panel.say({ action: 'bind', target: '1', role: 'click', mark: 1 });
     assert.deepEqual([kit.codes(), w.linked, w.scripts], [['permission'], [], 0], JSON.stringify(shown));
   }
   // With an address that is known, the address decides.
   const w = practiceWorld(), kit = w.connect();
   w.tabs.get(1).url = 'https://a.invalid/p';
-  await kit.panel.say({ action: 'bind', column: '1', role: 'click', mark: 1 });
+  await kit.panel.say({ action: 'bind', target: '1', role: 'click', mark: 1 });
   assert.deepEqual([kit.codes(), w.linked], [['permission'], []]);
 });

@@ -25,7 +25,6 @@ export function connectWorkflowUI(root, bridge, { readContext, onReturnToCell, b
       return bridge.pick(kind === 'fill' ? 'input' : kind, id, kind === 'fill' ? columnId : undefined);
     },
     onChange(steps) { bridge.syncSteps?.(steps); },
-    onColumn(id, from, to) { bridge.moveColumn?.(id, from, to); },
     onConfirm(steps, mode) { bridge.review(steps, mode); },
     onResume(steps, which) { bridge.resume(steps, which); },
     onEdit() { bridge.edit(); },

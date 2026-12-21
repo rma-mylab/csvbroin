@@ -95,7 +95,6 @@ const pickNotices = Object.freeze({
   elsewhere: '別のサイトが開いているため、対象を選べません。選んだ対象は残っています。',
   loading: 'ページの読み込みが終わらないため、対象を選べません。選んだ対象は残っています。',
   timeout: 'ページからの応答がないため中止しました。ページの状態を確認し、対象を選び直してください。',
-  assigned: 'このCSV列はすでに対応付けられています。他の列を選んでください。',
   column: '先にCSVの転記元の列を選んでください。',
   limit: '対象をこれ以上設定できません。「選んだ対象をすべて外す」を押して設定し直してください。',
   busy: '別の操作中は対象を選べません。現在の処理を終了してから選び直してください。',
@@ -183,19 +182,35 @@ const tableShape=table=>({ width:table.columns.length, names:table.header ? tabl
 function planNow() {
   const table=scenarioTableView(), names=table?.header ? table.rows[0].values : null;
   const target=id=>own.clues.get(id) ?? null;
-  return makePlan({ name:own.name, origin:own.origin, path:own.path, steps:listedSteps.map(step=>{
+  const assigned=new Set(), unassigned=[];
+  const steps=listedSteps.map(step=>{
     if (step.kind==='wait') return { kind:'wait', mode:step.mode, text:step.text, seconds:step.seconds };
     if (step.kind!=='fill') return { kind:step.kind, target:target(step.id) };
     const at=table ? table.columns.indexOf(step.columnId) : -1;
-    // A header that did not agree is not taken over before the user has seen the values.
-    if (at>=0 && own.guessed.get(step.id)!==step.columnId) own.columns.set(step.id,{ column:at+1, header:names ? names[at] : null });
-    else if (step.columnId===undefined) own.columns.delete(step.id);
-    return { kind:'fill', column:null, header:null, ...own.columns.get(step.id), target:target(step.id) };
-  }), success:{ text:$('webMark').value, seconds:markSeconds() },
+    const former=own.columns.get(step.id);
+    if (at>=0) {
+      // The position can move while the original heading is still awaiting confirmation.
+      const header=(own.guessed.get(step.id)===step.columnId ? former?.header : names?.[at]) ?? null;
+      own.columns.set(step.id,{ column:at+1, header });
+      assigned.add(at+1);
+    } else if (step.columnId===undefined) own.columns.delete(step.id);
+    const saved={ kind:'fill', column:null, header:null, ...own.columns.get(step.id), target:target(step.id) };
+    if (table && at<0 && step.columnId!==undefined && former) unassigned.push({ id:step.id, pending:step.columnId>pendingFrom, saved });
+    return saved;
+  });
+  // With a table loaded, an obsolete column ID is unassigned. A pending
+  // saved step may keep its position only if no active step uses it.
+  for (const {id,pending,saved} of unassigned) if (!pending || assigned.has(saved.column)) {
+    saved.column=null;
+    if (names?.includes(saved.header)) saved.header=null;
+    own.columns.set(id,{ column:null, header:saved.header });
+  }
+  return makePlan({ name:own.name, origin:own.origin, path:own.path, steps, success:{ text:$('webMark').value, seconds:markSeconds() },
   home:own.home==='button' ? target(returnId) && { how:'button', target:target(returnId) } : own.home && { how:own.home } });
 }
 // Saved with every change, once a target was chosen: before that the site is not known.
 function keepPlan() {
+  if (replacing) return; // The old steps have yet to be matched to the new table.
   if (!listedSteps.length) {
     // Nothing is left on screen. What was saved last stays, and is not opened again by itself.
     if (own.id) { own=blankPlan(); declined=true; }
@@ -230,27 +245,24 @@ function openPlan({ id, plan }) {
   $('webMark').value=plan.success?.text ?? '';
   $('webMarkSeconds').value=String(plan.success?.seconds ?? 30);
   const entries=[], targets=[];
-  const take=(stepId,kind,map,clue)=>{
+  const take=(stepId,kind,clue)=>{
     const mark=nextMark++, shape=kind==='scroll' ? 'other' : kind==='click' ? clue.type==='A' ? 'link' : 'button' : ['textarea','select'].includes(clue.type) ? clue.type : 'input';
+    const target=kind==='input' ? mark : String(nextSlot++);
     marks.set(stepId,mark);
     own.clues.set(stepId,clue);
-    entries.push({ id:stepId, kind, map, mark, field:kind==='input' ? clue.type : kind, shape, name:'' });
-    targets.push({ role:kind, column:map, mark, clue });
+    entries.push({ id:stepId, kind, target, mark, field:kind==='input' ? clue.type : kind, shape, name:'' });
+    targets.push({ role:kind, target, mark, clue });
   };
   listedSteps=plan.steps.map((step,i)=>{
     const stepId='saved-'+(i+1);
     if (step.kind==='wait') return { id:stepId, kind:'wait', mode:step.mode, ...(step.mode==='seconds' ? {} : { text:step.text }), seconds:step.seconds };
     const columnId=step.kind==='fill' ? ++nextPending : undefined;
     if (columnId) own.columns.set(stepId,{ column:step.column, header:step.header });
-    if (step.target) take(stepId,step.kind==='fill' ? 'input' : step.kind,columnId ?? String(nextSlot++),step.target);
+    if (step.target) take(stepId,step.kind==='fill' ? 'input' : step.kind,step.target);
     return { id:stepId, kind:step.kind, ...(columnId ? { columnId } : {}) };
   });
-  if (plan.home?.how==='button') take(returnId,'click',String(nextSlot++),plan.home.target);
-  // Nothing is connected yet: the columns go straight into what is sent.
-  for (const [from,to] of fitColumns()) {
-    for (const x of entries) if (x.map===from) x.map=to;
-    for (const x of targets) if (x.column===from) x.column=to;
-  }
+  if (plan.home?.how==='button') take(returnId,'click',plan.home.target);
+  fitColumns();
   const now=planNow();
   own.last=JSON.stringify(now);
   own.shape=shapeOf(now);
@@ -281,14 +293,8 @@ function fitColumns() {
 }
 function settleColumns() {
   if (replacing || (live && live.stage!=='mapping')) return;
-  const moved=fitColumns(), to=new Map(moved);
+  const moved=fitColumns();
   if (!moved.length) return;
-  for (const entry of live?.entries ?? []) {
-    if (entry.kind!=='input' || !to.has(entry.map)) continue;
-    const from=entry.map;
-    entry.map=to.get(from);
-    post(live,{ action:'move', from, to:entry.map });
-  }
   listEdit={ ...listEdit, remap:[...(listEdit?.remap ?? []),...moved] };
 }
 // Steps whose column only its number told, and that still have it.
@@ -350,7 +356,7 @@ const listeners=new Set(), emitted=()=> {
     { ...preflightProblem, message: (preflightProblem.why ? reasons[preflightProblem.why]+'。' : '')+problems[preflightProblem.code] } : null;
   const entries=s?.entries ?? halted?.recovery?.entries ?? [];
   const snapshot={mappings:entries.map(x=>({id:x.id,kind:x.kind==='input'?'fill':x.kind,
-    columnId:x.kind==='input'?x.map:undefined,label:targetText(x),
+    columnId:listedSteps.find(step=>step.id===x.id)?.columnId,label:targetText(x),
     absent:Boolean(s?.elsewhere || s?.missing.includes(x.mark)),placed:Boolean(s?.placed.includes(x.mark))})),
     settingProblem:markProblem(),
     halted:halted ? { next:halted.atNext || Boolean(nextAfter(halted.id)), again:!halted.atNext } : null,reviewNotice,
@@ -364,7 +370,6 @@ const markProblem = () => bareText($('webMark').value) && waitProblem({mode:'sec
   '成功の目印を待つ秒数を、1〜300にしてください。' : '';
 // stopping: the stop was sent; the row may still have ended by itself.
 const inFlight = s => ['applying', 'stopping'].includes(s?.stage);
-const columnUsed = (id, stepId) => Boolean(live?.entries.some(x => x.kind==='input' && x.map===id && x.id!==stepId));
 const say = message => { $('webStatus').textContent = message; };
 // The data can be opened and corrected while the targets are being set up, but not
 // during a selection, a check or a run.
@@ -491,7 +496,7 @@ function written(field, text, worded) {
 }
 // One step on one line: what is done, to what, and the value that goes in. at: the place of the row.
 function planLine(s, op, row, step, at) {
-  const line=node('li'), entry=s.entries.find(x=>x.map===(op.column ?? op.target));
+  const line=node('li'), entry=s.entries.find(x=>x.target===op.target);
   line.append(node('strong',kindWords[op.kind]),node('span','｜'+(op.kind==='wait' ? waitText(op) : targetText(entry))));
   if (op.kind!=='input' || !row) return line;
   const { value, note }=written(entry.field,row.cells.find(([col])=>col===op.column)[1],s.worded.get(step)?.has(at));
@@ -591,9 +596,9 @@ function tryReturn(s, how) {
   s.stage='returning';
   say('戻り方を試しています。');
   state();
-  post(s,{action:'home',home:homeOf(s,how),first:{role:first.kind,column:first.map}});
+  post(s,{action:'home',home:homeOf(s,how),first:{role:first.kind,target:first.target}});
 }
-const homeOf = (s, how) => how==='button' ? { how, back:returnEntry(s).map } : { how };
+const homeOf = (s, how) => how==='button' ? { how, back:returnEntry(s).target } : { how };
 function tried(s, code) {
   const how=s.trying;
   s.stage='mapping';
@@ -756,26 +761,26 @@ function read(s, message) {
   } else if (message?.kind==='pick-cancelled' && s.stage==='selecting') {
     say(pickNotice(s.pickingId, ['moved','elsewhere','loading'].includes(message.why) ? message.why : s.repick ? 'cancel-kept' : 'cancel'));
     s.stage='mapping'; s.pickingId=null; s.cancelling=false;
-  } else if (message?.kind === 'rejected' && s.stage === 'selecting' && message.column === s.column) {
+  } else if (message?.kind === 'rejected' && s.stage === 'selecting' && message.target === s.target) {
     pickNotice(s.pickingId, message.why==='many' ? 'rejected-many' : s.repick ? 'rejected-kept' : 'rejected');
     s.stage = 'mapping';
-    const { pickingId:id, pickRole, column, cancelling }=s, feedback=pickFeedback;
+    const { pickingId:id, pickRole, target, cancelling }=s, feedback=pickFeedback;
     s.pickingId=null; s.cancelling=false;
     say((message.why==='many' ? '同じ名前・見出し・文字のものがほかにもあり、1つに決められません。' : 'この要素は対象外または重複です。')+'続けて別の要素をクリックするか、取り消してください。');
     state(); // Choosing one after another goes on by itself here.
     if (live!==s || s.stage!=='mapping' || cancelling) return;
     // Choosing is not over: the next click on the page must not operate it.
-    startPick(s,pickRole,id,column,s.repick,s.mark);
+    startPick(s,pickRole,id,target,s.repick,s.mark);
     pickFeedback=feedback;
     return state();
-  } else if (message?.kind === 'mapped' && s.stage === 'selecting' && message.column === s.column &&
+  } else if (message?.kind === 'mapped' && s.stage === 'selecting' && message.target === s.target &&
       Object.hasOwn(labels, message.field)) {
     // Page text is checked again here; a name that is not exactly a short clean one is dropped.
     const shape=acceptTargetShape(message.shape);
     const info={mark:s.mark,field:message.field,shape,name:targetNameAllowed(shape,s.pickRole)?acceptTargetName(message.name):''};
     marks.set(s.pickingId,s.mark);
     nextMark=Math.max(nextMark,s.mark+1);
-    const entry={id:s.pickingId,kind:s.pickRole,map:message.column,...info};
+    const entry={id:s.pickingId,kind:s.pickRole,target:message.target,...info};
     if (clueValid(message.clue,s.pickRole)) own.clues.set(entry.id,message.clue); else own.clues.delete(entry.id);
     const at=s.entries.findIndex(x=>x.id===entry.id);
     if (at<0) s.entries.push(entry); else s.entries[at]=entry;
@@ -971,9 +976,9 @@ function resume(steps, which) {
   if (id===null || (which==='next' && results.settled(id)) || !webShowRow(id)) return;
   if (!s && which==='next' && stop.recovery) {
     const { entries, home, origin, path, nextSlot:slot }=stop.recovery;
-    const targets=entries.flatMap(({ id, kind:role, map:column, mark })=>{
+    const targets=entries.flatMap(({ id, kind:role, target, mark })=>{
       const clue=own.clues.get(id);
-      return clueValid(clue,role) ? [{role,column,mark,clue}] : [];
+      return clueValid(clue,role) ? [{role,target,mark,clue}] : [];
     });
     if (targets.length!==entries.length) {
       say('対象を確認できません。対象を選び直してください。');
@@ -989,15 +994,15 @@ function resume(steps, which) {
 }
 // What must be kept: the mappings that steps still use.
 function keepSet(s) {
-  const inputs=s.entries.filter(x=>x.kind==='input').map(x=>x.map);
-  const actions=s.entries.filter(x=>x.kind!=='input').map(x=>x.map);
+  const inputs=s.entries.filter(x=>x.kind==='input').map(x=>x.target);
+  const actions=s.entries.filter(x=>x.kind!=='input').map(x=>x.target);
   return { inputs, actions };
 }
-function startPick(s, pickRole, id, column, repick, mark) {
-  Object.assign(s,{stage:'selecting',column,pickRole,pickingId:id,repick,mark});
+function startPick(s, pickRole, id, target, repick, mark) {
+  Object.assign(s,{stage:'selecting',target,pickRole,pickingId:id,repick,mark});
   state();
   // The page releases every mapping that is no longer used here.
-  post(s,{action:'select',column,role:pickRole,repick,mark,keep:keepSet(s)});
+  post(s,{action:'select',target,role:pickRole,repick,mark,keep:keepSet(s)});
 }
 async function pick(pickRole,id,columnId) {
   // Only for a step in the list.
@@ -1005,27 +1010,26 @@ async function pick(pickRole,id,columnId) {
   if ($('webPane').hidden || !known) return false;
   if (live && live.stage !== 'mapping') return refusePick(id, 'busy');
   if (pickRole==='input' && (!Number.isSafeInteger(columnId)||columnId<1)) return refusePick(id, 'column');
-  if (pickRole==='input' && columnUsed(columnId, id)) return refusePick(id, 'assigned');
   // Selecting again for the same step takes over its key, so
   // the page swaps the element only when the new selection succeeds.
-  const former=live?.entries.find(x=>x.id===id && x.kind===pickRole)?.map;
+  const former=live?.entries.find(x=>x.id===id && x.kind===pickRole)?.target;
   const repick=former!==undefined;
   if (!repick && ((pickRole!=='input' && nextSlot>99) ||
       (live && live.entries.length>=maxTargets))) return refusePick(id, 'limit');
   const mark=marks.get(id) ?? nextMark;
   if (mark>99) return refusePick(id, 'limit');
-  const column=repick?former:pickRole==='input'?columnId:String(nextSlot++);
+  const target=repick?former:pickRole==='input'?mark:String(nextSlot++);
   reviewNotice=''; preflightProblem=null;
   if (live) {
     live.result=null;
     const text=pickNotice(id,'selecting');
     say(id===returnId ? '最初のページへ戻るボタンかリンクを、ページの中から選んでいます。' : text);
-    return startPick(live,pickRole,id,column,repick,mark);
+    return startPick(live,pickRole,id,target,repick,mark);
   }
-  const s=live=connection({ column, pickRole, pickingId:id, repick:false, mark });
+  const s=live=connection({ target, pickRole, pickingId:id, repick:false, mark });
   say(pickNotice(id, 'checking'));
   state();
-  connect(s,{ action: 'bind', column, role:pickRole, mark });
+  connect(s,{ action: 'bind', target, role:pickRole, mark });
 }
 const connection = rest => ({ stage:'binding', position:1, entries:[], missing:[], placed:[], elsewhere:null, home:null, port:null, ...rest });
 function connect(s, command) {
@@ -1056,24 +1060,24 @@ function review(steps, mode='one', force=null){
   const waiting=steps.filter(x=>x.kind==='wait');
   if (waiting.some(waitProblem)) return refuse('待機の手順の、文字か秒数を確認してください。');
   if (markProblem()) return refuse(markProblem());
-  const updated=steps.filter(x=>x.kind!=='wait').map(x=>s.entries.find(y=>y.id===x.id && y.kind===(x.kind==='fill'?'input':x.kind) &&
-      (y.kind!=='input'||y.map===x.columnId)));
+  const updated=steps.filter(x=>x.kind!=='wait').map(x=>s.entries.find(y=>y.id===x.id && y.kind===(x.kind==='fill'?'input':x.kind)));
   if (updated.some(x=>!x)) return refuse('すべての手順で対象を指定してください。');
-  const inputs=updated.filter(x=>x.kind==='input');
+  const columns=[...new Set(steps.filter(x=>x.kind==='fill').map(x=>x.columnId))];
   let rows;
-  try { rows=inputs.length?webRunRows(mode==='all'):[{number:1,id:null,revision:0,values:[],columns:[]}]; }
+  try { rows=columns.length?webRunRows(mode==='all'):[{number:1,id:null,revision:0,values:[],columns:[]}]; }
   catch { return refuse('データ行と列を確認してください。'); }
+  if (rows.some(row=>columns.some(id=>!row.columns.includes(id)))) return refuse('データ行と列を確認してください。');
   const back=s.home==='button' ? returnEntry(s) : null;
   $('webAgain').checked=$('webOnward').checked=$('webBlank').checked=false;
   $('webSpeed').value='fast';
   reviewNotice=''; pickFeedback=null; preflightProblem=null;
-  Object.assign(s,{result:null,homeFailed:false,mode:inputs.length?mode:'one',force,bad:new Map(),away:false,sum:{success:0,done:0,skipped:0,review:0,reshaped:0},mark:bareText($('webMark').value) ? $('webMark').value.trim() : '',markSeconds:markSeconds(),worded:new Map(),shown:false,onward:false,streak:0,reviews:[],entries:back?[...updated,back]:updated,advanced:inputs.length!==steps.length,generation:scenarioTableView()?.generation,
+  Object.assign(s,{result:null,homeFailed:false,mode:columns.length?mode:'one',force,bad:new Map(),away:false,sum:{success:0,done:0,skipped:0,review:0,reshaped:0},mark:bareText($('webMark').value) ? $('webMark').value.trim() : '',markSeconds:markSeconds(),worded:new Map(),shown:false,onward:false,streak:0,reviews:[],entries:back?[...updated,back]:updated,advanced:steps.some(x=>x.kind!=='fill'),generation:scenarioTableView()?.generation,
     plan:steps.map(step=>{
       if (step.kind==='wait') return { kind:'wait', mode:step.mode, text:step.text, seconds:step.seconds };
       const x=updated.find(y=>y.id===step.id);
-      return x.kind==='input'?{kind:'input',column:x.map}:{kind:x.kind,target:x.map};
+      return {kind:x.kind,target:x.target,...(x.kind==='input'?{column:step.columnId}:{})};
     }),
-    rows:rows.map(r=>({id:r.id,number:r.number,revision:r.revision,cells:inputs.map(x=>[x.map,r.values[r.columns.indexOf(x.map)]])})),stage:'preflight'});
+    rows:rows.map(r=>({id:r.id,number:r.number,revision:r.revision,cells:columns.map(id=>[id,r.values[r.columns.indexOf(id)]])})),stage:'preflight'});
   say('対象と値を確認しています。');
   state();
   // Targets of deleted steps leave the page first, marks included.
@@ -1092,17 +1096,6 @@ function backToSettings(s, text) {
   say(text);
   state();
   post(s,{action:'reset'});
-}
-// Which column goes into an already chosen field. No field is chosen again.
-function moveColumn(id, from, to) {
-  const s=live;
-  if (!s || s.stage!=='mapping' || !Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from===to) return;
-  const own=s.entries.find(x=>x.kind==='input' && x.id===id), other=s.entries.find(x=>x.kind==='input' && x.map===to);
-  if (!own && !other) return;
-  if (own) own.map=to;
-  if (other && other!==own) other.map=from;
-  preflightProblem=null;
-  post(s,{action:'move',from,to});
 }
 // Stop. The worker tells how far a row under way had come. The targets stay.
 function stop() {
@@ -1132,14 +1125,27 @@ function edit() {
   }
   state();
 }
-// The list reports every edit. A target whose step was deleted or changed to
-// another column is dropped.
+// The list reports every edit. A target stays with its step until it is deleted.
 function syncSteps(steps) {
-  listedSteps=steps; reviewNotice=''; pickFeedback=null;
+  const former=new Map(listedSteps.map(({id,columnId})=>[id,columnId]));
+  const guesses=new Map();
+  // Joining a column found by number also joins its saved source and warning.
+  for (const {id,columnId} of steps) {
+    if (columnId!==undefined && former.get(id)===columnId && own.guessed.get(id)===columnId)
+      guesses.set(columnId,own.columns.get(id));
+  }
+  for (const {id,kind,columnId} of steps) {
+    if (kind!=='fill' || former.get(id)===columnId) continue;
+    const source=guesses.get(columnId);
+    if (source) {
+      own.columns.set(id,source);
+      own.guessed.set(id,columnId);
+    } else own.guessed.delete(id);
+  }
+  listedSteps=steps; preflightProblem=null; reviewNotice=''; pickFeedback=null;
   if (live && ['binding','selecting','mapping'].includes(live.stage)) {
     const before=live.entries;
-    live.entries=before.filter(x=>x.id===returnId ? steps.length : steps.some(y=>y.id===x.id &&
-      (x.kind!=='input' || y.columnId===x.map)));
+    live.entries=before.filter(x=>x.id===returnId ? steps.length : steps.some(y=>y.id===x.id));
     for (const x of before) if (!live.entries.includes(x)) own.clues.delete(x.id);
     if (live.home==='button' && !returnEntry(live)) own.home=live.home=null;
   }
@@ -1168,17 +1174,15 @@ function carryOver(former, map, install) {
   const unset=[];
   listedSteps=listedSteps.map((step,i)=>{
     if (step.kind!=='fill') return step;
-    if (moved.has(step.columnId)) { ++count; return {...step,columnId:moved.get(step.columnId)}; }
+    if (moved.has(step.columnId)) {
+      const columnId=moved.get(step.columnId);
+      if (own.guessed.get(step.id)===step.columnId) own.guessed.set(step.id,columnId);
+      ++count;
+      return {...step,columnId};
+    }
     if (!columns.includes(step.columnId)) unset.push(i+1);
     return step;
   });
-  const s=live;
-  for (const entry of s?.entries ?? []) {
-    if (entry.kind!=='input' || !moved.has(entry.map)) continue;
-    const from=entry.map;
-    entry.map=moved.get(from);
-    post(s,{action:'move',from,to:entry.map});
-  }
   listEdit={remap:[...moved]};
   settleColumns();
   state();
@@ -1230,7 +1234,7 @@ function replaceTable({ values, header, edited, install, ask }) {
 setWebReplace(replaceTable);
 setWebNote(lossNote);
 window.csvbroinComboWorkflow=Object.freeze({
-  pick,review,syncSteps,moveColumn,returnToCell(rowNumber,columnId) {
+  pick,review,syncSteps,returnToCell(rowNumber,columnId) {
     const table = scenarioTableView(), issue = preflightProblem;
     if ((live && live.stage !== 'mapping') || issue?.rowNumber !== rowNumber || issue?.columnId !== columnId) return false;
     const pos = webCellReturnPosition(issue, table?.generation, table?.columns);

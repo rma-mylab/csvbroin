@@ -536,6 +536,190 @@ const savedAct = ({ view, panelUrl }, work, value) => view.evaluate(async ({ url
   return { text, title: $('webSavedTitle').textContent, rows: $('webSavedList').children.length, used: !$('webSavedNow').hidden, note: $('webSavedNote').textContent };
 }, { url: panelUrl(), work, value });
 
+export async function verifyCombinedSharedColumns(scope) {
+  const { act, choose, reopen, until, view, site } = scope, { prepare, says } = tools(scope);
+  const csv = '品名,メモ,担当,共通\nSAMPLE-A,SAMPLE-B,SAMPLE-C,SAMPLE-D\n';
+  let page = await reopen(csv);
+  const reopenSaved = async (seed = csv) => {
+    // Opening a saved plan locks the data button until target lookup completes.
+    page = await reopen(null, true);
+    await says('対象はすべて見つかりました');
+    await act('csv', seed);
+    await until(async () => (await act()).data.includes('表を作成'), 'the shared-column CSV did not load');
+    await act('back');
+  };
+  const keepOnTable = async seed => {
+    await act('csv', seed);
+    await until(async () => Boolean((await act()).ask), 'keeping the assignments was not offered');
+    await act('click', 'webReplaceKeep');
+    await until(async () => (await act()).data.includes('表を作成'), 'the replacement CSV did not load');
+    await act('back');
+  };
+  const importSaved = async file => {
+    await savedAct(scope, 'import', file);
+    await until(async () => (await savedAct(scope, 'state')).note.includes('1件の手順を読み込みました。'), 'saved JSON was not read');
+    await savedAct(scope, 'press', 'この手順に切り替える');
+    await says('対象はすべて見つかりました');
+  };
+  const seedSaved = plan => view.evaluate(plan => {
+    localStorage.clear();
+    localStorage.setItem('csvbroin.web-plan.legacy', JSON.stringify({ used: 1, plan }));
+  }, plan);
+  const pick = (index, selector, count, kind = 'fill') => choose(page, { index, kind }, selector, count);
+  for (const [index, id] of ['item', 'note', 'owner', 'copy'].entries()) await pick(index, '#' + id, index + 1);
+  await act('column', { index: 1, column: 'D' });
+  await act('insert', { after: 2, kind: 'scroll' });
+  await pick(2, '#view-point', 5, 'scroll');
+  const assertSaved = async (ids, columns) => {
+    const [plan] = await savedPlans(scope);
+    assert.deepEqual(plan.steps.map(step => step.target.id), ids);
+    assert.deepEqual(plan.steps.map(step => step.column), columns);
+  };
+  const ids = ['item', 'note', 'view-point', 'owner', 'copy'];
+  await assertSaved(ids, [1, 4, undefined, 3, 4]);
+  const checkSharedPreview = text => {
+    assert.match(text, /入力欄「メモ」 ← SAMPLE-D/);
+    assert.match(text, /入力欄「控え」 ← SAMPLE-D/);
+    assert(text.indexOf('「メモ」') < text.indexOf('スクロール') && text.indexOf('スクロール') < text.indexOf('「控え」'));
+  };
+  checkSharedPreview(await prepare('1行だけ試す'));
+  await act('click', 'webStart');
+  await says('指定した操作が終了しました');
+  const inputs = () => page.evaluate(() => window.comboEvents.filter(([kind]) => kind === 'input').map(([, id]) => id));
+  assert.deepEqual(await inputs(), ['item', 'note', 'owner', 'copy']);
+  assert.deepEqual(await page.locator('#fictional input:not([type=password]), #note').evaluateAll(elements => elements.map(el => el.value)),
+    ['SAMPLE-A', 'SAMPLE-D', 'SAMPLE-C', 'SAMPLE-D', '']);
+
+  await reopenSaved();
+  checkSharedPreview(await prepare('1行だけ試す'));
+  await act('click', 'webCancel');
+  await says('中止しました');
+  const file = (await savedAct(scope, 'export')).text;
+  await act('column', { index: 4, column: 'B' });
+  await assertSaved(ids, [1, 4, undefined, 3, 2]);
+  await pick(4, '#spare', 5);
+  await until(async () => (await savedPlans(scope))[0].steps[4].target.id === 'spare', 'the replacement target was not saved');
+  await assertSaved([...ids.slice(0, 4), 'spare'], [1, 4, undefined, 3, 2]);
+  await act('column', { index: 4, column: 'D' });
+  await assertSaved([...ids.slice(0, 4), 'spare'], [1, 4, undefined, 3, 4]);
+  await act('workflow', 'この手順を削除');
+  await assertSaved(ids.slice(0, 4), [1, 4, undefined, 3]);
+  assert.match(await prepare('1行だけ試す'), /入力欄「メモ」 ← SAMPLE-D/);
+  await act('click', 'webCancel');
+  await says('中止しました');
+
+  await savedAct(scope, 'press', '削除');
+  await importSaved(file);
+  await assertSaved(ids, [1, 4, undefined, 3, 4]);
+  checkSharedPreview(await prepare('1行だけ試す'));
+  await act('click', 'webCancel');
+  await says('中止しました');
+
+  await page.locator('#copy').evaluate(el => el.after(el.cloneNode()));
+  await act('workflow', '1行だけ試す');
+  await until(async () => (await act()).problem.includes('手順5：対象が複数'), 'ambiguous target did not stop step 5');
+  assert.equal((await act()).start, false);
+  assert.deepEqual(await inputs(), []);
+  await page.locator('#copy').last().evaluate(el => el.remove());
+  await page.locator('#copy').evaluate(el => el.remove());
+  const missing = await prepare('1行だけ試す');
+  assert.match(missing, /あとで探す|あとのページ/);
+  await act('click', 'webStart');
+  await says('手順5で止まりました');
+  assert.deepEqual(await inputs(), ['item', 'note', 'owner']);
+  assert.deepEqual(await page.locator('#spare').inputValue(), '');
+
+  // Version 1 could only save a distinct column per step. Seed that shape
+  // directly to exercise compatibility independently of the current writer.
+  const plan = { format: 'csvbroin-web-plan', version: 1, name: '従来の手順', origin: site, path: '/shared-fields',
+    steps: [{ kind: 'fill', column: 2, header: 'メモ',
+      target: { role: 'input', type: 'textarea', id: 'note', name: '', label: 0 } },
+    { kind: 'fill', column: 1, header: '品名', target: { role: 'input', type: 'text', id: 'item', name: '', label: 0 } }],
+    success: null, home: null };
+  await seedSaved(plan);
+  await reopenSaved();
+  await assertSaved(['note', 'item'], [2, 1]);
+  await savedAct(scope, 'press', '削除');
+  const jsonOf = plan => JSON.stringify({ format: 'csvbroin-web-plans', version: 1, plans: [plan] });
+  await importSaved(jsonOf(plan));
+  await assertSaved(['note', 'item'], [2, 1]);
+  const legacy = await prepare('1行だけ試す');
+  assert.match(legacy, /「メモ」 ← SAMPLE-B[\s\S]*「品名」 ← SAMPLE-A/);
+  await act('click', 'webStart');
+  await says('指定した各行を転記');
+  assert.deepEqual(await inputs(), ['note', 'item']);
+  console.log('COMBO_WEB_SHARED_COLUMNS_PASS: insert in place, shared preview and writes, independent edit and deletion, save and JSON, missing and ambiguous targets, legacy storage and JSON');
+
+  const renamed = '品名,追加見出し\nSAMPLE-A,SAMPLE-B\n';
+  await reopenSaved(renamed);
+  await act('column', { index: 1, column: 'B' });
+  const checkFallback = async (column = 2) => {
+    const shown = await prepare('1行だけ試す');
+    assert.match(shown, /「メモ」 ← SAMPLE-B[\s\S]*「品名」 ← SAMPLE-B/);
+    assert.match(shown, /列の番号で合わせました：手順1、2。/);
+    assert.deepEqual((await savedPlans(scope))[0].steps.map(step=>[step.column,step.header]), [[column, 'メモ'], [column, 'メモ']]);
+    await act('click', 'webCancel');
+    await says('中止しました');
+  };
+  await checkFallback();
+  const fallbackFile = (await savedAct(scope, 'export')).text;
+  await reopenSaved(renamed);
+  await checkFallback();
+  await savedAct(scope, 'press', '削除');
+  await importSaved(fallbackFile);
+  await checkFallback();
+  const swapped = '追加見出し,品名\nSAMPLE-B,SAMPLE-A\n';
+  await keepOnTable(swapped);
+  await checkFallback(1);
+  await reopenSaved(swapped);
+  await checkFallback(1);
+  await reopenSaved('品名,追加見出し,メモ\nSAMPLE-A,SAMPLE-B,SAMPLE-MEMO\n');
+  assert.match(await prepare('1行だけ試す'), /「メモ」 ← SAMPLE-MEMO[\s\S]*「品名」 ← SAMPLE-MEMO/);
+  await act('click', 'webCancel');
+  await says('中止しました');
+  console.log('COMBO_WEB_SHARED_SAVED_FALLBACK_PASS: saved plan and JSON keep the shared source and show both fallback warnings until confirmed');
+
+  const legacyUnassigned = { ...plan, name: '従来の未割り当て', steps: [
+    { ...plan.steps[0], column: 2, header: 'A' }, { ...plan.steps[1], column: 4, header: 'C' },
+    ...['owner', 'copy'].map(id => ({ ...plan.steps[1], column: null, header: 'B', target: { ...plan.steps[1].target, id } })),
+  ] };
+  const assertUnassigned = async () => {
+    await assertSaved(['note', 'item', 'owner', 'copy'], [2, 4, null, null]);
+    const state = await act();
+    assert.match(state.workflowReason, /CSVの列が未選択の手順：3、4。/);
+    assert.equal(state.count, 4);
+    assert.equal(state.start, false);
+    assert.deepEqual(await inputs(), []);
+  };
+  await seedSaved(legacyUnassigned);
+  await reopenSaved('X,A,B,C\nSAMPLE-X,SAMPLE-A,SAMPLE-B,SAMPLE-C\n');
+  await assertUnassigned();
+  await savedAct(scope, 'press', '削除');
+  await importSaved(jsonOf(legacyUnassigned));
+  await assertUnassigned();
+  console.log('COMBO_WEB_LEGACY_UNASSIGNED_PASS: old storage and JSON leave same-header steps unassigned, with their targets retained');
+
+  for (const headers of [['共通', '共通'], ['旧メモ', '旧品名']]) {
+    await seedSaved({ ...plan, name: '別々の列',
+      steps: plan.steps.map((step, index) => ({ ...step, column: index + 1, header: headers[index] })) });
+    await reopenSaved('一,二\nSAMPLE-A,SAMPLE-B\n');
+    const conflicting = '二,三\nSAMPLE-B,SAMPLE-C\n';
+    await keepOnTable(conflicting);
+    const assertDistinct = async () => {
+      await assertSaved(['note', 'item'], [null, 1]);
+      assert.match((await act()).workflowReason, /CSVの列が未選択の手順：1。/);
+    };
+    await assertDistinct();
+    const distinctFile = (await savedAct(scope, 'export')).text;
+    await reopenSaved(conflicting);
+    await assertDistinct();
+    await savedAct(scope, 'press', '削除');
+    await importSaved(distinctFile);
+    await assertDistinct();
+  }
+  console.log('COMBO_WEB_FALLBACK_COLLISION_PASS: carrying a guessed column cannot restore a displaced step to that position');
+}
+
 export async function verifyCombinedSaved(scope) {
   const { choose, act, until, sendFixture, reopen } = scope, { run, prepare, says } = tools(scope), from = sendFixture.posts().length;
   for (const [index, name] of [...'abcdefgi'].entries()) await choose(scope.page, { index, kind: 'fill', column: String.fromCharCode(65 + index) }, '.main .' + name, index + 1);

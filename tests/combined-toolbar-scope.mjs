@@ -62,7 +62,7 @@ export async function verifyCombinedToolbarScope({context,viewer,until,sites}) {
         if(msg.kind==='end'){clearTimeout(timer);done(msg.code);port.disconnect();}
       });
       port.onDisconnect.addListener(()=>{clearTimeout(timer);done('disconnected');});
-      port.postMessage({action:'bind',hint:null,column:'1',role:'scroll',mark:1});
+      port.postMessage({action:'bind',hint:null,target:'1',role:'scroll',mark:1});
     }));
     assert.match(forged,/^panel-(?:sender|document)$/,'a same-path non-native extension tab must not bind');
     assert.equal(await overlay(b),false);
