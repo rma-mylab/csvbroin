@@ -57,7 +57,7 @@ export function acceptPlan(raw) {
   const name = cleanPlanName(raw.name);
   if (!name || typeof raw.origin !== 'string' || typeof raw.path !== 'string' || !pageAddress(raw.origin, raw.path) ||
       !Array.isArray(raw.steps) || !raw.steps.length || raw.steps.length > planSteps) return bad;
-  const columns = new Set(), steps = [];
+  const steps = [];
   for (const step of raw.steps) {
     if (step?.kind === 'wait') {
       if (!['appear', 'vanish', 'seconds'].includes(step.mode)) return bad;
@@ -70,9 +70,7 @@ export function acceptPlan(raw) {
     if (!role || (step.target != null && !clueValid(step.target, role))) return bad;
     const target = step.target == null ? null : clueOf(step.target);
     if (role !== 'input') { steps.push({ kind: step.kind, target }); continue; }
-    // Two steps never share a column.
-    const column = Number.isSafeInteger(step.column) && step.column > 0 && !columns.has(step.column) ? step.column : null;
-    if (column) columns.add(column);
+    const column = Number.isSafeInteger(step.column) && step.column > 0 ? step.column : null;
     steps.push({ kind: 'fill', column, header: typeof step.header === 'string' && step.header.length <= 5000 ? step.header : null, target });
   }
   const { home, success } = raw;
@@ -108,17 +106,28 @@ export function samePlan(a, b) {
 // number. names: the headers, or null. taken: places that are not free. Returns { at, sure }
 // or null for each; not sure: only the number agrees.
 export function matchColumns(wanted, { width, names }, taken = []) {
-  const used = new Set(taken), found = wanted.map(() => null);
+  // Resolve each saved source column once. Distinct sources still compete for a
+  // destination so a name match cannot silently merge two formerly different columns.
+  const bySource = new Map(), sources = [];
+  const indices = wanted.map(item => {
+    const key = JSON.stringify([item.column, item.header]);
+    if (!bySource.has(key)) {
+      bySource.set(key, sources.length);
+      sources.push(item);
+    }
+    return bySource.get(key);
+  });
+  const used = new Set(taken), found = sources.map(() => null);
   const only = (list, name) => list.indexOf(name) === list.lastIndexOf(name);
-  const headers = wanted.map(({ header }) => header);
+  const headers = sources.map(({ header }) => header);
   const take = (i, at, sure) => {
     if (found[i] || at < 0 || at >= width || used.has(at)) return;
     used.add(at);
     found[i] = { at, sure };
   };
   const same = ({ column, header }) => names ? names[column - 1] === header : header === null;
-  wanted.forEach((item, i) => { if (item.column && same(item)) take(i, item.column - 1, true); });
+  sources.forEach((item, i) => { if (item.column && same(item)) take(i, item.column - 1, true); });
   if (names) headers.forEach((header, i) => { if (header?.trim() && names.includes(header) && only(names, header) && only(headers, header)) take(i, names.indexOf(header), true); });
-  wanted.forEach(({ column }, i) => { if (column) take(i, column - 1, false); });
-  return found;
+  sources.forEach(({ column }, i) => { if (column) take(i, column - 1, false); });
+  return indices.map(i => found[i]);
 }

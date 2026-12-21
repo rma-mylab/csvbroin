@@ -31,6 +31,14 @@ test('only scrolling leaves the row untouched', () => {
   assert.equal(run.state().touched, false);
 });
 
+test('each input has a distinct target and shared columns supply one value per row', () => {
+  const steps = [{ kind: 'input', target: 1, column: 4 }, { kind: 'input', target: 2, column: 4 }];
+  const rows = [[[4, 'SAMPLE-D']]];
+  assert.deepEqual(normalizeWebWorkflow(steps, rows), { ok: true, steps, rows });
+  assert.deepEqual(normalizeWebWorkflow([steps[0], { ...steps[1], target: 1 }], rows), { ok: false, code: 'target' });
+  assert.deepEqual(normalizeWebWorkflow(steps, [[[4, 'first'], [4, 'second']]]), { ok: false, code: 'value' });
+});
+
 test('a wait step needs a text or a time from 1 to 300 seconds', () => {
   for (const [step, problem] of [[{ mode: 'appear', text: '受付', seconds: 30 }, null], [{ mode: 'vanish', text: ' 　\n', seconds: 30 }, 'text'],
     [{ mode: 'appear', text: 5, seconds: 30 }, 'text'], [{ mode: 'seconds', seconds: 300 }, null], [{ mode: 'seconds', seconds: 301 }, 'seconds'],

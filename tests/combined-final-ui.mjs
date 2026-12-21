@@ -430,7 +430,7 @@ export async function verifyCombinedLongForm({ until, act, choose, values, page,
     await choose(page, { index, kind: 'fill', column }, selector, index + 1);
   }
   await page.evaluate(() => scrollTo(0, 0));
-  // Changing a column swaps it with the other row without choosing a field again.
+  // Changing the column leaves all chosen targets in place.
   await act('column', { index: 0, column: 'B' });
   await act('column', { index: 0, column: 'A' });
   assert.equal((await act()).count, 3, 'changing the column lost a target');

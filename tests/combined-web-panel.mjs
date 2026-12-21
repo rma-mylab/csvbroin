@@ -120,20 +120,14 @@ async function open(data = [['SAMPLE-A', 'SAMPLE-B']], { storage = memory(), url
               }
             if (message.action !== 'keep') page.pending = message;
           }
-          if (message.action === 'restore') for (const { role, column, mark, clue } of message.targets) {
-            slots(role).set(column, 'saved-' + (clue.id || clue.name));
-            page.marks.set((role === 'input' ? 'inputs' : 'actions') + ':' + column, { element: clue.id, mark });
+          if (message.action === 'restore') for (const { role, target, mark, clue } of message.targets) {
+            slots(role).set(target, 'saved-' + (clue.id || clue.name));
+            page.marks.set((role === 'input' ? 'inputs' : 'actions') + ':' + target, { element: clue.id, mark });
           }
           if (['bind', 'restore'].includes(message.action) && !page.silent) reply({ kind: 'bound', origin: page.origin ?? 'https://combo-b.csvbroin.invalid', path: '/entry' });
           if (message.action === 'cancel-pick') { page.pending = null; reply({ kind: 'pick-cancelled' }); }
           if (message.action === 'reset') reply({ kind: 'reset' });
           if (message.action === 'halt' && page.halted) reply({ kind: 'stopped', ...page.halted });
-          if (message.action === 'move') {
-            const a = page.inputs.get(message.from), b = page.inputs.get(message.to);
-            page.inputs.delete(message.from); page.inputs.delete(message.to);
-            if (a) page.inputs.set(message.to, a);
-            if (b) page.inputs.set(message.from, b);
-          }
         },
       }) },
     },
@@ -215,18 +209,18 @@ async function open(data = [['SAMPLE-A', 'SAMPLE-B']], { storage = memory(), url
     },
     cancel() { if (page.pending) press('対象選択を取り消す'); },
     point(element, field, info = {}) { // The user clicks an element on the simulated page.
-      const { role, column, mark } = page.pending;
+      const { role, target, mark } = page.pending;
       page.pending = null;
-      slots(role).set(column, element);
-      page.marks.set((role === 'input' ? 'inputs' : 'actions') + ':' + column, { element, mark });
-      reply({ kind: 'mapped', column, field: field ?? (role === 'input' ? 'text' : role), ...info });
+      slots(role).set(target, element);
+      page.marks.set((role === 'input' ? 'inputs' : 'actions') + ':' + target, { element, mark });
+      reply({ kind: 'mapped', target, field: field ?? (role === 'input' ? 'text' : role), ...info });
     },
     // Mark number shown on each simulated element, in the order they were chosen.
     shown: () => [...page.marks.values()].map(x => x.element + '=' + x.mark).sort(),
     reject() {
-      const { column } = page.pending;
+      const { target } = page.pending;
       page.pending = null;
-      reply({ kind: 'rejected', column });
+      reply({ kind: 'rejected', target });
     },
     choose(element, field, info) { if (!page.pending) ui.pickAgain(); ui.point(element, field, info); },
     // Elements the page would operate on, in order, for the last prepare command.
@@ -234,7 +228,7 @@ async function open(data = [['SAMPLE-A', 'SAMPLE-B']], { storage = memory(), url
       const command = page.sent.findLast(x => x.action === 'workflow');
       const cells = new Map(command.rows[0]);
       return command.steps.map(step => step.kind === 'wait' ? 'wait' : step.kind === 'input' ?
-        page.inputs.get(step.column) + '=' + cells.get(step.column) : step.kind + ':' + page.actions.get(step.target));
+        page.inputs.get(step.target) + '=' + cells.get(step.column) : step.kind + ':' + page.actions.get(step.target));
     },
     prepares: () => page.sent.filter(x => x.action === 'workflow').length,
   };
@@ -263,7 +257,7 @@ test('re-picking a click or scroll step uses only the last target', async () => 
   assert.deepEqual([...ui.page.actions.values()], ['new-button', 'new-place'], 'the page must forget replaced targets');
 });
 
-test('an input step can be re-picked; choosing the column of another step swaps the two, without choosing fields again', async () => {
+test('an input step can be re-picked; two input steps can share a column and keep their targets', async () => {
   const ui = await open();
   ui.add('fill', 0);
   ui.choose('old-field');
@@ -274,10 +268,9 @@ test('an input step can be re-picked; choosing the column of another step swaps 
   assert.deepEqual(ui.list()[1], '入力｜印2：入力欄 ← B列：地区', 'the next step takes the next column');
   ui.select(1);
   ui.column(0);
-  assert.deepEqual(ui.list(), ['入力｜印1：複数行入力欄 ← B列：地区', '入力｜印2：入力欄 ← A列：品名']);
-  assert.deepEqual(ui.page.sent.at(-1), { action: 'move', from: 21, to: 17 });
+  assert.deepEqual(ui.list(), ['入力｜印1：複数行入力欄 ← A列：品名', '入力｜印2：入力欄 ← A列：品名']);
   review(ui);
-  assert.deepEqual(ui.prepared().sort(), ['new-field=SAMPLE-B', 'second-field=SAMPLE-A']);
+  assert.deepEqual(ui.prepared().sort(), ['new-field=SAMPLE-A', 'second-field=SAMPLE-A']);
 });
 
 test('a cancelled or rejected re-pick keeps the former target and says so', async () => {
@@ -327,7 +320,7 @@ test('a deleted step is never checked or run, and its element and column are fre
   assert.deepEqual(again.prepared(), ['field=SAMPLE-A']);
 });
 
-test('changing the CSV column keeps the chosen field; a blank column gives it up', async () => {
+test('changing the CSV column keeps the chosen field; a blank column blocks the run', async () => {
   const ui = await open();
   ui.add('fill', 0);
   ui.choose('field');
@@ -425,7 +418,7 @@ test('a problem found by the check names the step and the cell, and loses no tar
   ui.add('fill', 1);
   ui.choose('field');
   const list = ui.list();
-  for (const [answer, text, cell] of [[{ code: 'value', position: 1, columnId: 21 }, /1行目・2列目：手順2：文字数/, true],
+  for (const [answer, text, cell] of [[{ code: 'value', position: 1, step: 2, columnId: 21 }, /1行目・2列目：手順2：文字数/, true],
     [{ code: 'target', step: 2, why: 'many' }, /^手順2：対象が複数あり、1つに決められません。/m, false], [{ code: 'target', step: 1 }, /^手順1：対象が見つからない/m, false]]) {
     ui.press(ui.runName());
     ui.reply({ kind: 'refused', ...answer });
@@ -435,7 +428,7 @@ test('a problem found by the check names the step and the cell, and loses no tar
     assert.deepEqual([ui.active(), ui.list(), ui.rows()[0].pick.disabled], ['操作設定', list, false]);
   }
   ui.press(ui.runName());
-  ui.reply({ kind: 'refused', code: 'value', position: 1, columnId: 21 });
+  ui.reply({ kind: 'refused', code: 'value', position: 1, step: 2, columnId: 21 });
   ui.press('該当セルへ戻る');
   assert.deepEqual([ui.active(), ui.list()], ['操作設定', list], 'the same targets wait while the cell is corrected');
   review(ui);
@@ -766,7 +759,7 @@ test('a way back is asked for only when the first target is missing after a row;
   $('webReturnPress').onclick();
   ui.point('again-link', 'click', { shape: 'link', name: '続けて登録' });
   const key = [...ui.page.actions.keys()].at(-1);
-  assert.deepEqual(ui.page.sent.at(-1), { action: 'home', home: { how: 'button', back: key }, first: { role: 'input', column: 17 } });
+  assert.deepEqual(ui.page.sent.at(-1), { action: 'home', home: { how: 'button', back: key }, first: { role: 'input', target: 1 } });
   assert.equal($('webCancel').hidden, false);
   ui.reply({ kind: 'home', code: 'lost' });
   assert.match(ui.status(), /次の行の最初の対象が見つかりません。この戻り方は使えませんでした/);
@@ -970,7 +963,7 @@ test('a choice that was already cancelled in the panel never takes effect', asyn
   ui.press('対象選択を取り消す');
   ui.page.receive = receive;
   assert.equal(held.length, 1, 'one cancel is sent once');
-  ui.reply({ kind: 'mapped', column: '1', field: 'click', shape: 'button', name: '新' });
+  ui.reply({ kind: 'mapped', target: '1', field: 'click', shape: 'button', name: '新' });
   assert.deepEqual(ui.list(), ['クリック｜印1：ボタン「旧」']);
   assert(ui.button('対象選択を取り消す'), 'still waiting for the confirmed cancel');
   ui.reply(held[0]);
@@ -994,8 +987,8 @@ test('a refused element keeps the choosing open until another one is taken; noth
   const ui = await open();
   ui.add('click');
   for (let i = 0; i < 120; i++) ui.reject(); // However often.
-  const { column, mark } = ui.page.pending;
-  assert.deepEqual([column, mark], ['1', 1], 'the same place and number');
+  const { target, mark } = ui.page.pending;
+  assert.deepEqual([target, mark], ['1', 1], 'the same place and number');
   assert.match(ui.text(), /対象外または選択済みです。続けて/);
   ui.point('button');
   assert.equal(ui.page.pending, null);
@@ -1132,10 +1125,10 @@ test('a finished run of the selected row moves on to the next row; a stop or the
 test('choosing fields in a row assigns the columns from the left and ends when none is left', async () => {
   const ui = await open();
   ui.press('連続で選ぶ');
-  assert.equal(ui.page.pending.column, 17);
+  assert.equal(ui.page.pending.target, 1);
   assert.match(ui.text(), /次は「A列：品名（SAMPLE-A）」/);
   ui.point('first');
-  assert.equal(ui.page.pending.column, 21, 'the next selection starts by itself');
+  assert.equal(ui.page.pending.target, 2, 'the next selection starts by itself');
   ui.point('second');
   assert.equal(ui.page.pending, null);
   assert.match(ui.text(), /CSVの列は、すべて割り当てました/);
@@ -1148,13 +1141,13 @@ test('while choosing in a row a column can be skipped, the last one taken back, 
   const ui = await open();
   ui.press('連続で選ぶ');
   ui.press('この列を飛ばす');
-  assert.equal(ui.page.pending.column, 21);
+  assert.equal(ui.page.pending.target, 1);
   assert.deepEqual(ui.list(), ['入力｜対象は未選択 ← B列：地区']);
   ui.press('1つ戻す'); // Takes back the skip.
-  assert.equal(ui.page.pending.column, 17);
+  assert.equal(ui.page.pending.target, 1);
   ui.point('first');
   ui.press('1つ戻す'); // Takes back the chosen field.
-  assert.equal(ui.page.pending.column, 17);
+  assert.equal(ui.page.pending.target, 1);
   assert.deepEqual(ui.list(), ['入力｜対象は未選択 ← A列：品名']);
   ui.point('again');
   ui.press('選び終わる');
@@ -1169,7 +1162,7 @@ test('a refused element asks again for the same column; Escape or a stop ends th
     const ui = await open();
     ui.press('連続で選ぶ');
     ui.reject();
-    assert.equal(ui.page.pending.column, 17);
+    assert.equal(ui.page.pending.target, 1);
     assert.doesNotMatch(ui.text(), /対象選択を取り消す/, 'only the buttons that are there are named');
     assert.match(ui.text(), /対象外または選択済みです/);
     assert.equal(ui.list().length, 1);
@@ -1775,8 +1768,8 @@ test('targets looked for by place are marked in the list and in the confirmation
 test('a double is refused with its reason', async () => {
   const ui = await open([['A']]);
   ui.add('fill');
-  const { column } = ui.page.pending;
-  ui.reply({ kind: 'rejected', column, why: 'many' });
+  const { target } = ui.page.pending;
+  ui.reply({ kind: 'rejected', target, why: 'many' });
   assert.match(ui.text(), /同じ名前・見出し・文字のものがほかにもあり、1つに決められないため選べません。/);
   assert.match(ui.status(), /1つに決められません/);
   ui.choose('field');
@@ -1816,8 +1809,8 @@ test('steps are saved with every change, without values or the names shown on sc
   assert(!/SAMPLE|登録する/.test([...full.storage.map.values()].join()));
   assert.match(full.$('webSavedTitle').textContent, /^手順「手順1」（自動で保存しています）$/);
   full.select(1);
-  full.column(0); // The two swap.
-  assert.deepEqual(kept(full.storage)[0].plan.steps.map(x => x.header), ['地区', '品名', undefined]);
+  full.column(0);
+  assert.deepEqual(kept(full.storage)[0].plan.steps.map(x => x.header), ['品名', '品名', undefined]);
   full.remove();
   assert.equal(kept(full.storage)[0].plan.steps.length, 2);
   full.$('webSavedName').value = ' 申請の登録 ';
@@ -2122,7 +2115,7 @@ test('the steps of the practice page are not kept; on a site there is no guide',
   assert(!ui.$('webSaved').hidden && ui.$('webGuideNote').hidden);
   ui.page.origin = 'chrome-extension://fictional-id';
   ui.add('click');
-  ui.reply({ kind: 'mapped', column: ui.page.pending.column, field: 'click', shape: 'button', clue: { role: 'click', type: 'BUTTON:submit', id: 'practice-send', name: '', label: 7 } });
+  ui.reply({ kind: 'mapped', target: ui.page.pending.target, field: 'click', shape: 'button', clue: { role: 'click', type: 'BUTTON:submit', id: 'practice-send', name: '', label: 7 } });
   assert.match(ui.list()[0], /印1/);
   assert.equal(storage.length, 0);
 });

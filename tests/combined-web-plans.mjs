@@ -46,13 +46,13 @@ test('the file holds all steps; one that cannot be read refuses it as a whole', 
   assert(samePlan(whole(), { ...whole(), name: '申請（2）' }));
   for (const change of [{ name: '別' }, { path: '/other' }, { origin: 'https://b.invalid' }, { home: null }]) assert(!samePlan(whole(), { ...whole(), ...change }));
 });
-test('what is not finished yet is kept as such; two steps never share a column', () => {
+test('what is not finished yet is kept as such; two steps can share a column', () => {
   const raw = whole();
-  raw.steps = [{ kind: 'fill', column: 2, header: 'A', target: null }, { kind: 'fill', column: 2, header: 'B', target: null }, { kind: 'wait', mode: 'appear', text: '', seconds: null },
+  raw.steps = [{ kind: 'fill', column: 2, header: 'A', target: null }, { kind: 'fill', column: 2, header: 'A', target: null }, { kind: 'wait', mode: 'appear', text: '', seconds: null },
     { kind: 'wait', mode: 'seconds', seconds: 999 }];
   Object.assign(raw, { success: { text: ' ', seconds: 5 }, home: null });
   const { steps, success, home } = acceptPlan(raw).plan;
-  assert.deepEqual(steps, [{ kind: 'fill', column: 2, header: 'A', target: null }, { kind: 'fill', column: null, header: 'B', target: null },
+  assert.deepEqual(steps, [{ kind: 'fill', column: 2, header: 'A', target: null }, { kind: 'fill', column: 2, header: 'A', target: null },
     { kind: 'wait', mode: 'appear', text: '', seconds: 30 }, { kind: 'wait', mode: 'seconds', seconds: 3 }]);
   assert.deepEqual([success, home], [null, null]);
 });
@@ -87,6 +87,10 @@ test('columns are matched by name, then by number, and what only the number tell
   assert.deepEqual(at(matchColumns(of([1, 'A']), { width: 2, names: null })), ['?0']);
   assert.deepEqual(at(matchColumns(of([1, null]), table('A'))), ['?0']);
   assert.deepEqual(at(matchColumns(of([1, 'A'], [null, 'B']), table('A', 'B'), [0])), [null, '1'], 'a column that another step has');
+  assert.deepEqual(at(matchColumns(of([1, 'A'], [2, 'B'], [1, 'A']), table('B', 'A'))), ['1', '0', '1']);
+  assert.deepEqual(at(matchColumns(of([1, 'A'], [2, 'B'], [2, 'B']), table('A', 'X'))), ['0', '?1', '?1']);
+  assert.deepEqual(at(matchColumns(of([1, 'A'], [2, 'A'], [1, 'A']), table('X', 'Y', 'A'))), ['?0', '?1', '?0'],
+    'different saved columns with the same header stay distinct');
 });
 test('the storage keeps each list for itself, the last used first, and survives what it cannot read', () => {
   const storage = memory(), store = createPlanStore(storage), { plan } = acceptPlan(whole());

@@ -49,9 +49,9 @@ function open(url = 'https://a.invalid/p') {
 // The clues the page sends with a choice. They stay in the worker.
 const clue = (role, id = 'x') => ({ role, type: role === 'input' ? 'text' : role === 'click' ? 'BUTTON:submit' : 'DIV', id, name: '', label: role === 'click' ? 77 : 0 });
 // A connected page that is waiting for a selection.
-async function selecting(role = 'click', column = '1', url) {
+async function selecting(role = 'click', target = '1', url) {
   const kit = open(url);
-  await kit.panel.say({ action: 'bind', column, role, mark: 1 });
+  await kit.panel.say({ action: 'bind', target, role, mark: 1 });
   assert.equal(kit.panel.sent[0]?.kind, 'bound', JSON.stringify(kit.panel.sent));
   assert.deepEqual(kit.page.sent, [{ action: 'begin', targets: [], marks: true }, { action: 'select', id: 1, role, mark: 1 }]);
   // Answers the last command, as the page does: with its number.
@@ -59,12 +59,12 @@ async function selecting(role = 'click', column = '1', url) {
   kit.map = (field = role, rest = {}) => kit.answer({ kind: 'mapped', field, shape: role === 'click' ? 'button' : 'input', clue: clue(role), ...rest });
   return kit;
 }
-const check = (steps = [{ kind: 'input', column: 1 }], rows = [[[1, 'a']]]) => ({ action: 'workflow', steps, rows });
+const check = (steps = [{ kind: 'input', target: 1, column: 1 }], rows = [[[1, 'a']]]) => ({ action: 'workflow', steps, rows });
 
 test('a selection without a valid mark number is refused', async () => {
   for (const mark of [undefined, 0, 100, 1.5, '1', null]) {
     const kit = open();
-    await kit.panel.say({ action: 'bind', column: '1', role: 'click', mark });
+    await kit.panel.say({ action: 'bind', target: '1', role: 'click', mark });
     assert.deepEqual(kit.panel.sent.map(x => x.kind), ['end'], String(mark));
     assert.equal(kit.page.sent.length, 0);
   }
@@ -78,7 +78,7 @@ test('the router passes on a short clean name and drops anything else', async ()
     await kit.map('click', { name });
     const [, mapped] = kit.panel.sent;
     assert.equal(mapped.kind, 'mapped');
-    assert.deepEqual(Object.keys(mapped).sort(), good.includes(name) ? ['clue', 'column', 'field', 'kind', 'name', 'shape'] : ['clue', 'column', 'field', 'kind', 'shape'],
+    assert.deepEqual(Object.keys(mapped).sort(), good.includes(name) ? ['clue', 'field', 'kind', 'name', 'shape', 'target'] : ['clue', 'field', 'kind', 'shape', 'target'],
       JSON.stringify(name));
     if (good.includes(name)) assert.equal(mapped.name, name);
   }
@@ -97,7 +97,7 @@ test('the router never passes on a name for page text, and only for known kinds'
   // Extra fields from the page are not forwarded.
   const extra = await selecting('click');
   await extra.map('click', { name: 'OK', url: 'https://x.invalid/', value: 'secret' });
-  assert.deepEqual(Object.keys(extra.panel.sent[1]).sort(), ['clue', 'column', 'field', 'kind', 'name', 'shape']);
+  assert.deepEqual(Object.keys(extra.panel.sent[1]).sort(), ['clue', 'field', 'kind', 'name', 'shape', 'target']);
 });
 
 test('a choice without proper clues is refused, and the panel gets only what is known of the clues', async () => {
@@ -116,7 +116,7 @@ test('a choice without proper clues is refused, and the panel gets only what is 
 
 test('a new selection and a review sync need a valid mark and keep list; a mark belongs to one target', async () => {
   const keep = { inputs: [], actions: ['1'] };
-  const next = { action: 'select', column: '2', role: 'scroll', repick: false, keep, mark: 7 };
+  const next = { action: 'select', target: '2', role: 'scroll', repick: false, keep, mark: 7 };
   for (const bad of [{ ...next, mark: 0 }, { ...next, mark: 1 }, { ...next, repick: true }, { ...next, keep: { inputs: [], actions: ['9'] } },
     { action: 'keep', keep: { inputs: [], actions: ['x'] } }]) {
     const kit = await selecting('click');
@@ -139,11 +139,11 @@ test('a sync is refused while a selection is in progress', async () => {
   assert.equal(kit.panel.sent.at(-1).kind, 'end');
 });
 
-const two = [{ kind: 'input', column: 1 }, { kind: 'click', target: '2' }];
+const two = [{ kind: 'input', target: 1, column: 1 }, { kind: 'click', target: '2' }];
 async function inputAndClick() {
   const kit = await selecting('input', 1);
   await kit.map('text');
-  await kit.panel.say({ action: 'select', column: '2', role: 'click', repick: false, mark: 2, keep: { inputs: [1], actions: [] } });
+  await kit.panel.say({ action: 'select', target: '2', role: 'click', repick: false, mark: 2, keep: { inputs: [1], actions: [] } });
   await kit.answer({ kind: 'mapped', field: 'click', shape: 'button', clue: clue('click', 'go') });
   return kit;
 }
@@ -202,10 +202,8 @@ test('going back to the settings does not wait for the page; its late answers ar
   const before = kit.panel.sent.length;
   await kit.page.say({ kind: 'checked', id, overwrite: 0 }); // Sent before the page saw the stop.
   assert.equal(kit.panel.sent.length, before);
-  await kit.panel.say({ action: 'move', from: 1, to: 2 });
-  assert.equal(kit.page.sent.at(-1).action, 'targets');
-  await kit.panel.say(check([{ kind: 'input', column: 2 }], [[[2, 'b']]]));
-  assert.deepEqual(kit.page.sent.at(-1).steps, [{ target: { ...clue('input'), mark: 1 }, values: ['b'] }], 'the field follows its new column');
+  await kit.panel.say(check([{ kind: 'input', target: 1, column: 2 }], [[[2, 'b']]]));
+  assert.deepEqual(kit.page.sent.at(-1).steps, [{ target: { ...clue('input'), mark: 1 }, values: ['b'] }], 'the target uses the value of its new column');
 });
 
 test('a row can be started once and only in order', async () => {

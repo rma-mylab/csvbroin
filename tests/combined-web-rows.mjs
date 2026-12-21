@@ -536,6 +536,106 @@ const savedAct = ({ view, panelUrl }, work, value) => view.evaluate(async ({ url
   return { text, title: $('webSavedTitle').textContent, rows: $('webSavedList').children.length, used: !$('webSavedNow').hidden, note: $('webSavedNote').textContent };
 }, { url: panelUrl(), work, value });
 
+export async function verifyCombinedSharedColumns(scope) {
+  const { act, choose, reopen, until, view, site } = scope, { prepare, says } = tools(scope);
+  const csv = '品名,メモ,担当,共通\nSAMPLE-A,SAMPLE-B,SAMPLE-C,SAMPLE-D\n';
+  let page = await reopen(csv);
+  const pick = (index, selector, count, kind = 'fill') => choose(page, { index, kind }, selector, count);
+  for (const [index, id] of ['item', 'note', 'owner', 'copy'].entries()) await pick(index, '#' + id, index + 1);
+  await act('column', { index: 1, column: 'D' });
+  await act('insert', { after: 2, kind: 'scroll' });
+  await pick(2, '#view-point', 5, 'scroll');
+  const assertSaved = async (ids, columns) => {
+    const [plan] = await savedPlans(scope);
+    assert.deepEqual(plan.steps.map(step => step.target.id), ids);
+    assert.deepEqual(plan.steps.map(step => step.column), columns);
+  };
+  const ids = ['item', 'note', 'view-point', 'owner', 'copy'];
+  await assertSaved(ids, [1, 4, undefined, 3, 4]);
+  const checkSharedPreview = text => {
+    assert.match(text, /入力欄「メモ」 ← SAMPLE-D/);
+    assert.match(text, /入力欄「控え」 ← SAMPLE-D/);
+    assert(text.indexOf('「メモ」') < text.indexOf('スクロール') && text.indexOf('スクロール') < text.indexOf('「控え」'));
+  };
+  checkSharedPreview(await prepare('1行だけ試す'));
+  await act('click', 'webStart');
+  await says('指定した操作が終了しました');
+  const inputs = () => page.evaluate(() => window.comboEvents.filter(([kind]) => kind === 'input').map(([, id]) => id));
+  assert.deepEqual(await inputs(), ['item', 'note', 'owner', 'copy']);
+  assert.deepEqual(await page.locator('#fictional input:not([type=password]), #note').evaluateAll(elements => elements.map(el => el.value)),
+    ['SAMPLE-A', 'SAMPLE-D', 'SAMPLE-C', 'SAMPLE-D', '']);
+
+  page = await reopen(csv, true);
+  await says('対象はすべて見つかりました');
+  checkSharedPreview(await prepare('1行だけ試す'));
+  await act('click', 'webCancel');
+  await says('中止しました');
+  const file = (await savedAct(scope, 'export')).text;
+  await act('column', { index: 4, column: 'B' });
+  await assertSaved(ids, [1, 4, undefined, 3, 2]);
+  await pick(4, '#spare', 5);
+  await until(async () => (await savedPlans(scope))[0].steps[4].target.id === 'spare', 'the replacement target was not saved');
+  await assertSaved([...ids.slice(0, 4), 'spare'], [1, 4, undefined, 3, 2]);
+  await act('column', { index: 4, column: 'D' });
+  await assertSaved([...ids.slice(0, 4), 'spare'], [1, 4, undefined, 3, 4]);
+  await act('workflow', 'この手順を削除');
+  await assertSaved(ids.slice(0, 4), [1, 4, undefined, 3]);
+  assert.match(await prepare('1行だけ試す'), /入力欄「メモ」 ← SAMPLE-D/);
+  await act('click', 'webCancel');
+  await says('中止しました');
+
+  await savedAct(scope, 'press', '削除');
+  await savedAct(scope, 'import', file);
+  await until(async () => (await savedAct(scope, 'state')).note.includes('1件の手順を読み込みました。'), 'shared-column JSON was not read');
+  await savedAct(scope, 'press', 'この手順に切り替える');
+  await says('対象はすべて見つかりました');
+  await assertSaved(ids, [1, 4, undefined, 3, 4]);
+  checkSharedPreview(await prepare('1行だけ試す'));
+  await act('click', 'webCancel');
+  await says('中止しました');
+
+  await page.locator('#copy').evaluate(el => el.after(el.cloneNode()));
+  await act('workflow', '1行だけ試す');
+  await until(async () => (await act()).problem.includes('手順5：対象が複数'), 'ambiguous target did not stop step 5');
+  assert.equal((await act()).start, false);
+  assert.deepEqual(await inputs(), []);
+  await page.locator('#copy').last().evaluate(el => el.remove());
+  await page.locator('#copy').evaluate(el => el.remove());
+  const missing = await prepare('1行だけ試す');
+  assert.match(missing, /あとで探す|あとのページ/);
+  await act('click', 'webStart');
+  await says('手順5で止まりました');
+  assert.deepEqual(await inputs(), ['item', 'note', 'owner']);
+  assert.deepEqual(await page.locator('#spare').inputValue(), '');
+
+  // Version 1 could only save a distinct column per step. Seed that shape
+  // directly to exercise compatibility independently of the current writer.
+  const plan = { format: 'csvbroin-web-plan', version: 1, name: '従来の手順', origin: site, path: '/shared-fields',
+    steps: [{ kind: 'fill', column: 2, header: 'メモ',
+      target: { role: 'input', type: 'textarea', id: 'note', name: '', label: 0 } },
+    { kind: 'fill', column: 1, header: '品名', target: { role: 'input', type: 'text', id: 'item', name: '', label: 0 } }],
+    success: null, home: null };
+  await view.evaluate(plan => {
+    localStorage.clear();
+    localStorage.setItem('csvbroin.web-plan.legacy', JSON.stringify({ used: 1, plan }));
+  }, plan);
+  page = await reopen(csv, true);
+  await says('対象はすべて見つかりました');
+  await assertSaved(['note', 'item'], [2, 1]);
+  await savedAct(scope, 'press', '削除');
+  await savedAct(scope, 'import', JSON.stringify({ format: 'csvbroin-web-plans', version: 1, plans: [plan] }));
+  await until(async () => (await savedAct(scope, 'state')).note.includes('1件の手順を読み込みました。'), 'legacy JSON was not read');
+  await savedAct(scope, 'press', 'この手順に切り替える');
+  await says('対象はすべて見つかりました');
+  await assertSaved(['note', 'item'], [2, 1]);
+  const legacy = await prepare('1行だけ試す');
+  assert.match(legacy, /「メモ」 ← SAMPLE-B[\s\S]*「品名」 ← SAMPLE-A/);
+  await act('click', 'webStart');
+  await says('指定した各行を転記');
+  assert.deepEqual(await inputs(), ['note', 'item']);
+  console.log('COMBO_WEB_SHARED_COLUMNS_PASS: insert in place, shared preview and writes, independent edit and deletion, save and JSON, missing and ambiguous targets, legacy storage and JSON');
+}
+
 export async function verifyCombinedSaved(scope) {
   const { choose, act, until, sendFixture, reopen } = scope, { run, prepare, says } = tools(scope), from = sendFixture.posts().length;
   for (const [index, name] of [...'abcdefgi'].entries()) await choose(scope.page, { index, kind: 'fill', column: String.fromCharCode(65 + index) }, '.main .' + name, index + 1);

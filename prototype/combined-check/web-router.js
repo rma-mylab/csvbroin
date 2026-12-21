@@ -33,11 +33,11 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     else if (!live.size && beat !== null) { clearInterval(beat); beat = null; }
   }
   const roles = ['input','click','scroll'];
-  function pickValid(column,role) {
+  function pickValid(target,role) {
     return roles.includes(role) && (role === 'input' ?
-      Number.isSafeInteger(column) && column > 0 : typeof column === 'string' && /^[1-9][0-9]?$/.test(column));
+      markValid(target) : typeof target === 'string' && /^[1-9][0-9]?$/.test(target));
   }
-  const keyOf = (column, role) => (role === 'input' ? 'input:' : 'action:') + column;
+  const keyOf = (target, role) => (role === 'input' ? 'input:' : 'action:') + target;
   const markValid = mark => Number.isSafeInteger(mark) && mark >= 1 && mark <= 99;
   // Mappings the panel still uses. All others are released.
   function keepValid(keep) {
@@ -231,11 +231,11 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     s.stage = 'mapping';
     tell(s, { kind: 'pick-cancelled', ...(why ? { why } : {}) });
   }
-  async function select(s, { column, role, mark }) {
+  async function select(s, { target, role, mark }) {
     const turn = ++s.turn;
     s.stage = 'selecting';
     s.undo = null;
-    s.pick = { id: ++s.serial, column, role, mark, sent: false };
+    s.pick = { id: ++s.serial, target, role, mark, sent: false };
     try { if (!await linked(s, turn)) return; }
     catch (err) {
       if (!live.has(s) || s.turn !== turn) return;
@@ -251,19 +251,19 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     return { shape, ...(name ? { name } : {}) };
   }
   function picked(s, m) {
-    const { column, role, mark } = s.pick;
+    const { target, role, mark } = s.pick;
     if (m.kind === 'pick-cancelled') return cancelled(s);
-    if (m.kind === 'rejected') { s.stage = 'mapping'; return tell(s, { kind: 'rejected', column, ...(m.why === 'many' ? { why: 'many' } : {}) }); }
+    if (m.kind === 'rejected') { s.stage = 'mapping'; return tell(s, { kind: 'rejected', target, ...(m.why === 'many' ? { why: 'many' } : {}) }); }
     if (m.kind !== 'mapped' || !(role === 'input' ? isFieldType(m.field) : m.field === role) ||
         !clueValid(m.clue, role)) return finish(s, 'context');
-    const key = keyOf(column, role);
+    const key = keyOf(target, role);
     s.undo = { key, former: s.targets.get(key) };
     s.unnamed.delete(mark);
     s.targets.set(key, { mark, ...clueOf(m.clue) });
     s.stage = 'mapping';
     shared(s);
     // The clues go along, for the panel to save them with the steps. They are never shown.
-    tell(s, { kind: 'mapped', column, field: m.field, ...shownOf(m, role), clue: clueOf(m.clue) });
+    tell(s, { kind: 'mapped', target, field: m.field, ...shownOf(m, role), clue: clueOf(m.clue) });
   }
   // Ends the current selection wherever it is: not sent to the page yet, waiting
   // for a click, or just finished (the former target is then put back).
@@ -284,18 +284,8 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     for (const key of [...s.targets.keys()]) if (!used.includes(key)) s.targets.delete(key);
     shared(s);
   }
-  // Which column goes into a chosen field. The two columns swap their fields.
-  function move(s, from, to) {
-    const keys = [keyOf(from, 'input'), keyOf(to, 'input')], [a, b] = keys.map(key => s.targets.get(key));
-    for (const key of keys) s.targets.delete(key);
-    if (a) s.targets.set(keys[1], a);
-    if (b) s.targets.set(keys[0], b);
-    s.undo = null;
-    shared(s);
-  }
-
   // ---- The check, and one row ----
-  const targetOf = (s, op) => op.kind === 'input' ? s.targets.get(keyOf(op.column, 'input')) : s.targets.get(keyOf(op.target, op.kind));
+  const targetOf = (s, op) => s.targets.get(keyOf(op.target, op.kind));
   async function check(s, m) {
     const turn = ++s.turn;
     s.stage = 'preflight';
@@ -550,7 +540,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
   }
   // Tries the way back that the user has just chosen, right on the page after a row.
   async function tryHome(s, { home, first }) {
-    const turn = ++s.turn, target = s.targets.get(keyOf(first?.column, first?.role));
+    const turn = ++s.turn, target = s.targets.get(keyOf(first?.target, first?.role));
     if (!target || !homeValid(s, home)) return finish(s, 'context');
     s.stage = 'running';
     s.noted = s.undo = null;
@@ -670,9 +660,9 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
   // Saved steps: their targets, as they were kept. Nothing is chosen, written or run by this.
   function takeIn(s, { origin, path, targets }) {
     if (!Array.isArray(targets) || !targets.length || targets.length > 30) return false;
-    for (const { role, column, mark, clue } of targets) {
-      const key = keyOf(column, role);
-      if (!pickValid(column, role) || !markValid(mark) || !clueValid(clue, role) || s.targets.has(key) || s.unnamed.has(mark)) return false;
+    for (const { role, target, mark, clue } of targets) {
+      const key = keyOf(target, role);
+      if (!pickValid(target, role) || !markValid(mark) || !clueValid(clue, role) || s.targets.has(key) || s.unnamed.has(mark)) return false;
       s.targets.set(key, { mark, ...clueOf(clue) });
       s.unnamed.add(mark);
     }
@@ -680,8 +670,8 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     return true;
   }
   async function bind(s, m) {
-    const { column, mark } = m, role = m.role ?? 'input', again = m.action === 'restore';
-    if (isDemoBusy() || !(again ? takeIn(s, m) : pickValid(column, role))) throw Error('context');
+    const { target: slot, mark } = m, role = m.role ?? 'input', again = m.action === 'restore';
+    if (isDemoBusy() || !(again ? takeIn(s, m) : pickValid(slot, role))) throw Error('context');
     const own = await panelScope.verify(s.port.sender).catch(err => {
       throw Error(panelCodes.includes(err?.message) ? err.message : 'panel');
     });
@@ -701,7 +691,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
       s.stage = 'mapping';
       return void restore(s); // The page may have moved on meanwhile.
     }
-    await select(s, { column, role, mark });
+    await select(s, { target: slot, role, mark });
   }
   function connect(port) {
     if (port.name !== 'combo-web-panel') return false;
@@ -710,7 +700,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
       return true;
     }
     const s = { port, stage: 'initial', origin: null, page: null, attaching: null, restoring: false,
-      // Targets by column or slot: the clues to find them again. In memory only.
+      // One target slot per step: the clues to find it again. In memory only.
       targets: new Map(), unnamed: new Set(), pick: null, undo: null, plan: null, run: null, position: 1, start: null,
       turn: 0, serial: 0, asked: null, quiet: 0, noted: null, heard: null };
     live.add(s);
@@ -730,19 +720,17 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
           s.stage = 'binding';
           await bind(s, m);
         } else if (m?.action === 'select' && s.stage === 'mapping' &&
-            pickValid(m.column, role) && keepValid(m.keep) && markValid(m.mark)) {
-          const key = keyOf(m.column, role);
+            pickValid(m.target, role) && keepValid(m.keep) && markValid(m.mark)) {
+          const key = keyOf(m.target, role);
           retain(s, m.keep);
           if (s.targets.has(key) !== m.repick || (!m.repick && s.targets.size >= 30) ||
               [...s.targets].some(([other, { mark }]) => other !== key && mark === m.mark)) throw Error('context');
-          await select(s, { column: m.column, role, mark: m.mark });
+          await select(s, { target: m.target, role, mark: m.mark });
         } else if (m?.action === 'keep' && s.stage === 'mapping' && keepValid(m.keep)) {
           s.undo = null;
           retain(s, m.keep);
         } else if (m?.action === 'cancel-pick' && ['selecting', 'mapping'].includes(s.stage)) {
           cancelPick(s);
-        } else if (m?.action === 'move' && s.stage === 'mapping' && pickValid(m.from, 'input') && pickValid(m.to, 'input')) {
-          move(s, m.from, m.to);
         } else if (m?.action === 'workflow' && s.stage === 'mapping') {
           await check(s, m);
         } else if (m?.action === 'home' && s.stage === 'mapping') {

@@ -4,7 +4,7 @@ import { verifyCombinedPages } from './combined-web-pages.mjs';
 import { verifyCombinedNewTab, verifyCombinedRows, verifyCombinedReopen, verifyCombinedManyRows, verifyCombinedMark, verifyCombinedMarkMoves,
   verifyCombinedSelfReload, verifyCombinedLook, verifyCombinedLongTable, verifyCombinedBlankCells,
   verifyCombinedFields, fieldsCsv, keepCombinedShots,
-  verifyCombinedOldForm, oldCsv, verifyCombinedShiftingIds, shiftCsv, verifyCombinedSaved } from './combined-web-rows.mjs';
+  verifyCombinedOldForm, oldCsv, verifyCombinedShiftingIds, shiftCsv, verifyCombinedSaved, verifyCombinedSharedColumns } from './combined-web-rows.mjs';
 import assert from 'node:assert/strict';
 import { verifyCombinedWorkflowUi, verifyCombinedReselection, verifyCombinedEscape, verifyCombinedStay, verifyCombinedLongForm, prepareCombinedInvalidCell, verifyCombinedStaleCellReturn,
   verifyCombinedWorkflowCellReturn, readPageMarks, expectPageMarks } from './combined-final-ui.mjs';
@@ -97,6 +97,12 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
         if (!button || button.disabled || !button.getClientRects().length) throw Error('target picker unavailable');
         button.click();
       }
+    } else if (op==='insert') {
+      const root=el('webPane'), row=root.querySelectorAll('.workflow-step')[value.after-1];
+      row.querySelector('[data-workflow-selected]').click();
+      [...root.querySelectorAll('.workflow-step')[value.after-1].querySelectorAll('button')]
+        .find(button=>button.textContent==='この後に追加').click();
+      root.querySelector('[data-workflow-kind="'+value.kind+'"]').click();
     } else if (op==='workflow') {
       const row=el('webPane').querySelectorAll('.workflow-step')[panel.csvbroinRow];
       const button=value==='この手順を削除' ? row?.querySelector('[data-workflow-delete]') :
@@ -139,6 +145,7 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
       // The row in view, and the question asked when another kind of table is loaded.
       values: el('webRowValues').textContent, ask: el('webReplace')?.open ? el('webReplaceText').textContent : '',
       pickStatus: el('webPane').querySelector('[data-workflow-pick-status]')?.textContent ?? '',
+      problem: el('webPane').querySelector('.workflow-problem')?.textContent ?? '',
       count: [...el('webPane').querySelectorAll('button[data-workflow-selected]')].filter(node => /印[0-9]/.test(node.textContent)).length,
       list: [...el('webPane').querySelectorAll('[data-workflow-selected]')].map(node => node.textContent),
       // Settings that are really on screen.
@@ -476,6 +483,8 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   await verifyCombinedShiftingIds({...rowTools,page:c});
   c=await newScope(c,comboSites[0]+'/old',oldCsv);
   await verifyCombinedSaved({...pictures,page:c,reopen:async(path,seed)=>(c=await newScope(c,comboSites[0]+path,seed,true))});
+  await verifyCombinedSharedColumns({...panelTools,reopen:async(seed,keep)=>
+    (c=await newScope(c,comboSites[0]+'/shared-fields',seed,keep))});
   if (process.env.CSVBROIN_SHOTS) await keepCombinedShots(pictures,process.env.CSVBROIN_SHOTS);
   c=await newScope(c,comboSites[0]+'/depend','name,kind\nLOAD-1,N\nLOAD-2,S\n');
   await verifyCombinedSelfReload({...rowTools,page:c});

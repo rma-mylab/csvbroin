@@ -27,7 +27,7 @@ export function mountWorkflowUI(root, actions = {}, bar = null) {
   let steps = [];
   let open = null;    // Step whose less frequent controls are shown.
   let serial = 0;
-  let adding = false; // The choice of what to add is shown.
+  let adding = null; // Index where the next operation goes.
   let sequence = null; // Choosing fields one after another, columns from the left.
   let notice = '';
   const barHost = bar ?? doc.createElement('div');
@@ -55,8 +55,7 @@ export function mountWorkflowUI(root, actions = {}, bar = null) {
   function reconcile() {
     if (!Array.isArray(model.mappings)) return;
     for (const step of steps.filter(step => step.kind !== 'wait')) {
-      const found = model.mappings.find(item => item.id === step.id && item.kind === step.kind &&
-        (!requiresColumn(step.kind) || item.columnId === step.columnId));
+      const found = model.mappings.find(item => item.id === step.id && item.kind === step.kind);
       if (found) step.lost = false;
       else if (step.targetLabel) step.lost = true;
       step.targetLabel = found?.label ?? '';
@@ -82,12 +81,12 @@ export function mountWorkflowUI(root, actions = {}, bar = null) {
   }
   const unusedColumn = skipped => columns().find(column => !skipped?.has(column.id) &&
     !steps.some(step => requiresColumn(step.kind) && step.columnId === column.id));
-  function createStep(kind, columnId) {
+  function createStep(kind, columnId, index = steps.length) {
     let id;
     do { id = 'workflow-' + ++serial; } while (steps.some(step => step.id === id));
     const step = { id, kind, ...(columnId === undefined ? {} : { columnId }),
       ...(kind === 'wait' ? { mode: 'appear', text: '', limit: 30, seconds: 3 } : {}) };
-    steps.push(step);
+    steps.splice(index, 0, step);
     changed();
     return step;
   }
@@ -97,11 +96,12 @@ export function mountWorkflowUI(root, actions = {}, bar = null) {
     if (focus) root.querySelector(focus)?.focus();
   }
   function add(kind) {
-    if (!idle() || picking() || !Object.hasOwn(kinds, kind) ||
+    if (adding === null || !idle() || picking() || !Object.hasOwn(kinds, kind) ||
         steps.length >= maxSteps) return;
-    adding = false;
+    const index = adding;
+    adding = null;
     notice = '';
-    const step = createStep(kind, requiresColumn(kind) ? unusedColumn()?.id : undefined);
+    const step = createStep(kind, requiresColumn(kind) ? unusedColumn()?.id : undefined, index);
     if (kind === 'wait') return update('[data-workflow-wait="' + step.id + '"]');
     update();
     if (!requiresColumn(kind) || step.columnId !== undefined) pick(step);
@@ -109,26 +109,19 @@ export function mountWorkflowUI(root, actions = {}, bar = null) {
   function remove(id) {
     steps = steps.filter(item => item.id !== id);
     if (open === id) open = null;
+    adding = null;
     changed();
     update();
   }
   function move(index, by) {
+    adding = null;
     [steps[index], steps[index + by]] = [steps[index + by], steps[index]];
     changed();
     update();
   }
   function setColumn(step, columnId) {
-    const former = step.columnId;
     if (columnId === undefined) delete step.columnId;
-    else {
-      // Two steps never share a column: the other one takes the former column.
-      const other = steps.find(item => item !== step && requiresColumn(item.kind) && item.columnId === columnId);
-      if (other && former === undefined) return update();
-      if (other) other.columnId = former;
-      step.columnId = columnId;
-      // The chosen field stays; only which column goes into it changes.
-      if (former !== undefined) actions.onColumn?.(step.id, former, columnId);
-    }
+    else step.columnId = columnId;
     changed();
     update();
   }
@@ -146,7 +139,7 @@ export function mountWorkflowUI(root, actions = {}, bar = null) {
     if (!idle() || picking() || !columns().length) return;
     once(() => {
       sequence = { history: [], skipped: new Set(), current: null, command: null, note: '' };
-      adding = false;
+      adding = null;
       notice = '';
       pickNext();
     });
@@ -325,7 +318,6 @@ export function mountWorkflowUI(root, actions = {}, bar = null) {
         const option = el('option', optionText(column));
         option.value = String(position);
         option.selected = column.id === step.columnId;
-        option.disabled = step.columnId === undefined && steps.some(other => other !== step && other.columnId === column.id);
         select.append(option);
       }
       select.disabled = locked || !columns().length;
@@ -348,7 +340,9 @@ export function mountWorkflowUI(root, actions = {}, bar = null) {
     if (open === step.id) {
       const tools = el('div', undefined, 'workflow-buttons');
       tools.append(button('↑ 上へ', () => move(index, -1), locked || index === 0),
-        button('↓ 下へ', () => move(index, 1), locked || index === steps.length - 1));
+        button('↓ 下へ', () => move(index, 1), locked || index === steps.length - 1),
+        button('この後に追加', () => { adding = index + 1; notice = ''; update('[data-workflow-kind]'); },
+          locked || steps.length >= maxSteps));
       item.append(tools);
     }
     return item;
@@ -367,7 +361,7 @@ export function mountWorkflowUI(root, actions = {}, bar = null) {
     why.setAttribute('role', 'status');
     why.dataset.workflowNextStatus = '';
     const make = el('div', undefined, 'workflow-buttons');
-    make.append(button('＋追加', () => { adding = !adding; notice = ''; update('[data-workflow-kind]'); },
+    make.append(button('＋追加', () => { adding = adding === steps.length ? null : steps.length; notice = ''; update('[data-workflow-kind]'); },
       locked || steps.length >= maxSteps),
     button('連続で選ぶ', startSequence, locked || !columns().length, steps.length ? undefined : 'primary'));
     const run = el('div', undefined, 'workflow-buttons');
@@ -403,12 +397,13 @@ export function mountWorkflowUI(root, actions = {}, bar = null) {
     }
     const top = guide();
     if (top) body.append(top);
-    if (adding && idle()) {
+    if (adding !== null && idle() && !picking()) {
       const box = el('div', undefined, 'workflow-guide');
       const head = el('div', undefined, 'workflow-guide-head');
-      const close = button('×', () => { adding = false; update(); }, false, 'workflow-close');
+      const close = button('×', () => { adding = null; update(); }, false, 'workflow-close');
       close.setAttribute('aria-label', '追加を取り消す');
-      head.append(el('p', '足す操作を選んでください。'), close);
+      head.append(el('p', adding === steps.length ? '足す操作を選んでください。' :
+        '手順' + adding + 'の後に足す操作を選んでください。'), close);
       box.append(head);
       const buttons = el('div', undefined, 'workflow-buttons');
       for (const [kind, label] of Object.entries(kinds)) {
@@ -448,7 +443,7 @@ export function mountWorkflowUI(root, actions = {}, bar = null) {
       if (next.clearSteps || next.replaceSteps) {
         if (next.clearSteps) steps = [];
         open = sequence = null;
-        adding = false;
+        adding = null;
         notice = '';
       }
       if (next.remap) {
