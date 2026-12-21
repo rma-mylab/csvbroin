@@ -82,6 +82,38 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     if (!await permitted(url)) throw Error('permission');
     return loaded ? 'ready' : 'busy';
   }
+  // Runs in the page's world so the site's own click handler can still call
+  // confirm normally. The isolated script brackets the click synchronously.
+  function observeConfirm(eventName) {
+    const replace = 'csvbroin:replace-confirm-observer';
+    window.dispatchEvent(new Event(replace));
+    const life = new AbortController();
+    window.addEventListener(replace, () => life.abort(), { once: true });
+    window.addEventListener(eventName, () => {
+      const saved = Object.getOwnPropertyDescriptor(window, 'confirm');
+      if (typeof saved?.value !== 'function' || !saved.writable) return;
+      let dismissed = false;
+      const scope = new AbortController();
+      function observed(...args) {
+        window.dispatchEvent(new Event(eventName + ':opening'));
+        const answer = Reflect.apply(saved.value, this, args);
+        dismissed ||= answer === false;
+        return answer;
+      }
+      const restore = () => {
+        scope.abort();
+        if (window.confirm === observed) Object.defineProperty(window, 'confirm', saved);
+      };
+      Object.defineProperty(window, 'confirm', { ...saved, value: observed });
+      const timer = setTimeout(restore, 0);
+      window.addEventListener(eventName + ':end', event => {
+        clearTimeout(timer);
+        restore();
+        if (dismissed) event.preventDefault();
+      }, { once: true, signal: scope.signal });
+    }, { signal: life.signal });
+    return true;
+  }
   // Puts the script into the document that is there now and connects to exactly that one.
   async function attach(s) {
     if (s.origin === practicePage.origin) { // Its script is part of the page.
@@ -98,14 +130,23 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
       target: { tabId: s.tabId, documentIds: [documentId] }, files: ['combo-web-surface.js'],
     });
     if (injected.length !== 1 || injected[0].frameId !== 0 || injected[0].documentId !== documentId) throw Error('context');
-    join(s, documentId);
+    let confirmEvent;
+    try {
+      const name = 'csvbroin:confirm:' + crypto.randomUUID();
+      const seen = await chrome.scripting.executeScript({ target: { tabId: s.tabId, documentIds: [documentId] },
+        world: 'MAIN', func: observeConfirm, args: [name] });
+      if (seen.length === 1 && seen[0].documentId === documentId && seen[0].frameId === 0 && seen[0].result === true)
+        confirmEvent = name;
+    } catch {} // The isolated implementation and its generic page-wait notice remain available.
+    join(s, documentId, confirmEvent);
   }
-  function join(s, documentId) {
+  function join(s, documentId, confirmEvent) {
     if (!live.has(s) || s.page) return;
     const page = s.page = chrome.tabs.connect(s.tabId, { documentId, name: 'combo-web-top' });
     page.onDisconnect.addListener(() => { void chrome.runtime.lastError; left(s, page); });
     page.onMessage.addListener(m => { if (s.page === page) receive(s, m); });
     post(s, { action: 'begin', targets: [...s.targets.values()], marks: s.stage !== 'running',
+      ...(confirmEvent ? { confirmEvent } : {}),
       ...(s.unnamed.size ? { unnamed: [...s.unnamed] } : {}) });
   }
   const tryAttach = s => s.attaching ??= attach(s).catch(() => {}).finally(() => { s.attaching = null; });
@@ -201,6 +242,10 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
         s.asked.clicked = true;
         keepLines(s, m);
         return;
+      }
+      if (m.kind === 'confirm-wait' && s.asked.click) {
+        clearTimeout(s.quiet);
+        return note(s, 'confirm');
       }
       if (m.kind === 'waiting') {
         listen(s);
@@ -455,6 +500,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
       run.confirmedPage = null;
       // After a click the page may empty its form.
       if (op.kind === 'click') run.typed.clear();
+      if (op.kind === 'click' && done.kind === 'confirm-dismissed') return 'confirm-dismissed';
       // On navigation, carry on only when the page acknowledged the click itself.
       if (op.kind === 'input' && ['moved', 'leaving'].includes(done.kind)) {
         if (done.kind === 'leaving') await leaving(s, turn, page);

@@ -895,7 +895,20 @@
     if (target.role === 'click') {
       s.written.clear();
       try {
-        el.click(); // Returns only after the user answered a dialog of the page.
+        let dismissed = false;
+        const opening = () => answer(s, m, 'confirm-wait');
+        const event = s.confirmEvent;
+        if (event) window.addEventListener(event + ':opening', opening);
+        try {
+          if (event) window.dispatchEvent(new Event(event));
+          el.click();
+        } finally {
+          if (event) {
+            window.removeEventListener(event + ':opening', opening);
+            dismissed = !window.dispatchEvent(new Event(event + ':end', { cancelable: true }));
+          }
+        }
+        if (dismissed) return answer(s, m, 'confirm-dismissed');
         // On navigation the next document needs the baseline from after the preview, just before the click.
         answer(s, m, 'clicked', m.paced && lines ? { lines } : undefined);
         await arm();
@@ -951,6 +964,7 @@
         switch (m?.action) {
           case 'begin':
             s.marksOff = m.marks === false;
+            s.confirmEvent = m.confirmEvent;
             s.targets = m.targets;
             s.unnamed = new Set(m.unnamed ?? []);
             if (!s.timer) s.timer = setInterval(() => refresh(s), 500);

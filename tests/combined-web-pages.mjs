@@ -31,7 +31,7 @@ export async function verifyCombinedPages({ page, act, choose, until, sendFixtur
   const dialogs = [];
   page.on('dialog', async dialog => {
     dialogs.push(dialog.message());
-    if (dialogs.length === 1) await says('確認の画面が出ていれば、答えてください').catch(error => dialogs.push(error.message));
+    if (dialogs.length === 1) await says('Chrome の確認への応答を待っています').catch(error => dialogs.push(error.message));
     await dialog.accept();
   });
   const start = async () => {
