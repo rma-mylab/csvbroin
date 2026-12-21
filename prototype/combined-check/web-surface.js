@@ -3,7 +3,7 @@
   globalThis.csvbroinComboWebSurface = true;
   /* COMBO_PURE_MODULES */
   // ---- Finding a target by its clues ----
-  // The worker keeps the clues { role, type, id, name, label, form, heading, buttons, place } and
+  // The worker keeps the clues { role, type, id, name, label, form, heading, buttons, place, dialog } and
   // sends them with every command, so an element that was built again, or is on the next page, is
   // found again. label and heading are numbers made from the words (wordsNumber), 0 for none.
   // DESIGN.md tells what each one means, in which order they count, and what stops.
@@ -76,8 +76,36 @@
   }
   // Buttons and links without an id: of the same kind, with exactly the same words. Those that
   // are not shown count too, so that another one is never taken for the chosen one.
-  const worded = (type, label) => Array.from(document.querySelectorAll(type.split(':')[0].toLowerCase()))
+  const worded = (type, label, root = document) => Array.from(root.querySelectorAll(type.split(':')[0].toLowerCase()))
     .filter(el => typeOf(el, 'click') === type && wordsNumber(captionOf(el)) === label);
+  const dialogs = 'dialog,[role=dialog],[role=alertdialog]';
+  function dialogNumber(dialog) {
+    const labels = (dialog.getAttribute('aria-labelledby') ?? '').trim().split(/\s+/).filter(Boolean);
+    const named = labels.map(id => {
+      const found = document.querySelectorAll('#' + CSS.escape(id));
+      return found.length === 1 ? plainText(found[0]).join('') : '';
+    }).join(' ').trim();
+    const heading = Array.from(dialog.querySelectorAll('h1,h2,h3,h4,h5,h6,[role=heading]'))
+      .find(el => el.closest(dialogs) === dialog);
+    const title = named || dialog.getAttribute('aria-label') || plainText(heading).join('');
+    // A site can show different messages with the same title in one dialog element.
+    const body = shownText(dialog, dialog.childNodes, dialogTextRules);
+    const fold = text => text.replace(/\s+/g, ' ').trim();
+    return wordsNumber(JSON.stringify([dialog.tagName === 'DIALOG' ? 'dialog' : dialog.getAttribute('role'), dialog.id, fold(title), fold(body)]));
+  }
+  function dialogButton({ dialog, type, id, label }) {
+    const scopes = Array.from(document.querySelectorAll(dialogs)).filter(el => dialogNumber(el) === dialog);
+    if (scopes.length !== 1) return { why: scopes.length ? 'many' : 'missing' };
+    const [scope] = scopes;
+    const matches = (id ? Array.from(scope.querySelectorAll('#' + CSS.escape(id))) : worded(type, label, scope))
+      .filter(el => el.closest(dialogs) === scope);
+    if (matches.length !== 1) return { why: matches.length ? 'many' : 'missing' };
+    const [el] = matches;
+    if (typeOf(el, 'click') !== type || wordsNumber(captionOf(el)) !== label) return { why: 'changed' };
+    if ((scope.tagName === 'DIALOG' && !scope.hasAttribute('open')) ||
+        !visible(el) || el.closest('[contenteditable=true]') || el.matches(':disabled,[aria-disabled=true]')) return { el, why: 'blocked' };
+    return { el };
+  }
   // One look at the page, for as many targets as are looked for at once. What it reads is read
   // only when a target needs it, and only once. Never kept after the page could have changed.
   function pageView() {
@@ -138,6 +166,7 @@
   // also its options and their words. moved: it has another id now. placed: by its place only.
   function resolve(clue, view = pageView()) {
     const { role, type, id, name, label } = clue, others = live?.targets.filter(other => other.mark !== clue.mark) ?? [];
+    if (clue.dialog !== undefined) return dialogButton(clue);
     if (role === 'input' && type === 'radio') return groupOf(clue, view, others);
     let found = id ? document.querySelectorAll('#' + CSS.escape(id)) : name && !clue.heading ?
       // Many sites put a hidden field of the same name beside a checkbox.
@@ -177,7 +206,9 @@
     const clue = { role, type, id, name, label, ...(radio ? { form: formKey(el.form), buttons: view.buttonsOf(el) } : {}) };
     // A name that only one field has is enough, as is the text of a button without an id.
     const twice = type === 'checkbox' && !id && name && view.alike(type).filter(other => other.getAttribute('name') === name).length > 1;
-    if (role === 'click' && id) clue.buttons = view.buttonsOf(el);
+    const dialog = role === 'click' && el.closest(dialogs);
+    if (dialog) clue.dialog = dialogNumber(dialog);
+    else if (role === 'click' && id) clue.buttons = view.buttonsOf(el);
     if (role === 'input' && !radio && (id || !name || twice)) {
       const heading = wordsNumber(view.reader().headingOf(el));
       if (!heading && twice) return { why: 'many' };
@@ -373,8 +404,10 @@
         if (name === 'pointerdown') down = true;
         if (name === 'pointerup') down = false;
         // The second half of a double click chooses nothing for the step that comes next.
-        if (name !== 'click' || !event.isTrusted || event.button !== 0 || event.target !== shield || event.detail > 1) return;
+        if (name !== 'click' || !event.isTrusted || event.button !== 0 || event.detail > 1) return;
         if (!s.choice) return;
+        // A native modal is in the top layer and makes the picker shield inert.
+        if (event.target !== shield && !event.target.closest?.('dialog:modal')) return;
         const m = s.choice, view = pageView(), chosen = cluesOf(under(event), m.role, view);
         s.choice = null;
         quiet();
@@ -404,7 +437,7 @@
   // Back to the settings: after a run, a stop, or a check that is dropped.
   function reset(s) {
     s.job = s.choice = s.row = null;
-    s.pacedClick = null;
+    s.dialogReady = s.pacedClick = null;
     s.commit?.done(false);
     s.commit = null;
     s.marksOff = false;
@@ -518,8 +551,9 @@
       const step = index + 1, { target: { type } } = op, found = resolve(op.target, view), { why } = found;
       const absent = why === 'missing' || why === 'changed' || (Boolean(found.loose) && !first);
       if (byPlace(op.target, found)) placed.push(step);
-      if ((why === 'many' && !absent) || (first && absent && !m.home)) return answer(s, m, 'refused', { code: 'target', step, why });
-      away ||= first && absent;
+      const needsFirst = first && absent && op.target.dialog === undefined;
+      if ((why === 'many' && !absent) || (needsFirst && !m.home)) return answer(s, m, 'refused', { code: 'target', step, why });
+      away ||= needsFirst;
       first = false;
       if (why === 'blocked') blocked.push(step);
       else if (why) later.push(step);
@@ -608,19 +642,36 @@
   }
   // ---- Text on the page ----
   const unread = ['INPUT', 'SELECT', 'TEXTAREA', 'OPTION', 'DATALIST', 'SCRIPT', 'STYLE', 'TEMPLATE', 'NOSCRIPT'];
+  const skipWaitText = el => unread.includes(el.tagName.toUpperCase()) || el.isContentEditable;
+  const waitTextRules = {
+    skip: skipWaitText,
+    clean: text => bareText(text),
+    shown: el => el.checkVisibility({ opacityProperty: true, visibilityProperty: true, checkOpacity: true, checkVisibilityCSS: true }),
+  };
+  const dialogTextRules = {
+    skip: el => skipWaitText(el) || el.tagName === 'BUTTON' || el.matches(dialogs),
+    clean: String,
+    shown(el) {
+      // aria-hidden can leave text visually readable, and display:contents has no box of its own.
+      if (getComputedStyle(el).visibility !== 'visible') return false;
+      let box = el;
+      while (box && getComputedStyle(box).display === 'contents') box = box.parentElement;
+      return box?.checkVisibility({ opacityProperty: true, checkOpacity: true });
+    },
+  };
   // What is shown of these nodes of one parent, white space aside. Never what a field holds.
   // Text of separate blocks (two cells, two paragraphs) comes on separate lines.
-  function shownText(parent, nodes) {
+  function shownText(parent, nodes, rules = waitTextRules) {
     let all = '';
     for (const child of nodes) {
       if (child.nodeType === 3) {
-        const part = bareText(child.data);
-        if (part && parent.checkVisibility({ opacityProperty: true, visibilityProperty: true, checkOpacity: true, checkVisibilityCSS: true })) all += part;
-      } else if (child.nodeType === 1 && !unread.includes(child.tagName.toUpperCase()) && !child.isContentEditable) {
+        const part = rules.clean(child.data);
+        if (part && rules.shown(parent)) all += part;
+      } else if (child.nodeType === 1 && !rules.skip(child)) {
         const { display } = getComputedStyle(child);
         if (display === 'none') continue;
         const block = child.tagName !== 'BR' && !['inline', 'contents'].includes(display);
-        const inner = shownText(child, child.childNodes);
+        const inner = shownText(child, child.childNodes, rules);
         all += block ? '\n' + inner + '\n' : inner;
       }
     }
@@ -736,7 +787,7 @@
   function hindrance({ target, value, blank }) {
     const found = resolve(target), { el, why } = found;
     if (blank && el) return { el };
-    if (why) return { why };
+    if (why) return { why, final: why === 'many' && target.dialog !== undefined };
     if (target.role !== 'input') return { el };
     // Choices may still arrive. Nothing else about a value changes by waiting.
     const aimed = aim(found, target.type, value);
@@ -804,6 +855,13 @@
     await rest();
     if (s !== live || s.job !== m.id) return;
     const { target } = m, { type } = target, { el, why, found, aimed } = hindrance(m);
+    if (target.dialog !== undefined) {
+      const ready = s.dialogReady;
+      s.dialogReady = null;
+      if (why === 'many') return answer(s, m, 'notyet', { why });
+      if (why || !ready || ready.mark !== target.mark || ready.row !== m.row ||
+          ready.scope !== el.closest(dialogs) || !sameClick(ready, el)) return answer(s, m, 'notyet', { why: 'changed' });
+    }
     if (m.paced) {
       const shown = s.pacedClick;
       s.pacedClick = null;
@@ -881,7 +939,7 @@
     // The worker keeps one session per tab. A newer connection replaces one it gave up.
     if (live) dispose(live);
     const s = { port, life: new AbortController(), targets: [], unnamed: new Set(), drawn: [], told: null, choice: null, hold: 0,
-      marksOff: false, job: null, row: null, written: new Map(), reshaped: new Set(), mark: null, pacedClick: null, timer: 0 };
+      marksOff: false, job: null, row: null, written: new Map(), reshaped: new Set(), mark: null, pacedClick: null, dialogReady: null, timer: 0 };
     live = s;
     port.onDisconnect.addListener(() => { void chrome.runtime.lastError; dispose(s); });
     // Only another document ends this one. A change of the URL inside it does not.
@@ -903,10 +961,16 @@
           case 'check': return check(s, m);
           case 'choices': return choicesNow(s, m);
           case 'pace': operate(s, m); return void pace(s, m).catch(failed);
-          case 'ready': operate(s, m); return void wait(s, m, 100, () => {
-            const { why, final } = hindrance(m);
-            return why ? { why, final } : m.mark ? { lines: markLines(m.mark) } : {};
-          }).catch(failed);
+          case 'ready':
+            operate(s, m);
+            s.dialogReady = null;
+            return void wait(s, m, 100, () => {
+              const { el, why, final } = hindrance(m);
+              if (why) return { why, final };
+              if (m.target.dialog !== undefined) s.dialogReady = { el, scope: el.closest(dialogs), form: el.form,
+                destination: clickDestination(el), mark: m.target.mark, row: m.row };
+              return m.mark ? { lines: markLines(m.mark) } : {};
+            }).catch(failed);
           case 'home': operate(s, m); return void wait(s, m, 100, homeWait(m)).catch(failed);
           case 'watch': operate(s, m); return void wait(s, m, 200, textWait(m)).catch(failed);
           case 'mark': operate(s, m); return void wait(s, m, 200, markWait(s, m)).catch(failed);

@@ -2,7 +2,7 @@
 // All requests are fulfilled from memory or blocked. Never put this file in an extension ZIP.
 export const sendSites = ['http://combo-a.csvbroin.invalid', 'https://combo-b.csvbroin.invalid'];
 export const sendPaths = ['/fictional-demo', '/mock-accept', '/fictional-send', '/mock-send', '/wizard-1', '/wizard-2', '/wizard-done', '/wizard-away',
-  '/entry', '/entry-done', '/entry-menu', '/slow-entry', '/slow-done', '/depend', '/depend-lost', '/edit', '/fields', '/old', '/shift'];
+  '/entry', '/entry-done', '/entry-menu', '/slow-entry', '/slow-done', '/depend', '/depend-lost', '/edit', '/fields', '/old', '/shift', '/completion-dialog'];
 const head = '<!doctype html><html lang="ja"><meta charset="utf-8"><link rel="icon" href="data:,"><title>架空受付</title>';
 // The page handles the send itself and stays. It writes its words again without taking the
 // former ones away; they stay as they are for 202, and go for an error.
@@ -105,6 +105,28 @@ const wizard = {
 <p><a class="twin" href="/entry">詳細</a></p><p><a class="twin" href="/entry">詳細</a></p>
 <p><a id="beside" target="_blank" href="/entry">別のタブで開く</a></p>`,
   '/entry-menu': `<p>一覧</p>`,
+  '/completion-dialog': `<button id="begin">処理する</button> <button id="outside">OK</button> <button id="after">次に進む</button>
+<script>
+  window.effects = [];
+  for (const id of ['begin', 'outside', 'after']) document.getElementById(id).onclick = () => effects.push(id);
+  window.showCompletion = (kind, { twin = false, other = false } = {}) => {
+    const box = document.createElement(kind === 'native' ? 'dialog' : 'div');
+    box.setAttribute('role', 'dialog');
+    box.id = 'confirmation';
+    box.setAttribute('aria-label', '確認');
+    box.innerHTML = '<p><a href="#" aria-hidden="true" style="display:contents">' +
+      (other ? '削除しますか？' : '架空処理完了') + '</a></p>';
+    for (let i = 0; i < (twin ? 2 : 1); i++) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = 'OK';
+      button.onclick = () => { effects.push(other ? 'other' : 'ok'); box.remove(); };
+      box.append(button);
+    }
+    document.body.append(box);
+    if (kind === 'native') box.showModal();
+  };
+</script>`,
   '/wizard-away': `<form><label>メモ<input id="memo" name="memo"></label></form><script>window.seen = [];
   for (const type of ['input', 'change', 'click']) document.addEventListener(type, () => window.seen.push(type), true);</script>`,
 };

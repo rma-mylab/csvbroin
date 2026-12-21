@@ -447,6 +447,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
       // Only the page's own word that nothing was done allows this step to be sent again.
       if (done.kind === 'notyet') {
         progress.notDone();
+        if (target.dialog !== undefined && ['many', 'changed'].includes(done.why)) return done.why;
         if (clickDelay) return done.why === 'page-changed' ? done.why : 'pace-changed';
         if (op.kind === 'input') run.typed.delete(target.mark);
         continue;

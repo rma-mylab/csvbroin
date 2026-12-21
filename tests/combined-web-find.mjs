@@ -43,6 +43,77 @@ const heading = html => clueOf(html).heading;
 const form = (inner, button = '登録') => '<form>' + inner + '<button>' + button + '</button></form>';
 const table = (...rows) => '<table><tbody>' + rows.map(cells => '<tr>' + cells.map(cell => cell.startsWith('<t') && !cell.startsWith('<te') ? cell : '<td>' + cell + '</td>').join('') + '</tr>').join('') + '</tbody></table>';
 
+test('an OK selected in a completion dialog waits for that dialog and never clicks an outside OK', async () => {
+  const page = openPage(code);
+  const ok = '<button type=button>OK</button>';
+  const dialog = (message, buttons) => '<div id=confirmation role=dialog aria-label="確認"><p>' + message + '</p>' + buttons + '</div>';
+  const complete = (buttons = ok) => dialog('処理完了', buttons);
+  const other = dialog('削除しますか？', ok);
+  page.show(ok + complete());
+  assert.equal(page.choose(1, page.find('button')[1], 'click').kind, 'mapped');
+  const clue = page.targets.get(1);
+  const { plan } = acceptPlan(JSON.parse(JSON.stringify({ format: 'csvbroin-web-plan', version: 2, name: '架空',
+    origin: 'https://sample.invalid', path: '/', steps: [{ kind: 'click', target: clue }] })));
+  page.targets.set(1, { ...plan.steps[0].target, mark: 1 });
+
+  page.show(ok + other);
+  assert.equal((await page.ask('watch', 1, { mode: 'appear', text: '処理完了', limit: 0 })).kind, 'stuck');
+  assert.equal(await page.step(1), 'missing');
+  assert.deepEqual(page.find('button').map(button => button.clicks), [0, 0]);
+
+  page.show(ok + other);
+  setTimeout(() => page.show(ok + other + complete()), 20);
+  assert.equal((await page.ask('watch', 1, { mode: 'appear', text: '処理完了', limit: 800 })).kind, 'ready');
+  assert.equal(await page.step(1), 'done');
+  assert.deepEqual(page.find('button').map(button => button.clicks), [0, 0, 1]);
+
+  for (const replacement of [other, complete()]) {
+    page.show(ok + complete());
+    assert.equal((await page.ask('ready', 1)).kind, 'ready');
+    page.show(ok + replacement);
+    const { kind, why } = await page.ask('act', 1);
+    assert.deepEqual([kind, why], ['notyet', 'changed']);
+    assert.deepEqual(page.find('button').map(button => button.clicks), [0, 0]);
+  }
+
+  for (const [tag, attr] of [['a', 'href="#"'], ['span', 'aria-hidden="true"']]) {
+    const message = text => dialog('<' + tag + ' ' + attr + '>' + text + '</' + tag + '>', ok);
+    page.show(ok + message('処理完了'));
+    assert.equal(page.choose(1, page.find('button')[1], 'click').kind, 'mapped');
+    page.show(ok + message('削除しますか？'));
+    assert.equal(await page.step(1), 'missing');
+    assert.deepEqual(page.find('button').map(button => button.clicks), [0, 0]);
+
+    page.show(ok + message('処理完了'));
+    assert.equal((await page.ask('ready', 1)).kind, 'ready');
+    page.find(tag)[0].textContent = '削除しますか？';
+    const { kind, why } = await page.ask('act', 1);
+    assert.deepEqual([kind, why], ['notyet', 'changed']);
+    assert.deepEqual(page.find('button').map(button => button.clicks), [0, 0]);
+  }
+
+  page.show(ok + complete());
+  assert.equal(page.choose(1, page.find('button')[1], 'click').kind, 'mapped');
+
+  for (const ambiguous of [complete(ok + ok), complete() + complete()]) {
+    page.show(ok + ambiguous);
+    assert.equal(await page.step(1), 'many');
+    assert(page.find('button').every(button => button.clicks === 0));
+  }
+
+  const identified = '<button type=button id=accept>OK</button>';
+  page.show('<dialog open id=completion>' + identified + '</dialog>');
+  assert.equal(page.choose(2, page.find('button')[0], 'click').kind, 'mapped');
+  page.show(identified + '<dialog id=completion>' + identified + '</dialog>');
+  assert.equal(await page.step(2), 'blocked');
+  page.show(identified + '<dialog open id=completion>' + identified + '</dialog>');
+  assert.equal((await page.ask('ready', 2)).kind, 'ready');
+  page.show(identified + '<dialog open id=completion>' + identified + identified + '</dialog>');
+  const { kind, why } = await page.ask('act', 2);
+  assert.deepEqual([kind, why], ['notyet', 'many']);
+  assert(page.find('button').every(button => button.clicks === 0));
+});
+
 // ---- Headings ----
 test('each form of heading that is clear gives the heading; the field is written on the next page', async () => {
   const cases = [

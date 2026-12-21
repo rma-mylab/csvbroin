@@ -41,6 +41,7 @@ class HTMLElement {
   get options() { return this.querySelectorAll('option').map(el => Object.assign(el, { value: el.attrs.value ?? el.textContent, label: el.textContent })); }
   getBoundingClientRect() { const r = this.rect; return { ...r, right: r.left + r.width, bottom: r.top + r.height }; }
   getClientRects() { return this.closest('[hidden]') ? [] : [this.rect]; }
+  checkVisibility() { return this.getClientRects().length > 0; }
   scrollIntoView() { this.scrolls++; }
   attachShadow() { return new HTMLElement('SHADOW'); }
   dispatchEvent({ type }) { this.events.push(type); this.effect?.(type); return true; }
@@ -81,7 +82,8 @@ export function openPage(code) {
   let onConnect, under = null;
   const listen = (type, fn, options) => (listeners[type] ??= []).push({ fn, signal: options?.signal });
   const document = { documentElement: html, body, title: '', createElement: tag => make(tag.toUpperCase(), {}), elementFromPoint: () => under,
-    querySelectorAll: list => html.querySelectorAll(list), getElementById: id => html.all().find(x => x.id === id) ?? null,
+    querySelector: list => html.querySelectorAll(list)[0] ?? null, querySelectorAll: list => html.querySelectorAll(list),
+    getElementById: id => html.all().find(x => x.id === id) ?? null,
     getElementsByName: name => html.all().filter(x => x.getAttribute('name') === name),
     labelsOf: el => html.querySelectorAll('label').filter(x => x.control === el) };
   html.document = document;
