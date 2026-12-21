@@ -37,6 +37,28 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
       el(id).click();
     };
     if (op === 'click') click(value);
+    else if (op === 'drop-halt-reply') {
+      // Fault injection in the test panel only. Deliver halt to the real worker
+      // and suppress its reply on the original port, not on the recovery port.
+      const runtime=panel.chrome.runtime, connect=runtime.connect.bind(runtime);
+      runtime.connect=(options)=>{
+        const port=connect(options);
+        if (options.name!=='combo-web-panel') return port;
+        runtime.connect=connect;
+        let halting=false;
+        return {
+          onDisconnect:port.onDisconnect,
+          disconnect:()=>port.disconnect(),
+          onMessage:{ addListener:listener=>port.onMessage.addListener(message=>{
+            if (!halting || message.kind!=='stopped') listener(message);
+          }) },
+          postMessage:message=>{
+            if (message.action==='halt') halting=true;
+            port.postMessage(message);
+          },
+        };
+      };
+    }
     else if (op === 'configure') {
       for (const [id,v] of Object.entries(value)) {
         if (!el(id).getClientRects().length || el(id).disabled) throw Error('unavailable Web setting: ' + id);
@@ -663,5 +685,33 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
     assert.deepEqual(received(), condition === 'wait' ? [second] : [first, second]);
     console.log('COMBO_WEB_HALT_RESUME_PASS: ' + condition + ', resumed at row 2, received ' + received().length);
   }
+
+  const beforeTimeout = sendFixture.accepted().length;
+  const afterTimeout = () => sendFixture.accepted().slice(beforeTimeout);
+  c = await newScope(c, comboSites[0] + '/fictional-demo', '依頼番号,照合番号\nTIMEOUT-1,CHECK-1\nTIMEOUT-2,CHECK-2\n');
+  await act('drop-halt-reply');
+  await choose(c, { index: 0, kind: 'fill', column: 'A' }, '#case', 1);
+  await choose(c, { index: 1, kind: 'click' }, '#submit', 2);
+  await act('wait', { mode: 'appear', text: '中止試験の続行の合図', seconds: 30 });
+  await choose(c, { index: 3, kind: 'fill', column: 'B' }, '#attempt', 3);
+  await startPacedRun('最後まで実行', 'fast');
+  await waitStatus('（待機）：');
+  await until(() => afterTimeout().length===1, 'first timeout test row did not reach the fictional form');
+  await act('click', 'webCancel');
+  await waitStatus('中止の応答がありません');
+  assert.match((await act()).status, /2行目から続けられます/);
+  assert.match((await act()).result, /要確認1/);
+  assert.equal(await c.locator('#attempt').inputValue(), '');
+  assert.deepEqual(afterTimeout(), ['TIMEOUT-1']);
+  await c.evaluate(() => document.body.append('中止試験の続行の合図'));
+  await act('workflow', '次の行から続ける');
+  await until(async () => (await act()).start, 'the next row did not pass preflight on the new port');
+  assert.match((await act()).preview, /2行目/);
+  assert.deepEqual(afterTimeout(), ['TIMEOUT-1']);
+  await act('click', 'webStart');
+  await waitStatus('最後の行まで終わりました');
+  assert.deepEqual(afterTimeout(), ['TIMEOUT-1', 'TIMEOUT-2']);
+  assert.match((await act()).result, /要確認1/);
+  console.log('COMBO_WEB_HALT_TIMEOUT_PASS: row 1 kept for review; row 2 preflight on a new port; each row received once');
   await Promise.all([generic.close(), c.close(), b.close(), a.close(), view.close()]);
 }

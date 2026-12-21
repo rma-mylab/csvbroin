@@ -566,20 +566,43 @@ test('a stop between two rows leaves the rest alone, and the next run goes on th
   assert.match(sheet(ui), /実行する行：2件（3行目から）/);
 });
 
-test('a missing halt acknowledgement unlocks the panel and keeps the row for review', async t => {
-  const ui = await inputAndSend(letters(2));
+test('a missing halt acknowledgement keeps the row for review and resumes through a new port', async t => {
+  const ui = await inputAndSend(letters(3), true);
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  checkAll(ui);
+  checkAll(ui, { path:'/entry', canReopen:false });
   ui.$('webStart').onclick();
+  done(ui);
+  const oldPort = ui.page.receive;
   ui.$('webCancel').onclick();
   assert.match(ui.status(), /中止しています/);
   t.mock.timers.tick(5000);
   assert.match(ui.status(), /実行中だった行は「要確認」/);
   assert.equal(ui.page.closed, true);
-  assert.equal(ui.$('webRowNext').disabled, false);
-  assert.equal(counts(ui), '要確認1・未実行1');
-  done(ui); // A late result from the former connection changes nothing.
-  assert.equal(counts(ui), '要確認1・未実行1');
+  assert.equal(ui.$('webRowPrev').disabled, false);
+  assert.match(ui.status(), /3行目から続けられます/);
+  assert.equal(ui.table().at, 2);
+  assert.equal(counts(ui), '実行済み（未確認）1・要確認1・未実行1');
+  assert.equal(ui.button('この行をやり直す'), undefined);
+
+  // A failed reconnect leaves the same row and allows another attempt.
+  ui.page.silent = true;
+  ui.press('次の行から続ける');
+  ui.reply({ kind: 'end', code: 'connection' });
+  assert.match(ui.status(), /もう一度「次の行から続ける」/);
+  ui.page.silent = false;
+  ui.press('次の行から続ける');
+  oldPort({ kind: 'filled', position: 2, changed: 0 });
+  assert.equal(counts(ui), '実行済み（未確認）1・要確認1・未実行1');
+  const restore=ui.page.sent.findLast(x => x.action==='restore');
+  assert.equal(restore.targets.length, 2);
+  assert.equal(restore.path, undefined, 'a truncated address is not reused to reopen a page');
+  assert.match(ui.prepared()[0], /=v3$/);
+  assert.deepEqual(fills(ui), [1, 2], 'reconnection sends no fill before confirmation');
+  ui.reply({ kind: 'checked', overwrite: 0 });
+  assert.match(sheet(ui), /3行目/);
+  ui.$('webStart').onclick();
+  done(ui);
+  assert.equal(counts(ui), '実行済み（未確認）2・要確認1');
 });
 
 test('pausing after each row waits for a press; a stop there keeps what was done', async () => {
@@ -1003,12 +1026,12 @@ test('Escape in the panel ends choosing, and does nothing else', async () => {
 
 // ---- One place for the settings: the step list ----
 // Input, then a click on the button that sends the form.
-async function inputAndSend(data) {
+async function inputAndSend(data, withClues = false) {
   const ui = await open(data);
   ui.add('fill', 0);
-  ui.choose('field');
+  ui.choose('field', 'text', withClues ? { clue:clueFor('input','field') } : undefined);
   ui.add('click');
-  ui.choose('submit');
+  ui.choose('submit', 'click', withClues ? { clue:clueFor('click','submit') } : undefined);
   return ui;
 }
 
