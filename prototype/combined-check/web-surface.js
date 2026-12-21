@@ -88,8 +88,10 @@
     const heading = Array.from(dialog.querySelectorAll('h1,h2,h3,h4,h5,h6,[role=heading]'))
       .find(el => el.closest(dialogs) === dialog);
     const title = named || dialog.getAttribute('aria-label') || plainText(heading).join('');
-    const text = title || (!dialog.id ? plainText(dialog).join('') : '');
-    return wordsNumber(JSON.stringify([dialog.tagName === 'DIALOG' ? 'dialog' : dialog.getAttribute('role'), dialog.id, text.replace(/\s+/g, ' ').trim()]));
+    // A site can show different messages with the same title in one dialog element.
+    const body = shownText(dialog, dialog.childNodes, el => isUnsaid(el) || el.tagName === 'A' || el.matches(dialogs), String);
+    const fold = text => text.replace(/\s+/g, ' ').trim();
+    return wordsNumber(JSON.stringify([dialog.tagName === 'DIALOG' ? 'dialog' : dialog.getAttribute('role'), dialog.id, fold(title), fold(body)]));
   }
   function dialogButton({ dialog, type, id, label }) {
     const scopes = Array.from(document.querySelectorAll(dialogs)).filter(el => dialogNumber(el) === dialog);
@@ -435,7 +437,7 @@
   // Back to the settings: after a run, a stop, or a check that is dropped.
   function reset(s) {
     s.job = s.choice = s.row = null;
-    s.pacedClick = null;
+    s.dialogReady = s.pacedClick = null;
     s.commit?.done(false);
     s.commit = null;
     s.marksOff = false;
@@ -642,17 +644,18 @@
   const unread = ['INPUT', 'SELECT', 'TEXTAREA', 'OPTION', 'DATALIST', 'SCRIPT', 'STYLE', 'TEMPLATE', 'NOSCRIPT'];
   // What is shown of these nodes of one parent, white space aside. Never what a field holds.
   // Text of separate blocks (two cells, two paragraphs) comes on separate lines.
-  function shownText(parent, nodes) {
+  const skipWaitText = el => unread.includes(el.tagName.toUpperCase()) || el.isContentEditable;
+  function shownText(parent, nodes, skip = skipWaitText, clean = bareText) {
     let all = '';
     for (const child of nodes) {
       if (child.nodeType === 3) {
-        const part = bareText(child.data);
+        const part = clean(child.data);
         if (part && parent.checkVisibility({ opacityProperty: true, visibilityProperty: true, checkOpacity: true, checkVisibilityCSS: true })) all += part;
-      } else if (child.nodeType === 1 && !unread.includes(child.tagName.toUpperCase()) && !child.isContentEditable) {
+      } else if (child.nodeType === 1 && !skip(child)) {
         const { display } = getComputedStyle(child);
         if (display === 'none') continue;
         const block = child.tagName !== 'BR' && !['inline', 'contents'].includes(display);
-        const inner = shownText(child, child.childNodes);
+        const inner = shownText(child, child.childNodes, skip, clean);
         all += block ? '\n' + inner + '\n' : inner;
       }
     }
@@ -836,6 +839,13 @@
     await rest();
     if (s !== live || s.job !== m.id) return;
     const { target } = m, { type } = target, { el, why, found, aimed } = hindrance(m);
+    if (target.dialog !== undefined) {
+      const ready = s.dialogReady;
+      s.dialogReady = null;
+      if (why === 'many') return answer(s, m, 'notyet', { why });
+      if (why || !ready || ready.mark !== target.mark || ready.row !== m.row ||
+          ready.scope !== el.closest(dialogs) || !sameClick(ready, el)) return answer(s, m, 'notyet', { why: 'changed' });
+    }
     if (m.paced) {
       const shown = s.pacedClick;
       s.pacedClick = null;
@@ -843,7 +853,7 @@
       if (!shown || why || shown.mark !== target.mark || !sameClick(shown, el))
         return answer(s, m, 'notyet', { why: 'changed' });
     }
-    if (why) return answer(s, m, 'notyet', why === 'many' && target.dialog !== undefined ? { why } : undefined);
+    if (why) return answer(s, m, 'notyet');
     if (!intact(s)) return answer(s, m, 'reverted');
     const lines = m.mark ? markLines(m.mark) : null;
     const mark = lines ? followMark(s, m, lines, false) : null;
@@ -913,7 +923,7 @@
     // The worker keeps one session per tab. A newer connection replaces one it gave up.
     if (live) dispose(live);
     const s = { port, life: new AbortController(), targets: [], unnamed: new Set(), drawn: [], told: null, choice: null, hold: 0,
-      marksOff: false, job: null, row: null, written: new Map(), reshaped: new Set(), mark: null, pacedClick: null, timer: 0 };
+      marksOff: false, job: null, row: null, written: new Map(), reshaped: new Set(), mark: null, pacedClick: null, dialogReady: null, timer: 0 };
     live = s;
     port.onDisconnect.addListener(() => { void chrome.runtime.lastError; dispose(s); });
     // Only another document ends this one. A change of the URL inside it does not.
@@ -935,10 +945,16 @@
           case 'check': return check(s, m);
           case 'choices': return choicesNow(s, m);
           case 'pace': operate(s, m); return void pace(s, m).catch(failed);
-          case 'ready': operate(s, m); return void wait(s, m, 100, () => {
-            const { why, final } = hindrance(m);
-            return why ? { why, final } : m.mark ? { lines: markLines(m.mark) } : {};
-          }).catch(failed);
+          case 'ready':
+            operate(s, m);
+            s.dialogReady = null;
+            return void wait(s, m, 100, () => {
+              const { el, why, final } = hindrance(m);
+              if (why) return { why, final };
+              if (m.target.dialog !== undefined) s.dialogReady = { el, scope: el.closest(dialogs), form: el.form,
+                destination: clickDestination(el), mark: m.target.mark, row: m.row };
+              return m.mark ? { lines: markLines(m.mark) } : {};
+            }).catch(failed);
           case 'home': operate(s, m); return void wait(s, m, 100, homeWait(m)).catch(failed);
           case 'watch': operate(s, m); return void wait(s, m, 200, textWait(m)).catch(failed);
           case 'mark': operate(s, m); return void wait(s, m, 200, markWait(s, m)).catch(failed);

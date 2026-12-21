@@ -112,8 +112,9 @@ const wizard = {
   window.showCompletion = (kind, { twin = false, other = false } = {}) => {
     const box = document.createElement(kind === 'native' ? 'dialog' : 'div');
     box.setAttribute('role', 'dialog');
-    box.setAttribute('aria-label', other ? '別の処理' : '架空処理完了');
-    box.innerHTML = '<p>' + box.getAttribute('aria-label') + '</p>';
+    box.id = 'confirmation';
+    box.setAttribute('aria-label', '確認');
+    box.innerHTML = '<p>' + (other ? '削除しますか？' : '架空処理完了') + '</p>';
     for (let i = 0; i < (twin ? 2 : 1); i++) {
       const button = document.createElement('button');
       button.type = 'button';

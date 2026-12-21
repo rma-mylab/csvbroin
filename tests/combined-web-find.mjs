@@ -46,10 +46,15 @@ const table = (...rows) => '<table><tbody>' + rows.map(cells => '<tr>' + cells.m
 test('an OK selected in a completion dialog waits for that dialog and never clicks an outside OK', async () => {
   const page = openPage(code);
   const ok = '<button type=button>OK</button>';
-  const complete = (body = ok) => '<div role=dialog aria-label="処理完了">' + body + '</div>';
-  const other = '<div role=alertdialog aria-label="別の確認">' + ok + '</div>';
+  const dialog = (message, buttons) => '<div id=confirmation role=dialog aria-label="確認"><p>' + message + '</p>' + buttons + '</div>';
+  const complete = (buttons = ok) => dialog('処理完了', buttons);
+  const other = dialog('削除しますか？', ok);
   page.show(ok + complete());
   assert.equal(page.choose(1, page.find('button')[1], 'click').kind, 'mapped');
+  const clue = page.targets.get(1);
+  const { plan } = acceptPlan(JSON.parse(JSON.stringify({ format: 'csvbroin-web-plan', version: 2, name: '架空',
+    origin: 'https://sample.invalid', path: '/', steps: [{ kind: 'click', target: clue }] })));
+  page.targets.set(1, { ...plan.steps[0].target, mark: 1 });
 
   page.show(ok + other);
   assert.equal((await page.ask('watch', 1, { mode: 'appear', text: '処理完了', limit: 0 })).kind, 'stuck');
@@ -57,10 +62,19 @@ test('an OK selected in a completion dialog waits for that dialog and never clic
   assert.deepEqual(page.find('button').map(button => button.clicks), [0, 0]);
 
   page.show(ok + other);
-  setTimeout(() => page.show(ok + other + complete('<p>処理完了</p>' + ok)), 20);
+  setTimeout(() => page.show(ok + other + complete()), 20);
   assert.equal((await page.ask('watch', 1, { mode: 'appear', text: '処理完了', limit: 800 })).kind, 'ready');
   assert.equal(await page.step(1), 'done');
   assert.deepEqual(page.find('button').map(button => button.clicks), [0, 0, 1]);
+
+  for (const replacement of [other, complete()]) {
+    page.show(ok + complete());
+    assert.equal((await page.ask('ready', 1)).kind, 'ready');
+    page.show(ok + replacement);
+    const { kind, why } = await page.ask('act', 1);
+    assert.deepEqual([kind, why], ['notyet', 'changed']);
+    assert.deepEqual(page.find('button').map(button => button.clicks), [0, 0]);
+  }
 
   for (const ambiguous of [complete(ok + ok), complete() + complete()]) {
     page.show(ok + ambiguous);
