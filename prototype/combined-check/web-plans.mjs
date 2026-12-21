@@ -53,7 +53,8 @@ export function freePlanName(name, taken) {
   }
 }
 const planSeconds = (value, other) => Number.isSafeInteger(value) && value >= 1 && value <= 300 ? value : other;
-const hasDialog = (steps, home) => steps?.some(step => step?.target?.dialog !== undefined) || home?.target?.dialog !== undefined;
+const hasDialog = (steps, home) => steps.some(step => step?.target?.dialog !== undefined) ||
+  (home?.how === 'button' && home.target?.dialog !== undefined);
 // { plan } built anew, or { why }: 'version' for one of another version, 'format' for anything else.
 export function acceptPlan(raw) {
   const bad = { why: 'format' };

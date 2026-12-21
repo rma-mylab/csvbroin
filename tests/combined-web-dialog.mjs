@@ -13,7 +13,7 @@ export async function verifyCombinedCompletionDialog({ page, act, choose, until,
   await page.evaluate(() => document.querySelector('[role=dialog]').remove());
   await choose(page, { index: 2, kind: 'click' }, '#after', 3);
 
-  await act('workflow', '1行だけ試す');
+  await act('workflow', '実行');
   await until(async () => (await act()).start, 'the delayed dialog did not pass preflight');
   assert.deepEqual(await effects(), [], 'confirmation must precede every click');
   await act('click', 'webStart');
