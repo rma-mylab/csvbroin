@@ -645,7 +645,7 @@
   const skipWaitText = el => unread.includes(el.tagName.toUpperCase()) || el.isContentEditable;
   const waitTextRules = {
     skip: skipWaitText,
-    clean: bareText,
+    clean: text => bareText(text),
     shown: el => el.checkVisibility({ opacityProperty: true, visibilityProperty: true, checkOpacity: true, checkVisibilityCSS: true }),
   };
   const dialogTextRules = {
