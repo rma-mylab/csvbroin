@@ -354,7 +354,9 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     s.stage = 'ready';
     s.position = 1;
     s.plan = { steps: plan.steps, rows, home, away, mark, markSeconds, choices, page, url, begun: false };
-    tell(s, { kind: 'checked', ...(away ? {} : { path: url === practicePage.href ? practicePage.pathname : new URL(url).pathname }), overwrite: count(found.overwrite, 30), ...(found.holds ? { holds: places(found.holds) } : {}), later: places(found.later), blocked: places(found.blocked),
+    const path = url === practicePage.href ? practicePage.pathname : new URL(url).pathname;
+    tell(s, { kind: 'checked', ...(away ? {} : { path, ...(pageAddress(s.origin, path) === url ? {} : { canReopen: false }) }),
+      overwrite: count(found.overwrite, 30), ...(found.holds ? { holds: places(found.holds) } : {}), later: places(found.later), blocked: places(found.blocked),
       ...(bad.length ? { bad } : {}), ...(worded.length ? { worded } : {}), ...(found.placed ? { placed: places(found.placed) } : {}), ...(away ? { away } : {}), ...(found.shown === true ? { shown: true } : {}) });
   }
   // Another document is shown than the one that was typed into. What was typed since the last
@@ -752,8 +754,13 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
             m.position >= s.position && m.position <= s.plan.rows.length) { // Rows may be passed over, never repeated.
           await runRow(s, m.position, { onward: m.onward === true, keepBlank: m.keepBlank === true, speed: m.speed });
         } else if (m?.action === 'halt') {
-          // May cross the end of the row. Then there is nothing left to stop.
           if (s.stage === 'running') stopped(s, 'cancel');
+          else if (s.stage === 'ready') {
+            // A row result may already be on its way to the panel. Drop the
+            // plan after that result and acknowledge the stop on the same port.
+            settings(s);
+            tell(s, { kind: 'reset' });
+          }
         } else finish(s, 'context');
       } catch (err) {
         finish(s, stopCode(err));

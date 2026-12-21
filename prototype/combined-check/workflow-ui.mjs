@@ -376,7 +376,7 @@ export function mountWorkflowUI(root, actions = {}, bar = null) {
     // Until another row is chosen, a row that ended on the way decides what is offered.
     if (model.halted) {
       if (model.halted.next) run.append(runButton('次の行から続ける', steps => actions.onResume?.(steps, 'next'), true));
-      run.append(runButton('この行をやり直す', steps => actions.onResume?.(steps, 'again')));
+      if (model.halted.again !== false) run.append(runButton('この行をやり直す', steps => actions.onResume?.(steps, 'again')));
     } else if (steps.length && !steps.some(step => requiresColumn(step.kind)))
       run.append(runButton('実行', steps => actions.onConfirm?.(steps, 'one'), true)); // No table is used.
     else run.append(runButton('1行だけ試す', steps => actions.onConfirm?.(steps, 'one')),

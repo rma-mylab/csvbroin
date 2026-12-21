@@ -204,6 +204,17 @@ test('one row goes step by step: wait, then do, each command once and in order',
   assert.deepEqual(acts(w), ['first=x', 'go', 'last=z', 'first=y', 'go', 'last=w']);
 });
 
+test('halt crossing row completion acknowledges the stop without losing the row result', async () => {
+  const w = world(), kit = await ready(w);
+  await kit.panel.say(start);
+  await go(kit);
+  assert.deepEqual(kit.last(), { kind: 'filled', position: 1, changed: 0 });
+  await kit.panel.say({ action: 'halt' });
+  assert.deepEqual(kit.last(), { kind: 'reset' });
+  assert.equal(kit.page().sent.at(-1).action, 'reset');
+  assert.deepEqual(acts(w), ['first=x', 'go', 'last=z']);
+});
+
 test('an acknowledged click is never sent again when navigation interrupts the final reply', async () => {
   for (const hops of [['/next'], ['/hop', '/hop', '/next']]) {
     const w = world(), kit = await ready(w);

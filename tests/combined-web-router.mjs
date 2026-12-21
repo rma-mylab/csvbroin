@@ -23,14 +23,14 @@ function port(name = 'combo-web-panel') {
   p.say = async message => { for (const fn of p.handlers) void fn(message); await settle(); };
   return p;
 }
-function open() {
+function open(url = 'https://a.invalid/p') {
   const page = port('combo-web-top');
   page.onMessage.addListener = fn => page.handlers.push(fn);
   const sandbox = {
     setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {}, structuredClone, Error, Array, Object, Number, Set, Map, URL, Promise, Date,
     chrome: {
       runtime: { id: 'ext', getURL: path => 'chrome-extension://ext/' + path },
-      tabs: { get: async id => ({ id, status: 'complete', url: 'https://a.invalid/p' }), connect: () => page,
+      tabs: { get: async id => ({ id, status: 'complete', url }), connect: () => page,
         onUpdated: event(), onDetached: event(), onRemoved: event() },
       scripting: { executeScript: async ({ files }) => files ?
         [{ frameId: 0, documentId: 'doc' }] : [{ frameId: 0, documentId: 'doc', result: 'https://a.invalid' }] },
@@ -49,8 +49,8 @@ function open() {
 // The clues the page sends with a choice. They stay in the worker.
 const clue = (role, id = 'x') => ({ role, type: role === 'input' ? 'text' : role === 'click' ? 'BUTTON:submit' : 'DIV', id, name: '', label: role === 'click' ? 77 : 0 });
 // A connected page that is waiting for a selection.
-async function selecting(role = 'click', column = '1') {
-  const kit = open();
+async function selecting(role = 'click', column = '1', url) {
+  const kit = open(url);
   await kit.panel.say({ action: 'bind', column, role, mark: 1 });
   assert.equal(kit.panel.sent[0]?.kind, 'bound', JSON.stringify(kit.panel.sent));
   assert.deepEqual(kit.page.sent, [{ action: 'begin', targets: [], marks: true }, { action: 'select', id: 1, role, mark: 1 }]);
@@ -179,6 +179,16 @@ test('what the check tells about overwriting and later pages is only ever number
   await kit.panel.say(check(two));
   await kit.answer({ kind: 'checked', overwrite: 1, later: [2, 3], blocked: [1] });
   assert.deepEqual(kit.panel.sent.at(-1), { kind: 'checked', path: '/p', overwrite: 1, later: [2], blocked: [1] });
+});
+
+test('the panel learns when reopening would require more than the path', async () => {
+  for (const tail of ['?choice=TEST', '#test']) {
+    const kit = await selecting('input', 1, 'https://a.invalid/p' + tail);
+    await kit.map('text');
+    await kit.panel.say(check());
+    await kit.answer({ kind: 'checked' });
+    assert.deepEqual(kit.panel.sent.at(-1), { kind: 'checked', path: '/p', canReopen: false, overwrite: 0, later: [], blocked: [] });
+  }
 });
 
 test('going back to the settings does not wait for the page; its late answers are ignored', async () => {

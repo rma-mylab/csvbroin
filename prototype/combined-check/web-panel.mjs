@@ -119,6 +119,10 @@ const returnId='web-return';
 // What came of each row, and the row that ended on the way: { id, mode }. In memory only.
 const results=createRowResults();
 let halted=null;
+const nextAfter = id => {
+  const ids=webRowIds(), at=ids.indexOf(id);
+  return at<0 ? null : ids.slice(at+1).find(next=>!results.settled(next)) ?? null;
+};
 // Whether there are results that were not saved as a file yet.
 let unsaved=false;
 const noteResult=(id,result)=>{ results.record(id,result); unsaved=true; };
@@ -169,7 +173,7 @@ function tutorialFacts() {
     steps:listedSteps.map(step=>({ ...about(step), target:s?.entries.some(x=>x.id===step.id) ? own.clues.get(step.id)?.id ?? '' : null })),
     picking:about(listedSteps.find(step=>step.id===s?.pickingId)) ?? null,
     results:sum && { pending:sum.pending, done:sum.success+sum.done, unsaved },
-    halted:halted && { next:webRowIds().at(-1)!==halted.id, code:results.get(halted.id)?.code ?? null } };
+    halted:halted && { next:halted.atNext || Boolean(nextAfter(halted.id)), code:results.get(halted.id)?.code ?? null } };
 }
 const tutorial=mountTutorial(document,Number(ownTab),{ facts:tutorialFacts, restart:()=>globalThis.location.reload() });
 // Steps opened before a table is there hold a column of their own until one is loaded.
@@ -258,7 +262,7 @@ function openPlan({ id, plan }) {
     say('保存した手順「'+own.name+'」を開きました。対象を選んでください。');
     return state();
   }
-  const s=live=connection({ entries, home:own.home, opened:true });
+  const s=live=connection({ entries, home:own.home, reopenPath:plan.path, opened:true });
   say('保存した手順「'+own.name+'」を開きました。対象を探しています。');
   state();
   connect(s,{ action:'restore', origin:own.origin, path:own.path, targets });
@@ -344,11 +348,12 @@ const listeners=new Set(), emitted=()=> {
   const s=live, table=scenarioTableView();
   const problem = preflightProblem && preflightProblem.generation === table?.generation ?
     { ...preflightProblem, message: (preflightProblem.why ? reasons[preflightProblem.why]+'。' : '')+problems[preflightProblem.code] } : null;
-  const snapshot={mappings:s?.entries?.map(x=>({id:x.id,kind:x.kind==='input'?'fill':x.kind,
+  const entries=s?.entries ?? halted?.recovery?.entries ?? [];
+  const snapshot={mappings:entries.map(x=>({id:x.id,kind:x.kind==='input'?'fill':x.kind,
     columnId:x.kind==='input'?x.map:undefined,label:targetText(x),
-    absent:Boolean(s.elsewhere || s.missing.includes(x.mark)),placed:s.placed.includes(x.mark)}))??[],
+    absent:Boolean(s?.elsewhere || s?.missing.includes(x.mark)),placed:Boolean(s?.placed.includes(x.mark))})),
     settingProblem:markProblem(),
-    halted:halted ? { next:webRowIds().at(-1)!==halted.id } : null,reviewNotice,
+    halted:halted ? { next:halted.atNext || Boolean(nextAfter(halted.id)), again:!halted.atNext } : null,reviewNotice,
     stage:s?.stage??null,pickingStepId:s?.pickingId??null,problem,pickFeedback,...listEdit};
   if (listeners.size) listEdit=null; // Kept until the list is there to hear it.
   for (const fn of listeners) { try { fn(snapshot); } catch {} }
@@ -639,27 +644,44 @@ function state() {
 }
 function finish(code, message) {
   const s = live;
+  clearTimeout(s?.stopTimer);
   live = null; nextSlot = 1; reviewNotice = ''; preflightProblem = null;
   if (inFlight(s)) {
     const before = Object.hasOwn(notices, code) && code !== 'unknown';
     ended(s, { state: before ? 'pending' : 'review', code: before ? 'context' : 'unknown' });
   }
-  s?.port?.disconnect();
+  try { s?.port?.disconnect(); } catch {}
   const selecting = s?.pickingId != null;
   if (!selecting) pickFeedback = null;
   const pickText = selecting ? pickNotice(s.pickingId, code) : null;
   state();
   const idle = s?.opened && code !== 'cancel' ? '保存した手順「' + own.name + '」は開きましたが、ページにつながりませんでした。ページの読み込みが終わってから、「保存した手順」の「開き直す」を押してください。' :
     s?.stage === 'mapping' && Object.hasOwn(idleNotices, code) ? idleNotices[code] : null;
-  if (s) say(message ?? pickText ?? idle ?? (Object.hasOwn(notices, code) ? notices[code] : notices.unknown));
+  if (s) say(message ?? (s.resumeAfterBind && code!=='cancel' ?
+    '対象のページに接続できませんでした。ページを確認し、もう一度「次の行から続ける」を押してください。' : null) ??
+    pickText ?? idle ?? (Object.hasOwn(notices, code) ? notices[code] : notices.unknown));
+}
+function lostStop(s) {
+  const unknown=s.stage==='stopping';
+  if (unknown) {
+    ended(s,{state:'review',code:'unknown'});
+    const id=nextAfter(s.rows[s.position-1].id);
+    if (id!==null && webShowRow(id)) halted={id,mode:s.mode,atNext:true};
+  }
+  const next=halted?.atNext ? webRowIds().indexOf(halted.id)+1 : 0;
+  if (next) halted.recovery={entries:s.entries,home:s.home,origin:s.origin,path:s.reopenPath,nextSlot};
+  // Keep the result already recorded above, and ignore any late messages from this port.
+  toSettings(s);
+  finish('context',(unknown ? '中止の応答がありません。実行中だった行は「要確認」です。' : '中止しました。')+
+    (next ? next+'行目から続けられます。「次の行から続ける」を押してください。' : '接続を閉じました。'));
 }
 function post(s, command) {
   try { s.port.postMessage(command); }
-  catch { finish(inFlight(s) ? 'unknown' : 'context'); }
+  catch { if (command.action==='halt' && s.stage==='stopping') lostStop(s); else finish(inFlight(s) ? 'unknown' : 'context'); }
 }
 function read(s, message) {
   if (s !== live) return;
-  if (message?.kind === 'end') return finish(message.code);
+  if (message?.kind === 'end') return s.stopTimer!==undefined ? lostStop(s) : finish(message.code);
   if (message?.kind === 'place') return place(s, message);
   if (message?.kind === 'progress') return progress(s, message);
   if (message?.kind === 'home' && s.stage === 'returning') return tried(s, message.code);
@@ -668,7 +690,7 @@ function read(s, message) {
     say('戻り方の確認を中止しました。');
     return state();
   }
-  if (message?.kind === 'stopped' && inFlight(s)) return stopped(s, message);
+  if (message?.kind === 'stopped' && inFlight(s) && message.position === s.position) return stopped(s, message);
   if (message?.kind === 'review' && inFlight(s) && message.position === s.position) {
     const { id, revision, number }=s.rows[s.position-1];
     noteResult(id,{state:'review',step:message.step,code:codeOf(message.code),at:Date.now(),revision});
@@ -678,7 +700,7 @@ function read(s, message) {
   if (message?.kind === 'skipped' && inFlight(s) && message.position === s.position) {
     const row=s.rows[s.position-1];
     skip(s,row,message.step);
-    if (s.mode==='all') return goOn(s);
+    if (s.mode==='all' || s.stage==='stopping') return goOn(s);
     const text=(row.id===null ? '' : row.number+'行目の')+stepName(message.step)+'の値が欄に合わないため、実行しませんでした。選んだ対象は残っています。';
     return backToSettings(s,text);
   }
@@ -698,6 +720,8 @@ function read(s, message) {
   }
   // Back to the settings on the same page, with every target still chosen.
   if (message?.kind === 'reset' && ['resetting', 'preflight', 'ready'].includes(s.stage)) {
+    clearTimeout(s.stopTimer);
+    s.stopTimer=undefined;
     const text = s.after ?? '中止しました。何も入力していません。選んだ対象は残っています。';
     s.after = null;
     s.result = text;
@@ -709,6 +733,14 @@ function read(s, message) {
   // Cancelled, but the page had already answered: only the confirmed cancel counts.
   if (s.cancelling && s.stage === 'selecting' && message?.kind === 'mapped') return;
   if (message?.kind === 'bound' && s.stage === 'binding' && typeof message.origin === 'string') {
+    if (s.resumeAfterBind) {
+      if (message.origin!==halted?.recovery?.origin) return finish('context');
+      const { steps, mode }=s.resumeAfterBind;
+      s.resumeAfterBind=null;
+      s.stage='mapping';
+      s.origin=message.origin;
+      return review(steps,mode);
+    }
     // Steps for another site are other steps. Those that were saved stay as they are.
     if (own.origin !== message.origin) own = { ...blankPlan(), columns: own.columns, guessed: own.guessed, origin: message.origin, path: message.path ?? '/' };
     if (s.opened) {
@@ -754,7 +786,11 @@ function read(s, message) {
     say('対象を指定しました。ほかの対象も指定するか、「実行」を押してください。');
   } else if (message?.kind === 'checked' && s.stage === 'preflight') {
     s.stage = 'ready';
-    if (typeof message.path === 'string') own.path = message.path;
+    if (typeof message.path === 'string') {
+      own.path = message.path;
+      // A path alone cannot recover the original address if it had a query or fragment.
+      s.reopenPath=message.canReopen===false ? undefined : message.path;
+    }
     s.overwrite = Number.isSafeInteger(message.overwrite) ? message.overwrite : 0;
     s.later = message.later ?? []; s.blocked = message.blocked ?? [];
     s.bad = new Map((message.bad ?? []).map(({ position, step, filled=step })=>[position,{ step, filled }]));
@@ -794,13 +830,21 @@ const reviewText = s => s.reviews.length ? '要確認の行：'+rowList(s.review
 // A row is over: the next one, a pause before it, or the end. text: if it needs a look.
 function goOn(s, text='') {
   const clicked=s.plan.some(x=>x.kind==='click'), stopping=s.stage==='stopping';
-  const next=s.mode==='all' ? nextPlace(s,s.position+1,!stopping) : 0;
+  const next=!stopping && s.mode==='all' ? nextPlace(s,s.position+1,true) : 0;
   const { done, success, reshaped }=s.sum;
   const changed=reshaped ? reshaped+'件の欄は、ページ側で値の表示が変わりました。内容を確認してください。' : '';
   const sum=sumText(s)+reviewText(s);
-  if (next && stopping) {
-    webShowRow(s.rows[next-1].id);
-    return backToSettings(s,'中止しました。残りの行は入力していません。'+sum+changed+'選んだ対象は残っています。');
+  if (stopping) {
+    const id=nextAfter(s.rows[s.position-1].id);
+    const where=id===null ? '' : (webRowIds().indexOf(id)+1)+'行目から続けられます。';
+    if (id!==null) {
+      webShowRow(id);
+      halted={id,mode:s.mode,atNext:true};
+    }
+    // The worker has already sent the row result and will acknowledge halt next.
+    s.stage='resetting';
+    s.after='中止しました。残りの行は入力していません。'+sum+changed+where+'選んだ対象は残っています。';
+    return state();
   }
   if (next && !s.pause) return startRow(s,next);
   if (next) {
@@ -888,13 +932,16 @@ function progress(s, { step, waiting, left }) {
 }
 // The row ended on the way. It is never started again by itself; the targets stay.
 function stopped(s, { code, step, done, touched, unsure }) {
+  clearTimeout(s.stopTimer);
+  s.stopTimer=undefined;
   const { id, number:row }=s.rows[s.position-1], byUser=code==='cancel';
   if (step===0) { // Before the row: nothing of it was done.
     if (Object.hasOwn(homeProblems,code)) s.homeFailed=true;
-    if (id!==null && id===s.force) halted={id,mode:s.mode}; // Still the row to do again.
+    if (id!==null && byUser && !results.settled(id)) halted={id,mode:s.mode,atNext:true};
+    else if (id!==null && id===s.force) halted={id,mode:s.mode}; // Still the row to do again.
     toSettings(s);
     say(row+'行目の前で'+(byUser ? '中止しました。' : '止まりました：'+(homeProblems[code] ?? reasons[code] ?? reasons.unknown)+'。')+
-      'この行には何も入力していません。'+reviewText(s)+'選んだ対象は残っています。'+(homeProblems[code] ? '次の行への戻り方を選ぶと、この行から続けられます。' : ''));
+      'この行には何も入力していません。'+reviewText(s)+'選んだ対象は残っています。'+(byUser || homeProblems[code] ? 'この行から続けられます。' : ''));
     return state();
   }
   const reason=reasonOf(s,{code,step}), review=touched || unsure;
@@ -906,19 +953,38 @@ function stopped(s, { code, step, done, touched, unsure }) {
   }
   const where=(id!==null ? row+'行目の' : '')+stepName(step);
   ended(s,{state:review ? 'review' : 'pending',step,code:codeOf(code)});
+  const next=byUser && nextAfter(id);
   toSettings(s);
   say((byUser ? where+'で中止しました。' : where+'で止まりました：'+reason+'。')+
     (unsure ? stepName(step)+'の結果は確認できません。' : '')+(done ? stepName(done)+'まで終わっています。' : '')+
     (touched ? '自動ではやり直しません。ページを確認してください。' :
-      '何も入力していません。')+others+'選んだ対象は残っています。');
+      '何も入力していません。')+others+'選んだ対象は残っています。'+
+    (next ? (webRowIds().indexOf(next)+1)+'行目から続けられます。' : ''));
   state();
 }
 // After a stop: goes on with the next row, or does this one again. It is checked and shown
 // before the start, like any other run.
 function resume(steps, which) {
   const s=live, stop=halted;
-  if (!stop || (s && s.stage!=='mapping') || !webShowRow(stop.id)) return;
-  if (which==='next' && !webMoveRow(1)) return;
+  if (!stop || (s && s.stage!=='mapping')) return;
+  const id=which==='next' && !stop.atNext ? nextAfter(stop.id) : stop.id;
+  if (id===null || (which==='next' && results.settled(id)) || !webShowRow(id)) return;
+  if (!s && which==='next' && stop.recovery) {
+    const { entries, home, origin, path, nextSlot:slot }=stop.recovery;
+    const targets=entries.flatMap(({ id, kind:role, map:column, mark })=>{
+      const clue=own.clues.get(id);
+      return clueValid(clue,role) ? [{role,column,mark,clue}] : [];
+    });
+    if (targets.length!==entries.length) {
+      say('対象を確認できません。対象を選び直してください。');
+      return;
+    }
+    nextSlot=slot;
+    const reconnecting=live=connection({entries:entries.map(entry=>({...entry})),home,reopenPath:path,ran:true,resumeAfterBind:{steps,mode:stop.mode}});
+    say('対象のページに接続し、'+(webRowIds().indexOf(id)+1)+'行目からの実行内容を確認しています。');
+    state();
+    return connect(reconnecting,{action:'restore',origin,path,targets});
+  }
   review(steps,stop.mode,which==='next' ? null : stop.id);
 }
 // What must be kept: the mappings that steps still use.
@@ -967,7 +1033,9 @@ function connect(s, command) {
     s.port = chrome.runtime.connect({ name: 'combo-web-panel' });
     s.port.onDisconnect.addListener(() => {
       void chrome.runtime.lastError;
-      if (live === s) finish(inFlight(s) ? 'unknown' : s.pickingId != null ? 'connection' : 'context');
+      if (live !== s) return;
+      if (s.stopTimer!==undefined) return lostStop(s);
+      finish(inFlight(s) ? 'unknown' : s.pickingId != null ? 'connection' : 'context');
     });
     s.port.onMessage.addListener(message => read(s, message));
     post(s, command);
@@ -1041,7 +1109,12 @@ function stop() {
   const s=live;
   if (!s) return;
   if (s.stage==='applying' || s.stage==='returning') {
-    if (s.stage==='applying') s.stage='stopping';
+    if (s.stage==='applying') {
+      s.stage='stopping';
+      s.stopTimer=setTimeout(() => {
+        if (live===s) lostStop(s);
+      }, 5000);
+    }
     say('中止しています。');
     state();
     return post(s,{action:'halt'});
