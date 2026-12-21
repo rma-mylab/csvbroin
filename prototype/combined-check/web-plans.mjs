@@ -7,6 +7,8 @@ import { isFieldType } from './web-values.mjs';
 const planFormat = 'csvbroin-web-plan';
 // Another way to make the numbers of the clues (numberOf, buttonsOf, placeOf) needs another version.
 const planVersion = 1;
+// Older versions would drop the dialog scope and could click a button outside it.
+const dialogPlanVersion = 2;
 const planSteps = 20;
 const planRoles = { fill: 'input', click: 'click', scroll: 'scroll' };
 
@@ -22,13 +24,15 @@ export function clueValid(c, role) {
     (radio ? typeof c.form === 'string' && c.form.length <= 5000 : c.form === undefined) &&
     (heading === undefined || (field && !radio && whole(heading))) &&
     (c.buttons === undefined || whole(c.buttons)) &&
+    (c.dialog === undefined || (role === 'click' && whole(c.dialog) && c.dialog > 0 && (c.id || c.label) && c.buttons === undefined)) &&
     (place === undefined || (heading === 0 && [place?.at, place?.of, place?.page].every(whole) && place.at >= 1 && place.at <= place.of));
 }
 // Only what is known of the clues is kept.
-export function clueOf({ role, type, id, name, label, form, heading, buttons, place }) {
+export function clueOf({ role, type, id, name, label, form, heading, buttons, place, dialog }) {
   return { role, type, id, name, label, ...(form === undefined ? {} : { form }),
     ...(heading === undefined ? {} : { heading }), ...(buttons === undefined ? {} : { buttons }),
-    ...(place === undefined ? {} : { place: { at: place.at, of: place.of, page: place.page } }) };
+    ...(place === undefined ? {} : { place: { at: place.at, of: place.of, page: place.page } }),
+    ...(dialog === undefined ? {} : { dialog }) };
 }
 // The address of the first page, without "?" and what follows. Null if it is not one of this site.
 export function pageAddress(origin, path) {
@@ -49,11 +53,12 @@ export function freePlanName(name, taken) {
   }
 }
 const planSeconds = (value, other) => Number.isSafeInteger(value) && value >= 1 && value <= 300 ? value : other;
+const hasDialog = (steps, home) => steps?.some(step => step?.target?.dialog !== undefined) || home?.target?.dialog !== undefined;
 // { plan } built anew, or { why }: 'version' for one of another version, 'format' for anything else.
 export function acceptPlan(raw) {
   const bad = { why: 'format' };
   if (raw?.format !== planFormat) return bad;
-  if (raw.version !== planVersion) return { why: 'version' };
+  if (![planVersion, dialogPlanVersion].includes(raw.version)) return { why: 'version' };
   const name = cleanPlanName(raw.name);
   if (!name || typeof raw.origin !== 'string' || typeof raw.path !== 'string' || !pageAddress(raw.origin, raw.path) ||
       !Array.isArray(raw.steps) || !raw.steps.length || raw.steps.length > planSteps) return bad;
@@ -75,13 +80,16 @@ export function acceptPlan(raw) {
   }
   const { home, success } = raw;
   if (home != null && !(home.how === 'open' || (home.how === 'button' && clueValid(home.target, 'click')))) return bad;
+  const version = hasDialog(steps, home) ? dialogPlanVersion : planVersion;
+  if (raw.version !== version) return { why: 'version' };
   const text = typeof success?.text === 'string' ? success.text.trim().slice(0, 1000) : '';
-  return { plan: { format: planFormat, version: planVersion, name, origin: raw.origin, path: raw.path, steps,
+  return { plan: { format: planFormat, version, name, origin: raw.origin, path: raw.path, steps,
     success: text ? { text, seconds: planSeconds(success.seconds, 30) } : null,
     home: home == null ? null : home.how === 'open' ? { how: 'open' } : { how: 'button', target: clueOf(home.target) } } };
 }
 export function makePlan(parts) {
-  return acceptPlan({ ...parts, format: planFormat, version: planVersion }).plan ?? null;
+  const version = Array.isArray(parts?.steps) && hasDialog(parts.steps, parts.home) ? dialogPlanVersion : planVersion;
+  return acceptPlan({ ...parts, format: planFormat, version }).plan ?? null;
 }
 // The file with all saved steps: every one of them in its own make, the last used first.
 const planFileFormat = 'csvbroin-web-plans';

@@ -1,6 +1,7 @@
 import { verifyCombinedToolbarEntry } from './combined-entry.mjs';
 import { openCombinedToolbar } from './combined-toolbar-scope.mjs';
 import { verifyCombinedPages } from './combined-web-pages.mjs';
+import { verifyCombinedCompletionDialog } from './combined-web-dialog.mjs';
 import { verifyCombinedNewTab, verifyCombinedRows, verifyCombinedReopen, verifyCombinedManyRows, verifyCombinedMark, verifyCombinedMarkMoves,
   verifyCombinedSelfReload, verifyCombinedLook, verifyCombinedLongTable, verifyCombinedBlankCells,
   verifyCombinedFields, fieldsCsv, keepCombinedShots,
@@ -455,6 +456,11 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
 
   c=await newScope(c,comboSites[0]+'/wizard-1','氏名,メモ,番号\nSAMPLE-101,memo-1,code-1\nSAMPLE-102,memo-2,code-2\nSAMPLE-103,memo-3,code-3\n');
   await verifyCombinedPages({page:c,act,choose,until,sendFixture,sites:comboSites});
+
+  for (const [kind, scenario] of [['native', 'delayed'], ['aria', 'delayed'], ['aria', 'missing'], ['aria', 'ambiguous']]) {
+    c = await newScope(c, comboSites[0] + '/completion-dialog', null);
+    await verifyCombinedCompletionDialog({ page: c, act, choose, until, kind, scenario });
+  }
 
   const rowTools={act,choose,until,sendFixture,site:comboSites[0]};
   const entry=comboSites[0]+'/entry';

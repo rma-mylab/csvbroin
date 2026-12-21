@@ -37,6 +37,23 @@ test('a file of another make or version is refused as a whole', () => {
     change(x => { x.origin = 'file://'; }), change(x => { x.origin = 'https://a.invalid/'; }), change(x => { x.path = '/entry?key=1'; }),
     change(x => { x.path = '@b.invalid/'; })]) assert.deepEqual(acceptPlan(raw), { why: 'format' }, JSON.stringify(raw));
 });
+
+test('dialog click clues survive JSON and storage, and require the dialog plan version', () => {
+  const raw = whole(), target = { role: 'click', type: 'BUTTON:button', id: '', name: '', label: 123, dialog: 456 };
+  raw.steps.push({ kind: 'click', target });
+  assert.deepEqual(acceptPlan(raw), { why: 'version' });
+  const plan = makePlan(raw);
+  assert.equal(plan.version, 2);
+  assert.deepEqual(acceptPlansFile(JSON.parse(JSON.stringify(plansFile([whole(), plan])))).plans, [whole(), plan]);
+  const storage = createPlanStore(memory());
+  assert.equal(storage.save('dialog', plan), true);
+  assert.deepEqual(storage.get('dialog').plan.steps.at(-1).target, target);
+  for (const dialog of [null, 0, -1, '456']) {
+    const bad = structuredClone(plan);
+    bad.steps.at(-1).target.dialog = dialog;
+    assert.deepEqual(acceptPlan(bad), { why: 'format' });
+  }
+});
 test('the file holds all steps; one that cannot be read refuses it as a whole', () => {
   const two = [whole(), { ...whole(), name: '別', origin: 'https://b.invalid' }], file = plansFile(two);
   assert.deepEqual(acceptPlansFile(JSON.parse(JSON.stringify(file))), { plans: two });

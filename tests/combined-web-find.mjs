@@ -43,6 +43,44 @@ const heading = html => clueOf(html).heading;
 const form = (inner, button = '登録') => '<form>' + inner + '<button>' + button + '</button></form>';
 const table = (...rows) => '<table><tbody>' + rows.map(cells => '<tr>' + cells.map(cell => cell.startsWith('<t') && !cell.startsWith('<te') ? cell : '<td>' + cell + '</td>').join('') + '</tr>').join('') + '</tbody></table>';
 
+test('an OK selected in a completion dialog waits for that dialog and never clicks an outside OK', async () => {
+  const page = openPage(code);
+  const ok = '<button type=button>OK</button>';
+  const complete = (body = ok) => '<div role=dialog aria-label="処理完了">' + body + '</div>';
+  const other = '<div role=alertdialog aria-label="別の確認">' + ok + '</div>';
+  page.show(ok + complete());
+  assert.equal(page.choose(1, page.find('button')[1], 'click').kind, 'mapped');
+
+  page.show(ok + other);
+  assert.equal((await page.ask('watch', 1, { mode: 'appear', text: '処理完了', limit: 0 })).kind, 'stuck');
+  assert.equal(await page.step(1), 'missing');
+  assert.deepEqual(page.find('button').map(button => button.clicks), [0, 0]);
+
+  page.show(ok + other);
+  setTimeout(() => page.show(ok + other + complete('<p>処理完了</p>' + ok)), 20);
+  assert.equal((await page.ask('watch', 1, { mode: 'appear', text: '処理完了', limit: 800 })).kind, 'ready');
+  assert.equal(await page.step(1), 'done');
+  assert.deepEqual(page.find('button').map(button => button.clicks), [0, 0, 1]);
+
+  for (const ambiguous of [complete(ok + ok), complete() + complete()]) {
+    page.show(ok + ambiguous);
+    assert.equal(await page.step(1), 'many');
+    assert(page.find('button').every(button => button.clicks === 0));
+  }
+
+  const identified = '<button type=button id=accept>OK</button>';
+  page.show('<dialog open id=completion>' + identified + '</dialog>');
+  assert.equal(page.choose(2, page.find('button')[0], 'click').kind, 'mapped');
+  page.show(identified + '<dialog id=completion>' + identified + '</dialog>');
+  assert.equal(await page.step(2), 'blocked');
+  page.show(identified + '<dialog open id=completion>' + identified + '</dialog>');
+  assert.equal((await page.ask('ready', 2)).kind, 'ready');
+  page.show(identified + '<dialog open id=completion>' + identified + identified + '</dialog>');
+  const { kind, why } = await page.ask('act', 2);
+  assert.deepEqual([kind, why], ['notyet', 'many']);
+  assert(page.find('button').every(button => button.clicks === 0));
+});
+
 // ---- Headings ----
 test('each form of heading that is clear gives the heading; the field is written on the next page', async () => {
   const cases = [

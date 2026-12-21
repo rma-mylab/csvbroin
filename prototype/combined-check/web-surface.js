@@ -3,7 +3,7 @@
   globalThis.csvbroinComboWebSurface = true;
   /* COMBO_PURE_MODULES */
   // ---- Finding a target by its clues ----
-  // The worker keeps the clues { role, type, id, name, label, form, heading, buttons, place } and
+  // The worker keeps the clues { role, type, id, name, label, form, heading, buttons, place, dialog } and
   // sends them with every command, so an element that was built again, or is on the next page, is
   // found again. label and heading are numbers made from the words (wordsNumber), 0 for none.
   // DESIGN.md tells what each one means, in which order they count, and what stops.
@@ -76,8 +76,34 @@
   }
   // Buttons and links without an id: of the same kind, with exactly the same words. Those that
   // are not shown count too, so that another one is never taken for the chosen one.
-  const worded = (type, label) => Array.from(document.querySelectorAll(type.split(':')[0].toLowerCase()))
+  const worded = (type, label, root = document) => Array.from(root.querySelectorAll(type.split(':')[0].toLowerCase()))
     .filter(el => typeOf(el, 'click') === type && wordsNumber(captionOf(el)) === label);
+  const dialogs = 'dialog,[role=dialog],[role=alertdialog]';
+  function dialogNumber(dialog) {
+    const labels = (dialog.getAttribute('aria-labelledby') ?? '').trim().split(/\s+/).filter(Boolean);
+    const named = labels.map(id => {
+      const found = document.querySelectorAll('#' + CSS.escape(id));
+      return found.length === 1 ? plainText(found[0]).join('') : '';
+    }).join(' ').trim();
+    const heading = Array.from(dialog.querySelectorAll('h1,h2,h3,h4,h5,h6,[role=heading]'))
+      .find(el => el.closest(dialogs) === dialog);
+    const title = named || dialog.getAttribute('aria-label') || plainText(heading).join('');
+    const text = title || (!dialog.id ? plainText(dialog).join('') : '');
+    return wordsNumber(JSON.stringify([dialog.tagName === 'DIALOG' ? 'dialog' : dialog.getAttribute('role'), dialog.id, text.replace(/\s+/g, ' ').trim()]));
+  }
+  function dialogButton({ dialog, type, id, label }) {
+    const scopes = Array.from(document.querySelectorAll(dialogs)).filter(el => dialogNumber(el) === dialog);
+    if (scopes.length !== 1) return { why: scopes.length ? 'many' : 'missing' };
+    const [scope] = scopes;
+    const matches = (id ? Array.from(scope.querySelectorAll('#' + CSS.escape(id))) : worded(type, label, scope))
+      .filter(el => el.closest(dialogs) === scope);
+    if (matches.length !== 1) return { why: matches.length ? 'many' : 'missing' };
+    const [el] = matches;
+    if (typeOf(el, 'click') !== type || wordsNumber(captionOf(el)) !== label) return { why: 'changed' };
+    if ((scope.tagName === 'DIALOG' && !scope.hasAttribute('open')) ||
+        !visible(el) || el.closest('[contenteditable=true]') || el.matches(':disabled,[aria-disabled=true]')) return { el, why: 'blocked' };
+    return { el };
+  }
   // One look at the page, for as many targets as are looked for at once. What it reads is read
   // only when a target needs it, and only once. Never kept after the page could have changed.
   function pageView() {
@@ -138,6 +164,7 @@
   // also its options and their words. moved: it has another id now. placed: by its place only.
   function resolve(clue, view = pageView()) {
     const { role, type, id, name, label } = clue, others = live?.targets.filter(other => other.mark !== clue.mark) ?? [];
+    if (clue.dialog !== undefined) return dialogButton(clue);
     if (role === 'input' && type === 'radio') return groupOf(clue, view, others);
     let found = id ? document.querySelectorAll('#' + CSS.escape(id)) : name && !clue.heading ?
       // Many sites put a hidden field of the same name beside a checkbox.
@@ -177,7 +204,9 @@
     const clue = { role, type, id, name, label, ...(radio ? { form: formKey(el.form), buttons: view.buttonsOf(el) } : {}) };
     // A name that only one field has is enough, as is the text of a button without an id.
     const twice = type === 'checkbox' && !id && name && view.alike(type).filter(other => other.getAttribute('name') === name).length > 1;
-    if (role === 'click' && id) clue.buttons = view.buttonsOf(el);
+    const dialog = role === 'click' && el.closest(dialogs);
+    if (dialog) clue.dialog = dialogNumber(dialog);
+    else if (role === 'click' && id) clue.buttons = view.buttonsOf(el);
     if (role === 'input' && !radio && (id || !name || twice)) {
       const heading = wordsNumber(view.reader().headingOf(el));
       if (!heading && twice) return { why: 'many' };
@@ -373,8 +402,10 @@
         if (name === 'pointerdown') down = true;
         if (name === 'pointerup') down = false;
         // The second half of a double click chooses nothing for the step that comes next.
-        if (name !== 'click' || !event.isTrusted || event.button !== 0 || event.target !== shield || event.detail > 1) return;
+        if (name !== 'click' || !event.isTrusted || event.button !== 0 || event.detail > 1) return;
         if (!s.choice) return;
+        // A native modal is in the top layer and makes the picker shield inert.
+        if (event.target !== shield && !event.target.closest?.('dialog:modal')) return;
         const m = s.choice, view = pageView(), chosen = cluesOf(under(event), m.role, view);
         s.choice = null;
         quiet();
@@ -518,8 +549,9 @@
       const step = index + 1, { target: { type } } = op, found = resolve(op.target, view), { why } = found;
       const absent = why === 'missing' || why === 'changed' || (Boolean(found.loose) && !first);
       if (byPlace(op.target, found)) placed.push(step);
-      if ((why === 'many' && !absent) || (first && absent && !m.home)) return answer(s, m, 'refused', { code: 'target', step, why });
-      away ||= first && absent;
+      const needsFirst = first && absent && op.target.dialog === undefined;
+      if ((why === 'many' && !absent) || (needsFirst && !m.home)) return answer(s, m, 'refused', { code: 'target', step, why });
+      away ||= needsFirst;
       first = false;
       if (why === 'blocked') blocked.push(step);
       else if (why) later.push(step);
@@ -736,7 +768,7 @@
   function hindrance({ target, value, blank }) {
     const found = resolve(target), { el, why } = found;
     if (blank && el) return { el };
-    if (why) return { why };
+    if (why) return { why, final: why === 'many' && target.dialog !== undefined };
     if (target.role !== 'input') return { el };
     // Choices may still arrive. Nothing else about a value changes by waiting.
     const aimed = aim(found, target.type, value);
@@ -811,7 +843,7 @@
       if (!shown || why || shown.mark !== target.mark || !sameClick(shown, el))
         return answer(s, m, 'notyet', { why: 'changed' });
     }
-    if (why) return answer(s, m, 'notyet');
+    if (why) return answer(s, m, 'notyet', why === 'many' && target.dialog !== undefined ? { why } : undefined);
     if (!intact(s)) return answer(s, m, 'reverted');
     const lines = m.mark ? markLines(m.mark) : null;
     const mark = lines ? followMark(s, m, lines, false) : null;

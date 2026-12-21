@@ -41,6 +41,7 @@ class HTMLElement {
   get options() { return this.querySelectorAll('option').map(el => Object.assign(el, { value: el.attrs.value ?? el.textContent, label: el.textContent })); }
   getBoundingClientRect() { const r = this.rect; return { ...r, right: r.left + r.width, bottom: r.top + r.height }; }
   getClientRects() { return this.closest('[hidden]') ? [] : [this.rect]; }
+  checkVisibility() { return this.getClientRects().length > 0; }
   scrollIntoView() { this.scrolls++; }
   attachShadow() { return new HTMLElement('SHADOW'); }
   dispatchEvent({ type }) { this.events.push(type); this.effect?.(type); return true; }
