@@ -512,16 +512,46 @@
     const date = /^(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?$/.exec(plain);
     return date ? date[1] + date[2].padStart(2, '0') + date[3].padStart(2, '0') : plain.replace(/(?<=\d)[,\-/](?=\d)/g, '');
   }
+  // Normalize recognizable numeric, date and telephone displays in plain text.
+  // Punctuation and spacing in identifiers and search terms can be significant.
+  function focusValueOf(type, value, normalizeFraction) {
+    if (type !== 'text') return value;
+    const digits = value.replace(/[０-９，．／－]/g, character => character.normalize('NFKC')).replace(/^−/, '-');
+    if (/^-?(?:\d+|[1-9]\d{0,2}(?:,\d{3})+)(?:\.\d+)?$/.test(digits)) {
+      const number = digits.replaceAll(',', '');
+      return normalizeFraction ? number.replace(/(\.\d*?[1-9])0+$|\.0+$/, '$1') : number;
+    }
+    if (/^\d{4}(?:[-/.]\d{1,2}[-/.]\d{1,2}|年\d{1,2}月\d{1,2}日)$/.test(digits)) return fitValue('date', digits) ?? value;
+    if (/^0\d{1,4}-\d{1,4}-\d{4}$/.test(digits)) {
+      const phone = digits.replaceAll('-', '');
+      if (phone.length === 10 || phone.length === 11) return phone;
+    }
+    return value;
+  }
+  const decimalInput = el => ['decimal', 'numeric'].includes(el.inputMode);
+  const tooLong = (el, value) => el.maxLength >= 0 && value.length > el.maxLength;
+  function sameFocusValue(el, type, expected, shown, numericMode) {
+    // A site can add grouping to an ungrouped number. A comma already present
+    // in the transferred text can be part of a literal search term.
+    const grouped = /[,，]/.test(shown);
+    const numeric = numericMode && decimalInput(el);
+    if (!numeric && !grouped && /[,，]/.test(expected)) return false;
+    const normalizeFraction = numeric || grouped;
+    return focusValueOf(type, expected, normalizeFraction) === focusValueOf(type, shown, normalizeFraction);
+  }
   // A written field may be reformatted by the page. It must not be empty, or back to what it
   // held before, unless that is only another way of writing the data.
   // A checkbox or a radio button has no other way of writing.
-  function lost(found, { target: { type }, value, before }) {
+  function lost(found, { target: { type }, value, before, checkLength, numericMode }) {
     const now = stateOf(found, type);
-    return now !== value && (isPressed(type) || now === '' || (now === before && unformatted(now) !== unformatted(value)));
+    if (now === value) return false;
+    if (isPressed(type) || now === '') return true;
+    if (now !== before) return false;
+    return checkLength ? !sameFocusValue(found.el, type, value, now, numericMode) : unformatted(now) !== unformatted(value);
   }
   // Fields written on this document must still be identifiable until the next click.
   // A field absent when we arrived from a different document may belong to that former page.
-  function intact(s) {
+  function intact(s, beforeFocus = false) {
     for (const [mark, entry] of s.written) {
       const found = again(entry.target, entry.el), { type } = entry.target;
       if (!found.el) {
@@ -532,7 +562,16 @@
       // Written on a former page, and not on this one until now.
       if (entry.value === undefined) entry.value = entry.before = goalFor(found, type, entry.raw);
       if (entry.value === null || lost(found, entry)) return false;
-      if (stateOf(found, type) !== entry.value) s.reshaped.add(mark);
+      const current = stateOf(found, type);
+      if (entry.checkLength && tooLong(found.el, current)) return false;
+      if (beforeFocus || entry.focusValue !== undefined) {
+        // Focus can run page handlers on any previously written field. Keep the
+        // comparison until the next click, including changes queued by a handler.
+        entry.focusValue ??= current;
+        entry.numericMode ??= decimalInput(found.el);
+        if (!sameFocusValue(found.el, type, entry.focusValue, current, entry.numericMode)) return false;
+      }
+      if (current !== entry.value) s.reshaped.add(mark);
     }
     return true;
   }
@@ -855,7 +894,9 @@
     // when a busy page resumes less than a second after the command was sent.
     await rest();
     if (s !== live || s.job !== m.id) return;
-    const { target } = m, { type } = target, { el, why, found, aimed } = hindrance(m);
+    const { target } = m, { type } = target, readyTarget = hindrance(m);
+    const { el, why, found } = readyTarget;
+    let { aimed } = readyTarget;
     if (target.dialog !== undefined) {
       const ready = s.dialogReady;
       s.dialogReady = null;
@@ -871,7 +912,9 @@
         return answer(s, m, 'notyet', { why: 'changed' });
     }
     if (why) return answer(s, m, 'notyet');
-    if (!intact(s)) return answer(s, m, 'reverted');
+    const textInput = type === 'text' || type === 'search';
+    const willFocus = textInput && document.activeElement !== el;
+    if (!intact(s, willFocus)) return answer(s, m, 'reverted');
     const lines = m.mark ? markLines(m.mark) : null;
     const mark = lines ? followMark(s, m, lines, false) : null;
     // What the page does at once with the old message is no answer to what was sent.
@@ -923,7 +966,26 @@
       } finally { watch.abort(); }
       return done();
     }
-    const entry = { target, el, value: goalOf(found, type, aimed), before: stateOf(found, type) };
+    if (willFocus) {
+      // A page can initialize its editing state on focus before accepting input.
+      const href = location.href;
+      el.focus({ preventScroll: true });
+      // Let the focus and blur handlers' queued work run before checking the target again.
+      await rest();
+      if (s !== live || s.job !== m.id) {
+        watch.abort();
+        return;
+      }
+      const focused = resolve(target);
+      const afterFocus = !focused.why && focused.el === el ? aim(focused, type, m.value) : null;
+      if (leaving || location.href !== href || document.activeElement !== el || !afterFocus || !intact(s)) {
+        watch.abort();
+        return answer(s, m, 'reverted');
+      }
+      aimed = afterFocus;
+    }
+    const entry = { target, el, value: goalOf(found, type, aimed), before: stateOf(found, type),
+      checkLength: textInput, numericMode: textInput && decimalInput(el) };
     s.written.set(target.mark, entry);
     if (isPressed(type)) {
       // As the user does it: one press, with every event that belongs to it. Not if it is so already.
@@ -933,8 +995,28 @@
       const [key, next] = type === 'select' ? ['selectedIndex', Array.from(el.options).indexOf(aimed.option)] : ['value', aimed.text];
       Object.getOwnPropertyDescriptor(prototype, key).set.call(el, next);
       el.dispatchEvent(new Event('input', { bubbles: true }));
+      if (textInput) {
+        // Let input handlers settle before change can trigger a page action.
+        await rest();
+        if (s !== live || s.job !== m.id || leaving) {
+          watch.abort();
+          if (s === live && s.job === m.id) return answer(s, m, 'leaving');
+          return;
+        }
+      }
       // The page may have built the field again because of it.
       const now = again(target, el);
+      if (textInput) {
+        const current = now.el ?? el;
+        const shown = now.el ? stateOf(now, type) : entry.value;
+        // Keep the same comparison for later handlers and clicks.
+        entry.focusValue = entry.value;
+        if (tooLong(current, shown) || !sameFocusValue(current, type, entry.focusValue, shown, entry.numericMode) ||
+            (now.el && !intact(s))) {
+          watch.abort();
+          return answer(s, m, 'reverted');
+        }
+      }
       if (now.el && !lost(now, entry)) now.el.dispatchEvent(new Event('change', { bubbles: true }));
     }
     await arm();

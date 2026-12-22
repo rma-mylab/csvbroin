@@ -58,7 +58,15 @@ class Field extends Node {
   closest(selector) { return this.hiddenBy && selector.includes(this.hiddenBy) ? this : null; }
 }
 const value = { get() { return this.current; }, set(next) { this.current = next; }, configurable: true };
-class HTMLInputElement extends Field { constructor(...args) { super('INPUT', 'text', ...args); } }
+class HTMLInputElement extends Field {
+  constructor(...args) { super('INPUT', 'text', ...args); }
+  focus() {
+    const previous = document.activeElement;
+    document.activeElement = this;
+    previous?.effect?.('blur');
+    this.effect?.('focus');
+  }
+}
 class Button extends Field {
   constructor(text, attrs, type = 'submit') { super('BUTTON', type, attrs); this.textContent = text; this.clicks = 0; }
   closest(selector) { return selector.startsWith('button') ? this : super.closest(selector); }
@@ -487,6 +495,98 @@ test('an element that was built again is found by its id or name, also with anot
   }
 });
 
+test('focus runs before input and a focus handler cannot redirect the write', async () => {
+  for (const change of ['keep', 'remove', 'replace', 'duplicate']) {
+    const search = input('query'), other = input('other'), replacement = input('query');
+    const port = fields(search, other);
+    search.value = 'guide';
+    search.effect = type => {
+      if (type !== 'focus') return;
+      assert.equal(search.value, 'guide');
+      search.value = '';
+      if (change === 'duplicate') onPage.push(replacement);
+      if (change === 'remove' || change === 'replace') {
+        search.isConnected = false;
+        onPage = change === 'remove' ? [other] : [replacement, other];
+      }
+    };
+    const kept = change === 'keep';
+    assert.equal((await run(port, 'pencil', 'later')).kind, kept ? 'filled' : 'reverted', change);
+    assert.deepEqual([search.value, replacement.value, other.value], kept ? ['pencil', '', 'later'] : ['', '', ''], change);
+    close(port);
+  }
+});
+
+test('focusing the next field allows formatting but stops before writing if blur changes a transferred value', async () => {
+  for (const [value, blurValue, expected] of [['1234', '1,234', 'filled'], ['1234.50', '1,234.50', 'filled'], ['1234', '1235', 'reverted'],
+    ['12-34', '1234', 'reverted'], ['A B', 'AB', 'reverted']]) {
+    const first = input('first'), second = input('second'), port = fields(first, second);
+    first.effect = type => { if (type === 'blur') first.value = blurValue; };
+    assert.equal((await run(port, value, 'later')).kind, expected);
+    assert.deepEqual([first.value, second.value], [blurValue, expected === 'filled' ? 'later' : '']);
+    close(port);
+  }
+});
+
+test('the input length is checked again after synchronous and queued focus handlers', async () => {
+  for (const schedule of [change => change(), queueMicrotask, change => setTimeout(change, 0)]) {
+    const first = input('first'), port = fields(first);
+    first.effect = type => { if (type === 'focus') schedule(() => { first.maxLength = 3; }); };
+    assert.equal((await run(port, 'pencil')).kind, 'reverted');
+    assert.deepEqual([first.value, first.events], ['', []]);
+    close(port);
+  }
+  const field = input('first'), port = fields(field);
+  field.effect = type => { if (type === 'input') queueMicrotask(() => { field.maxLength = 3; }); };
+  assert.equal((await run(port, 'pencil')).kind, 'reverted');
+  assert.deepEqual(field.events, ['input']);
+  close(port);
+});
+
+test('a focus handler that moves focus elsewhere stops the input', async () => {
+  const first = input('first'), other = input('other'), port = fields(first, other);
+  first.effect = type => { if (type === 'focus') other.focus(); };
+  assert.equal((await run(port, 'pencil', 'later')).kind, 'reverted');
+  assert.deepEqual([first.value, other.value], ['', '']);
+  close(port);
+});
+
+test('an overwrite of the last text field stops before the click, even if it was already focused', async () => {
+  const now = change => change();
+  for (const [alreadyFocused, schedule, requested, shown] of [[false, now, 'pencil', 'other'],
+    [false, queueMicrotask, 'pencil', 'other'], [true, queueMicrotask, 'pencil', 'other'], [false, now, '1,234', '1234']]) {
+    const field = input('query'), button = new Button('Search', { id: 'search' }, 'button'), port = fields(field);
+    onPage.push(button);
+    assert.equal(port.choose(2, 'click', button).kind, 'mapped');
+    if (alreadyFocused) field.focus();
+    field.effect = type => { if (type === 'input') schedule(() => { field.value = shown; }); };
+    assert.equal((await run(port, requested)).kind, 'reverted', requested);
+    assert.deepEqual([field.value, button.clicks], [shown, 0]);
+    assert.deepEqual(field.events, ['input'], 'the rewritten value must not reach change');
+    close(port);
+  }
+});
+
+test('the numeric input mode for punctuation checks must still apply after focus', async () => {
+  for (const trigger of ['focus', 'input', 'queued']) {
+    const field = input('query'), button = new Button('Search', { id: 'search' }, 'button'), port = fields(field);
+    field.inputMode = 'decimal';
+    onPage.push(button);
+    assert.equal(port.choose(2, 'click', button).kind, 'mapped');
+    field.effect = type => {
+      if (type === trigger) field.inputMode = 'text';
+      if (type === 'input') {
+        field.value = '1234';
+        if (trigger === 'queued') queueMicrotask(() => { field.inputMode = 'text'; });
+      }
+    };
+    assert.equal((await run(port, '1,234')).kind, 'reverted', trigger);
+    assert.deepEqual([field.value, button.clicks], ['1234', 0]);
+    assert.deepEqual(field.events, ['input'], 'the rewritten value must not reach change');
+    close(port);
+  }
+});
+
 test('typing that moves the page on is never reported as done; the next page has to tell', async () => {
   const first = input('first'), second = input('second'), port = fields(first, second);
   first.effect = type => { if (type === 'change') fire('navigate', { destination: { sameDocument: false } }); };
@@ -647,7 +747,7 @@ test('a value the page reshapes is accepted and counted; an emptied or restored 
 
 test('a site that writes back the old formatting of the same value continues; a real revert or another number stops', async () => {
   for (const [former, data, shown] of [['1,000', '1000', '1,000'], ['2026/01/05', '2026-1-5', '2026/01/05'], ['03-1234-5678', '0312345678', '03-1234-5678'],
-    ['１２３', '123', '１２３']]) {
+    ['１２３', '123', '１２３'], ['1,234.50', '1234.5', '1,234.50'], ['-1234.50', '−1234.50', '-1234.50']]) {
     const first = input('first'), second = input('second');
     first.current = former;
     const port = fields(first, second);
@@ -661,6 +761,20 @@ test('a site that writes back the old formatting of the same value continues; a 
     const port = fields(first, second);
     first.effect = type => { if (type === 'input') first.current = former; };
     assert.deepEqual([(await run(port, data, 'b')).kind, second.value], ['reverted', ''], former + ' / ' + data);
+    close(port);
+  }
+});
+
+test('date, telephone and numeric formatting works when the text field starts empty', async () => {
+  for (const [data, shown, inputMode] of [['2026-1-5', '2026/01/05'], ['0312345678', '03-1234-5678'],
+    ['２０２６／１／５', '2026/01/05'], ['１，２３４．５０', '1234.50', 'decimal'],
+    ['1,234.50', '1234.50', 'decimal'], ['１２３４．５０', '1234.50', 'decimal'],
+    ['−1234.50', '-1234.50'], ['1234.5', '1,234.50']]) {
+    const field = input('first'), port = fields(field);
+    field.inputMode = inputMode;
+    field.effect = event => { if (event === 'input') field.value = shown; };
+    assert.deepEqual(await run(port, data), { kind: 'filled', changed: 1 });
+    assert.equal(field.value, shown);
     close(port);
   }
 });

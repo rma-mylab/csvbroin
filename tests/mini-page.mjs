@@ -43,6 +43,7 @@ class HTMLElement {
   getClientRects() { return this.closest('[hidden]') ? [] : [this.rect]; }
   checkVisibility() { return this.getClientRects().length > 0; }
   scrollIntoView() { this.scrolls++; }
+  focus() { this.getRootNode().activeElement = this; }
   attachShadow() { return new HTMLElement('SHADOW'); }
   dispatchEvent({ type }) { this.events.push(type); this.effect?.(type); return true; }
   click() {
@@ -87,7 +88,7 @@ export function openPage(code) {
     getElementsByName: name => html.all().filter(x => x.getAttribute('name') === name),
     labelsOf: el => html.querySelectorAll('label').filter(x => x.control === el) };
   html.document = document;
-  const window = { document, innerWidth: 800, innerHeight: 600, HTMLElement, HTMLInputElement, HTMLTextAreaElement, HTMLSelectElement,
+  const window = { document, location: new URL('https://sample.invalid/'), innerWidth: 800, innerHeight: 600, HTMLElement, HTMLInputElement, HTMLTextAreaElement, HTMLSelectElement,
     getComputedStyle: () => ({ visibility: 'visible', display: 'block', opacity: '1' }), CSS: { escape: x => x }, MutationObserver: class { observe() {} disconnect() {} },
     performance, setTimeout, clearTimeout, MessageChannel, Event, AbortController, requestAnimationFrame: () => 1, cancelAnimationFrame() {},
     setInterval: fn => { beats.add(fn); return fn; }, clearInterval: fn => beats.delete(fn), addEventListener: listen,
@@ -107,7 +108,7 @@ export function openPage(code) {
   const share = () => port.say({ action: 'targets', targets: [...targets.values()] });
   const page = {
     document, targets, port,
-    show(text, title = '') { body.childNodes = []; parse(text, body); document.title = title; },
+    show(text, title = '') { body.childNodes = []; parse(text, body); document.title = title; document.activeElement = body; },
     find: list => html.querySelectorAll(list),
     look: () => { for (const fn of [...beats]) fn(); return port.sent.findLast(x => x.kind === 'present'); },
     // The user clicks this element. Returns the answer; what it was chosen by is kept in targets.

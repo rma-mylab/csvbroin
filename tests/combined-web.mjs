@@ -1,3 +1,4 @@
+import { searchCsv, verifyCombinedSearch } from './combined-web-search.mjs';
 import { verifyCombinedToolbarEntry } from './combined-entry.mjs';
 import { openCombinedToolbar } from './combined-toolbar-scope.mjs';
 import { verifyCombinedPages } from './combined-web-pages.mjs';
@@ -135,7 +136,11 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
       el('webRelease').closest('details').open=true;
       click('webRelease');
     } else if (op === 'csv') {
-      if (!el('webPane').hidden) click('webTable');
+      if (!el('webPane').hidden) {
+        const table = el('webTable');
+        if (table.disabled || !table.getClientRects().length) return null;
+        click('webTable');
+      }
       el('importBox').open = true;
       const dt = new panel.DataTransfer();
       dt.items.add(new panel.File([value], 'combo-fixture.csv', { type: 'text/csv' }));
@@ -190,7 +195,7 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
     ({url:panelUrl}=await openCombinedToolbar({context,viewer:view,page,until}));
     await until(async()=>Boolean(await act()), 'exact tab-scoped native panel unavailable');
     if (seed!==null) {
-      await act('csv',seed);
+      await until(async()=>Boolean(await act('csv',seed)), 'tab-scoped table control unavailable');
       await until(async()=>(await act())?.data.includes('表を作成'),'tab-scoped table did not load');
     }
     await act('back');
@@ -461,6 +466,13 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
     c = await newScope(c, comboSites[0] + '/completion-dialog', null);
     await verifyCombinedCompletionDialog({ page: c, act, choose, until, kind, scenario });
   }
+
+  const searchUrl = comboSites[0] + '/search-form';
+  c = await newScope(c, searchUrl, searchCsv);
+  await verifyCombinedSearch({
+    page: c, act, choose, until,
+    reopen: async (seed = searchCsv, keep = true) => (c = await newScope(c, searchUrl, seed, keep)),
+  });
 
   const rowTools={act,choose,until,sendFixture,site:comboSites[0]};
   const entry=comboSites[0]+'/entry';
