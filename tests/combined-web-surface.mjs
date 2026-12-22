@@ -547,14 +547,16 @@ test('a focus handler that moves focus elsewhere stops the input', async () => {
 });
 
 test('an overwrite of the last text field stops before the click, even if it was already focused', async () => {
-  for (const [alreadyFocused, schedule] of [[false, change => change()], [false, queueMicrotask], [true, queueMicrotask]]) {
+  const now = change => change();
+  for (const [alreadyFocused, schedule, requested, shown] of [[false, now, 'pencil', 'other'],
+    [false, queueMicrotask, 'pencil', 'other'], [true, queueMicrotask, 'pencil', 'other'], [false, now, '1,234', '1234']]) {
     const field = input('query'), button = new Button('Search', { id: 'search' }, 'button'), port = fields(field);
     onPage.push(button);
     assert.equal(port.choose(2, 'click', button).kind, 'mapped');
     if (alreadyFocused) field.focus();
-    field.effect = type => { if (type === 'input') schedule(() => { field.value = 'other'; }); };
-    assert.equal((await run(port, 'pencil')).kind, 'reverted', String(alreadyFocused));
-    assert.deepEqual([field.value, button.clicks], ['other', 0]);
+    field.effect = type => { if (type === 'input') schedule(() => { field.value = shown; }); };
+    assert.equal((await run(port, requested)).kind, 'reverted', requested);
+    assert.deepEqual([field.value, button.clicks], [shown, 0]);
     close(port);
   }
 });

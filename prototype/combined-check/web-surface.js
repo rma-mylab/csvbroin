@@ -525,6 +525,12 @@
     }
     return value;
   }
+  function sameFocusValue(type, expected, shown) {
+    // A site can add grouping to an ungrouped number. A comma already present
+    // in the transferred text can be part of a literal search term.
+    return (!expected.includes(',') || shown.includes(',')) &&
+      focusValueOf(type, expected) === focusValueOf(type, shown);
+  }
   // A written field may be reformatted by the page. It must not be empty, or back to what it
   // held before, unless that is only another way of writing the data.
   // A checkbox or a radio button has no other way of writing.
@@ -550,9 +556,8 @@
       if (beforeFocus || entry.focusValue !== undefined) {
         // Focus can run page handlers on any previously written field. Keep the
         // comparison until the next click, including changes queued by a handler.
-        const comparable = focusValueOf(type, current);
-        entry.focusValue ??= comparable;
-        if (comparable !== entry.focusValue) return false;
+        entry.focusValue ??= current;
+        if (!sameFocusValue(type, entry.focusValue, current)) return false;
       }
       if (current !== entry.value) s.reshaped.add(mark);
     }
@@ -983,8 +988,8 @@
         const shown = now.el ? stateOf(now, type) : entry.value;
         // Check a synchronous rewrite before letting the page act on change.
         // Keep the same comparison for later handlers and clicks.
-        entry.focusValue = focusValueOf(type, entry.value);
-        if (focusValueOf(type, shown) !== entry.focusValue) {
+        entry.focusValue = entry.value;
+        if (!sameFocusValue(type, entry.focusValue, shown)) {
           watch.abort();
           return answer(s, m, 'reverted');
         }
