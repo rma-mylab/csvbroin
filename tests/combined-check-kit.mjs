@@ -73,6 +73,7 @@ const web = '<section id="webPane" hidden aria-label="通常Web転記">' +
   '<p id="webStatus" role="status">CSVを読み込み、「連続で選ぶ」でページの欄を順にクリックします。</p>' +
   '<div data-workflow-bar></div>' +
   '<div class="web-run"><button id="webStart" hidden disabled>開始</button> <button id="webNext" hidden disabled>次の行へ</button> ' +
+  '<button id="webPauseRun" hidden disabled>一時停止</button> <button id="webResumeRun" hidden disabled>再開</button> ' +
   '<button id="webCancel" hidden disabled>中止</button></div></div></section>\n';
 
 export async function buildCombinedCheck(root) {

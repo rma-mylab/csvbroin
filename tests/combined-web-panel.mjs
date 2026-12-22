@@ -566,6 +566,33 @@ test('a stop between two rows leaves the rest alone, and the next run goes on th
   assert.match(sheet(ui), /実行する行：2件（3行目から）/);
 });
 
+test('when a row result crosses a pause request, the next row waits for resume or halt', async () => {
+  for (const action of ['webResumeRun', 'webCancel']) {
+    const ui = await inputAndSend(letters(3));
+    checkAll(ui);
+    ui.$('webPause').checked = true;
+    ui.$('webStart').onclick();
+    ui.$('webPauseRun').onclick();
+    assert.match(ui.status(), /一時停止待ち/);
+    assert.equal(ui.page.sent.at(-1).action, 'pause');
+    assert.equal(ui.$('webResumeRun').hidden, true);
+    done(ui);
+    assert.match(ui.status(), /一時停止中/);
+    assert.deepEqual(fills(ui), [1]);
+    ui.$(action).onclick();
+    if (action === 'webResumeRun') {
+      assert.deepEqual(fills(ui), [1, 2]);
+      assert.equal(ui.page.sent.at(-1).resumed, true);
+      done(ui);
+      assert.equal(ui.$('webNext').hidden, false);
+    } else {
+      assert.deepEqual(fills(ui), [1]);
+      assert.match(ui.status(), /2行目から続けられます/);
+      assert.equal(counts(ui), '実行済み（未確認）1・未実行2');
+    }
+  }
+});
+
 test('a missing halt acknowledgement keeps the row for review and resumes through a new port', async t => {
   const ui = await inputAndSend(letters(3), true);
   t.mock.timers.enable({ apis: ['setTimeout'] });

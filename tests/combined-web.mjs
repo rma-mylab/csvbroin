@@ -596,10 +596,10 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
     await choose(c, { index: 1, kind: 'fill', column: 'B' }, '#attempt', 2);
     await choose(c, { index: 2, kind: 'click' }, '#submit', 3);
   }
-  async function startPacedRun(mode = '1行だけ試す', speed = 'slow') {
+  async function startPacedRun(mode = '1行だけ試す', speed = 'slow', options = {}) {
     await act('workflow', mode);
     await until(async () => (await act()).start, 'the paced form did not pass the check');
-    await act('configure', { webSpeed: speed });
+    await act('configure', { webSpeed: speed, ...options });
     await act('click', 'webStart');
   }
   const pacedMark = (role, step) => c.locator(`[data-csvbroin-active="${role}"] [data-mark="${step}"]`);
@@ -649,6 +649,84 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   await waitStatus('最後の行まで終わりました');
   assert.deepEqual(sendFixture.accepted().slice(acceptedBeforePacing), ['PACE-1', 'PACE-2']);
   console.log('COMBO_WEB_SPEED_STOP_PASS: cancelled input, replaced click target, changed document, and a row with an unconfirmed result was not sent again');
+
+  for (const condition of ['steps', 'rows', 'speed-input', 'speed-click', 'confirm', 'cancel', 'ambiguous']) {
+    const from = sendFixture.accepted().length;
+    const first = 'PAUSE-' + condition + '-1', second = 'PAUSE-' + condition + '-2';
+    const received = () => sendFixture.accepted().slice(from);
+    c = await newScope(c, comboSites[0] + '/fictional-demo', '依頼番号,照合番号\n' + first + ',CHECK-1\n' + second + ',CHECK-2\n');
+    await choose(c, { index: 0, kind: 'fill', column: 'A' }, '#case', 1);
+    await choose(c, { index: 1, kind: 'click' }, '#submit', 2);
+    const waitsBetweenSteps = ['steps', 'cancel', 'ambiguous'].includes(condition);
+    if (waitsBetweenSteps) await act('wait', { mode: 'appear', text: '一時停止試験の合図', seconds: 15 });
+    if (condition !== 'rows') await choose(c, { index: waitsBetweenSteps ? 3 : 2, kind: 'fill', column: 'B' }, '#attempt', 3);
+    await c.evaluate(condition => {
+      const field = document.getElementById('case');
+      window.pauseWrites = [];
+      document.querySelector('form').addEventListener('input', event => window.pauseWrites.push(event.target.value));
+      if (condition === 'confirm') document.getElementById('submit').onclick = () => confirm('架空登録を送信しますか');
+      if (condition === 'rows') document.querySelector('form').addEventListener('submit', () => { field.hidden = true; }, { once: true });
+    }, condition);
+    const allRows = ['rows', 'cancel', 'ambiguous'].includes(condition);
+    const dialog = condition === 'confirm' ? c.waitForEvent('dialog') : null;
+    await startPacedRun(allRows ? '最後まで実行' : '1行だけ試す', condition.startsWith('speed') ? 'slow' : 'fast',
+      condition === 'ambiguous' ? { webOnward: true } : {});
+    if (dialog) {
+      const prompt = await dialog;
+      try {
+        assert.equal(prompt.type(), 'confirm');
+        await waitStatus('Chrome の確認への応答を待っています');
+        await act('click', 'webPauseRun');
+        await waitStatus('一時停止待ち');
+        assert.match((await act()).status, /Chrome の確認への応答/);
+        assert.deepEqual(received(), []);
+      } finally { await prompt.accept(); }
+    } else {
+      if (condition === 'rows') await waitStatus('2／2行目・最初の対象');
+      else if (condition === 'speed-input') await pacedMark('input', 1).waitFor();
+      else if (condition === 'speed-click') await pacedMark('click', 2).waitFor();
+      else await waitStatus('（待機）：');
+      await act('click', 'webPauseRun');
+      await waitStatus('一時停止待ち');
+      if (condition === 'rows') await c.evaluate(() => { document.getElementById('case').hidden = false; });
+      if (waitsBetweenSteps) await c.evaluate(() => document.body.append('一時停止試験の合図'));
+    }
+    await waitStatus('一時停止中');
+    const beforeSubmit = condition.startsWith('speed');
+    if (!beforeSubmit) await until(() => received().length === 1, 'the current submit must finish before pausing');
+    assert.deepEqual(received(), beforeSubmit ? [] : [first]);
+    assert.deepEqual(await c.evaluate(() => window.pauseWrites), [first]);
+    assert.equal(await c.locator('#attempt').inputValue(), '');
+
+    if (condition === 'cancel') {
+      await act('click', 'webCancel');
+      await waitStatus('中止しました');
+      assert.match((await act()).result, /要確認1/);
+      assert.deepEqual(await c.evaluate(() => window.pauseWrites), [first]);
+      assert.deepEqual(received(), [first]);
+      await startPacedRun('次の行から続ける', 'fast');
+    } else {
+      if (condition === 'ambiguous') await c.evaluate(() => {
+        const field = document.getElementById('attempt');
+        field.after(field.cloneNode());
+      });
+      if (condition === 'rows') await b.bringToFront();
+      await act('click', 'webResumeRun');
+    }
+    if (condition === 'ambiguous') {
+      await waitStatus('複数');
+      assert.match((await act()).result, /要確認1/);
+      assert.deepEqual(await c.evaluate(() => window.pauseWrites), [first]);
+      assert.deepEqual(received(), [first]);
+      await c.evaluate(() => document.querySelectorAll('#attempt')[1].remove());
+      await startPacedRun('最後まで実行', 'fast');
+    }
+    await waitStatus(allRows ? '最後の行まで終わりました' : '次の行へ進みました');
+    assert.deepEqual(received(), allRows ? [first, second] : [first]);
+    assert.deepEqual(await c.evaluate(() => window.pauseWrites),
+      allRows ? condition === 'rows' ? [first, second] : [first, second, 'CHECK-2'] : [first, 'CHECK-1']);
+    console.log('COMBO_WEB_PAUSE_PASS: ' + condition + ', received ' + received().length);
+  }
 
   for (const condition of ['wait', 'between', 'confirm', 'confirm-ok', 'confirm-dismiss']) {
     const from = sendFixture.accepted().length;

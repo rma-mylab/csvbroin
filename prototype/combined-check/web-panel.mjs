@@ -619,7 +619,9 @@ function state() {
   $('webCancel').disabled = !s || stage === 'mapping' || stage === 'resetting' || stage === 'stopping';
   $('webStart').disabled = stage !== 'ready' || !nextPlace(s,1);
   $('webNext').disabled = stage !== 'next';
-  for (const id of ['webCancel', 'webStart', 'webNext']) $(id).hidden = $(id).disabled;
+  $('webPauseRun').disabled = stage !== 'applying' || Boolean(s.pauseState);
+  $('webResumeRun').disabled = stage !== 'paused-next' && !(stage === 'applying' && s.pauseState === 'paused');
+  for (const id of ['webCancel', 'webStart', 'webNext', 'webPauseRun', 'webResumeRun']) $(id).hidden = $(id).disabled;
   $('webRelease').disabled = !s || stage !== 'mapping';
   $('webPreview').hidden = stage !== 'ready' && stage !== 'next';
   $('webSheet').hidden = $('webPreview').hidden;
@@ -691,6 +693,15 @@ function read(s, message) {
   if (message?.kind === 'end') return s.stopTimer!==undefined ? lostStop(s) : finish(message.code);
   if (message?.kind === 'place') return place(s, message);
   if (message?.kind === 'progress') return progress(s, message);
+  if (message?.kind === 'paused') {
+    if (s.stage === 'applying' && s.pauseState === 'waiting' && message.position === s.position) {
+      s.pauseState='paused';
+      s.wait=null;
+      say('一時停止中です。「再開」を押すと、続きの手順を実行します。');
+      state();
+    }
+    return;
+  }
   if (message?.kind === 'home' && s.stage === 'returning') return tried(s, message.code);
   if (message?.kind === 'stopped' && s.stage === 'returning') {
     s.stage='mapping';
@@ -853,6 +864,14 @@ function goOn(s, text='') {
     s.after='中止しました。残りの行は入力していません。'+sum+changed+where+'選んだ対象は残っています。';
     return state();
   }
+  if (next && s.pauseState === 'waiting') {
+    s.position=next;
+    s.stage='paused-next';
+    s.wait=null;
+    webShowRow(s.rows[next-1].id);
+    say(text+'一時停止中です。「再開」を押すと、'+s.rows[next-1].number+'行目から続けます。');
+    return state();
+  }
   if (next && !s.pause) return startRow(s,next);
   if (next) {
     s.position=next;
@@ -925,17 +944,18 @@ function waitFor(s, op, { step, waiting, left }) {
 function progress(s, { step, waiting, left }) {
   if (s.stage==='preflight' && waiting) return say(waits[waiting] ?? waits.page);
   if (s.stage==='returning') return say('戻り方を試しています。'+(waits[waiting] ?? ''));
-  if (s.stage!=='applying') return;
+  if (s.stage!=='applying' || s.pauseState==='paused') return;
+  const status = text => sayOnce((s.pauseState==='waiting' ? '一時停止待ちです。' : '')+text);
   const row=s.rows[s.position-1], at=row.id===null ? '' : row.number+'／'+webRowInfo()?.rows+'行目・';
   const op=s.plan[step-1];
   if (op) waitFor(s,op,{ step, waiting, left });
-  if (step===0) return say(at+'最初の対象のあるページを確かめています。'+(waiting==='missing' ? '' : waits[waiting] ?? ''));
+  if (step===0) return status(at+'最初の対象のあるページを確かめています。'+(waiting==='missing' ? '' : waits[waiting] ?? ''));
   if (!op) return;
-  if (waiting==='pace-input' || waiting==='pace-click') return sayOnce(at+stepName(step)+'／'+s.plan.length+'：'+
+  if (waiting==='pace-input' || waiting==='pace-click') return status(at+stepName(step)+'／'+s.plan.length+'：'+
     (waiting==='pace-input' ? '入力・選択を反映しました。' : 'まもなくクリックします。'));
   if (op.kind==='wait' && ['text','seconds'].includes(waiting))
-    return sayOnce(at+stepName(step)+'／'+s.plan.length+'（待機）：'+waitText(op)+'、待っています。');
-  sayOnce(at+stepName(step)+'／'+s.plan.length+'（'+kindWords[op.kind]+'）：'+(waits[waiting] ?? '実行しています。'));
+    return status(at+stepName(step)+'／'+s.plan.length+'（待機）：'+waitText(op)+'、待っています。');
+  status(at+stepName(step)+'／'+s.plan.length+'（'+kindWords[op.kind]+'）：'+(waits[waiting] ?? '実行しています。'));
 }
 // The row ended on the way. It is never started again by itself; the targets stay.
 function stopped(s, { code, step, done, touched, unsure }) {
@@ -1089,7 +1109,7 @@ function review(steps, mode='one', force=null){
 }
 // Drops what was checked, not what was chosen.
 function toSettings(s) {
-  Object.assign(s,{stage:'mapping',rows:null,plan:null,position:1});
+  Object.assign(s,{stage:'mapping',rows:null,plan:null,position:1,pauseState:null});
 }
 // The page drops what was checked too, and answers; until then nothing can be changed.
 function backToSettings(s, text) {
@@ -1117,6 +1137,11 @@ function stop() {
   if (s.stage==='binding') return finish('cancel');
   if (s.stage==='selecting') return cancelPick();
   if (s.stage==='preflight' || s.stage==='ready') return backToSettings(s,'中止しました。何も入力していません。選んだ対象は残っています。');
+  if (s.stage==='paused-next') {
+    const { id, number }=s.rows[s.position-1];
+    halted={id,mode:s.mode,atNext:true};
+    return backToSettings(s,'中止しました。'+number+'行目から続けられます。選んだ対象は残っています。');
+  }
   if (s.stage==='next') return backToSettings(s,'中止しました。残りの行は入力していません。選んだ対象は残っています。');
 }
 function edit() {
@@ -1245,12 +1270,13 @@ window.csvbroinComboWorkflow=Object.freeze({
     return true;
   },edit,cancelPick,resume,subscribe(fn) { listeners.add(fn); emitted(); return ()=>listeners.delete(fn); }
 });
-function startRow(s, position) {
+function startRow(s, position, resumed=false) {
   const row=s.rows[position-1];
   if (!row) return;
   if (s.stage==='ready') Object.assign(s,{pause:$('webPause').checked,onward:s.mode==='all' && $('webOnward').checked,speed:$('webSpeed').value});
   s.position=position;
   s.wait=null;
+  s.pauseState=null;
   s.stage='applying';
   halted=null;
   if (row.id!==null) webShowRow(row.id);
@@ -1258,7 +1284,7 @@ function startRow(s, position) {
   state();
   // The worker may pass over this row if it ends on the way, unless it is the last of three or of all.
   const onward=s.onward && s.streak<maxReviews-1 && nextPlace(s,position+1)>0;
-  post(s,{action:'fill',position,...(s.speed==='normal'||s.speed==='slow'?{speed:s.speed}:{}),...(onward?{onward}:{}),...(keepBlank()?{keepBlank:true}:{})});
+  post(s,{action:'fill',position,...(s.speed==='normal'||s.speed==='slow'?{speed:s.speed}:{}),...(onward?{onward}:{}),...(keepBlank()?{keepBlank:true}:{}),...(resumed?{resumed:true}:{})});
 }
 $('webStart').onclick = () => {
   if (live?.stage!=='ready') return;
@@ -1266,6 +1292,23 @@ $('webStart').onclick = () => {
   startRow(live,nextPlace(live,1,true));
 };
 $('webNext').onclick = () => { if (live?.stage==='next') startRow(live,live.position); };
+$('webPauseRun').onclick = () => {
+  const s=live;
+  if (s?.stage!=='applying' || s.pauseState) return;
+  s.pauseState='waiting';
+  say('一時停止待ちです。'+$('webStatus').textContent);
+  state();
+  post(s,{action:'pause'});
+};
+$('webResumeRun').onclick = () => {
+  const s=live;
+  if (s?.stage==='paused-next') return startRow(s,s.position,true);
+  if (s?.stage!=='applying' || s.pauseState!=='paused') return;
+  s.pauseState=null;
+  say('続きの手順を実行しています。');
+  state();
+  post(s,{action:'resume'});
+};
 $('webMark').oninput = $('webMarkSeconds').oninput = state;
 $('webAgain').onchange = $('webBlank').onchange = state;
 $('webSave').onclick = saveResults;
