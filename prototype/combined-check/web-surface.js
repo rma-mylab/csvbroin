@@ -282,8 +282,11 @@
       Object.assign(box.style, { position: 'fixed', display: 'none', pointerEvents: 'none', boxSizing: 'border-box',
         border: active ? '3px solid #0b6777' : '2px dashed #0b6777', margin: '0', padding: '0',
         ...(active ? { boxShadow: '0 0 0 2px white' } : {}) });
-      Object.assign(badge.style, { position: 'absolute', left: '-2px', top: '-22px', pointerEvents: 'none', font: 'bold 13px/18px sans-serif',
-        color: '#fff', background: '#0b6777', padding: '0 6px', borderRadius: '4px', whiteSpace: 'nowrap' });
+      // It may lie over another field (#92): what is under it shows through, and it sits at the
+      // right end, where typed text rarely reaches. The white glow keeps its own words readable.
+      Object.assign(badge.style, { position: 'absolute', left: '-2px', top: '-18px', pointerEvents: 'none', font: 'bold 13px/16px sans-serif',
+        color: '#053a43', background: 'rgba(203, 233, 238, 0.4)', border: '1px solid #0b6777', padding: '0 4px', borderRadius: '4px',
+        textShadow: '0 0 2px white, 0 0 2px white', whiteSpace: 'nowrap' });
       badge.textContent = '印' + numbers.join('・');
       box.dataset.mark = numbers.join(',');
       if (!active) box.append(badge);
@@ -303,8 +306,11 @@
         if (!show) { item.box.style.display = 'none'; continue; }
         Object.assign(item.box.style, { display: 'block', left: r.left + 'px', top: r.top + 'px',
           width: r.width + 'px', height: r.height + 'px' });
-        // Keep the badge on screen when the element starts at the top edge.
-        if (item.box.firstChild) item.box.firstChild.style.top = r.top < 24 ? '2px' : '-22px';
+        const badge = item.box.firstChild;
+        if (!badge) continue;
+        // Its right end is that of the element, and it stays on screen, also at the top edge.
+        badge.style.left = Math.max(0, Math.min(r.right, innerWidth) - (badge.offsetWidth || 0)) - r.left - 2 + 'px';
+        badge.style.top = r.top < 16 ? '0px' : '-18px';
       }
       s.markFrame = requestAnimationFrame(place);
     };
@@ -412,10 +418,13 @@
         s.choice = null;
         quiet();
         hold();
-        // The same number is the target being replaced. A scroll may share its element.
-        // One of another page that is only called the same is not this one.
-        const taken = chosen?.el && m.role !== 'scroll' && s.targets.some(other => {
-          if (other.mark === m.mark || other.role === 'scroll') return false;
+        // The same number is the target being replaced. A scroll may share its element, and so
+        // may several click steps (#92), but not with the button that leads back to the first
+        // page, whichever is chosen first (alone: it is being chosen; back: its number). One of
+        // another page that is only called the same is not this one.
+        const apart = other => m.role === 'input' || m.alone || other.mark === m.back;
+        const taken = chosen?.el && s.targets.some(other => {
+          if (other.mark === m.mark || other.role === 'scroll' || !apart(other)) return false;
           const { el, moved } = resolve(other, view);
           return el === chosen.el && !moved;
         });

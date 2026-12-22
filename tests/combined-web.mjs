@@ -6,7 +6,8 @@ import { verifyCombinedCompletionDialog } from './combined-web-dialog.mjs';
 import { verifyCombinedNewTab, verifyCombinedRows, verifyCombinedReopen, verifyCombinedManyRows, verifyCombinedMark, verifyCombinedMarkMoves,
   verifyCombinedSelfReload, verifyCombinedLook, verifyCombinedLongTable, verifyCombinedBlankCells,
   verifyCombinedFields, fieldsCsv, keepCombinedShots,
-  verifyCombinedOldForm, oldCsv, verifyCombinedShiftingIds, shiftCsv, verifyCombinedSaved, verifyCombinedSharedColumns } from './combined-web-rows.mjs';
+  verifyCombinedOldForm, oldCsv, verifyCombinedShiftingIds, shiftCsv, verifyCombinedSaved, verifyCombinedSharedColumns,
+  verifyCombinedRepeatedClicks } from './combined-web-rows.mjs';
 import assert from 'node:assert/strict';
 import { verifyCombinedWorkflowUi, verifyCombinedReselection, verifyCombinedEscape, verifyCombinedStay, verifyCombinedLongForm, prepareCombinedInvalidCell, verifyCombinedStaleCellReturn,
   verifyCombinedWorkflowCellReturn, readPageMarks, expectPageMarks } from './combined-final-ui.mjs';
@@ -528,6 +529,8 @@ async function verifyScreens(kit) {
   await verifyCombinedSaved({...pictures,page:c,reopen:async(path,seed)=>(c=await newScope(c,comboSites[0]+path,seed,true))});
   await verifyCombinedSharedColumns({...panelTools,reopen:async(seed,keep)=>
     (c=await newScope(c,comboSites[0]+'/shared-fields',seed,keep))});
+  c=await newScope(c,comboSites[0]+'/repeat','品名\nREPEAT-1\nREPEAT-2\n');
+  await verifyCombinedRepeatedClicks({...pictures,page:c,reopen:async()=>(c=await newScope(c,comboSites[0]+'/repeat',null,true))});
   if (process.env.CSVBROIN_SHOTS) await keepCombinedShots(pictures,process.env.CSVBROIN_SHOTS);
   c=await newScope(c,comboSites[0]+'/depend','name,kind\nLOAD-1,N\nLOAD-2,S\n');
   await verifyCombinedSelfReload({...rowTools,page:c});

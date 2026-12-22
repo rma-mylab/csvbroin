@@ -488,6 +488,37 @@ test('what the page says about a step that cannot be done is passed on as a fixe
   }
 });
 
+// ---- One element in several click steps (#92) ----
+test('steps that click one element are each sent once and in order; one without an answer ends the row', async () => {
+  for (const lost of [false, true]) {
+    const w = world(), kit = await w.open(1, 'click', '1');
+    await kit.answer(chosen('add'));
+    await kit.panel.say(second);
+    await kit.answer(chosen('add'));
+    assert.equal(kit.page().sent.findLast(x => x.action === 'select').alone, undefined);
+    await kit.panel.say({ action: 'select', target: '3', role: 'click', repick: false, keep: { inputs: [], actions: ['1', '2'] }, mark: 3, alone: true });
+    assert.equal(kit.page().sent.at(-1).alone, true, 'the way back is told apart for the page');
+    await kit.answer({ kind: 'rejected' });
+    await kit.panel.say({ action: 'select', target: '3', role: 'click', repick: false, keep: { inputs: [], actions: ['1', '2'] }, mark: 3, back: 2 });
+    assert.equal(kit.page().sent.at(-1).back, 2, 'and so is its number, while a step is chosen');
+    await kit.answer({ kind: 'rejected' });
+    await kit.panel.say({ action: 'workflow', steps: [{ kind: 'click', target: '1' }, { kind: 'click', target: '2' }], rows: [[]] });
+    await kit.answer({ kind: 'checked' });
+    await kit.panel.say(start);
+    const sent = () => w.everyPage.flatMap(page => page.sent).filter(x => x.action === 'act').map(x => x.target.mark);
+    if (lost) {
+      await go(kit, asked => asked.action === 'act' && asked.target.mark === 2);
+      await w.move('https://a.invalid/next');
+      await w.pass(400);
+      assert.deepEqual(kit.last(), { kind: 'stopped', code: 'unknown', position: 1, step: 2, done: 1, touched: true, unsure: true });
+    } else {
+      await go(kit);
+      assert.deepEqual(kit.last(), { kind: 'filled', position: 1, changed: 0 });
+    }
+    assert.deepEqual(sent(), [1, 2]);
+  }
+});
+
 // ---- Between two rows (#51 B-2a) ----
 // Three steps and a fourth target, which leads back to the first page.
 async function withReturn(w, command = plan) {

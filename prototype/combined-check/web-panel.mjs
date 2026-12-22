@@ -504,10 +504,24 @@ function written(field, text, worded) {
   const value=fitValue(field,text);
   return value===null || value===text ? { value:text, note:'' } : { value, note:'（「'+text+'」を欄の形に直します）' };
 }
+// The first earlier click step that looks for the same element, or 0. What the buttons around it
+// say is left out: the page may show other ones by the time it is chosen again.
+function sameClickStep(s, step) {
+  const clueAt=i => {
+    const op=s.plan[i], entry=op.kind==='click' ? s.entries.find(x=>x.target===op.target) : null;
+    const clue=entry && own.clues.get(entry.id);
+    return clue ? JSON.stringify([clue.type,clue.id,clue.name,clue.label,clue.dialog]) : null;
+  };
+  const clue=clueAt(step-1);
+  return clue===null ? 0 : s.plan.findIndex((_,i)=>i<step-1 && clueAt(i)===clue)+1;
+}
 // One step on one line: what is done, to what, and the value that goes in. at: the place of the row.
 function planLine(s, op, row, step, at) {
   const line=node('li'), entry=s.entries.find(x=>x.target===op.target);
   line.append(node('strong',kindWords[op.kind]),node('span','｜'+(op.kind==='wait' ? waitText(op) : targetText(entry))));
+  // Two buttons may be called the same, so a step that clicks an earlier one again says so.
+  const same=op.kind==='click' ? sameClickStep(s,step) : 0;
+  if (same) line.append(node('span','（手順'+same+'と同じ対象）','web-plan-note'));
   if (op.kind!=='input' || !row) return line;
   const { value, note }=written(entry.field,row.cells.find(([col])=>col===op.column)[1],s.worded.get(step)?.has(at));
   line.append(node('span',' ← '));
@@ -1033,7 +1047,10 @@ function startPick(s, pickRole, id, target, repick, mark) {
   Object.assign(s,{stage:'selecting',target,pickRole,pickingId:id,repick,mark});
   state();
   // The page releases every mapping that is no longer used here.
-  post(s,{action:'select',target,role:pickRole,repick,mark,keep:keepSet(s)});
+  // Several click steps may have one element (#92), but never the one of the way back to the
+  // first page, whichever of the two is chosen first.
+  const back=id===returnId ? null : returnEntry(s);
+  post(s,{action:'select',target,role:pickRole,repick,mark,keep:keepSet(s),...(id===returnId ? {alone:true} : back ? {back:back.mark} : {})});
 }
 async function pick(pickRole,id,columnId) {
   // Only for a step in the list.
