@@ -766,7 +766,7 @@
   // Between two rows: whether the first target can be used here, or else the button that leads
   // back to it. stay: how long the first one must be there, when the page is known to move on
   // after a row; it may just not have done so yet. patience: how long it may be missing.
-  function homeWait({ first, back, stay, patience }) {
+  function homeWait({ first, back, stay, patience, unique }) {
     let there = null, gone = null;
     return spent => {
       const { why } = resolve(first);
@@ -775,6 +775,7 @@
         gone = null;
         return spent - there >= stay ? { at: 'first' } : { why: 'missing' };
       }
+      if (unique && why === 'many') return { why, final: true };
       there = null;
       gone ??= spent;
       if (back && !resolve(back).why) return { at: 'back' };
@@ -985,7 +986,7 @@
             s.dialogReady = null;
             return void wait(s, m, 100, () => {
               const { el, why, final } = hindrance(m);
-              if (why) return { why, final };
+              if (why) return { why, final: final || (m.unique && why === 'many') };
               if (m.target.dialog !== undefined) s.dialogReady = { el, scope: el.closest(dialogs), form: el.form,
                 destination: clickDestination(el), mark: m.target.mark, row: m.row };
               return m.mark ? { lines: markLines(m.mark) } : {};
