@@ -149,6 +149,37 @@ export async function verifyCombinedSameWords(scope) {
   console.log('COMBO_WEB_SAME_WORDS_PASS: the button back and a click step never share their words, in either order; each row is sent once');
 }
 
+// After the targets were removed, the way back is only in the saved steps. The same button chosen as a step
+// takes its place, so that the steps that are opened again send each row once (#98).
+export async function verifyCombinedForgottenWayBack(scope) {
+  const { choose, act, until, reopen } = scope, { says, run, back } = tools(scope);
+  let { page } = scope;
+  await choose(page, { index: 0, kind: 'fill', column: 'A' }, '#item', 1);
+  await choose(page, { index: 1, kind: 'click' }, '#next', 2);
+  await run('1行だけ試す');
+  await until(async () => (await act()).back.join() === offered.join(), 'the way back was not asked for');
+  await back('.send');
+  await says('最初の対象が見つかりました');
+  await act('release');
+  await until(async () => (await act()).count === 0, 'the targets were not removed');
+  await choose(page, { index: 0, kind: 'fill', column: 'A' }, '#item', 1);
+  await choose(page, { index: 1, kind: 'click' }, '#next', 2);
+  await page.locator('#next').click();
+  await choose(page, { index: 2, kind: 'click' }, '.send', 3);
+  await says('このボタンと見分けられないため忘れました');
+
+  page = await reopen();
+  await until(async () => (await act()).count === 3, 'the saved steps did not open');
+  await act('csv', '品名\nKEPT-1\nKEPT-2\nKEPT-3\n');
+  await until(async () => (await act()).data.includes('表を作成'), 'the table did not load');
+  await act('back');
+  await run('最後まで実行');
+  await says('最後の行まで終わりました。実行済み（未確認）3件。');
+  await page.waitForTimeout(2500);
+  assert.deepEqual(await page.evaluate(() => window.sent), ['KEPT-1', 'KEPT-2', 'KEPT-3']);
+  console.log('COMBO_WEB_FORGOTTEN_BACK_PASS: a saved way back that the page no longer knows gives way to the step; each row is sent once');
+}
+
 // A link that opens another tab: the click counts as done, and only the first tab is used.
 export async function verifyCombinedNewTab(scope) {
   const { page, choose, context } = scope, { says, names, run } = tools(scope), before = context.pages();

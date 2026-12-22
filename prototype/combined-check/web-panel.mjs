@@ -80,7 +80,7 @@ const pickNotices = Object.freeze({
   rejected: 'この要素は対象外または選択済みです。続けて、青い枠が出る別の要素をクリックしてください。',
   'rejected-many': '同じ名前・見出し・文字のものがほかにもあり、1つに決められないため選べません。続けて、青い枠が出る別の要素をクリックしてください。',
   // The way back and a click step never say the same (#98): the first when a step is chosen, the other for the way back.
-  'rejected-words': '次の行への戻り方と同じ文字のボタン・リンクは、手順に選べません（同じ行が2回登録されるのを防ぐためです）。別の要素をクリックするか、取り消してから「戻り方を選び直す」を押してください。',
+  'rejected-words': '次の行への戻り方と同じ文字のボタン・リンクは、手順に選べません（同じ行が2回登録されるのを防ぐためです）。別の要素をクリックするか、取り消してから「戻り方を選び直す」（出ていなければ「最初のページを開き直す」）を押してください。',
   'rejected-words-way': '「クリック」の手順と同じ文字のボタン・リンクは、戻り方に選べません（同じ行が2回登録されるのを防ぐためです）。別の要素をクリックするか、取り消してから「最初のページを開き直す」を選んでください（開き直すと最初の画面に戻るサイトに限ります）。',
   cancel: '対象の選択を取り消しました。選んだ対象は残っています。',
   'rejected-kept': 'この要素は対象外または選択済みです。以前に選んだ対象のままです。変える場合は、続けて、青い枠が出る別の要素をクリックしてください。',
@@ -120,6 +120,10 @@ let nextMark = 1;
 const maxTargets = 30; // Same limit as the page script.
 // The button or link that leads back to the first page is chosen like a target of a step.
 const returnId='web-return';
+// Whether two saved clues may be one button, as the page decides it for the way back (#98): by the words,
+// and where neither has words, only the same element.
+const samePress=(one,other)=>Boolean(one && other) && (one.label || other.label ? one.label===other.label :
+  one.id===other.id && one.type===other.type && one.dialog===other.dialog);
 // What came of each row, and the row that ended on the way: { id, mode }. In memory only.
 const results=createRowResults();
 let halted=null;
@@ -828,11 +832,17 @@ function read(s, message) {
     if (clueValid(message.clue,s.pickRole)) own.clues.set(entry.id,message.clue); else own.clues.delete(entry.id);
     const at=s.entries.findIndex(x=>x.id===entry.id);
     if (at<0) s.entries.push(entry); else s.entries[at]=entry;
+    // The way back may be saved and yet unknown to the page, once the targets were removed. A click step that
+    // it would have refused takes its place then, so that the steps never keep both (#98). Asked again when needed.
+    const forgotten=entry.kind==='click' && entry.id!==returnId && s.home!=='button' && own.home==='button' &&
+      samePress(own.clues.get(returnId),own.clues.get(entry.id));
+    if (forgotten) own.home=null;
     pickNotice(s.pickingId, 'selected');
     s.pickingId=null;
     s.stage = 'mapping';
     if (entry.id===returnId) return tryReturn(s,'button');
-    say('対象を指定しました。ほかの対象も指定するか、「実行」を押してください。');
+    say(forgotten ? '対象を指定しました。保存していた次の行への戻り方は、このボタンと見分けられないため忘れました。次に必要になったときに聞き直します。' :
+      '対象を指定しました。ほかの対象も指定するか、「実行」を押してください。');
   } else if (message?.kind === 'checked' && s.stage === 'preflight') {
     s.stage = 'ready';
     if (typeof message.path === 'string') {

@@ -84,7 +84,7 @@ const wizard = {
     document.getElementById('next').onclick = confirmation; };
   const confirmation = () => { const value = document.getElementById('item').value;
     screen.innerHTML = '<p>確認</p><button id="send' + ++built + '" class="send" type="button">登録</button>';
-    screen.querySelector('.send').onclick = ev => { ev.target.disabled = true; sent.push(value); setTimeout(entry, 2000); }; };
+    screen.querySelector('.send').onclick = () => { sent.push(value); setTimeout(entry, 2000); }; };
   entry();
 </script>`,
   // One button that several steps press (#92), right under a field: its mark lies over that field.
