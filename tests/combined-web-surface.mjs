@@ -546,14 +546,17 @@ test('a focus handler that moves focus elsewhere stops the input', async () => {
   close(port);
 });
 
-test('a queued overwrite of the last focused field stops before the click', async () => {
-  const field = input('query'), button = new Button('Search', { id: 'search' }, 'button'), port = fields(field);
-  onPage.push(button);
-  assert.equal(port.choose(2, 'click', button).kind, 'mapped');
-  field.effect = type => { if (type === 'input') queueMicrotask(() => { field.value = 'other'; }); };
-  assert.equal((await run(port, 'pencil')).kind, 'reverted');
-  assert.deepEqual([field.value, button.clicks], ['other', 0]);
-  close(port);
+test('a queued overwrite of the last text field stops before the click, even if it was already focused', async () => {
+  for (const alreadyFocused of [false, true]) {
+    const field = input('query'), button = new Button('Search', { id: 'search' }, 'button'), port = fields(field);
+    onPage.push(button);
+    assert.equal(port.choose(2, 'click', button).kind, 'mapped');
+    if (alreadyFocused) field.focus();
+    field.effect = type => { if (type === 'input') queueMicrotask(() => { field.value = 'other'; }); };
+    assert.equal((await run(port, 'pencil')).kind, 'reverted', String(alreadyFocused));
+    assert.deepEqual([field.value, button.clicks], ['other', 0]);
+    close(port);
+  }
 });
 
 test('typing that moves the page on is never reported as done; the next page has to tell', async () => {

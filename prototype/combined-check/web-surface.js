@@ -536,7 +536,7 @@
       if (entry.value === undefined) entry.value = entry.before = goalFor(found, type, entry.raw);
       if (entry.value === null || lost(found, entry)) return false;
       const current = stateOf(found, type);
-      if (entry.focused && found.el.maxLength >= 0 && current.length > found.el.maxLength) return false;
+      if (entry.checkLength && found.el.maxLength >= 0 && current.length > found.el.maxLength) return false;
       if (beforeFocus || entry.focusValue !== undefined) {
         // Focus can run page handlers on any previously written field. Keep the
         // comparison until the next click, including changes queued by a handler.
@@ -885,7 +885,8 @@
         return answer(s, m, 'notyet', { why: 'changed' });
     }
     if (why) return answer(s, m, 'notyet');
-    const willFocus = (type === 'text' || type === 'search') && document.activeElement !== el;
+    const textInput = type === 'text' || type === 'search';
+    const willFocus = textInput && document.activeElement !== el;
     if (!intact(s, willFocus)) return answer(s, m, 'reverted');
     const lines = m.mark ? markLines(m.mark) : null;
     const mark = lines ? followMark(s, m, lines, false) : null;
@@ -956,7 +957,7 @@
       }
       aimed = afterFocus;
     }
-    const entry = { target, el, value: goalOf(found, type, aimed), before: stateOf(found, type), focused: willFocus };
+    const entry = { target, el, value: goalOf(found, type, aimed), before: stateOf(found, type), checkLength: textInput };
     s.written.set(target.mark, entry);
     if (isPressed(type)) {
       // As the user does it: one press, with every event that belongs to it. Not if it is so already.
@@ -969,7 +970,7 @@
       // The page may have built the field again because of it.
       const now = again(target, el);
       if (now.el && !lost(now, entry)) now.el.dispatchEvent(new Event('change', { bubbles: true }));
-      if (willFocus) {
+      if (textInput) {
         const written = again(target, el);
         // Retain synchronous input formatting, but also check this field for
         // replacements by queued handlers before any later click.
