@@ -58,7 +58,13 @@ class Field extends Node {
   closest(selector) { return this.hiddenBy && selector.includes(this.hiddenBy) ? this : null; }
 }
 const value = { get() { return this.current; }, set(next) { this.current = next; }, configurable: true };
-class HTMLInputElement extends Field { constructor(...args) { super('INPUT', 'text', ...args); } }
+class HTMLInputElement extends Field {
+  constructor(...args) { super('INPUT', 'text', ...args); }
+  focus() {
+    document.activeElement = this;
+    this.effect?.('focus');
+  }
+}
 class Button extends Field {
   constructor(text, attrs, type = 'submit') { super('BUTTON', type, attrs); this.textContent = text; this.clicks = 0; }
   closest(selector) { return selector.startsWith('button') ? this : super.closest(selector); }
@@ -483,6 +489,28 @@ test('an element that was built again is found by its id or name, also with anot
     onPage = [first, new HTMLTextAreaElement(attrs)]; // Another kind of field under the same name.
     assert.deepEqual(await port.ask('ready', { target: port.targets.get(2), value: 'c' }), { kind: 'stuck', why: 'changed' });
     assert.equal(fresh.value, 'b');
+    close(port);
+  }
+});
+
+test('focus runs before input and a focus handler cannot redirect the write', async () => {
+  for (const change of ['keep', 'remove', 'replace', 'duplicate']) {
+    const search = input('query'), other = input('other'), replacement = input('query');
+    const port = fields(search, other);
+    search.value = 'guide';
+    search.effect = type => {
+      if (type !== 'focus') return;
+      assert.equal(search.value, 'guide');
+      search.value = '';
+      if (change === 'duplicate') onPage.push(replacement);
+      if (change === 'remove' || change === 'replace') {
+        search.isConnected = false;
+        onPage = change === 'remove' ? [other] : [replacement, other];
+      }
+    };
+    const kept = change === 'keep';
+    assert.equal((await run(port, 'pencil', 'later')).kind, kept ? 'filled' : 'reverted', change);
+    assert.deepEqual([search.value, replacement.value, other.value], kept ? ['pencil', '', 'later'] : ['', '', ''], change);
     close(port);
   }
 });
