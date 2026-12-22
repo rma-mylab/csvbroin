@@ -536,6 +536,11 @@ test('the input length is checked again after synchronous and queued focus handl
     assert.deepEqual([first.value, first.events], ['', []]);
     close(port);
   }
+  const field = input('first'), port = fields(field);
+  field.effect = type => { if (type === 'input') queueMicrotask(() => { field.maxLength = 3; }); };
+  assert.equal((await run(port, 'pencil')).kind, 'reverted');
+  assert.deepEqual(field.events, ['input']);
+  close(port);
 });
 
 test('a focus handler that moves focus elsewhere stops the input', async () => {
@@ -557,6 +562,7 @@ test('an overwrite of the last text field stops before the click, even if it was
     field.effect = type => { if (type === 'input') schedule(() => { field.value = shown; }); };
     assert.equal((await run(port, requested)).kind, 'reverted', requested);
     assert.deepEqual([field.value, button.clicks], [shown, 0]);
+    assert.deepEqual(field.events, ['input'], 'the rewritten value must not reach change');
     close(port);
   }
 });
@@ -576,6 +582,7 @@ test('the numeric input mode for punctuation checks must still apply after focus
     };
     assert.equal((await run(port, '1,234')).kind, 'reverted', trigger);
     assert.deepEqual([field.value, button.clicks], ['1234', 0]);
+    assert.deepEqual(field.events, ['input'], 'the rewritten value must not reach change');
     close(port);
   }
 });

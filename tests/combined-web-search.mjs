@@ -96,6 +96,8 @@ export async function verifyCombinedSearch({ page, act, choose, until, reopen })
     await page.evaluate(change => {
       const memo = document.getElementById('memo');
       const query = document.getElementById('query');
+      window.queryChanges = 0;
+      query.addEventListener('change', () => { window.queryChanges++; });
       if (change === 'decimal-format') {
         memo.inputMode = 'decimal';
         memo.addEventListener('input', () => { memo.value = '-1234.50'; });
@@ -133,6 +135,7 @@ export async function verifyCombinedSearch({ page, act, choose, until, reopen })
     assert.equal(await page.locator('#memo').inputValue(), memoValue);
     const shown = csvWord !== word ? '1234' : change.endsWith('-replacement') ? '別の語' : '';
     assert.equal(await transfer.query.inputValue(), formatted ? word : shown);
+    assert.equal(await page.evaluate(() => window.queryChanges), formatted ? 1 : 0);
     assert.deepEqual(await transfer.searches(), formatted ? [word] : []);
   }
   console.log('COMBO_WEB_SEARCH_FOCUS_PASS: blur formatting continues; changed data, focus and input limits stop before searching');

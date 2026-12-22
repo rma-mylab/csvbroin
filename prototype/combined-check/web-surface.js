@@ -529,6 +529,7 @@
     return value;
   }
   const decimalInput = el => ['decimal', 'numeric'].includes(el.inputMode);
+  const tooLong = (el, value) => el.maxLength >= 0 && value.length > el.maxLength;
   function sameFocusValue(el, type, expected, shown, numericMode) {
     // A site can add grouping to an ungrouped number. A comma already present
     // in the transferred text can be part of a literal search term.
@@ -562,7 +563,7 @@
       if (entry.value === undefined) entry.value = entry.before = goalFor(found, type, entry.raw);
       if (entry.value === null || lost(found, entry)) return false;
       const current = stateOf(found, type);
-      if (entry.checkLength && found.el.maxLength >= 0 && current.length > found.el.maxLength) return false;
+      if (entry.checkLength && tooLong(found.el, current)) return false;
       if (beforeFocus || entry.focusValue !== undefined) {
         // Focus can run page handlers on any previously written field. Keep the
         // comparison until the next click, including changes queued by a handler.
@@ -994,14 +995,24 @@
       const [key, next] = type === 'select' ? ['selectedIndex', Array.from(el.options).indexOf(aimed.option)] : ['value', aimed.text];
       Object.getOwnPropertyDescriptor(prototype, key).set.call(el, next);
       el.dispatchEvent(new Event('input', { bubbles: true }));
+      if (textInput) {
+        // Let input handlers settle before change can trigger a page action.
+        await rest();
+        if (s !== live || s.job !== m.id || leaving) {
+          watch.abort();
+          if (s === live && s.job === m.id) return answer(s, m, 'leaving');
+          return;
+        }
+      }
       // The page may have built the field again because of it.
       const now = again(target, el);
       if (textInput) {
+        const current = now.el ?? el;
         const shown = now.el ? stateOf(now, type) : entry.value;
-        // Check a synchronous rewrite before letting the page act on change.
         // Keep the same comparison for later handlers and clicks.
         entry.focusValue = entry.value;
-        if (!sameFocusValue(now.el ?? el, type, entry.focusValue, shown, entry.numericMode)) {
+        if (tooLong(current, shown) || !sameFocusValue(current, type, entry.focusValue, shown, entry.numericMode) ||
+            (now.el && !intact(s))) {
           watch.abort();
           return answer(s, m, 'reverted');
         }
