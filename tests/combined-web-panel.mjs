@@ -594,7 +594,7 @@ test('when a row result crosses a pause request, the next row waits for resume o
 });
 
 test('a halt at a paused row boundary can continue at the next unsettled row', async () => {
-  for (const pauseInPanel of [true, false]) {
+  for (const phase of ['row-finished', 'worker-paused', 'pause-requested']) {
     for (const remaining of [true, false]) {
       const ui = await inputAndSend(letters(remaining ? 3 : 2));
       ui.$('webRowNext').onclick();
@@ -606,13 +606,14 @@ test('a halt at a paused row boundary can continue at the next unsettled row', a
       checkAll(ui);
       ui.$('webAgain').checked = true;
       ui.$('webStart').onclick();
-      if (!pauseInPanel) done(ui);
+      if (phase !== 'row-finished') done(ui);
       ui.$('webPauseRun').onclick();
-      if (pauseInPanel) done(ui);
-      else ui.reply({ kind: 'paused', position: 2 });
-      assert.match(ui.status(), /一時停止中/);
+      if (phase === 'row-finished') done(ui);
+      if (phase === 'worker-paused') ui.reply({ kind: 'paused', position: 2 });
+      assert.match(ui.status(), phase === 'pause-requested' ? /一時停止待ち/ : /一時停止中/);
       ui.$('webCancel').onclick();
-      if (!pauseInPanel) ui.reply({ kind: 'stopped', code: 'cancel', position: 2, step: 0, done: 0, touched: false, unsure: false });
+      if (phase === 'pause-requested') ui.reply({ kind: 'paused', position: 2 });
+      if (phase !== 'row-finished') ui.reply({ kind: 'stopped', code: 'cancel', position: 2, step: 0, done: 0, touched: false, unsure: false });
       if (remaining) {
         assert.match(ui.status(), /3行目から続けられます/);
         ui.press('次の行から続ける');

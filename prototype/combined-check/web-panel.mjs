@@ -973,7 +973,7 @@ function stopped(s, { code, step, done, touched, unsure }) {
   if (step===0) { // Before the row: nothing of it was done.
     if (Object.hasOwn(homeProblems,code)) s.homeFailed=true;
     let next='';
-    if (id!==null && byUser && (s.pauseState==='paused' || !results.settled(id))) next=offerResumeAt(s,id);
+    if (id!==null && byUser && (s.pauseState || !results.settled(id))) next=offerResumeAt(s,id);
     else if (id!==null && id===s.force) halted={id,mode:s.mode}; // Still the row to do again.
     toSettings(s);
     say(row+'行目の前で'+(byUser ? '中止しました。' : '止まりました：'+(homeProblems[code] ?? reasons[code] ?? reasons.unknown)+'。')+
