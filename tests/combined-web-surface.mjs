@@ -561,6 +561,25 @@ test('an overwrite of the last text field stops before the click, even if it was
   }
 });
 
+test('the numeric input mode for punctuation checks must still apply after focus', async () => {
+  for (const trigger of ['focus', 'input', 'queued']) {
+    const field = input('query'), button = new Button('Search', { id: 'search' }, 'button'), port = fields(field);
+    field.inputMode = 'decimal';
+    onPage.push(button);
+    assert.equal(port.choose(2, 'click', button).kind, 'mapped');
+    field.effect = type => {
+      if (type === trigger) field.inputMode = 'text';
+      if (type === 'input') {
+        field.value = '1234';
+        if (trigger === 'queued') queueMicrotask(() => { field.inputMode = 'text'; });
+      }
+    };
+    assert.equal((await run(port, '1,234')).kind, 'reverted', trigger);
+    assert.deepEqual([field.value, button.clicks], ['1234', 0]);
+    close(port);
+  }
+});
+
 test('typing that moves the page on is never reported as done; the next page has to tell', async () => {
   const first = input('first'), second = input('second'), port = fields(first, second);
   first.effect = type => { if (type === 'change') fire('navigate', { destination: { sameDocument: false } }); };

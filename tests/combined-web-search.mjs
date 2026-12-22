@@ -90,8 +90,8 @@ export async function verifyCombinedSearch({ page, act, choose, until, reopen })
   for (const [change, source, memoValue] of [['format', '1234.5', '1,234.50'], ['decimal-format', '"−１，２３４．５０"', '-1234.50'], ['replace', '12-34', '1234'],
     ['limit', '1234', '1234'], ['redirect', '1234', '1234'], ['queued-replacement', '1234', '1234'],
     ['pre-focused-replacement', '1234', '1234'], ['synchronous-replacement', '1234', '1234'],
-    ['comma-replacement', '1234', '1234']]) {
-    const csvWord = change === 'comma-replacement' ? '"1,234"' : word;
+    ['comma-replacement', '1234', '1234'], ['mode-replacement', '1234', '1234']]) {
+    const csvWord = ['comma-replacement', 'mode-replacement'].includes(change) ? '"1,234"' : word;
     page = await reopen('備考,品名\n' + source + ',' + csvWord + '\n', false);
     await page.evaluate(change => {
       const memo = document.getElementById('memo');
@@ -102,9 +102,14 @@ export async function verifyCombinedSearch({ page, act, choose, until, reopen })
       }
       if (change === 'limit') query.addEventListener('focus', () => { setTimeout(() => { query.maxLength = 1; }, 0); });
       if (change === 'redirect') query.addEventListener('focus', () => document.getElementById('find').focus());
+      if (change === 'mode-replacement') {
+        query.inputMode = 'decimal';
+        query.addEventListener('focus', () => { query.inputMode = 'text'; });
+      }
       if (change.endsWith('-replacement')) query.addEventListener('input', () => {
-        const replace = () => { query.value = change === 'comma-replacement' ? '1234' : '別の語'; };
-        if (change === 'synchronous-replacement' || change === 'comma-replacement') replace();
+        const stripsComma = ['comma-replacement', 'mode-replacement'].includes(change);
+        const replace = () => { query.value = stripsComma ? '1234' : '別の語'; };
+        if (change === 'synchronous-replacement' || stripsComma) replace();
         else queueMicrotask(replace);
       });
       if (change === 'pre-focused-replacement') memo.addEventListener('change', () => query.focus());
@@ -126,7 +131,7 @@ export async function verifyCombinedSearch({ page, act, choose, until, reopen })
     }, 'focus effects row did not report the expected result: ' + change);
     const transfer = checks(page);
     assert.equal(await page.locator('#memo').inputValue(), memoValue);
-    const shown = change === 'comma-replacement' ? '1234' : change.endsWith('-replacement') ? '別の語' : '';
+    const shown = csvWord !== word ? '1234' : change.endsWith('-replacement') ? '別の語' : '';
     assert.equal(await transfer.query.inputValue(), formatted ? word : shown);
     assert.deepEqual(await transfer.searches(), formatted ? [word] : []);
   }
