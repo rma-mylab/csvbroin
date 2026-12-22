@@ -719,9 +719,10 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
       assert.deepEqual(await c.evaluate(() => window.pauseWrites), [first]);
       assert.deepEqual(received(), [first]);
       await c.evaluate(() => document.querySelectorAll('#attempt')[1].remove());
-      await startPacedRun('最後まで実行', 'fast');
+      await startPacedRun('次の行から続ける', 'fast');
     }
     await waitStatus(allRows ? '最後の行まで終わりました' : '次の行へ進みました');
+    await until(() => received().length >= (allRows ? 2 : 1), 'the resumed row did not reach the fictional form');
     assert.deepEqual(received(), allRows ? [first, second] : [first]);
     assert.deepEqual(await c.evaluate(() => window.pauseWrites),
       allRows ? condition === 'rows' ? [first, second] : [first, second, 'CHECK-2'] : [first, 'CHECK-1']);
