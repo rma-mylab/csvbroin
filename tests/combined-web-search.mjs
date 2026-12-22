@@ -109,6 +109,7 @@ export async function verifyCombinedSearch({ page, act, choose, until, reopen })
       });
       if (change === 'pre-focused-replacement') memo.addEventListener('change', () => query.focus());
       if (change === 'format' || change === 'replace') {
+        if (change === 'format') memo.value = '1,234.50';
         memo.addEventListener('blur', () => { memo.value = change === 'format' ? '1,234.50' : '1234'; });
       }
     }, change);

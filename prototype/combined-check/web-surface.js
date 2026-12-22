@@ -540,9 +540,12 @@
   // A written field may be reformatted by the page. It must not be empty, or back to what it
   // held before, unless that is only another way of writing the data.
   // A checkbox or a radio button has no other way of writing.
-  function lost(found, { target: { type }, value, before }) {
+  function lost(found, { target: { type }, value, before, checkLength, numericMode }) {
     const now = stateOf(found, type);
-    return now !== value && (isPressed(type) || now === '' || (now === before && unformatted(now) !== unformatted(value)));
+    if (now === value) return false;
+    if (isPressed(type) || now === '') return true;
+    if (now !== before) return false;
+    return checkLength ? !sameFocusValue(type, value, now, numericMode) : unformatted(now) !== unformatted(value);
   }
   // Fields written on this document must still be identifiable until the next click.
   // A field absent when we arrived from a different document may belong to that former page.
