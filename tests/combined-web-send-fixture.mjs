@@ -83,7 +83,7 @@ const wizard = {
   const entry = () => { screen.innerHTML = '<label>品名<input id="item"></label><button id="next" type="button">次へ</button>';
     document.getElementById('next').onclick = confirmation; };
   const confirmation = () => { const value = document.getElementById('item').value;
-    screen.innerHTML = '<p>確認</p><button id="send' + ++built + '" class="send" type="button">登録</button>';
+    screen.innerHTML = '<p>確認</p><button id="look" type="button">内容を確認</button><button id="send' + ++built + '" class="send" type="button">登録</button>';
     screen.querySelector('.send').onclick = () => { sent.push(value); setTimeout(entry, 2000); }; };
   entry();
 </script>`,

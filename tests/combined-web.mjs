@@ -8,7 +8,7 @@ import { verifyCombinedNewTab, verifyCombinedRows, verifyCombinedReopen, verifyC
   verifyCombinedFields, fieldsCsv, keepCombinedShots,
   verifyCombinedOldForm, oldCsv, verifyCombinedShiftingIds, shiftCsv, verifyCombinedSaved, verifyCombinedSharedColumns,
   verifyCombinedRepeatedClicks, verifyCombinedSameWords,
-  verifyCombinedForgottenWayBack } from './combined-web-rows.mjs';
+  verifyCombinedForgottenWayBack, verifyCombinedUnansweredStop } from './combined-web-rows.mjs';
 import assert from 'node:assert/strict';
 import { verifyCombinedWorkflowUi, verifyCombinedReselection, verifyCombinedEscape, verifyCombinedStay, verifyCombinedLongForm, prepareCombinedInvalidCell, verifyCombinedStaleCellReturn,
   verifyCombinedWorkflowCellReturn, readPageMarks, expectPageMarks } from './combined-final-ui.mjs';
@@ -505,6 +505,8 @@ async function verifyRows(kit) {
   await verifyCombinedSameWords({...rowTools,page:c});
   c=await newScope(c,comboSites[0]+'/confirm','品名\nKEPT-1\nKEPT-2\n');
   await verifyCombinedForgottenWayBack({...rowTools,page:c,reopen:async()=>(c=await newScope(c,comboSites[0]+'/confirm',null,true))});
+  c=await newScope(c,comboSites[0]+'/confirm','品名\nLOST-1\nLOST-2\nLOST-3\nLOST-4\n');
+  await verifyCombinedUnansweredStop({...rowTools,page:c});
   c=await newScope(c,comboSites[0]+'/entry-done','name,kind\nTAB-1,N\n');
   await verifyCombinedNewTab({...rowTools,page:c,context});
   c=await newScope(c,comboSites[0]+'/fictional-demo','依頼番号\n'+Array.from({length:25},(_,i)=>'STAY-'+(i+1)+'\n').join(''));

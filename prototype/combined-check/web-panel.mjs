@@ -589,7 +589,10 @@ const firstEntry = s => s.entries.find(x=>x.id===listedSteps.find(step=>step.kin
 function showReturn(s) {
   const first=s?.stage==='mapping' && firstEntry(s), info=webRowInfo();
   const needed=Boolean(first && s.ran && listedSteps.some(x=>x.kind==='fill') && info && !s.elsewhere && s.missing.includes(first.mark) && (halted || !results.settled(info.id)));
-  const choose=needed && (!s.home || s.homeFailed), shown=Boolean(first && (choose || s.home));
+  // A button that is used as the way back stays in view while the first step has no target, as click
+  // steps are still checked against it and it can only be taken back here (#103).
+  const choose=needed && (!s.home || s.homeFailed);
+  const shown=Boolean(first ? choose || s.home : s?.stage==='mapping' && s.home==='button' && returnEntry(s));
   // Until the button or link is clicked on the page, the same place says so.
   const picking=s?.stage==='selecting' && s.pickingId===returnId;
   const appears=$('webReturn').hidden && choose;
@@ -786,6 +789,7 @@ function read(s, message) {
   if (message?.kind === 'bound' && s.stage === 'binding' && typeof message.origin === 'string') {
     if (s.resumeAfterBind) {
       if (message.origin!==halted?.recovery?.origin) return finish('context');
+      delete halted.recovery; // Used: the connection has the targets now, and what changes from here on.
       const { steps, mode }=s.resumeAfterBind;
       s.resumeAfterBind=null;
       s.stage='mapping';
@@ -837,6 +841,8 @@ function read(s, message) {
     const forgotten=entry.kind==='click' && entry.id!==returnId && s.home!=='button' && own.home==='button' &&
       samePress(own.clues.get(returnId),own.clues.get(entry.id));
     if (forgotten) own.home=null;
+    // What an unanswered stop noted is of the targets before this choice: resuming must not bring it back (#103).
+    if (halted) delete halted.recovery;
     pickNotice(s.pickingId, 'selected');
     s.pickingId=null;
     s.stage = 'mapping';

@@ -2374,6 +2374,107 @@ test('recovering a saved run started from a result page keeps its original way b
   assert.equal(counts(ui), '要確認1・未実行1');
 });
 
+// A run of all rows with a button that leads back, stopped by a stop that gets no answer.
+const again = { ...clueFor('click', 'send'), label: 9 };
+async function unanswered(t) {
+  const ui = await build(memory(), letters(4)), $ = ui.$;
+  review(ui);
+  $('webStart').onclick();
+  success(ui);
+  ui.reply({ kind: 'place', at: 'page', missing: [1, 2] });
+  $('webReturnPress').onclick();
+  ui.point('send', 'click', { shape: 'button', name: '登録', clue: again });
+  ui.reply({ kind: 'home', code: null });
+  ui.reply({ kind: 'place', at: 'page', missing: [] });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  checkAll(ui);
+  $('webStart').onclick();
+  $('webCancel').onclick();
+  t.mock.timers.tick(5000);
+  assert.match(ui.status(), /3行目から続けられます/);
+  return ui;
+}
+const sentOf = (ui, action) => ui.page.sent.filter(x => x.action === action).length;
+// What was noted of the targets must not come back over what was chosen or forgotten since (#103).
+function resumesNothing(ui) {
+  ui.$('webRelease').onclick();
+  assert(ui.list().every(line => line.includes('選び直しが必要')), ui.list().join(' / '));
+  assert.equal(ui.button('次の行から続ける').disabled, true);
+  assert.match(ui.text(), /選び直しが必要な手順：1、2、3。/);
+  // Chosen again, the run goes on with what was chosen now, and without the way back that was noted.
+  const chosen = ['a2', 'b2', 'go2'], restored = sentOf(ui, 'restore');
+  for (const [index, id] of chosen.entries()) {
+    ui.press(ui.rows()[index].pick);
+    ui.point(id, index < 2 ? 'text' : 'click', { clue: clueFor(index < 2 ? 'input' : 'click', id) });
+  }
+  ui.press('次の行から続ける');
+  assert.equal(sentOf(ui, 'restore'), restored);
+  assert.deepEqual(ui.prepared(), ['a2=v3', 'b2=w', 'click:go2']);
+  assert.equal(ui.page.sent.findLast(x => x.action === 'workflow').home, undefined);
+}
+
+test('after an unanswered stop, a step chosen again is not replaced by the noted targets and way back (#103)', async t => {
+  const ui = await unanswered(t);
+  ui.press(ui.rows()[2].pick);
+  ui.point('send', 'click', { shape: 'button', name: '登録', clue: again });
+  assert.match(ui.status(), /忘れました/);
+  resumesNothing(ui);
+});
+
+test('what was changed after the noted targets were connected again does not come back either (#103)', async t => {
+  for (const change of ['way back', 'step']) {
+    const ui = await unanswered(t), $ = ui.$;
+    ui.press('次の行から続ける');
+    ui.reply({ kind: 'checked', overwrite: 0 });
+    ui.press('やめる');
+    if (change === 'step') {
+      ui.press(ui.rows()[2].pick);
+      ui.point('other', 'click', { shape: 'button', name: '次へ', clue: clueFor('click', 'other') });
+    } else {
+      ui.reply({ kind: 'place', at: 'page', missing: [1, 2] });
+      $('webReturnChange').onclick();
+    }
+    resumesNothing(ui);
+    t.mock.timers.reset();
+  }
+});
+
+test('a choice that was cancelled or refused after an unanswered stop leaves the run to be resumed (#103)', async t => {
+  const ui = await unanswered(t);
+  ui.press(ui.rows()[2].pick);
+  ui.reject();
+  ui.cancel();
+  ui.$('webRelease').onclick();
+  ui.press('次の行から続ける');
+  assert.deepEqual(ui.page.sent.findLast(x => x.action === 'restore').targets.map(x => x.clue.id), ['a', 'b', 'go', 'send']);
+  ui.reply({ kind: 'checked', overwrite: 0 });
+  assert.match(sheet(ui), /3行目/);
+});
+
+test('the way back that is used can be taken back also while the first step has no target (#103)', async () => {
+  const ui = await inputAndSend(letters(3)), $ = ui.$;
+  review(ui);
+  $('webStart').onclick();
+  done(ui);
+  gone(ui, 1, 2);
+  $('webReturnPress').onclick();
+  ui.point('again-link', 'click', { shape: 'link', name: '続けて登録' });
+  ui.reply({ kind: 'home', code: null });
+  ui.add('click');
+  ui.cancel();
+  ui.press(ui.rows()[2].name); // The new step moves to the front.
+  ui.press(ui.rows()[2].up);
+  ui.press(ui.rows()[1].up);
+  assert.deepEqual([$('webReturn').hidden, $('webReturnChange').hidden, $('webReturnPress').hidden, $('webReturnOpen').hidden], [false, false, true, true]);
+  ui.press(ui.rows()[0].pick);
+  ui.reject('words');
+  assert.match(ui.status(), /「戻り方を選び直す」/);
+  ui.cancel();
+  assert.deepEqual([$('webReturn').hidden, $('webReturnChange').hidden], [false, false], 'the button that the notice names is there');
+  $('webReturnChange').onclick();
+  assert.equal($('webReturn').hidden, true);
+});
+
 // ---- The tutorial (#72) ----
 test('sizes are taken over in the next frame, never while they are reported', async () => {
   const watched = [], frames = [], set = [];

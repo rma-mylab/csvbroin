@@ -170,7 +170,8 @@ export async function verifyCombinedForgottenWayBack(scope) {
 
   page = await reopen();
   await until(async () => (await act()).count === 3, 'the saved steps did not open');
-  await act('csv', '品名\nKEPT-1\nKEPT-2\nKEPT-3\n');
+  // Opening a saved plan locks the data button until the targets were looked for.
+  await until(async () => Boolean(await act('csv', '品名\nKEPT-1\nKEPT-2\nKEPT-3\n')), 'the table control stayed locked');
   await until(async () => (await act()).data.includes('表を作成'), 'the table did not load');
   await act('back');
   await run('最後まで実行');
@@ -178,6 +179,53 @@ export async function verifyCombinedForgottenWayBack(scope) {
   await page.waitForTimeout(2500);
   assert.deepEqual(await page.evaluate(() => window.sent), ['KEPT-1', 'KEPT-2', 'KEPT-3']);
   console.log('COMBO_WEB_FORGOTTEN_BACK_PASS: a saved way back that the page no longer knows gives way to the step; each row is sent once');
+}
+
+// After a stop that got no answer, a step is chosen again and the targets are removed: what was noted at the
+// stop does not come back, so the screen never shows one button while another is pressed (#103).
+export async function verifyCombinedUnansweredStop(scope) {
+  const { page, choose, act, until } = scope, { says, run, back } = tools(scope);
+  const sent = () => page.evaluate(() => window.sent);
+  const confirming = () => page.evaluate(() => { entry(); document.getElementById('next').click(); });
+  const targets = count => until(async () => (await act()).count === count, 'incorrect mapping count after the stop');
+  await act('drop-halt-reply');
+  await choose(page, { index: 0, kind: 'fill', column: 'A' }, '#item', 1);
+  await choose(page, { index: 1, kind: 'click' }, '#next', 2);
+  await page.locator('#next').click();
+  await choose(page, { index: 2, kind: 'click' }, '#look', 3);
+  await page.evaluate(() => entry());
+  await run('1行だけ試す');
+  await until(async () => (await act()).back.join() === offered.join(), 'the way back was not asked for');
+  await back('.send');
+  await says('最初の対象が見つかりました');
+  await tools(scope).prepare('最後まで実行');
+  await act('configure', { webSpeed: 'slow' });
+  await act('click', 'webStart');
+  await act('click', 'webCancel');
+  await says('中止の応答がありません');
+  await says('3行目から続けられます');
+
+  await confirming();
+  await choose(page, { index: 2, kind: 'click' }, '.send', 1);
+  await says('このボタンと見分けられないため忘れました');
+  await act('release');
+  await targets(0);
+  assert.match((await act()).workflowReason, /選び直しが必要な手順：1、2、3。/);
+  await assert.rejects(act('workflow', '次の行から続ける'), /workflow control unavailable/);
+  assert.deepEqual(await sent(), ['LOST-1']);
+
+  // Chosen again, each of the remaining rows is sent once; the row of the stop is left to the user.
+  await page.evaluate(() => entry());
+  await choose(page, { index: 0, kind: 'fill', column: 'A' }, '#item', 1);
+  await choose(page, { index: 1, kind: 'click' }, '#next', 2);
+  await page.locator('#next').click();
+  await choose(page, { index: 2, kind: 'click' }, '.send', 3);
+  await page.evaluate(() => entry());
+  assert.match(await run('次の行から続ける'), /ボタン「登録」/);
+  await says('最後の行まで終わりました。実行済み（未確認）2件。');
+  await page.waitForTimeout(2500);
+  assert.deepEqual(await sent(), ['LOST-1', 'LOST-3', 'LOST-4']);
+  console.log('COMBO_WEB_STALE_RESUME_PASS: nothing noted at an unanswered stop comes back after a new choice; each row is sent once');
 }
 
 // A link that opens another tab: the click counts as done, and only the first tab is used.
