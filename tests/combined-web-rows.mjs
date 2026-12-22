@@ -170,7 +170,8 @@ export async function verifyCombinedForgottenWayBack(scope) {
 
   page = await reopen();
   await until(async () => (await act()).count === 3, 'the saved steps did not open');
-  await act('csv', '品名\nKEPT-1\nKEPT-2\nKEPT-3\n');
+  // Opening a saved plan locks the data button until the targets were looked for.
+  await until(async () => Boolean(await act('csv', '品名\nKEPT-1\nKEPT-2\nKEPT-3\n')), 'the table control stayed locked');
   await until(async () => (await act()).data.includes('表を作成'), 'the table did not load');
   await act('back');
   await run('最後まで実行');
