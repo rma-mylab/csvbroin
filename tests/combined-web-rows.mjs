@@ -98,6 +98,57 @@ export async function verifyCombinedReopen(scope) {
   console.log('COMBO_WEB_REOPEN_PASS: the first page is opened again between the rows; each sent once');
 }
 
+// The button that leads back and a click step never say the same, also when the page gives the button
+// another id each time (#98). A way back that was taken back leaves its button free for a step (#99).
+export async function verifyCombinedSameWords(scope) {
+  const { page, choose, act, until } = scope, { says, run, back } = tools(scope);
+  const sent = () => page.evaluate(() => window.sent);
+  const picking = () => page.evaluate(() => [...document.documentElement.children].some(node => node.style?.cursor === 'crosshair'));
+  const clickOn = async selector => {
+    await until(picking, 'choosing did not start');
+    const box = await page.locator(selector).boundingBox();
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  };
+  await choose(page, { index: 0, kind: 'fill', column: 'A' }, '#item', 1);
+  await choose(page, { index: 1, kind: 'click' }, '#next', 2);
+  await run('1行だけ試す');
+  await until(async () => (await act()).back.join() === offered.join(), 'the way back was not asked for');
+  await back('.send');
+  await says('最初の対象が見つかりました');
+  assert.deepEqual(await sent(), ['SAME-1']);
+
+  // The way back first: the same button, with another id by now, is not taken as a step.
+  await page.locator('#next').click();
+  await act('step', { index: 2, kind: 'click' });
+  await act('pick');
+  await clickOn('.send');
+  await says('次の行への戻り方と同じ文字のボタン・リンクは、手順に選べません');
+  assert.equal((await act()).count, 2);
+  await until(picking, 'choosing did not go on after the refusal');
+  await act('workflow', '対象選択を取り消す');
+  assert.deepEqual(await sent(), ['SAME-1'], 'choosing presses nothing');
+
+  // Taken back: the button is free for a step. Then it cannot be the way back.
+  await act('click', 'webReturnChange');
+  await choose(page, { index: 2, kind: 'click' }, '.send', 3);
+  await until(async () => (await act()).back.join() === offered.join(), 'the way back was not asked for again');
+  await act('click', 'webReturnPress');
+  await clickOn('.send');
+  await says('「クリック」の手順と同じ文字のボタン・リンクは、戻り方に選べません');
+  assert.match((await act()).returnText, /^この要素は、「クリック」の手順と同じ文字のため使えません。/);
+  await until(picking, 'choosing did not go on after the refusal');
+  await act('click', 'webReturnCancel');
+  assert.deepEqual(await sent(), ['SAME-1']);
+
+  // As a step alone it sends each of the remaining rows once.
+  await page.evaluate(() => entry());
+  await run('最後まで実行');
+  await says('最後の行まで終わりました。実行済み（未確認）2件。');
+  await page.waitForTimeout(2500);
+  assert.deepEqual(await sent(), ['SAME-1', 'SAME-2', 'SAME-3']);
+  console.log('COMBO_WEB_SAME_WORDS_PASS: the button back and a click step never share their words, in either order; each row is sent once');
+}
+
 // A link that opens another tab: the click counts as done, and only the first tab is used.
 export async function verifyCombinedNewTab(scope) {
   const { page, choose, context } = scope, { says, names, run } = tools(scope), before = context.pages();

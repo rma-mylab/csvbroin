@@ -420,15 +420,20 @@
         hold();
         // The same number is the target being replaced. A scroll may share its element, and so
         // may several click steps (#92), but not with the button that leads back to the first
-        // page, whichever is chosen first (alone: it is being chosen; back: its number). One of
-        // another page that is only called the same is not this one.
-        const apart = other => m.role === 'input' || m.alone || other.mark === m.back;
-        const taken = chosen?.el && s.targets.some(other => {
-          if (other.mark === m.mark || other.role === 'scroll' || !apart(other)) return false;
+        // page, whichever is chosen first (alone: it is being chosen; back: its number).
+        // That one and a click step never say the same either (#98): a page that builds its
+        // buttons again gives them other ids, so that only the words tell that it may be the
+        // same button. One of another page with the same words is refused too; this is decided.
+        // Without words, and for a field, only the same element counts, and one of another
+        // page that is only called the same is not this one.
+        const apart = other => m.role === 'input' || m.alone || (m.role === 'click' && other.mark === m.back);
+        const rivals = chosen?.el ? s.targets.filter(other => other.mark !== m.mark && other.role !== 'scroll' && apart(other)) : [];
+        const sameWords = rivals.some(other => other.role === 'click' && m.role === 'click' && chosen.clue.label && other.label === chosen.clue.label);
+        const taken = sameWords || rivals.some(other => {
           const { el, moved } = resolve(other, view);
           return el === chosen.el && !moved;
         });
-        if (!chosen?.el || taken) return answer(s, m, 'rejected', chosen?.why ? { why: chosen.why } : {});
+        if (!chosen?.el || taken) return answer(s, m, 'rejected', chosen?.why ? { why: chosen.why } : sameWords ? { why: 'words' } : {});
         answer(s, m, 'mapped', { field: m.role === 'input' ? chosen.clue.type : m.role,
           ...shownAs(chosen.el, m.role, view), clue: chosen.clue });
       }, options);
