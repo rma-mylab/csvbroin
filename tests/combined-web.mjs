@@ -1,3 +1,4 @@
+import { searchCsv, verifyCombinedSearch } from './combined-web-search.mjs';
 import { verifyCombinedToolbarEntry } from './combined-entry.mjs';
 import { openCombinedToolbar } from './combined-toolbar-scope.mjs';
 import { verifyCombinedPages } from './combined-web-pages.mjs';
@@ -461,6 +462,10 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
     c = await newScope(c, comboSites[0] + '/completion-dialog', null);
     await verifyCombinedCompletionDialog({ page: c, act, choose, until, kind, scenario });
   }
+
+  const searchUrl = comboSites[0] + '/search-form';
+  c = await newScope(c, searchUrl, searchCsv);
+  await verifyCombinedSearch({ page: c, act, choose, until, reopen: async () => (c = await newScope(c, searchUrl, searchCsv, true)) });
 
   const rowTools={act,choose,until,sendFixture,site:comboSites[0]};
   const entry=comboSites[0]+'/entry';
