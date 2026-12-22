@@ -518,7 +518,7 @@ test('focus runs before input and a focus handler cannot redirect the write', as
 });
 
 test('focusing the next field allows formatting but stops before writing if blur changes a transferred value', async () => {
-  for (const [value, blurValue, expected] of [['1234', '1,234', 'filled'], ['1234', '1235', 'reverted'],
+  for (const [value, blurValue, expected] of [['1234', '1,234', 'filled'], ['1234.50', '1,234.50', 'filled'], ['1234', '1235', 'reverted'],
     ['12-34', '1234', 'reverted'], ['A B', 'AB', 'reverted']]) {
     const first = input('first'), second = input('second'), port = fields(first, second);
     first.effect = type => { if (type === 'blur') first.value = blurValue; };
@@ -546,13 +546,13 @@ test('a focus handler that moves focus elsewhere stops the input', async () => {
   close(port);
 });
 
-test('a queued overwrite of the last text field stops before the click, even if it was already focused', async () => {
-  for (const alreadyFocused of [false, true]) {
+test('an overwrite of the last text field stops before the click, even if it was already focused', async () => {
+  for (const [alreadyFocused, schedule] of [[false, change => change()], [false, queueMicrotask], [true, queueMicrotask]]) {
     const field = input('query'), button = new Button('Search', { id: 'search' }, 'button'), port = fields(field);
     onPage.push(button);
     assert.equal(port.choose(2, 'click', button).kind, 'mapped');
     if (alreadyFocused) field.focus();
-    field.effect = type => { if (type === 'input') queueMicrotask(() => { field.value = 'other'; }); };
+    field.effect = type => { if (type === 'input') schedule(() => { field.value = 'other'; }); };
     assert.equal((await run(port, 'pencil')).kind, 'reverted', String(alreadyFocused));
     assert.deepEqual([field.value, button.clicks], ['other', 0]);
     close(port);

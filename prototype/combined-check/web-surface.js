@@ -512,9 +512,19 @@
     const date = /^(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?$/.exec(plain);
     return date ? date[1] + date[2].padStart(2, '0') + date[3].padStart(2, '0') : plain.replace(/(?<=\d)[,\-/](?=\d)/g, '');
   }
-  // Only recognize conventional thousands grouping in a plain text field.
+  // Only normalize a numeric display in a plain text field.
   // Punctuation and spacing in identifiers and search terms can be significant.
-  const focusValueOf = (type, value) => type === 'text' && /^-?[1-9]\d{0,2}(?:,\d{3})+$/.test(value) ? value.replaceAll(',', '') : value;
+  function focusValueOf(type, value) {
+    if (type !== 'text') return value;
+    const digits = value.replace(/[０-９]/g, digit => digit.normalize('NFKC'));
+    return /^-?(?:\d+|[1-9]\d{0,2}(?:,\d{3})+)(?:\.\d+)?$/.test(digits) ? digits.replaceAll(',', '') : value;
+  }
+  function keepsFormerFormat(type, before, requested, shown) {
+    // A page can keep its original date or telephone display for equivalent input.
+    return type === 'text' && shown === before &&
+      /^(?:\d{4}[-/]\d{1,2}[-/]\d{1,2}|0\d{1,4}-\d{1,4}-\d{4})$/.test(shown) &&
+      /^[0-9/-]+$/.test(requested) && unformatted(requested) === unformatted(shown);
+  }
   // A written field may be reformatted by the page. It must not be empty, or back to what it
   // held before, unless that is only another way of writing the data.
   // A checkbox or a radio button has no other way of writing.
@@ -969,13 +979,18 @@
       el.dispatchEvent(new Event('input', { bubbles: true }));
       // The page may have built the field again because of it.
       const now = again(target, el);
-      if (now.el && !lost(now, entry)) now.el.dispatchEvent(new Event('change', { bubbles: true }));
       if (textInput) {
-        const written = again(target, el);
-        // Retain synchronous input formatting, but also check this field for
-        // replacements by queued handlers before any later click.
-        entry.focusValue = focusValueOf(type, written.el ? stateOf(written, type) : entry.value);
+        const shown = now.el ? stateOf(now, type) : entry.value;
+        // Check a synchronous rewrite before letting the page act on change.
+        // Keep the same comparison for later handlers and clicks.
+        entry.focusValue = focusValueOf(type,
+          keepsFormerFormat(type, entry.before, entry.value, shown) ? shown : entry.value);
+        if (focusValueOf(type, shown) !== entry.focusValue) {
+          watch.abort();
+          return answer(s, m, 'reverted');
+        }
       }
+      if (now.el && !lost(now, entry)) now.el.dispatchEvent(new Event('change', { bubbles: true }));
     }
     await arm();
     // Let queued page effects run before any later field is touched.

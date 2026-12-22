@@ -87,19 +87,23 @@ export async function verifyCombinedSearch({ page, act, choose, until, reopen })
   }
   console.log('COMBO_WEB_SEARCH_PASS: CSV and restored steps use the same search condition as keyboard input; unresolved targets stop');
 
-  for (const [change, source, memoValue] of [['format', '1234', '1,234'], ['replace', '12-34', '1234'],
+  for (const [change, source, memoValue] of [['format', '1234.50', '1,234.50'], ['replace', '12-34', '1234'],
     ['limit', '1234', '1234'], ['redirect', '1234', '1234'], ['queued-replacement', '1234', '1234'],
-    ['pre-focused-replacement', '1234', '1234']]) {
+    ['pre-focused-replacement', '1234', '1234'], ['synchronous-replacement', '1234', '1234']]) {
     page = await reopen('備考,品名\n' + source + ',' + word + '\n', false);
     await page.evaluate(change => {
       const memo = document.getElementById('memo');
       const query = document.getElementById('query');
       if (change === 'limit') query.addEventListener('focus', () => { setTimeout(() => { query.maxLength = 1; }, 0); });
       if (change === 'redirect') query.addEventListener('focus', () => document.getElementById('find').focus());
-      if (change.endsWith('-replacement')) query.addEventListener('input', () => { queueMicrotask(() => { query.value = '別の語'; }); });
+      if (change.endsWith('-replacement')) query.addEventListener('input', () => {
+        const replace = () => { query.value = '別の語'; };
+        if (change === 'synchronous-replacement') replace();
+        else queueMicrotask(replace);
+      });
       if (change === 'pre-focused-replacement') memo.addEventListener('change', () => query.focus());
       if (change === 'format' || change === 'replace') {
-        memo.addEventListener('blur', () => { memo.value = change === 'format' ? '1,234' : '1234'; });
+        memo.addEventListener('blur', () => { memo.value = change === 'format' ? '1,234.50' : '1234'; });
       }
     }, change);
     await choose(page, { index: 0, kind: 'fill', column: 'A' }, '#memo', 1);
