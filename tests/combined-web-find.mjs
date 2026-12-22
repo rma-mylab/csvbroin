@@ -325,6 +325,98 @@ test('the next button of the page before is not pressed for the one that is wait
   assert.deepEqual(page.check([3, 2]).later, [2]);
 });
 
+// ---- Several buttons of the same words, and the id of a chosen one is another (#97) ----
+// The clues as they are after being saved and opened again, on a page that has chosen nothing.
+function reopen(page, marks) {
+  const { plan } = acceptPlan(JSON.parse(JSON.stringify({ format: 'csvbroin-web-plan', version: 1, name: '架空',
+    origin: 'https://sample.invalid', path: '/', steps: marks.map(mark => ({ kind: 'click', target: page.targets.get(mark) })) })));
+  const opened = openPage(code), targets = plan.steps.map((step, i) => ({ ...step.target, mark: marks[i] }));
+  for (const target of targets) opened.targets.set(target.mark, target);
+  opened.port.say({ action: 'targets', targets });
+  return opened;
+}
+const buttonsOf = page => page.find('button,a');
+const presses = page => buttonsOf(page).map(x => x.clicks);
+const one = id => '<button id=' + id + '>追加</button>';
+const layouts = [
+  (x, y) => '<form>' + one(x) + one(y) + '</form>',
+  (x, y) => '<form>' + one(x) + '</form><form>' + one(y) + '</form>',
+  (x, y) => '<a id=' + x + '>追加</a><a id=' + y + '>追加</a>',
+];
+
+test('a button is not pressed because the others of its words belong to other steps', async () => {
+  const stops = async (page, layout) => {
+    const answer = page.check([1, 2]);
+    assert.deepEqual([answer.kind, answer.code, answer.step, answer.why], ['refused', 'target', 1, 'many'], layout);
+    assert.equal(await page.step(1), 'many', layout);
+    assert.deepEqual(presses(page), [0, 0], layout);
+  };
+  for (const twins of layouts) {
+    const page = openPage(code), layout = twins('i1', 'other');
+    // One button, chosen for a step before and after its id changed.
+    page.show(layout);
+    page.choose(1, buttonsOf(page)[0], 'click');
+    page.show(twins('i2', 'other'));
+    assert.equal(page.choose(2, buttonsOf(page)[0], 'click').kind, 'mapped', layout);
+    await stops(page, layout);
+    const opened = reopen(page, [1, 2]);
+    opened.show(twins('i2', 'other'));
+    await stops(opened, layout);
+    assert.equal(await opened.step(2), 'done');
+    assert.deepEqual(presses(opened), [1, 0], layout);
+
+    // Two buttons, one step each, then the first one gets another id. This stops as well.
+    page.forget();
+    page.show(layout);
+    page.choose(1, buttonsOf(page)[0], 'click');
+    page.choose(2, buttonsOf(page)[1], 'click');
+    page.show(twins('i2', 'other'));
+    await stops(page, layout);
+
+    // One button of those words, in two steps with one clue: it is found by its words both times.
+    page.forget();
+    const alone = twins('i1', 'other').replace('id=other>追加', 'id=other>削除');
+    page.show(alone);
+    page.choose(1, buttonsOf(page)[0], 'click');
+    page.choose(2, buttonsOf(page)[0], 'click');
+    page.show(alone.replace('i1', 'i9'));
+    assert.deepEqual([await page.step(1), await page.step(2)], ['done', 'done'], layout);
+    assert.deepEqual(presses(page), [2, 0], layout);
+  }
+});
+
+test('the other button is not pressed either when the id and the buttons beside the chosen one both change', async () => {
+  const page = openPage(code), twins = (x, more = '') => '<form>' + one(x) + more + '</form><form>' + one('other') + '</form>';
+  page.show(twins('i1'));
+  page.choose(1, page.find('#i1')[0], 'click');
+  page.show(twins('i2', '<button id=more>消去</button>'));
+  page.choose(2, page.find('#i2')[0], 'click');
+  assert.equal(await page.step(1), 'many');
+  assert.deepEqual(presses(page), [0, 0, 0]);
+});
+
+test('neither of the send buttons of one screen is pressed for the step of the next one while that is slow to come', async () => {
+  const send = id => '<button id=' + id + '>登録</button>', after = '<form>' + send('n2') + '</form>';
+  for (const before of ['<form>' + send('nt') + '<p>内容</p>' + send('nb') + '</form>', '<form>' + send('nt') + '</form><form>' + send('nb') + '</form>',
+    '<form>' + send('reg1') + '</form>']) {
+    const page = openPage(code);
+    page.show(before);
+    page.choose(1, buttonsOf(page)[0], 'click');
+    page.show(after);
+    page.choose(2, buttonsOf(page)[0], 'click');
+    page.show(before);
+    const first = buttonsOf(page);
+    assert.deepEqual(page.check([1, 2]).later, [2], before);
+    assert.equal(await page.step(1), 'done');
+    assert.notEqual(await page.step(2), 'done', before);
+    let next;
+    setTimeout(() => { page.show(after); next = buttonsOf(page); }, 150);
+    assert.equal((await page.ask('ready', 2, { limit: 5000 })).kind, 'ready', before);
+    assert.equal((await page.ask('act', 2)).kind, 'done');
+    assert.deepEqual([first.map(x => x.clicks), next.map(x => x.clicks)], [first.map((_, i) => Number(!i)), [1]], before);
+  }
+});
+
 // ---- Checkboxes of one name ----
 test('checkboxes of one name are told apart by their words', async () => {
   const list = (...names) => form(names.map(x => '<label><input type=checkbox name=opt' + (x === '西' ? ' me' : '') + '> ' + x + '</label>').join(''));

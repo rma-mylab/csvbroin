@@ -158,8 +158,11 @@
     return name && all.length > 1 ? { why: 'many' } : { el, placed: !name };
   }
   // A button or link with an id that is not there: the same kind and words, beside the same buttons.
+  // Every one of those words counts, also one of another target, so that none is taken only because
+  // the others are spoken for. Another target's own is never taken (#97).
   function buttonAway({ type, label, buttons }, view, others) {
-    const found = among(worded(type, label).filter(el => !others.some(other => other.id && other.id === el.id)), el => view.buttonsOf(el) === buttons);
+    const theirs = el => others.some(other => other.id && other.id === el.id);
+    const found = among(worded(type, label), el => !theirs(el) && view.buttonsOf(el) === buttons);
     return found.why === 'many' ? { ...found, loose: true } : found; // They may be on another page than the target.
   }
   // One element, or why there is none. Never a guess by likeness. For a group of radio buttons
