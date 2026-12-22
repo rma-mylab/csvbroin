@@ -1,0 +1,89 @@
+import assert from 'node:assert/strict';
+
+const guide = '品名を入力してください';
+const word = '鉛筆';
+export const searchCsv = '品名\n' + word + '\n';
+
+export const searchForm = `
+<label>品名検索 <input id="query" type="text" value="${guide}"></label>
+<label>備考 <input id="memo" value="元の備考"></label>
+<button id="find" type="button">検索</button>
+<output id="results"></output>
+<script>
+  const query = document.getElementById('query');
+  const results = document.getElementById('results');
+  const catalog = ['鉛筆', '消しゴム'];
+  let ready = false;
+  let condition = '';
+  window.searches = [];
+  query.addEventListener('focus', () => {
+    if (!ready) query.value = '';
+    ready = true;
+  });
+  query.addEventListener('input', () => {
+    if (ready) condition = query.value;
+  });
+  document.getElementById('find').addEventListener('click', () => {
+    window.searches.push(condition);
+    results.textContent = catalog.filter(item => item.includes(condition)).join('、');
+  });
+</script>`;
+
+export async function verifyCombinedSearch({ page, act, choose, until, reopen }) {
+  const checks = page => ({
+    query: page.locator('#query'),
+    find: page.locator('#find'),
+    results: () => page.locator('#results').textContent(),
+    searches: () => page.evaluate(() => window.searches),
+  });
+  const manual = checks(page);
+  assert.equal(await manual.query.inputValue(), guide);
+  await manual.find.click();
+  assert.deepEqual(await manual.searches(), ['']);
+  assert.equal(await manual.results(), '鉛筆、消しゴム');
+  await manual.query.click();
+  assert.equal(await manual.query.inputValue(), '');
+  await manual.query.pressSequentially(word);
+  await manual.find.click();
+  assert.deepEqual(await manual.searches(), ['', word]);
+  const manualResult = await manual.results();
+  assert.equal(manualResult, word);
+  console.log('COMBO_WEB_SEARCH_MANUAL_PASS: keyboard search and empty search give different results');
+
+  const run = async page => {
+    const transfer = checks(page);
+    assert.equal(await transfer.query.inputValue(), guide);
+    assert.deepEqual(await transfer.searches(), []);
+    await act('workflow', '1行だけ試す');
+    await until(async () => (await act()).start, 'search preflight not ready');
+    assert.equal(await transfer.query.inputValue(), guide, 'confirmation must leave the guide intact');
+    await act('click', 'webStart');
+    await until(async () => (await act()).status.includes('最後の行まで終わりました'), 'search row did not complete');
+    assert.equal(await transfer.query.inputValue(), word);
+    assert.equal(await page.locator('#memo').inputValue(), '元の備考');
+    assert.deepEqual(await transfer.searches(), [word], 'the displayed value must become the search condition exactly once');
+    assert.equal(await transfer.results(), manualResult);
+  };
+
+  await page.reload();
+  await choose(page, { index: 0, kind: 'fill', column: 'A' }, '#query', 1);
+  await choose(page, { index: 1, kind: 'click' }, '#find', 2);
+  await run(page);
+  page = await reopen();
+  await until(async () => (await act()).count === 2, 'saved search steps were not restored');
+  await run(page);
+  for (const [ambiguous, reason] of [[false, '対象が見つかりません'], [true, '対象が複数']]) {
+    await page.reload();
+    await page.evaluate(ambiguous => {
+      const query = document.getElementById('query');
+      if (ambiguous) query.after(query.cloneNode());
+      else query.parentElement.remove();
+    }, ambiguous);
+    await act('workflow', '1行だけ試す');
+    await until(async () => (await act()).problem.includes(reason), 'search preflight did not report: ' + reason);
+    assert.equal((await act()).start, false);
+    assert.equal(await page.locator('#memo').inputValue(), '元の備考');
+    assert.deepEqual(await checks(page).searches(), []);
+  }
+  console.log('COMBO_WEB_SEARCH_PASS: CSV and restored steps use the same search condition as keyboard input; unresolved targets stop');
+}
