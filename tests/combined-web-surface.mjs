@@ -737,6 +737,16 @@ test('a site that writes back the old formatting of the same value continues; a 
   }
 });
 
+test('date and telephone formatting also works when the text field starts empty', async () => {
+  for (const [data, shown] of [['2026-1-5', '2026/01/05'], ['0312345678', '03-1234-5678']]) {
+    const field = input('first'), port = fields(field);
+    field.effect = event => { if (event === 'input') field.value = shown; };
+    assert.deepEqual(await run(port, data), { kind: 'filled', changed: 1 });
+    assert.equal(field.value, shown);
+    close(port);
+  }
+});
+
 test('two thousand rows with a long list are checked without holding up the page', () => {
   const list = new HTMLSelectElement(Array.from({ length: 1000 }, (_, i) => 'v' + i), { id: 'list' });
   let looked = 0;

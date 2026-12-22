@@ -512,18 +512,18 @@
     const date = /^(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?$/.exec(plain);
     return date ? date[1] + date[2].padStart(2, '0') + date[3].padStart(2, '0') : plain.replace(/(?<=\d)[,\-/](?=\d)/g, '');
   }
-  // Only normalize a numeric display in a plain text field.
+  // Normalize recognizable numeric, date and telephone displays in plain text.
   // Punctuation and spacing in identifiers and search terms can be significant.
   function focusValueOf(type, value) {
     if (type !== 'text') return value;
     const digits = value.replace(/[０-９]/g, digit => digit.normalize('NFKC'));
-    return /^-?(?:\d+|[1-9]\d{0,2}(?:,\d{3})+)(?:\.\d+)?$/.test(digits) ? digits.replaceAll(',', '') : value;
-  }
-  function keepsFormerFormat(type, before, requested, shown) {
-    // A page can keep its original date or telephone display for equivalent input.
-    return type === 'text' && shown === before &&
-      /^(?:\d{4}[-/]\d{1,2}[-/]\d{1,2}|0\d{1,4}-\d{1,4}-\d{4})$/.test(shown) &&
-      /^[0-9/-]+$/.test(requested) && unformatted(requested) === unformatted(shown);
+    if (/^-?(?:\d+|[1-9]\d{0,2}(?:,\d{3})+)(?:\.\d+)?$/.test(digits)) return digits.replaceAll(',', '');
+    if (/^\d{4}(?:[-/.]\d{1,2}[-/.]\d{1,2}|年\d{1,2}月\d{1,2}日)$/.test(digits)) return fitValue('date', digits) ?? value;
+    if (/^0\d{1,4}-\d{1,4}-\d{4}$/.test(digits)) {
+      const phone = digits.replaceAll('-', '');
+      if (phone.length === 10 || phone.length === 11) return phone;
+    }
+    return value;
   }
   // A written field may be reformatted by the page. It must not be empty, or back to what it
   // held before, unless that is only another way of writing the data.
@@ -983,8 +983,7 @@
         const shown = now.el ? stateOf(now, type) : entry.value;
         // Check a synchronous rewrite before letting the page act on change.
         // Keep the same comparison for later handlers and clicks.
-        entry.focusValue = focusValueOf(type,
-          keepsFormerFormat(type, entry.before, entry.value, shown) ? shown : entry.value);
+        entry.focusValue = focusValueOf(type, entry.value);
         if (focusValueOf(type, shown) !== entry.focusValue) {
           watch.abort();
           return answer(s, m, 'reverted');
