@@ -279,7 +279,8 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     s.stage = 'mapping';
     tell(s, { kind: 'pick-cancelled', ...(why ? { why } : {}) });
   }
-  async function select(s, { target, role, mark }) {
+  // alone: an element that another click step has is not taken (the way back to the first page).
+  async function select(s, { target, role, mark, alone }) {
     const turn = ++s.turn;
     s.stage = 'selecting';
     s.undo = null;
@@ -290,7 +291,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
       return ['elsewhere', 'loading'].includes(err?.message) ? cancelled(s, err.message) : finish(s, stopCode(err));
     }
     s.pick.sent = true;
-    post(s, { action: 'select', id: s.pick.id, role, mark });
+    post(s, { action: 'select', id: s.pick.id, role, mark, ...(alone ? { alone } : {}) });
   }
   // A name is page text. It is passed on only if it is exactly a short, clean name for a
   // control; anything else is dropped, never repaired.
@@ -830,7 +831,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
           retain(s, m.keep);
           if (s.targets.has(key) !== m.repick || (!m.repick && s.targets.size >= 30) ||
               [...s.targets].some(([other, { mark }]) => other !== key && mark === m.mark)) throw Error('context');
-          await select(s, { target: m.target, role, mark: m.mark });
+          await select(s, { target: m.target, role, mark: m.mark, alone: m.alone === true });
         } else if (m?.action === 'keep' && s.stage === 'mapping' && keepValid(m.keep)) {
           s.undo = null;
           retain(s, m.keep);

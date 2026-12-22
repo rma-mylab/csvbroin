@@ -4,7 +4,7 @@ import { searchForm } from './combined-web-search.mjs';
 // All requests are fulfilled from memory or blocked. Never put this file in an extension ZIP.
 export const sendSites = ['http://combo-a.csvbroin.invalid', 'https://combo-b.csvbroin.invalid'];
 export const sendPaths = ['/fictional-demo', '/mock-accept', '/fictional-send', '/mock-send', '/wizard-1', '/wizard-2', '/wizard-done', '/wizard-away',
-  '/entry', '/entry-done', '/entry-menu', '/slow-entry', '/slow-done', '/depend', '/depend-lost', '/edit', '/fields', '/old', '/shift', '/completion-dialog', '/search-form'];
+  '/entry', '/entry-done', '/entry-menu', '/slow-entry', '/slow-done', '/depend', '/depend-lost', '/edit', '/fields', '/old', '/shift', '/completion-dialog', '/search-form', '/repeat'];
 const head = '<!doctype html><html lang="ja"><meta charset="utf-8"><link rel="icon" href="data:,"><title>架空受付</title>';
 // The page handles the send itself and stays. It writes its words again without taking the
 // former ones away; they stay as they are for 202, and go for an error.
@@ -75,6 +75,10 @@ const shift = body => { const id = n => 'ctl' + (1000 * ++loads + n); return `${
 <input type="hidden" name="code"><button id="${id(7)}" onclick="this.form.elements.code.value=document.querySelector('.b').value">登録する</button></form>`; };
 const wizard = {
   '/search-form': searchForm,
+  // One button that several steps press (#92), right under a field: its mark lies over that field.
+  '/repeat': `<style>form{width:320px;margin-top:40px} input,#add{display:block;width:100%;box-sizing:border-box}</style>
+<form><label>品名<input id="item"></label><button id="add" type="button">行を追加</button></form>
+<script>window.added = []; document.getElementById('add').onclick = () => added.push(document.getElementById('item').value);</script>`,
   '/old': old,
   '/shift': shift,
   '/fields': fields,

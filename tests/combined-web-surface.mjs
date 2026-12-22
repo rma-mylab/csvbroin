@@ -789,6 +789,53 @@ test('two thousand rows with a long list are checked without holding up the page
   close(port);
 });
 
+// ---- One element in several click steps (#92) ----
+test('several click steps may choose one element and each clicks it in turn; two inputs and the way back may not', async () => {
+  const add = new Button('行を追加', { id: 'add' }), name = new HTMLInputElement({ id: 'name' });
+  onPage = [add, name];
+  const port = connect(), order = [];
+  add.pressed = () => order.push('click');
+  name.effect = type => { if (type === 'input') order.push(type); };
+  assert.equal(port.choose(1, 'click', add).kind, 'mapped');
+  assert.equal(port.choose(2, 'input', name).kind, 'mapped');
+  assert.equal(port.choose(3, 'click', add).kind, 'mapped');
+  assert.equal(port.choose(4, 'click', add).kind, 'mapped');
+  assert.equal(port.choose(5, 'input', name).kind, 'rejected', 'one field is still one input step');
+  const { elementFromPoint } = document;
+  document.elementFromPoint = () => add;
+  port.say({ action: 'select', id: ++port.id, role: 'click', mark: 6, alone: true });
+  gesture();
+  document.elementFromPoint = elementFromPoint;
+  assert.equal(port.last().kind, 'rejected', 'the way back is not a button of a step');
+  assert.deepEqual(boxes().map(box => [box.dataset.mark, box.firstChild.textContent]), [['1,3,4', '印1・3・4'], ['2', '印2']]);
+  assert.deepEqual(await port.run([1, 3, 2, 4], ['A']), { kind: 'filled', changed: 0 });
+  assert.deepEqual([order, add.clicks], [['click', 'click', 'input', 'click'], 3]);
+  const step = { target: port.targets.get(3) };
+  onPage = [add, new Button('行を追加', { id: 'add' }), name];
+  assert.deepEqual(await port.ask('ready', step), { kind: 'stuck', why: 'many' });
+  assert.deepEqual(await port.ask('act', step), { kind: 'notyet' });
+  onPage = [name];
+  assert.deepEqual(await port.ask('ready', step), { kind: 'stuck', why: 'missing' });
+  assert.equal(add.clicks, 3);
+  close(port);
+});
+
+// The badge of a mark may lie over a field, such as the one above its own.
+test('a mark lets what is under it show through, at the right end of its element and on screen', () => {
+  const port = connect();
+  port.choose(1, 'scroll');
+  const badge = () => boxes()[0].firstChild;
+  assert.match(badge().style.background, /^rgba\(.+, 0\.4\)$/);
+  badge().offsetWidth = 40;
+  const at = rect => { target.rect = rect; tick(); return [badge().style.left, badge().style.top]; };
+  assert.deepEqual(at({ left: 10, top: 60, width: 100, height: 20 }), ['58px', '-18px']);
+  assert.deepEqual(at({ left: 10, top: 5, width: 100, height: 20 }), ['58px', '0px'], 'inside at the top edge');
+  assert.deepEqual(at({ left: 0, top: 60, width: 16, height: 16 }), ['-2px', '-18px'], 'never left of the screen');
+  assert.deepEqual(at({ left: 760, top: 60, width: 100, height: 20 }), ['-2px', '-18px'], 'never right of it');
+  target.rect = { left: 10, top: 40, width: 100, height: 20 };
+  close(port);
+});
+
 // ---- Buttons and links ----
 class Link extends Button {
   constructor(text, attrs = {}) { super(text, attrs); this.tagName = 'A'; this.type = ''; this.nodes = [{ nodeType: 3, data: text }]; }

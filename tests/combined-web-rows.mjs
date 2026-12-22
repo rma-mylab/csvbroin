@@ -1,6 +1,7 @@
 // Several rows in one go, in the unpacked ZIP (#51 B-2a). Each row must be sent exactly once.
 import assert from 'node:assert/strict';
 import { fits } from './combined-entry.mjs';
+import { readPageMarks } from './combined-final-ui.mjs';
 
 function tools({ page, act, choose, until, sendFixture }) {
   const from = sendFixture.posts().length;
@@ -718,6 +719,93 @@ export async function verifyCombinedSharedColumns(scope) {
     await assertDistinct();
   }
   console.log('COMBO_WEB_FALLBACK_COLLISION_PASS: carrying a guessed column cannot restore a displaced step to that position');
+}
+
+// One button in several click steps, with a field and a wait between them (#92).
+export async function verifyCombinedRepeatedClicks(scope) {
+  const { choose, act, until, reopen, view, panelUrl, shots } = scope, { run, prepare, says } = tools(scope);
+  const csv = '品名\nREPEAT-1\nREPEAT-2\n';
+  let { page } = scope;
+  const added = () => page.evaluate(() => window.added);
+  const marks = async () => (await readPageMarks(page)).map(mark => mark.mark + ' ' + mark.text).sort();
+  await choose(page, { index: 0, kind: 'click' }, '#add', 1);
+  await choose(page, { index: 1, kind: 'fill', column: 'A' }, '#item', 2);
+  await choose(page, { index: 2, kind: 'click' }, '#add', 3);
+  await act('wait', { mode: 'seconds', seconds: 1 });
+  await choose(page, { index: 4, kind: 'click' }, '#add', 4);
+  const both = ['1,3,4 印1・3・4', '2 印2'];
+  await until(async () => (await marks()).join() === both.join(), 'one mark for the button with all its numbers');
+  assert.deepEqual(await added(), [], 'choosing the same button again presses nothing');
+  const list = (await act()).list;
+
+  // The mark of the button lies over the field above it. What is typed there shows through.
+  await page.locator('#item').fill('架空の長い品名が欄の右の端まで続く場合の見え方を確かめる値');
+  // The picking layer stays a moment after a choice.
+  await until(() => page.evaluate(() => {
+    const r = document.getElementById('item').getBoundingClientRect();
+    return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.id === 'item';
+  }), 'the picking layer did not close');
+  const over = await page.evaluate(() => {
+    const field = document.getElementById('item'), f = field.getBoundingClientRect(), b = document.getElementById('add').getBoundingClientRect();
+    const host = [...document.documentElement.children].find(node => node.hasAttribute('data-csvbroin-marks'));
+    const badge = [...host.shadowRoot.querySelectorAll('[data-mark]')].find(box => box.dataset.mark === '1,3,4').firstChild;
+    const r = badge.getBoundingClientRect();
+    return { overlaps: r.bottom > f.top && r.top < f.bottom && r.right > f.left && r.left < f.right,
+      rightHalf: r.left > f.left + f.width / 2, atEnd: Math.abs(r.right - b.right) <= 2,
+      background: getComputedStyle(badge).backgroundColor, under: document.elementFromPoint(r.left + r.width / 2, f.top + f.height / 2) === field,
+      clip: { x: 0, y: 0, width: Math.ceil(f.right) + 20, height: Math.ceil(b.bottom) + 20 } };
+  });
+  const { clip, ...seen } = over;
+  assert.deepEqual(seen, { overlaps: true, rightHalf: true, atEnd: true, background: 'rgba(203, 233, 238, 0.4)', under: true });
+  shots.push({ name: '12-mark-over-a-field', width: clip.width, data: (await page.screenshot({ clip })).toString('base64') });
+  await page.locator('#item').fill('');
+
+  assert.match(await run('最後まで実行'), /クリック｜印1：ボタン「行を追加」\n入力｜印2：入力欄「品名」 ← REPEAT-1\nクリック｜印3：ボタン「行を追加」（手順1と同じ対象）\n待機｜1秒待つ\nクリック｜印4：ボタン「行を追加」（手順1と同じ対象）/);
+  await says('最後の行まで終わりました');
+  // What the field held at each press shows the order.
+  assert.deepEqual(await added(), ['', 'REPEAT-1', 'REPEAT-1', 'REPEAT-1', 'REPEAT-2', 'REPEAT-2']);
+  console.log('COMBO_WEB_REPEAT_PASS: one button in three steps is pressed in the set order, three times for each of two rows');
+
+  // Another tab and panel: the saved steps open with the same order and number.
+  page = await reopen();
+  await says('対象はすべて見つかりました。CSVを読み込むと、実行できます。');
+  assert.deepEqual((await act()).list, list);
+  await act('csv', csv);
+  await until(async () => (await act()).data.includes('表を作成'), 'the table did not load');
+  await act('back');
+  await until(async () => (await marks()).join() === both.join(), 'the marks of the saved steps');
+  await run('1行だけ試す');
+  await says('次の行へ進みました');
+  assert.deepEqual(await added(), ['', 'REPEAT-1', 'REPEAT-1']);
+  console.log('COMBO_WEB_REPEAT_SAVED_PASS: saved, opened again, the same order and number of presses');
+
+  // A second such button appears after the first press: the next step stops, and nothing is pressed again.
+  await page.evaluate(() => document.getElementById('add').addEventListener('click', event => event.target.after(event.target.cloneNode(true)), { once: true }));
+  await run('1行だけ試す');
+  await says('複数');
+  await page.waitForTimeout(1500);
+  assert.deepEqual(await added(), ['', 'REPEAT-1', 'REPEAT-1', 'REPEAT-1']); // Row 2 pressed once, before it typed.
+  assert.match((await act()).result, /要確認1/);
+  // And before the start: with two such buttons, or none, nothing is pressed at all.
+  for (const change of ['two', 'none']) {
+    if (change === 'none') await page.evaluate(() => document.querySelectorAll('#add').forEach(button => button.remove()));
+    await act('workflow', 'この行をやり直す');
+    await says('不備が見つかりました');
+    assert.equal((await added()).length, 4, change);
+  }
+  console.log('COMBO_WEB_REPEAT_STOP_PASS: a second or missing button stops the run; no press is repeated');
+
+  // The version, as the user sees it in the panel of an ordinary page.
+  const about = await view.evaluate(url => {
+    const side = chrome.extension.getViews().find(entry => entry !== window && entry.location.href === url);
+    const $ = id => side.document.getElementById(id);
+    $('about').querySelector('summary').click();
+    return { title: $('about').querySelector('summary').textContent, shown: $('aboutVersion').getClientRects().length > 0,
+      version: $('aboutVersion').textContent, manifest: side.chrome.runtime.getManifest().version };
+  }, panelUrl());
+  assert.deepEqual(about, { title: 'このアプリについて', shown: true, version: '0.9.1', manifest: '0.9.1' });
+  await look(scope, '13-about-version');
+  console.log('COMBO_WEB_VERSION_PASS: このアプリについて shows 0.9.1 in the ordinary Web panel');
 }
 
 export async function verifyCombinedSaved(scope) {

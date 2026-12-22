@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { memory } from './memory-storage.mjs';
+import { acceptPlansFile, plansFile } from '../prototype/combined-check/web-plans.mjs';
 
 const kit = await mkdtemp(join(tmpdir(), 'csvbroin-web-panel-'));
 after(() => rm(kit, { recursive: true, force: true }));
@@ -821,6 +822,7 @@ test('a way back is asked for only when the first target is missing after a row;
   assert.match($('webReturnText').textContent, /^Webページの中の「続けて登録」「一覧へ戻る」などを、クリックしてください。/);
   ui.reject();
   assert.match($('webReturnText').textContent, /^この要素は使えません。Webページの中の/);
+  assert.equal(ui.page.sent.at(-1).alone, true, 'the way back may not be a button of a step');
   assert.deepEqual(told(), [false, true, true, false, 'true'], 'another one can be clicked at once');
   $('webReturnCancel').onclick();
   assert.equal(ui.page.pending, null);
@@ -2140,6 +2142,29 @@ test('steps that lost their page can look for it again', async () => {
   assert.equal(ui.page.sent.at(-1).action, 'restore');
   assert.equal(ui.list().length, 3);
 });
+// ---- One element in several click steps (#92) ----
+test('click steps on one element keep their order and number: in the check, saved, reopened and through a file', async () => {
+  const ui = await open(), add = () => ({ shape: 'button', name: '追加', clue: clueFor('click', 'add') });
+  ui.add('click'); ui.choose('add', undefined, add());
+  ui.add('click'); ui.choose('add', undefined, add());
+  ui.add('fill', 0); ui.choose('a', 'text', { clue: clueFor('input', 'a') });
+  ui.add('click'); ui.choose('add', undefined, add());
+  ui.add('click'); ui.choose('other', undefined, { shape: 'button', name: '追加', clue: clueFor('click', 'other') });
+  assert(ui.page.sent.every(x => !x.alone), 'a step may choose what another click step has');
+  review(ui);
+  assert.deepEqual(ui.prepared(), ['click:add', 'click:add', 'a=SAMPLE-A', 'click:add', 'click:other']);
+  const lines = sheet(ui).split('\n').filter(line => line.startsWith('クリック'));
+  assert.deepEqual(lines, ['クリック｜印1：ボタン「追加」', 'クリック｜印2：ボタン「追加」（手順1と同じ対象）',
+    'クリック｜印4：ボタン「追加」（手順1と同じ対象）', 'クリック｜印5：ボタン「追加」']);
+  const [{ plan }] = kept(ui.storage);
+  assert.deepEqual(plan.steps.map(x => x.target.id), ['add', 'add', 'a', 'add', 'other']);
+  assert.deepEqual(acceptPlansFile(JSON.parse(JSON.stringify(plansFile([plan])))).plans, [plan]);
+  const again = await open(undefined, { storage: memoryOf(ui.storage), url: site + '/entry' });
+  again.reply({ kind: 'place', at: 'page', missing: [] });
+  review(again);
+  assert.deepEqual(again.prepared(), ['click:saved-add', 'click:saved-add', 'saved-a=SAMPLE-A', 'click:saved-add', 'click:saved-other']);
+});
+
 test('a file brings the same steps back; a bad one changes nothing', async () => {
   const ui = await build(), files = [];
   ui.reply({ kind: 'end', code: 'context' });
