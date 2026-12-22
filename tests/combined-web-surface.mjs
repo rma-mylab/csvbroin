@@ -518,21 +518,24 @@ test('focus runs before input and a focus handler cannot redirect the write', as
 });
 
 test('focusing the next field allows formatting but stops before writing if blur changes a transferred value', async () => {
-  for (const [blurValue, expected] of [['1,234', 'filled'], ['1235', 'reverted']]) {
+  for (const [value, blurValue, expected] of [['1234', '1,234', 'filled'], ['1234', '1235', 'reverted'],
+    ['12-34', '1234', 'reverted'], ['A B', 'AB', 'reverted']]) {
     const first = input('first'), second = input('second'), port = fields(first, second);
     first.effect = type => { if (type === 'blur') first.value = blurValue; };
-    assert.equal((await run(port, '1234', 'later')).kind, expected);
+    assert.equal((await run(port, value, 'later')).kind, expected);
     assert.deepEqual([first.value, second.value], [blurValue, expected === 'filled' ? 'later' : '']);
     close(port);
   }
 });
 
-test('the input length is checked again after the field receives focus', async () => {
-  const first = input('first'), port = fields(first);
-  first.effect = type => { if (type === 'focus') first.maxLength = 3; };
-  assert.equal((await run(port, 'pencil')).kind, 'reverted');
-  assert.deepEqual([first.value, first.events], ['', []]);
-  close(port);
+test('the input length is checked again after synchronous and queued focus handlers', async () => {
+  for (const schedule of [change => change(), queueMicrotask, change => setTimeout(change, 0)]) {
+    const first = input('first'), port = fields(first);
+    first.effect = type => { if (type === 'focus') schedule(() => { first.maxLength = 3; }); };
+    assert.equal((await run(port, 'pencil')).kind, 'reverted');
+    assert.deepEqual([first.value, first.events], ['', []]);
+    close(port);
+  }
 });
 
 test('typing that moves the page on is never reported as done; the next page has to tell', async () => {

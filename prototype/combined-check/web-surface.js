@@ -512,6 +512,9 @@
     const date = /^(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?$/.exec(plain);
     return date ? date[1] + date[2].padStart(2, '0') + date[3].padStart(2, '0') : plain.replace(/(?<=\d)[,\-/](?=\d)/g, '');
   }
+  // Only recognize conventional thousands grouping in a plain text field.
+  // Punctuation and spacing in identifiers and search terms can be significant.
+  const focusValueOf = (type, value) => type === 'text' && /^-?[1-9]\d{0,2}(?:,\d{3})+$/.test(value) ? value.replaceAll(',', '') : value;
   // A written field may be reformatted by the page. It must not be empty, or back to what it
   // held before, unless that is only another way of writing the data.
   // A checkbox or a radio button has no other way of writing.
@@ -533,10 +536,11 @@
       if (entry.value === undefined) entry.value = entry.before = goalFor(found, type, entry.raw);
       if (entry.value === null || lost(found, entry)) return false;
       const current = stateOf(found, type);
+      if (entry.focused && found.el.maxLength >= 0 && current.length > found.el.maxLength) return false;
       if (beforeFocus || entry.focusValue !== undefined) {
         // Focus can run page handlers on any previously written field. Keep the
         // comparison until the next click, including changes queued by a handler.
-        const comparable = type === 'select' || isPressed(type) ? current : unformatted(current);
+        const comparable = focusValueOf(type, current);
         entry.focusValue ??= comparable;
         if (comparable !== entry.focusValue) return false;
       }
@@ -938,7 +942,12 @@
       // A page can initialize its editing state on focus before accepting input.
       const href = location.href;
       el.focus({ preventScroll: true });
-      // Focus and blur handlers can change the page or replace the target.
+      // Let the focus and blur handlers' queued work run before checking the target again.
+      await rest();
+      if (s !== live || s.job !== m.id) {
+        watch.abort();
+        return;
+      }
       const focused = resolve(target);
       const afterFocus = !focused.why && focused.el === el ? aim(focused, type, m.value) : null;
       if (leaving || location.href !== href || !afterFocus || !intact(s)) {
@@ -947,7 +956,7 @@
       }
       aimed = afterFocus;
     }
-    const entry = { target, el, value: goalOf(found, type, aimed), before: stateOf(found, type) };
+    const entry = { target, el, value: goalOf(found, type, aimed), before: stateOf(found, type), focused: willFocus };
     s.written.set(target.mark, entry);
     if (isPressed(type)) {
       // As the user does it: one press, with every event that belongs to it. Not if it is so already.

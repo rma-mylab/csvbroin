@@ -87,13 +87,13 @@ export async function verifyCombinedSearch({ page, act, choose, until, reopen })
   }
   console.log('COMBO_WEB_SEARCH_PASS: CSV and restored steps use the same search condition as keyboard input; unresolved targets stop');
 
-  for (const [change, memoValue] of [['format', '1,234'], ['replace', '1235'], ['limit', '1234']]) {
-    page = await reopen('備考,品名\n1234,' + word + '\n', false);
+  for (const [change, source, memoValue] of [['format', '1234', '1,234'], ['replace', '12-34', '1234'], ['limit', '1234', '1234']]) {
+    page = await reopen('備考,品名\n' + source + ',' + word + '\n', false);
     await page.evaluate(change => {
       const memo = document.getElementById('memo');
       const query = document.getElementById('query');
-      if (change === 'limit') query.addEventListener('focus', () => { query.maxLength = 1; });
-      else memo.addEventListener('blur', () => { memo.value = change === 'format' ? '1,234' : '1235'; });
+      if (change === 'limit') query.addEventListener('focus', () => { setTimeout(() => { query.maxLength = 1; }, 0); });
+      else memo.addEventListener('blur', () => { memo.value = change === 'format' ? '1,234' : '1234'; });
     }, change);
     await choose(page, { index: 0, kind: 'fill', column: 'A' }, '#memo', 1);
     await choose(page, { index: 1, kind: 'fill', column: 'B' }, '#query', 2);

@@ -136,7 +136,11 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
       el('webRelease').closest('details').open=true;
       click('webRelease');
     } else if (op === 'csv') {
-      if (!el('webPane').hidden) click('webTable');
+      if (!el('webPane').hidden) {
+        const table = el('webTable');
+        if (table.disabled || !table.getClientRects().length) return null;
+        click('webTable');
+      }
       el('importBox').open = true;
       const dt = new panel.DataTransfer();
       dt.items.add(new panel.File([value], 'combo-fixture.csv', { type: 'text/csv' }));
@@ -191,7 +195,7 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
     ({url:panelUrl}=await openCombinedToolbar({context,viewer:view,page,until}));
     await until(async()=>Boolean(await act()), 'exact tab-scoped native panel unavailable');
     if (seed!==null) {
-      await act('csv',seed);
+      await until(async()=>Boolean(await act('csv',seed)), 'tab-scoped table control unavailable');
       await until(async()=>(await act())?.data.includes('表を作成'),'tab-scoped table did not load');
     }
     await act('back');
