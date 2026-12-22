@@ -465,7 +465,10 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
 
   const searchUrl = comboSites[0] + '/search-form';
   c = await newScope(c, searchUrl, searchCsv);
-  await verifyCombinedSearch({ page: c, act, choose, until, reopen: async () => (c = await newScope(c, searchUrl, searchCsv, true)) });
+  await verifyCombinedSearch({
+    page: c, act, choose, until,
+    reopen: async (seed = searchCsv, keep = true) => (c = await newScope(c, searchUrl, seed, keep)),
+  });
 
   const rowTools={act,choose,until,sendFixture,site:comboSites[0]};
   const entry=comboSites[0]+'/entry';

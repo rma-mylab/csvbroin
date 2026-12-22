@@ -86,4 +86,30 @@ export async function verifyCombinedSearch({ page, act, choose, until, reopen })
     assert.deepEqual(await checks(page).searches(), []);
   }
   console.log('COMBO_WEB_SEARCH_PASS: CSV and restored steps use the same search condition as keyboard input; unresolved targets stop');
+
+  for (const [change, memoValue] of [['format', '1,234'], ['replace', '1235'], ['limit', '1234']]) {
+    page = await reopen('備考,品名\n1234,' + word + '\n', false);
+    await page.evaluate(change => {
+      const memo = document.getElementById('memo');
+      const query = document.getElementById('query');
+      if (change === 'limit') query.addEventListener('focus', () => { query.maxLength = 1; });
+      else memo.addEventListener('blur', () => { memo.value = change === 'format' ? '1,234' : '1235'; });
+    }, change);
+    await choose(page, { index: 0, kind: 'fill', column: 'A' }, '#memo', 1);
+    await choose(page, { index: 1, kind: 'fill', column: 'B' }, '#query', 2);
+    await choose(page, { index: 2, kind: 'click' }, '#find', 3);
+    await act('workflow', '1行だけ試す');
+    await until(async () => (await act()).start, 'focus effects preflight not ready');
+    await act('click', 'webStart');
+    const formatted = change === 'format';
+    await until(async () => {
+      const state = await act();
+      return formatted ? state.status.includes('最後の行まで終わりました') : state.result.includes('この行：要確認');
+    }, 'focus effects row did not report the expected result: ' + change);
+    const transfer = checks(page);
+    assert.equal(await page.locator('#memo').inputValue(), memoValue);
+    assert.equal(await transfer.query.inputValue(), formatted ? word : '');
+    assert.deepEqual(await transfer.searches(), formatted ? [word] : []);
+  }
+  console.log('COMBO_WEB_SEARCH_FOCUS_PASS: blur formatting continues; changed data and tightened input limits stop before searching');
 }

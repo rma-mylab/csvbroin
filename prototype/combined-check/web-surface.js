@@ -521,7 +521,7 @@
   }
   // Fields written on this document must still be identifiable until the next click.
   // A field absent when we arrived from a different document may belong to that former page.
-  function intact(s) {
+  function intact(s, beforeFocus = false) {
     for (const [mark, entry] of s.written) {
       const found = again(entry.target, entry.el), { type } = entry.target;
       if (!found.el) {
@@ -532,7 +532,15 @@
       // Written on a former page, and not on this one until now.
       if (entry.value === undefined) entry.value = entry.before = goalFor(found, type, entry.raw);
       if (entry.value === null || lost(found, entry)) return false;
-      if (stateOf(found, type) !== entry.value) s.reshaped.add(mark);
+      const current = stateOf(found, type);
+      if (beforeFocus || entry.focusValue !== undefined) {
+        // Focus can run page handlers on any previously written field. Keep the
+        // comparison until the next click, including changes queued by a handler.
+        const comparable = type === 'select' || isPressed(type) ? current : unformatted(current);
+        entry.focusValue ??= comparable;
+        if (comparable !== entry.focusValue) return false;
+      }
+      if (current !== entry.value) s.reshaped.add(mark);
     }
     return true;
   }
@@ -855,7 +863,9 @@
     // when a busy page resumes less than a second after the command was sent.
     await rest();
     if (s !== live || s.job !== m.id) return;
-    const { target } = m, { type } = target, { el, why, found, aimed } = hindrance(m);
+    const { target } = m, { type } = target, readyTarget = hindrance(m);
+    const { el, why, found } = readyTarget;
+    let { aimed } = readyTarget;
     if (target.dialog !== undefined) {
       const ready = s.dialogReady;
       s.dialogReady = null;
@@ -871,7 +881,8 @@
         return answer(s, m, 'notyet', { why: 'changed' });
     }
     if (why) return answer(s, m, 'notyet');
-    if (!intact(s)) return answer(s, m, 'reverted');
+    const willFocus = (type === 'text' || type === 'search') && document.activeElement !== el;
+    if (!intact(s, willFocus)) return answer(s, m, 'reverted');
     const lines = m.mark ? markLines(m.mark) : null;
     const mark = lines ? followMark(s, m, lines, false) : null;
     // What the page does at once with the old message is no answer to what was sent.
@@ -923,16 +934,18 @@
       } finally { watch.abort(); }
       return done();
     }
-    if ((type === 'text' || type === 'search') && document.activeElement !== el) {
+    if (willFocus) {
       // A page can initialize its editing state on focus before accepting input.
       const href = location.href;
       el.focus({ preventScroll: true });
       // Focus and blur handlers can change the page or replace the target.
       const focused = resolve(target);
-      if (leaving || location.href !== href || focused.why || focused.el !== el || !intact(s)) {
+      const afterFocus = !focused.why && focused.el === el ? aim(focused, type, m.value) : null;
+      if (leaving || location.href !== href || !afterFocus || !intact(s)) {
         watch.abort();
         return answer(s, m, 'reverted');
       }
+      aimed = afterFocus;
     }
     const entry = { target, el, value: goalOf(found, type, aimed), before: stateOf(found, type) };
     s.written.set(target.mark, entry);

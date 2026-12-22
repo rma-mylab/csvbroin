@@ -61,7 +61,9 @@ const value = { get() { return this.current; }, set(next) { this.current = next;
 class HTMLInputElement extends Field {
   constructor(...args) { super('INPUT', 'text', ...args); }
   focus() {
+    const previous = document.activeElement;
     document.activeElement = this;
+    previous?.effect?.('blur');
     this.effect?.('focus');
   }
 }
@@ -513,6 +515,24 @@ test('focus runs before input and a focus handler cannot redirect the write', as
     assert.deepEqual([search.value, replacement.value, other.value], kept ? ['pencil', '', 'later'] : ['', '', ''], change);
     close(port);
   }
+});
+
+test('focusing the next field allows formatting but stops before writing if blur changes a transferred value', async () => {
+  for (const [blurValue, expected] of [['1,234', 'filled'], ['1235', 'reverted']]) {
+    const first = input('first'), second = input('second'), port = fields(first, second);
+    first.effect = type => { if (type === 'blur') first.value = blurValue; };
+    assert.equal((await run(port, '1234', 'later')).kind, expected);
+    assert.deepEqual([first.value, second.value], [blurValue, expected === 'filled' ? 'later' : '']);
+    close(port);
+  }
+});
+
+test('the input length is checked again after the field receives focus', async () => {
+  const first = input('first'), port = fields(first);
+  first.effect = type => { if (type === 'focus') first.maxLength = 3; };
+  assert.equal((await run(port, 'pencil')).kind, 'reverted');
+  assert.deepEqual([first.value, first.events], ['', []]);
+  close(port);
 });
 
 test('typing that moves the page on is never reported as done; the next page has to tell', async () => {
