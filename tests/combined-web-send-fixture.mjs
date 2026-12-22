@@ -1,8 +1,10 @@
+import { searchForm } from './combined-web-search.mjs';
+
 // CI only. Install on an isolated Playwright browser context with serviceWorkers:'block'.
 // All requests are fulfilled from memory or blocked. Never put this file in an extension ZIP.
 export const sendSites = ['http://combo-a.csvbroin.invalid', 'https://combo-b.csvbroin.invalid'];
 export const sendPaths = ['/fictional-demo', '/mock-accept', '/fictional-send', '/mock-send', '/wizard-1', '/wizard-2', '/wizard-done', '/wizard-away',
-  '/entry', '/entry-done', '/entry-menu', '/slow-entry', '/slow-done', '/depend', '/depend-lost', '/edit', '/fields', '/old', '/shift', '/completion-dialog'];
+  '/entry', '/entry-done', '/entry-menu', '/slow-entry', '/slow-done', '/depend', '/depend-lost', '/edit', '/fields', '/old', '/shift', '/completion-dialog', '/search-form'];
 const head = '<!doctype html><html lang="ja"><meta charset="utf-8"><link rel="icon" href="data:,"><title>架空受付</title>';
 // The page handles the send itself and stays. It writes its words again without taking the
 // former ones away; they stay as they are for 202, and go for an error.
@@ -72,6 +74,7 @@ const shift = body => { const id = n => 'ctl' + (1000 * ++loads + n); return `${
 <p><input type="radio" id="${id(5)}" name="way" value="1">標準 <input type="radio" id="${id(6)}" name="way" value="2">急ぎ</p>
 <input type="hidden" name="code"><button id="${id(7)}" onclick="this.form.elements.code.value=document.querySelector('.b').value">登録する</button></form>`; };
 const wizard = {
+  '/search-form': searchForm,
   '/old': old,
   '/shift': shift,
   '/fields': fields,
