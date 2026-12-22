@@ -55,6 +55,7 @@ ChatGPTのスレッドを変えた後もインストール状態が残る保証�
 
 - 管理者指示により #11 / PR #12 で先行CIを構築し、Node v24.22.3、Playwright 1.62.1、生成済みlockfileを保持。`npm ci --ignore-scripts --no-audit --no-fund`、`npx --no-install playwright install --with-deps --no-shell chromium`、`npm run test:browser` によるブラウザ実行を確認した。#3 でこの構成を拡張試験に活用。再調査を重複実施せず、できない部分のみ実機へ切り分ける。[Playwright拡張機能試験](https://playwright.dev/docs/chrome-extensions)・[CI公式ガイド](https://playwright.dev/docs/ci)を参照。
 - #11 / PR #12 の先行CIはUbuntu標準ランナー、一つのジョブ、PR更新起動、同一PRの古いrunのキャンセル、15分タイムアウト・contents: read・認証情報を保持しないcheckout。Playwright版/lockfileとNode版を固定し、OS/ブラウザ版を実行ログで記録。成果物保存期間14日程度は成果物が必要になった時の候補であり、先行CIはログのみ。pushとPRの重複起動を避ける。文書のみならアプリ試験を省ける設計。ただし必須チェックの取りこぼしを防ぐ。
+- 統合ZIP試験（`CSVBROIN_COMBINED=1 node tests/offline-registration-zip.mjs`）は、一度作ったZIPを4まとまり（`start`・`rows`・`screens`・`stops`）で並列に試験し、全まとまりが合格したときだけ保存する（#95）。1まとまりだけの再実行は `CSVBROIN_PART=rows` のように指定する（このときはZIPを保存しない）。統合版の場面はいずれかのまとまりに入れる。
 - checkout等は原則読み取り権限・不要な認証情報を残さず、外部Actionは信頼できるものを完全SHAで固定。依存を採用する場合はlockfile、npm ci等を使用。コスト削減目的で必要なチェックや安全条件を削らない。
 - 架空のCSVとローカルデモフォームを使う。必要な単体、ブラウザ操作、代表画面の日本語表示（必要時Noto CJK）・外部通信/例外を確認。拡張の実画面はCIでの可否を確認してから採用し、UIの全画面網羅や不要な専用試験はしない。
 - PRに検証対象HEAD、run ID/attempt、最終conclusion、ログ/必要な成果物の実確認を残す。旧run、途中結果、未取得artifactを合格としない。必要時だけ軽量artifactと実バイト/ハッシュ照合を採用。

@@ -1,21 +1,34 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { copyFile, cp, mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { buildOfflineRegistrationCheck } from './offline-registration-kit.mjs';
 import { buildCombinedCheck } from './combined-check-kit.mjs';
-import { comboSites, comboFixture, verifyComboWeb } from './combined-web.mjs';
+import { comboSites, comboFixture, comboParts, verifyComboWeb } from './combined-web.mjs';
 import { verifyCombinedEntry } from './combined-entry.mjs';
 import { verifyCombinedToolbarScope } from './combined-toolbar-scope.mjs';
 import { verifyCombinedTutorial } from './combined-tutorial.mjs';
 import {createSendFixture,sendPaths} from './combined-web-send-fixture.mjs';
 const combined = process.env.CSVBROIN_COMBINED === '1';
+// The combined scenarios are in parts that share no state (#95). Without CSVBROIN_PART this process packs the
+// ZIP and starts one process for each part, side by side, all testing that one file. With it, only that part
+// runs, to try a change by hand; nothing is kept then.
+const part = process.env.CSVBROIN_PART;
+assert(!part || (combined && comboParts.includes(part)),
+  'CSVBROIN_PART is one of ' + comboParts.join(', ') + ', with CSVBROIN_COMBINED=1');
+// Besides verifyComboWeb, these two have scenarios of their own below.
+assert(['start', 'screens'].every(name => comboParts.includes(name)), 'a part with scenarios of its own is gone');
+// The ZIP of the process that started this one. That process has printed what it checked in it.
+const packed = process.env.CSVBROIN_ZIP;
+assert(!packed || part, 'CSVBROIN_ZIP is for the processes of the parts');
+const checked = packed ? () => {} : console.log;
 
 const tmp = await mkdtemp(join(tmpdir(), 'csvbroin-offline-registration-'));
 let context;
@@ -28,12 +41,32 @@ async function until(check, label, ms = 15000) {
   } while (Date.now() < limit);
   throw Error(label);
 }
-try {
-  const source = join(tmp, 'staging'), extract = join(tmp, 'extract'), zip = join(tmp, 'registration-check.zip');
+const sha256 = data => createHash('sha256').update(data).digest('hex');
+
+// One process and one browser for each part. Their lines are passed through as they come. A part has passed
+// only if it ended without an error and said that it tested the very file that this process packed.
+async function runParts(zip, hash) {
+  const passed = await Promise.all(comboParts.map(name => new Promise((done, reject) => {
+    const child = spawn(process.execPath, [fileURLToPath(import.meta.url)], {
+      env: { ...process.env, CSVBROIN_PART: name, CSVBROIN_ZIP: zip }, stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let tested = false;
+    for (const input of [child.stdout, child.stderr]) createInterface({ input }).on('line', line => {
+      if (line === 'COMBO_PART_DONE: ' + name + ' zip=' + hash) tested = true;
+      console.log('[' + name + '] ' + line);
+    });
+    child.on('error', reject);
+    child.on('close', code => done(code === 0 && tested));
+  })));
+  assert.deepEqual(comboParts.filter((_, i) => !passed[i]), [], 'these parts did not pass');
+}
+
+async function main() {
+  const source = join(tmp, 'staging'), extract = join(tmp, 'extract'), zip = packed ?? join(tmp, 'registration-check.zip');
   await mkdir(source);
   await (combined ? buildCombinedCheck : buildOfflineRegistrationCheck)(source);
   const archiver = fileURLToPath(new URL('./archive-offline-registration.py', import.meta.url));
-  execFileSync('python', [archiver, 'pack', source, zip], { stdio: 'inherit' });
+  if (!packed) execFileSync('python', [archiver, 'pack', source, zip], { stdio: 'inherit' });
   execFileSync('python', [archiver, 'extract', extract, zip], { stdio: 'inherit' });
   const root = join(extract, 'csvbroin-registration-check'), extension = join(root, 'extension');
   assert.deepEqual((await readdir(root)).sort(), ['LICENSE', 'README.txt', 'demo-data.csv', 'extension', 'trial-plan.json', ...(combined ? ['tutorial-data.csv'] : [])]);
@@ -59,16 +92,29 @@ try {
     assert.equal(image.subarray(0, 8).toString('hex'), '89504e470d0a1a0a', path);
     assert.deepEqual([image.readUInt32BE(16), image.readUInt32BE(20)], [Number(size), Number(size)], path);
   }
-  console.log('EXTENSION_ICONS_ZIP_PASS: all five manifest PNGs match src and staging');
+  checked('EXTENSION_ICONS_ZIP_PASS: all five manifest PNGs match src and staging');
   assert.deepEqual(manifest.permissions, combined ? ['sidePanel', 'scripting'] : ordinary.permissions);
   assert.deepEqual(manifest.content_security_policy, ordinary.content_security_policy);
   for (const key of ['host_permissions', 'optional_permissions', 'content_scripts']) assert(!Object.hasOwn(manifest, key));
   if (combined) assert.deepEqual(manifest.optional_host_permissions, ['http://*/*', 'https://*/*']);
   else assert(!Object.hasOwn(manifest, 'optional_host_permissions'));
   const archive = await readFile(zip);
-  const sha256 = data => createHash('sha256').update(data).digest('hex');
-  console.log('OFFLINE_REG_ZIP_PASS: ' + sha256(archive) +
+  checked('OFFLINE_REG_ZIP_PASS: ' + sha256(archive) +
     ' bytes=' + archive.length + ' production permissions and CSP unchanged');
+  if (combined && !part) {
+    await runParts(zip, sha256(archive));
+    console.log('COMBO_ZIP_PASS: unpacked kit, shared CSV, both modes, no outside requests or non-fixture submission');
+    // Keep the very file that was unpacked and passed above, never a rebuilt one.
+    if (process.env.CSVBROIN_KEEP_ZIP) {
+      const kept = join(process.env.CSVBROIN_KEEP_ZIP, 'csvbroin-combined-check-' + manifest.version + '.zip');
+      await mkdir(process.env.CSVBROIN_KEEP_ZIP, { recursive: true });
+      await copyFile(zip, kept, constants.COPYFILE_EXCL);
+      const hash = sha256(await readFile(kept));
+      assert.equal(hash, sha256(archive));
+      console.log('COMBO_ZIP_KEPT: sha256=' + hash + ' bytes=' + archive.length);
+    }
+    return;
+  }
   const csv = await readFile(join(root, 'demo-data.csv'), 'utf8');
   const plan = await readFile(join(root, 'trial-plan.json'), 'utf8');
 
@@ -114,7 +160,7 @@ try {
   const origin = 'chrome-extension://' + new URL(worker.url()).hostname + '/';
   // The fixed key gives the same id from any folder, so that saved steps are found again.
   if (combined) assert.equal(origin, 'chrome-extension://jdfljalbhnebhmfhncplpapndlephaab/');
-  if (combined) await verifyCombinedEntry({ context, origin });
+  if (part === 'start') await verifyCombinedEntry({ context, origin });
   const viewer = await context.newPage();
   viewer.on('pageerror', error => errors.push(error.message));
   await viewer.goto(origin + 'panel.html');
@@ -165,6 +211,23 @@ try {
   }, { action, payload });
 
   await until(async () => Boolean(await act()), 'native packaged panel unavailable');
+  if (!combined || part === 'start') await demoScenarios({ context, viewer, worker, origin, act, csv, plan, outside, errors });
+  if (combined) {
+    const shots = [];
+    if (part === 'screens') await verifyCombinedTutorial({ context, viewer, origin, csv: await readFile(join(root, 'tutorial-data.csv'), 'utf8'), until, shots });
+    const granted = workers.find(entry => entry.granted)?.worker;
+    assert(granted);
+    const grantedOrigin = 'chrome-extension://' + new URL(granted.url()).hostname + '/';
+    if (part === 'start') await toolbarScenarios({ context, viewer, grantedOrigin });
+    await verifyComboWeb({ part, context, ungrantedViewer:viewer, grantedOrigin, csv, until, sendFixture, shots });
+    assert.deepEqual(outside, []);
+    assert.deepEqual(errors, []);
+    console.log('COMBO_PART_DONE: ' + part + ' zip=' + sha256(archive));
+  }
+}
+
+// The bundled demo, in the default panel. In the combined kit this belongs to the part 'start'.
+async function demoScenarios({ context, viewer, worker, origin, act, csv, plan, outside, errors }) {
   const panelSettings = await act();
   assert.equal(panelSettings.spellcheck, 'false');
   assert.equal(panelSettings.translate, 'no');
@@ -321,48 +384,36 @@ try {
   assert.deepEqual(outside, []);
   assert.deepEqual(errors, []);
   console.log('OFFLINE_REG_UNKNOWN_PASS: withheld receipt, no next/retry, no observed HTTP(S)/WS');
-  if (combined) {
-    const shots = [];
-    await verifyCombinedTutorial({ context, viewer, origin, csv: await readFile(join(root, 'tutorial-data.csv'), 'utf8'), until, shots });
-    const granted = workers.find(entry => entry.granted)?.worker;
-    assert(granted);
-    const grantedOrigin = 'chrome-extension://' + new URL(granted.url()).hostname + '/';
-    const legacy = await context.newPage();
-    await legacy.goto(comboSites[0]+'/legacy-panel-negative');
-    await legacy.bringToFront();
-    const legacyResult=await viewer.evaluate(()=>new Promise((done,reject)=>{
-      const panel=chrome.extension.getViews().find(v=>v!==window&&v.location.href===location.href);
-      if(!panel || !panel.document.getElementById('webTab').hidden) return reject(Error('default Web control is unexpectedly present'));
-      const port=panel.chrome.runtime.connect({name:'combo-web-panel'});
-      const timer=setTimeout(()=>{port.disconnect();reject(Error('default pane did not disconnect'));},4000);
-      port.onDisconnect.addListener(()=>{void panel.chrome.runtime.lastError;clearTimeout(timer);done('disconnected');});
-      port.onMessage.addListener(msg=>{if(msg.kind==='bound'){clearTimeout(timer);port.disconnect();done('bound');}});
-      port.postMessage({action:'bind',target:'1',role:'scroll',mark:1});
-    }));
-    assert.equal(legacyResult,'disconnected');
-    assert.deepEqual(await legacy.evaluate(()=>window.comboEvents),[]);
-    assert.equal(await legacy.evaluate(()=>[...document.documentElement.children].some(node=>node.style?.cursor==='crosshair')),false);
-    console.log('COMBO_TOOLBAR_DEFAULT_REJECT_PASS: default pane cannot start a Web selection');
-    await legacy.close();
+}
 
-    const grantedViewer=await context.newPage();
-    await grantedViewer.goto(grantedOrigin+'panel.html');
-    await verifyCombinedToolbarScope({context,viewer:grantedViewer,until,sites:comboSites});
-    await grantedViewer.close();
-    await verifyComboWeb({ context, ungrantedViewer:viewer, grantedOrigin, csv, until, sendFixture, shots });
-    assert.deepEqual(outside, []);
-    assert.deepEqual(errors, []);
-    console.log('COMBO_ZIP_PASS: unpacked kit, shared CSV, both modes, no outside requests or non-fixture submission');
-    // Keep the very file that was unpacked and passed above, never a rebuilt one.
-    if (process.env.CSVBROIN_KEEP_ZIP) {
-      const kept = join(process.env.CSVBROIN_KEEP_ZIP, 'csvbroin-combined-check-' + manifest.version + '.zip');
-      await mkdir(process.env.CSVBROIN_KEEP_ZIP, { recursive: true });
-      await copyFile(zip, kept, constants.COPYFILE_EXCL);
-      const hash = sha256(await readFile(kept));
-      assert.equal(hash, sha256(archive));
-      console.log('COMBO_ZIP_KEPT: sha256=' + hash + ' bytes=' + archive.length);
-    }
-  }
+// The default pane cannot start a Web selection; the toolbar opens a pane for one tab only.
+async function toolbarScenarios({ context, viewer, grantedOrigin }) {
+  const legacy = await context.newPage();
+  await legacy.goto(comboSites[0]+'/legacy-panel-negative');
+  await legacy.bringToFront();
+  const legacyResult=await viewer.evaluate(()=>new Promise((done,reject)=>{
+    const panel=chrome.extension.getViews().find(v=>v!==window&&v.location.href===location.href);
+    if(!panel || !panel.document.getElementById('webTab').hidden) return reject(Error('default Web control is unexpectedly present'));
+    const port=panel.chrome.runtime.connect({name:'combo-web-panel'});
+    const timer=setTimeout(()=>{port.disconnect();reject(Error('default pane did not disconnect'));},4000);
+    port.onDisconnect.addListener(()=>{void panel.chrome.runtime.lastError;clearTimeout(timer);done('disconnected');});
+    port.onMessage.addListener(msg=>{if(msg.kind==='bound'){clearTimeout(timer);port.disconnect();done('bound');}});
+    port.postMessage({action:'bind',target:'1',role:'scroll',mark:1});
+  }));
+  assert.equal(legacyResult,'disconnected');
+  assert.deepEqual(await legacy.evaluate(()=>window.comboEvents),[]);
+  assert.equal(await legacy.evaluate(()=>[...document.documentElement.children].some(node=>node.style?.cursor==='crosshair')),false);
+  console.log('COMBO_TOOLBAR_DEFAULT_REJECT_PASS: default pane cannot start a Web selection');
+  await legacy.close();
+
+  const grantedViewer=await context.newPage();
+  await grantedViewer.goto(grantedOrigin+'panel.html');
+  await verifyCombinedToolbarScope({context,viewer:grantedViewer,until,sites:comboSites});
+  await grantedViewer.close();
+}
+
+try {
+  await main();
 } finally {
   await context?.close();
   await rm(tmp, { recursive: true, force: true });
