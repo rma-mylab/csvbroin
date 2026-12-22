@@ -87,7 +87,7 @@ export async function verifyCombinedSearch({ page, act, choose, until, reopen })
   }
   console.log('COMBO_WEB_SEARCH_PASS: CSV and restored steps use the same search condition as keyboard input; unresolved targets stop');
 
-  for (const [change, source, memoValue] of [['format', '1234.50', '1,234.50'], ['decimal-format', '"１，２３４．５０"', '1234.50'], ['replace', '12-34', '1234'],
+  for (const [change, source, memoValue] of [['format', '1234.5', '1,234.50'], ['decimal-format', '"−１，２３４．５０"', '-1234.50'], ['replace', '12-34', '1234'],
     ['limit', '1234', '1234'], ['redirect', '1234', '1234'], ['queued-replacement', '1234', '1234'],
     ['pre-focused-replacement', '1234', '1234'], ['synchronous-replacement', '1234', '1234'],
     ['comma-replacement', '1234', '1234']]) {
@@ -98,7 +98,7 @@ export async function verifyCombinedSearch({ page, act, choose, until, reopen })
       const query = document.getElementById('query');
       if (change === 'decimal-format') {
         memo.inputMode = 'decimal';
-        memo.addEventListener('input', () => { memo.value = '1234.50'; });
+        memo.addEventListener('input', () => { memo.value = '-1234.50'; });
       }
       if (change === 'limit') query.addEventListener('focus', () => { setTimeout(() => { query.maxLength = 1; }, 0); });
       if (change === 'redirect') query.addEventListener('focus', () => document.getElementById('find').focus());

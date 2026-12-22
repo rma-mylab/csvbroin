@@ -514,10 +514,13 @@
   }
   // Normalize recognizable numeric, date and telephone displays in plain text.
   // Punctuation and spacing in identifiers and search terms can be significant.
-  function focusValueOf(type, value) {
+  function focusValueOf(type, value, normalizeFraction) {
     if (type !== 'text') return value;
-    const digits = value.replace(/[０-９，．／－]/g, character => character.normalize('NFKC'));
-    if (/^-?(?:\d+|[1-9]\d{0,2}(?:,\d{3})+)(?:\.\d+)?$/.test(digits)) return digits.replaceAll(',', '');
+    const digits = value.replace(/[０-９，．／－]/g, character => character.normalize('NFKC')).replace(/^−/, '-');
+    if (/^-?(?:\d+|[1-9]\d{0,2}(?:,\d{3})+)(?:\.\d+)?$/.test(digits)) {
+      const number = digits.replaceAll(',', '');
+      return normalizeFraction ? number.replace(/(\.\d*?[1-9])0+$|\.0+$/, '$1') : number;
+    }
     if (/^\d{4}(?:[-/.]\d{1,2}[-/.]\d{1,2}|年\d{1,2}月\d{1,2}日)$/.test(digits)) return fitValue('date', digits) ?? value;
     if (/^0\d{1,4}-\d{1,4}-\d{4}$/.test(digits)) {
       const phone = digits.replaceAll('-', '');
@@ -529,8 +532,10 @@
   function sameFocusValue(type, expected, shown, numericMode) {
     // A site can add grouping to an ungrouped number. A comma already present
     // in the transferred text can be part of a literal search term.
-    return (numericMode || !/[,，]/.test(expected) || /[,，]/.test(shown)) &&
-      focusValueOf(type, expected) === focusValueOf(type, shown);
+    const grouped = /[,，]/.test(shown);
+    if (!numericMode && !grouped && /[,，]/.test(expected)) return false;
+    const normalizeFraction = numericMode || grouped;
+    return focusValueOf(type, expected, normalizeFraction) === focusValueOf(type, shown, normalizeFraction);
   }
   // A written field may be reformatted by the page. It must not be empty, or back to what it
   // held before, unless that is only another way of writing the data.
