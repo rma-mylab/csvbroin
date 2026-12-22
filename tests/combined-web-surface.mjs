@@ -833,6 +833,64 @@ test('several click steps may choose one element and each clicks it in turn; two
   close(port);
 });
 
+// The way back and a click step never say the same (#98), and only they are told apart by their words.
+test('the way back and a click step are never of the same words, with other ids too, in either order; a scroll may take the button (#99)', () => {
+  const button = (text, id) => new Button(text, { id });
+  const port = connect();
+  const choose = (mark, element, role = 'click', extra = {}) => {
+    onPage = [element];
+    const { elementFromPoint } = document;
+    document.elementFromPoint = () => element;
+    port.say({ action: 'select', id: ++port.id, role, mark, ...extra });
+    gesture();
+    document.elementFromPoint = elementFromPoint;
+    const { clue, id, ...rest } = port.last();
+    if (clue) { port.targets.set(mark, { ...clue, mark }); port.share(); }
+    return rest.kind === 'rejected' ? rest : { kind: rest.kind };
+  };
+  const forget = () => { port.targets.clear(); port.share(); };
+  const taken = { kind: 'mapped' }, words = { kind: 'rejected', why: 'words' };
+  for (const [name, back, step, expected] of [
+    ['built again, with another id', button('登録', 'send1'), button('登録', 'send2'), words],
+    ['the very same button', button('登録', 'send'), null, words],
+    ['another screen, the same words', button('次へ', 'a'), button(' 次へ\n', 'b'), words],
+    ['a link and a button', new Link('登録'), button('登録', 'c'), words],
+    ['other words', button('続けて登録', 'more'), button('登録', 'd'), taken],
+    // Without words only the same element counts.
+    ['no words, another button', button('', 'icon1'), button('', 'icon2'), taken],
+    ['no words, the same button', button('', 'icon'), null, { kind: 'rejected' }],
+  ]) {
+    for (const first of ['way back', 'step']) {
+      forget();
+      const [one, two] = first === 'way back' ? [back, step ?? back] : [step ?? back, back];
+      const [alone, numbered] = [{ alone: true }, { back: 9 }];
+      assert.deepEqual(choose(first === 'way back' ? 9 : 3, one, 'click', first === 'way back' ? alone : {}), taken, name);
+      assert.deepEqual(choose(first === 'way back' ? 3 : 9, two, 'click', first === 'way back' ? numbered : alone), expected, name + ', ' + first + ' first');
+    }
+  }
+  // Click steps among themselves stay free, also while there is a way back with other words.
+  forget();
+  assert.deepEqual(choose(9, button('戻る', 'home'), 'click', { alone: true }), taken);
+  assert.deepEqual(choose(1, button('次へ', 'one'), 'click', { back: 9 }), taken);
+  assert.deepEqual(choose(2, button('次へ', 'two'), 'click', { back: 9 }), taken);
+  // A scroll presses nothing: it may have the button back, chosen before or after it.
+  forget();
+  const home = button('戻る', 'home');
+  assert.deepEqual(choose(9, home, 'click', { alone: true }), taken);
+  assert.deepEqual(choose(4, home, 'scroll', { back: 9 }), taken);
+  forget();
+  assert.deepEqual(choose(4, home, 'scroll'), taken);
+  assert.deepEqual(choose(9, home, 'click', { alone: true }), taken);
+  // A button that is free, since it is not the way back, is checked again when it is chosen as that.
+  forget();
+  assert.deepEqual(choose(9, button('登録', 'send1'), 'click', { alone: true }), taken);
+  const step = button('登録', 'send2');
+  assert.deepEqual(choose(3, step), taken, 'not told of a way back: it is not used');
+  assert.deepEqual(choose(9, button('登録', 'send3'), 'click', { alone: true }), words);
+  assert.deepEqual(choose(9, step, 'click', { alone: true }), words);
+  close(port);
+});
+
 // The badge of a mark may lie over a field, such as the one above its own.
 test('a mark lets what is under it show through, at the right end of its element and on screen', () => {
   const port = connect();

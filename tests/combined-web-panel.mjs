@@ -218,10 +218,10 @@ async function open(data = [['SAMPLE-A', 'SAMPLE-B']], { storage = memory(), url
     },
     // Mark number shown on each simulated element, in the order they were chosen.
     shown: () => [...page.marks.values()].map(x => x.element + '=' + x.mark).sort(),
-    reject() {
+    reject(why) {
       const { target } = page.pending;
       page.pending = null;
-      reply({ kind: 'rejected', target });
+      reply({ kind: 'rejected', target, ...(why ? { why } : {}) });
     },
     choose(element, field, info) { if (!page.pending) ui.pickAgain(); ui.point(element, field, info); },
     // Elements the page would operate on, in order, for the last prepare command.
@@ -853,6 +853,120 @@ test('a way back is asked for only when the first target is missing after a row;
   ui.press('やめる');
   $('webReturnChange').onclick();
   assert.equal($('webReturn').hidden, true);
+});
+
+test('a click step is checked against the way back only while that is used; a refusal for the words tells why (#98, #99)', async () => {
+  const ui = await inputAndSend(letters(3)), $ = ui.$;
+  review(ui);
+  $('webStart').onclick();
+  done(ui);
+  gone(ui, 1, 2);
+  const chosen = () => { $('webReturnPress').onclick(); ui.point('again-link', 'click', { shape: 'link', name: '続けて登録' }); };
+  // The number of the way back that the page is told while a click step is chosen.
+  const told = () => {
+    ui.add('click');
+    const { back } = ui.page.sent.at(-1);
+    ui.remove();
+    return back;
+  };
+  // A trial that failed, or was cancelled, leaves the button free.
+  chosen();
+  ui.reply({ kind: 'home', code: 'lost' });
+  assert.equal(told(), undefined, 'after a failed trial');
+  chosen();
+  $('webCancel').onclick();
+  ui.reply({ kind: 'stopped', code: 'cancel', position: 0, step: 0, done: 0, touched: false, unsure: false });
+  assert.equal(told(), undefined, 'after a cancelled trial');
+  // Used: its number goes along, also when a refusal makes the choosing go on.
+  chosen();
+  assert.equal(ui.page.sent.at(-2).alone, true, 'chosen again as the way back, it is checked against every step');
+  ui.reply({ kind: 'home', code: null });
+  const mark = ui.page.marks.get('actions:' + ui.page.sent.at(-1).home.back).mark;
+  ui.add('click');
+  assert.equal(ui.page.sent.at(-1).back, mark);
+  ui.reject('words');
+  assert.equal(ui.page.sent.at(-1).back, mark, 'and again');
+  assert.match(ui.status(), /^次の行への戻り方と同じ文字のボタン・リンクは、手順に選べません（同じ行が2回登録されるのを防ぐためです）。.*「戻り方を選び直す」/);
+  ui.remove();
+  // Taken back: free.
+  $('webReturnChange').onclick();
+  assert.equal(told(), undefined, 'after it was taken back');
+  // Refused as the way back: the question stays, and says which way is left.
+  $('webReturnPress').onclick();
+  ui.reject('words');
+  assert.match($('webReturnText').textContent, /^この要素は、「クリック」の手順と同じ文字のため使えません。Webページの中の/);
+  assert.match(ui.status(), /戻り方に選べません.*「最初のページを開き直す」/);
+  assert.equal(ui.page.sent.at(-1).alone, true);
+  $('webReturnCancel').onclick();
+});
+
+test('a way back that stays chosen after it failed in a run is still checked; a cancelled trial saves no way back', async () => {
+  const ui = await build(memory(), [['1', '2'], ['3', '4'], ['5', '6']]), $ = ui.$;
+  const home = () => kept(ui.storage)[0].plan.home;
+  review(ui);
+  $('webStart').onclick();
+  ui.reply({ kind: 'filled', position: 1, changed: 0, success: true });
+  ui.reply({ kind: 'place', at: 'page', missing: [1, 2] });
+  $('webReturnPress').onclick();
+  ui.point('again-link', 'click', { shape: 'link', name: '続けて登録', clue: clueFor('click', 'again') });
+  ui.reply({ kind: 'home', code: null });
+  assert.equal(home().how, 'button');
+  ui.reply({ kind: 'place', at: 'page', missing: [] });
+  checkAll(ui);
+  $('webStart').onclick();
+  ui.reply({ kind: 'stopped', code: 'back', position: 1, step: 0, done: 0, touched: false, unsure: false }); // The first of this run.
+  ui.reply({ kind: 'place', at: 'page', missing: [1, 2] });
+  assert.equal($('webReturnPress').hidden, false, 'asked again');
+  ui.add('click');
+  assert.equal(typeof ui.page.sent.at(-1).back, 'number', 'the next run would still press it');
+  ui.remove();
+  $('webReturnOpen').onclick();
+  $('webCancel').onclick();
+  ui.reply({ kind: 'stopped', code: 'cancel', position: 0, step: 0, done: 0, touched: false, unsure: false });
+  assert.equal(home(), null, 'what is not used here does not come back when the steps are opened again');
+});
+
+// After the targets were removed, the page knows no way back, but the saved steps still have one (#98).
+test('a click step that the saved way back would have refused makes it forgotten, so that the steps never keep both', async () => {
+  const words = { ...clueFor('click', 'again'), label: 9 }, icon = { ...clueFor('click', 'icon'), label: 0 };
+  for (const [name, back, refusedNot, forgetting] of [
+    ['the same words, another id', words, clueFor('click', 'go'), { ...clueFor('click', 'send'), label: 9 }],
+    ['no words, the same button', icon, { ...icon, id: 'other' }, icon],
+  ]) {
+    const ui = await build(memory(), [['1', '2'], ['3', '4']]), $ = ui.$;
+    const home = () => kept(ui.storage)[0].plan.home;
+    review(ui);
+    $('webStart').onclick();
+    ui.reply({ kind: 'filled', position: 1, changed: 0, success: true });
+    ui.reply({ kind: 'place', at: 'page', missing: [1, 2] });
+    $('webReturnPress').onclick();
+    ui.point('again-link', 'click', { shape: 'link', name: '続けて登録', clue: back });
+    ui.reply({ kind: 'home', code: null });
+    $('webRelease').onclick();
+    assert.equal(home().how, 'button', 'removing the targets keeps what is saved');
+    const step = index => ui.press(ui.rows()[index].pick);
+    const point = (element, clue) => ui.point(element, 'click', { shape: 'button', name: '登録する', clue });
+    step(0); ui.point('a', 'text', { clue: clueFor('input', 'a') });
+    step(1); ui.point('b', 'text', { clue: clueFor('input', 'b') });
+    // Nothing is forgotten by a choice that was refused or cancelled, a scroll, or another button.
+    step(2); ui.reject(); ui.cancel();
+    assert.equal(home().how, 'button', name);
+    ui.add('scroll'); ui.point('there', 'scroll', { shape: 'button', clue: { ...back, role: 'scroll', type: 'BUTTON' } });
+    assert.equal(home().how, 'button', name + ': a scroll presses nothing');
+    ui.remove();
+    step(2); point('go', refusedNot);
+    assert.equal(home().how, 'button', name + ': another button');
+    assert.doesNotMatch(ui.status(), /忘れました/);
+    step(2); point('send', forgetting);
+    assert.equal(home(), null, name);
+    assert.match(ui.status(), /保存していた次の行への戻り方は、このボタンと見分けられないため忘れました。次に必要になったときに聞き直します。/);
+    // Opened again, there is no way back that would press the button of the step a second time.
+    const next = await open(undefined, { storage: ui.storage, url: site + '/entry' });
+    assert.deepEqual(next.page.sent[0].targets.map(x => x.clue.id), ['a', 'b', forgetting.id], name);
+    next.reply({ kind: 'place', at: 'page', missing: [] });
+    review(next);
+    assert.equal(next.page.sent.findLast(x => x.action === 'workflow').home, undefined, name);
+  }
 });
 
 test('a run of all rows that needs a way back stops before the next row and asks; then it goes on from there', async () => {

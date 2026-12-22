@@ -279,7 +279,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     s.stage = 'mapping';
     tell(s, { kind: 'pick-cancelled', ...(why ? { why } : {}) });
   }
-  // The way back to the first page and a click step never have one element. alone: the way back
+  // The way back to the first page and a click step never have one element, nor the same words. alone: the way back
   // is being chosen. back: its number, while a step is being chosen.
   async function select(s, { target, role, mark, alone, back }) {
     const turn = ++s.turn;
@@ -303,7 +303,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
   function picked(s, m) {
     const { target, role, mark } = s.pick;
     if (m.kind === 'pick-cancelled') return cancelled(s);
-    if (m.kind === 'rejected') { s.stage = 'mapping'; return tell(s, { kind: 'rejected', target, ...(m.why === 'many' ? { why: 'many' } : {}) }); }
+    if (m.kind === 'rejected') { s.stage = 'mapping'; return tell(s, { kind: 'rejected', target, ...(['many', 'words'].includes(m.why) ? { why: m.why } : {}) }); }
     if (m.kind !== 'mapped' || !(role === 'input' ? isFieldType(m.field) : m.field === role) ||
         !clueValid(m.clue, role)) return finish(s, 'context');
     const key = keyOf(target, role);
