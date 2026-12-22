@@ -20,16 +20,16 @@ export const comboFixture = '<!doctype html><meta charset="utf-8"><link rel="ico
   'for(const t of ["input","change","submit","click","dblclick"]) f.addEventListener(t,e=>{' +
   'window.comboEvents.push([t,e.target.id]);if(t==="submit") e.preventDefault();});</script>';
 
-export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, csv, until, sendFixture, shots = [] }) {
-  const a = await context.newPage();
-  let b = await context.newPage();
-  await a.goto(comboSites[0] + '/practice');
-  await b.goto(comboSites[1] + '/practice');
-  const original = await a.evaluate(() => window.comboEvents);
-  assert.deepEqual(original, []);
+// The scenarios are in parts that share no state, so that they can run side by side, each in its own
+// browser (#95). tests/offline-registration-zip.mjs runs every part listed here.
+const parts = { start: verifyStart, rows: verifyRows, screens: verifyScreens, stops: verifyStops };
+export const comboParts = Object.keys(parts);
+
+export async function verifyComboWeb({ part, context, ungrantedViewer, grantedOrigin, csv, until, sendFixture, shots = [] }) {
+  assert(Object.hasOwn(parts, part), 'unknown part: ' + part);
+  assert(sendFixture, 'the fictional receiver is missing');
   const view = await context.newPage();
   await view.goto(grantedOrigin + 'panel.html');
-  const locked = await openCombinedToolbar({ context, viewer: ungrantedViewer, locator: view, page: a, until });
   let panelUrl;
   const panelAct = (viewer, url, op='state', value) => viewer.evaluate(({ url, op, value }) => {
     const list = chrome.extension.getViews().filter(v => v !== window && v.location.href === url);
@@ -176,17 +176,6 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   const act = (op, value) => panelAct(view, panelUrl, op, value);
   const overlay = page => page.evaluate(() => [...document.documentElement.children].some(
     el => el.style?.cursor === 'crosshair'));
-  const ungranted = (op,value) => panelAct(ungrantedViewer,locked.url,op,value);
-  await a.bringToFront();
-  await until(async () => Boolean(await ungranted()), 'ungranted tab panel unavailable');
-  await verifyCombinedToolbarEntry({ viewer: ungrantedViewer, panelUrl: locked.url });
-  await ungranted('workflow-pick');
-  await until(async () => (await ungranted())?.pickStatus.includes('サイト許可'),
-    'original ZIP did not explain missing site permission in its tab-scoped picker');
-  assert.deepEqual(await a.evaluate(() => window.comboEvents), []);
-  assert.equal(await overlay(a),false);
-  console.log('COMBO_WEB_PERMISSION_PASS: unpacked ZIP toolbar panel is ungranted; no site effects');
-
   // Each new scenario receives a native panel only through Chrome's actual
   // toolbar event on its own synthetic tab, never the global panel or a fake
   // navigation into an extension document. It cannot reuse a different tab's data.
@@ -208,9 +197,69 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
     await page.goto(url);
     return scope(page,seed,keep);
   }
+  const waitStatus = text => until(async () => (await act())?.status.includes(text), 'Web state: ' + text);
+  // A step is { index, kind, column }.
+  async function choose(page, setting, selector, count, double = false) {
+    await page.bringToFront();
+    await act('step', setting);
+    await act('pick');
+    await until(() => page.evaluate(() => Array.from(document.documentElement.children)
+      .some(node => node.style?.cursor === 'crosshair')), 'Web picker overlay missing');
+    const box = await page.locator(selector).boundingBox();
+    assert(box);
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    if (double) await page.mouse.dblclick(x, y);
+    else await page.mouse.click(x, y);
+    await until(async () => (await act()).count === count, 'incorrect mapping count');
+  }
+  async function mapThree(page) {
+    await choose(page, { index: 0, kind: 'fill', column: 'A' }, '#item', 1, true);
+    assert.deepEqual(await effects(page), [], 'mapping must swallow the double-click gesture');
+    await choose(page, { index: 1, kind: 'fill', column: 'B' }, '#note', 2);
+    await choose(page, { index: 2, kind: 'fill', column: 'C' }, '#region', 3);
+    await act('workflow', '最後まで実行');
+    await until(async () => (await act()).start, 'all-field preflight did not pass');
+    await act('configure', { webPause: true });
+  }
+  const values = page => page.evaluate(() => ['item', 'note', 'region'].map(id => document.getElementById(id).value));
+  const effects = page => page.evaluate(() => window.comboEvents);
+  // A button that sends the form is an ordinary click target: pressed once per started row.
+  const runRow = async () => {
+    await act('workflow','1行だけ試す');
+    await until(async()=>(await act()).start,'the row did not pass the check');
+    await act('click','webStart');
+  };
+  const rowTools={act,choose,until,sendFixture,site:comboSites[0]};
+  const panelTools={...rowTools,view,panelUrl:()=>panelUrl};
+  await parts[part]({ context, ungrantedViewer, grantedOrigin, csv, until, sendFixture, shots, view, panelAct, act, overlay,
+    scope, newScope, waitStatus, choose, mapThree, values, effects, runRow, rowTools, panelTools,
+    get panelUrl() { return panelUrl; } });
+}
+
+async function verifyStart(kit) {
+  const { context, ungrantedViewer, csv, until, sendFixture, view, panelAct, act, overlay,
+    scope, newScope, waitStatus, choose, mapThree, values, effects, runRow } = kit;
+  const a = await context.newPage();
+  let b = await context.newPage();
+  await a.goto(comboSites[0] + '/practice');
+  await b.goto(comboSites[1] + '/practice');
+  const original = await a.evaluate(() => window.comboEvents);
+  assert.deepEqual(original, []);
+  const locked = await openCombinedToolbar({ context, viewer: ungrantedViewer, locator: view, page: a, until });
+  const ungranted = (op,value) => panelAct(ungrantedViewer,locked.url,op,value);
+  await a.bringToFront();
+  await until(async () => Boolean(await ungranted()), 'ungranted tab panel unavailable');
+  await verifyCombinedToolbarEntry({ viewer: ungrantedViewer, panelUrl: locked.url });
+  await ungranted('workflow-pick');
+  await until(async () => (await ungranted())?.pickStatus.includes('サイト許可'),
+    'original ZIP did not explain missing site permission in its tab-scoped picker');
+  assert.deepEqual(await a.evaluate(() => window.comboEvents), []);
+  assert.equal(await overlay(a),false);
+  console.log('COMBO_WEB_PERMISSION_PASS: unpacked ZIP toolbar panel is ungranted; no site effects');
+
   if (sendFixture) {
     const first=await newScope(null,comboSites[0]+'/fictional-demo',null);
-    await verifyCombinedWorkflowUi({ viewer:view, panelUrl, page:first, until, buttonSelector:'#next',
+    await verifyCombinedWorkflowUi({ viewer:view, panelUrl:kit.panelUrl, page:first, until, buttonSelector:'#next',
       rejectedSelector:'#plain', scrollSelector:'#deep', readEffects:async() => [
         ...((await first.locator('#details').textContent()) ? ['click'] : []),
         ...(sendFixture.counts().attempts || sendFixture.counts().blocked ? ['send'] : []),
@@ -239,42 +288,16 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
     await first.close();
     console.log('COMBO_WEB_ACTIONS_PASS: choose, click and scroll once with no CSV; nothing is sent');
     const again=await newScope(null,comboSites[0]+'/fictional-demo','依頼番号,メモ\nSAMPLE-003,架空\n');
-    await verifyCombinedReselection({viewer:view,panelUrl,page:again,until,act});
+    await verifyCombinedReselection({viewer:view,panelUrl:kit.panelUrl,page:again,until,act});
     assert.deepEqual(sendFixture.counts(),{attempts:0,sends:0,blocked:0});
     await again.close();
     const paused=await newScope(null,comboSites[0]+'/fictional-demo',null);
-    await verifyCombinedEscape({viewer:view,panelUrl,page:paused,until});
+    await verifyCombinedEscape({viewer:view,panelUrl:kit.panelUrl,page:paused,until});
     assert.deepEqual(sendFixture.counts(),{attempts:0,sends:0,blocked:0});
     await paused.close();
   }
   await scope(a,csv);
 
-  const waitStatus = text => until(async () => (await act())?.status.includes(text), 'Web state: ' + text);
-  // A step is { index, kind, column }.
-  async function choose(page, setting, selector, count, double = false) {
-    await page.bringToFront();
-    await act('step', setting);
-    await act('pick');
-    await until(() => page.evaluate(() => Array.from(document.documentElement.children)
-      .some(node => node.style?.cursor === 'crosshair')), 'Web picker overlay missing');
-    const box = await page.locator(selector).boundingBox();
-    assert(box);
-    const x = box.x + box.width / 2, y = box.y + box.height / 2;
-    if (double) await page.mouse.dblclick(x, y);
-    else await page.mouse.click(x, y);
-    await until(async () => (await act()).count === count, 'incorrect mapping count');
-  }
-  async function mapThree(page) {
-    await choose(page, { index: 0, kind: 'fill', column: 'A' }, '#item', 1, true);
-    assert.deepEqual(await effects(page), [], 'mapping must swallow the double-click gesture');
-    await choose(page, { index: 1, kind: 'fill', column: 'B' }, '#note', 2);
-    await choose(page, { index: 2, kind: 'fill', column: 'C' }, '#region', 3);
-    await act('workflow', '最後まで実行');
-    await until(async () => (await act()).start, 'all-field preflight did not pass');
-    await act('configure', { webPause: true });
-  }
-  const values = page => page.evaluate(() => ['item', 'note', 'region'].map(id => document.getElementById(id).value));
-  const effects = page => page.evaluate(() => window.comboEvents);
   await a.bringToFront();
   await act('step', { index: 0, kind: 'fill', column: 'A' });
   await act('pick');
@@ -395,13 +418,6 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   assert.equal((await act()).pick, true);
   assert.equal((await act()).count, 3, 'the targets must stay');
   console.log('COMBO_WEB_UNKNOWN_PASS: navigation during the first field stops later fields and rows, no retry; the user goes on after a look');
-  if (!sendFixture) return;
-  // A button that sends the form is an ordinary click target: pressed once per started row.
-  const runRow = async () => {
-    await act('workflow','1行だけ試す');
-    await until(async()=>(await act()).start,'the row did not pass the check');
-    await act('click','webStart');
-  };
   const sent = count => until(()=>sendFixture.counts().attempts===count,'the send button was not pressed: '+count);
   let c=await newScope(null,comboSites[0]+'/fictional-demo','依頼番号\nSAMPLE-001\nSAMPLE-002\n');
   await choose(c,{index:0,kind:'fill',column:'A'},'#case',1);
@@ -474,8 +490,11 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
     page: c, act, choose, until,
     reopen: async (seed = searchCsv, keep = true) => (c = await newScope(c, searchUrl, seed, keep)),
   });
+}
 
-  const rowTools={act,choose,until,sendFixture,site:comboSites[0]};
+async function verifyRows(kit) {
+  const { context, newScope, rowTools, panelTools } = kit;
+  let c;
   const entry=comboSites[0]+'/entry';
   c=await newScope(c,entry,'name,kind\nROW-1,N\nROW-2,S\nROW-3,OUTSIDE\nROW-4,N\nROW-5,S\n');
   await verifyCombinedRows({...rowTools,page:c});
@@ -484,7 +503,6 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   c=await newScope(c,comboSites[0]+'/entry-done','name,kind\nTAB-1,N\n');
   await verifyCombinedNewTab({...rowTools,page:c,context});
   c=await newScope(c,comboSites[0]+'/fictional-demo','依頼番号\n'+Array.from({length:25},(_,i)=>'STAY-'+(i+1)+'\n').join(''));
-  const panelTools={...rowTools,view,panelUrl:()=>panelUrl};
   await verifyCombinedManyRows({...panelTools,page:c});
   c=await newScope(c,comboSites[0]+'/fictional-demo','依頼番号\nM-1\nM-2\nOLD-3\nNG-4\nM-5\nM-6\n');
   await verifyCombinedMark({...panelTools,page:c});
@@ -492,6 +510,12 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
     c=await newScope(c,comboSites[0]+'/slow-entry','name,kind\nSLOW-1,N\nSLOW-2,S\nSLOW-3,N\n');
     await verifyCombinedMarkMoves({...rowTools,page:c,how});
   }
+}
+
+async function verifyScreens(kit) {
+  const { context, grantedOrigin, shots, newScope, rowTools, panelTools } = kit;
+  let c;
+  const entry=comboSites[0]+'/entry';
   c=await newScope(c,entry,'name,kind\nLOOK-1,N\nLOOK-2,S\n,N\nLOOK-4,OUTSIDE\n');
   const pictures={...panelTools,context,origin:grantedOrigin,shots};
   await verifyCombinedLook({...pictures,page:c});
@@ -514,7 +538,13 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   await verifyCombinedBlankCells({...rowTools,page:c});
   c=await newScope(c,entry,'kind\nN\n'+'OUTSIDE\n'.repeat(1997)+'S\n');
   await verifyCombinedLongTable({...panelTools,page:c});
+}
 
+async function verifyStops(kit) {
+  const { context, until, sendFixture, view, act, overlay, newScope, waitStatus, choose, values, effects, runRow } = kit;
+  // Another tab with a panel of its own, to be in front while a paused run goes on.
+  const b = await newScope(null, comboSites[1] + '/practice', null);
+  let c;
   let generic;
   async function freshCsv(text) {
     generic=await newScope(generic,comboSites[0]+'/without-receipt',text);
@@ -523,21 +553,21 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   const badCsv='品名,メモ,地区\nSAMPLE-001,,N\nSAMPLE-002,,OUTSIDE_OPTIONS\n';
   const startChecks=async()=>{ await act('click','webRowNext'); };
   await freshCsv(badCsv);
-  await prepareCombinedInvalidCell({viewer:view,panelUrl,page:generic,until,startChecks});
-  await verifyCombinedStaleCellReturn({viewer:view,panelUrl,until,readEffects:()=>effects(generic),
+  await prepareCombinedInvalidCell({viewer:view,panelUrl:kit.panelUrl,page:generic,until,startChecks});
+  await verifyCombinedStaleCellReturn({viewer:view,panelUrl:kit.panelUrl,until,readEffects:()=>effects(generic),
     replaceTable:async()=>{
       await act('csv','品名,メモ,地区\nREPLACEMENT,,N\nSAMPLE-002,,S\n');
       // The same headers: the table is replaced without a question.
       await until(()=>view.evaluate(panelUrl=>{
         const side=chrome.extension.getViews().find(w=>w!==window&&w.location.href===panelUrl);
         return Boolean(side?.document.getElementById('grid')?.textContent.includes('REPLACEMENT'));
-      },panelUrl), 'replacement CSV generation did not appear');
+      },kit.panelUrl), 'replacement CSV generation did not appear');
     },
     reopenSetup:()=>act('back') });
 
   await freshCsv(badCsv);
-  await prepareCombinedInvalidCell({viewer:view,panelUrl,page:generic,until,startChecks});
-  await verifyCombinedWorkflowCellReturn({viewer:view,panelUrl,until,rowNumber:2,columnNumber:3,
+  await prepareCombinedInvalidCell({viewer:view,panelUrl:kit.panelUrl,page:generic,until,startChecks});
+  await verifyCombinedWorkflowCellReturn({viewer:view,panelUrl:kit.panelUrl,until,rowNumber:2,columnNumber:3,
     readEffects:()=>effects(generic)});
   await act('back');
   assert.equal((await act()).count,1,'correcting a cell must keep the chosen target');
@@ -549,7 +579,7 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   await beside.goto(comboSites[0]+'/beside');
   for (const place of ['tab','window']) {
     await freshCsv('品名,メモ,地区\nSAMPLE-001,架空,N\n');
-    await verifyCombinedStay({...tools,panelUrl,page:generic,beside,place});
+    await verifyCombinedStay({...tools,panelUrl:kit.panelUrl,page:generic,beside,place});
   }
   await beside.close();
 
@@ -854,5 +884,5 @@ export async function verifyComboWeb({ context, ungrantedViewer, grantedOrigin, 
   assert.deepEqual(afterTimeout(), ['TIMEOUT-1', 'TIMEOUT-2']);
   assert.match((await act()).result, /要確認1/);
   console.log('COMBO_WEB_HALT_TIMEOUT_PASS: row 1 kept for review; row 2 preflight on a new port; each row received once');
-  await Promise.all([generic.close(), c.close(), b.close(), a.close(), view.close()]);
+  await Promise.all([generic.close(), c.close(), b.close()]);
 }

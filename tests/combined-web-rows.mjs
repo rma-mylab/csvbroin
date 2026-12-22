@@ -178,7 +178,9 @@ export async function verifyCombinedMark(scope) {
   const before = sendFixture.accepted().length, cases = () => sendFixture.accepted().slice(before);
   await choose(page, { index: 0, kind: 'fill', column: 'A' }, '#case', 1);
   await choose(page, { index: 1, kind: 'click' }, '#submit', 2);
-  await act('configure', { webMark: '受付' });
+  // Two rows below end only when the wait for the text runs out; 5 seconds instead of the initial 30 give
+  // the same outcome. A row with the text shows it at once. The checks that follow use the initial value.
+  await act('configure', { webMark: '受付', webMarkSeconds: '5' });
   assert.match(await run('最後まで実行'), /成功の目印：「受付」/);
   await says('3行目の手順2で止まりました：目印の文字は前から出ていたため'); // The site answered, but left the old words.
   assert.deepEqual(cases(), ['M-1', 'M-2', 'OLD-3']);
