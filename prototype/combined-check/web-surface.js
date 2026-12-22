@@ -923,6 +923,17 @@
       } finally { watch.abort(); }
       return done();
     }
+    if ((type === 'text' || type === 'search') && document.activeElement !== el) {
+      // A page can initialize its editing state on focus before accepting input.
+      const href = location.href;
+      el.focus({ preventScroll: true });
+      // Focus and blur handlers can change the page or replace the target.
+      const focused = resolve(target);
+      if (leaving || location.href !== href || focused.why || focused.el !== el || !intact(s)) {
+        watch.abort();
+        return answer(s, m, 'reverted');
+      }
+    }
     const entry = { target, el, value: goalOf(found, type, aimed), before: stateOf(found, type) };
     s.written.set(target.mark, entry);
     if (isPressed(type)) {
