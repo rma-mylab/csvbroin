@@ -228,6 +228,86 @@ export async function verifyCombinedUnansweredStop(scope) {
   console.log('COMBO_WEB_STALE_RESUME_PASS: nothing noted at an unanswered stop comes back after a new choice; each row is sent once');
 }
 
+// Several buttons of the same words, and the id of a chosen one is another by now: what is left over is never
+// pressed in its place. Nor is the other button of a screen that is slow to move on (#97).
+export async function verifyCombinedSameButtons(scope) {
+  const { choose, act, until, open } = scope;
+  let page;
+  const pressed = () => page.evaluate(() => window.pressed);
+  const status = async () => (await act())?.status ?? '';
+  const says = text => until(async () => (await status()).includes(text), 'the panel did not say: ' + text, 40000)
+    .catch(async error => { throw Error(error.message + ' / ' + await status()); });
+  const click = (index, selector) => choose(page, { index, kind: 'click' }, selector, index + 1);
+  const rename = () => page.evaluate(() => { document.querySelector('.x').id = 'i2'; });
+  const run = async () => {
+    await page.waitForTimeout(700); // The last choice or the opening is taken in.
+    await act('workflow', '実行');
+  };
+  // The check stops at the first step: nothing can be started, and nothing is pressed.
+  const refused = async how => {
+    await run();
+    await says('実行前の確認で不備が見つかりました');
+    assert.match((await act()).problem, /手順1：対象が複数あり、1つに決められません。/, how);
+    assert.equal((await act()).start, false, how);
+    await page.waitForTimeout(1000);
+    assert.deepEqual(await pressed(), [], how);
+  };
+
+  // One button, chosen for a step before and after its id changed.
+  page = await open('/twins');
+  await click(0, '.x');
+  await rename();
+  await click(1, '.x');
+  await refused('chosen');
+  page = await open('/twins', true);
+  await says('保存した手順「手順1」を開きました');
+  await rename();
+  await refused('saved');
+  const file = (await savedAct(scope, 'export')).text;
+  page = await open('/twins');
+  await rename();
+  await savedAct(scope, 'import', file);
+  await until(async () => (await savedAct(scope, 'state')).note.includes('1件の手順を読み込みました。'), 'the file was not read');
+  await savedAct(scope, 'press', 'この手順に切り替える');
+  await says('保存した手順「手順1」を開きました');
+  await refused('file');
+
+  // Two buttons, one step each, then the first one gets another id.
+  page = await open('/twins');
+  await click(0, '.x');
+  await click(1, '.y');
+  await rename();
+  await refused('one step each');
+
+  // The id of the chosen button and the buttons beside it both change.
+  page = await open('/twins');
+  await click(0, '.x');
+  await rename();
+  await page.evaluate(() => document.querySelector('.x').insertAdjacentHTML('afterend', '<button>消去</button>'));
+  await click(1, '.x');
+  await refused('another button beside it');
+  console.log('COMBO_WEB_SAME_BUTTONS_PASS: chosen, saved or from a file, the other button of the same words is not pressed');
+
+  // The next screen is slow: its step waits for it, and no button of this screen is pressed a second time.
+  for (const [screen, name] of [['pair', 'top'], ['one', 'entry']]) {
+    page = await open('/slow-confirm');
+    const show = which => page.evaluate(which => window.show(which), which);
+    await show(screen);
+    await click(0, '.' + name);
+    await show('confirm');
+    await click(1, '.confirm');
+    await show(screen);
+    assert.deepEqual(await pressed(), [], 'choosing presses nothing');
+    await run();
+    await until(async () => (await act()).start, 'the two clicks did not pass the check: ' + screen);
+    await act('click', 'webStart');
+    await says('クリックまで実行しました');
+    await page.waitForTimeout(2500);
+    assert.deepEqual(await pressed(), [name, 'confirm'], screen);
+  }
+  console.log('COMBO_WEB_SLOW_CONFIRM_PASS: a slow confirm screen is waited for; each screen is sent once');
+}
+
 // A link that opens another tab: the click counts as done, and only the first tab is used.
 export async function verifyCombinedNewTab(scope) {
   const { page, choose, context } = scope, { says, names, run } = tools(scope), before = context.pages();
@@ -935,9 +1015,9 @@ export async function verifyCombinedRepeatedClicks(scope) {
     return { title: $('about').querySelector('summary').textContent, shown: $('aboutVersion').getClientRects().length > 0,
       version: $('aboutVersion').textContent, manifest: side.chrome.runtime.getManifest().version };
   }, panelUrl());
-  assert.deepEqual(about, { title: 'このアプリについて', shown: true, version: '0.9.1', manifest: '0.9.1' });
+  assert.deepEqual(about, { title: 'このアプリについて', shown: true, version: '0.9.2', manifest: '0.9.2' });
   await look(scope, '13-about-version');
-  console.log('COMBO_WEB_VERSION_PASS: このアプリについて shows 0.9.1 in the ordinary Web panel');
+  console.log('COMBO_WEB_VERSION_PASS: このアプリについて shows 0.9.2 in the ordinary Web panel');
 }
 
 export async function verifyCombinedSaved(scope) {

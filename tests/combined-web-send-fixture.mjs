@@ -4,7 +4,7 @@ import { searchForm } from './combined-web-search.mjs';
 // All requests are fulfilled from memory or blocked. Never put this file in an extension ZIP.
 export const sendSites = ['http://combo-a.csvbroin.invalid', 'https://combo-b.csvbroin.invalid'];
 export const sendPaths = ['/fictional-demo', '/mock-accept', '/fictional-send', '/mock-send', '/wizard-1', '/wizard-2', '/wizard-done', '/wizard-away',
-  '/entry', '/entry-done', '/entry-menu', '/slow-entry', '/slow-done', '/depend', '/depend-lost', '/edit', '/fields', '/old', '/shift', '/completion-dialog', '/search-form', '/repeat', '/confirm'];
+  '/entry', '/entry-done', '/entry-menu', '/slow-entry', '/slow-done', '/depend', '/depend-lost', '/edit', '/fields', '/old', '/shift', '/completion-dialog', '/search-form', '/repeat', '/confirm', '/twins', '/slow-confirm'];
 const head = '<!doctype html><html lang="ja"><meta charset="utf-8"><link rel="icon" href="data:,"><title>架空受付</title>';
 // The page handles the send itself and stays. It writes its words again without taking the
 // former ones away; they stay as they are for 202, and go for an error.
@@ -86,6 +86,22 @@ const wizard = {
     screen.innerHTML = '<p>確認</p><button id="look" type="button">内容を確認</button><button id="send' + ++built + '" class="send" type="button">登録</button>';
     screen.querySelector('.send').onclick = () => { sent.push(value); setTimeout(entry, 2000); }; };
   entry();
+</script>`,
+  // Two buttons of the same words, each in a form of its own (#97). window.pressed keeps which was pressed.
+  '/twins': `<form><button class="x" id="i1">追加</button></form><form><button class="y" id="other">追加</button></form><script>
+  window.pressed = [];
+  addEventListener('submit', ev => { ev.preventDefault(); pressed.push(ev.submitter.className); });
+</script>`,
+  // A screen with two send buttons of the same words, or with one, and the confirm screen that
+  // comes a moment after a press, on the same page.
+  '/slow-confirm': `<form id="screen"></form><script>
+  window.pressed = [];
+  const send = (name, id) => '<button class="' + name + '" id="' + id + '">登録</button>';
+  const screens = { pair: send('top', 'nt') + '<p>内容</p>' + send('bottom', 'nb'), one: send('entry', 'reg1'), confirm: send('confirm', 'n2') };
+  window.show = name => { document.getElementById('screen').innerHTML = screens[name]; };
+  addEventListener('submit', ev => { ev.preventDefault(); pressed.push(ev.submitter.className);
+    if (ev.submitter.className !== 'confirm') setTimeout(show, 1500, 'confirm'); });
+  show('pair');
 </script>`,
   // One button that several steps press (#92), right under a field: its mark lies over that field.
   '/repeat': `<style>form{width:320px;margin-top:40px} input,#add{display:block;width:100%;box-sizing:border-box}</style>

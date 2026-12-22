@@ -7,7 +7,7 @@ import { verifyCombinedNewTab, verifyCombinedRows, verifyCombinedReopen, verifyC
   verifyCombinedSelfReload, verifyCombinedLook, verifyCombinedLongTable, verifyCombinedBlankCells,
   verifyCombinedFields, fieldsCsv, keepCombinedShots,
   verifyCombinedOldForm, oldCsv, verifyCombinedShiftingIds, shiftCsv, verifyCombinedSaved, verifyCombinedSharedColumns,
-  verifyCombinedRepeatedClicks, verifyCombinedSameWords,
+  verifyCombinedRepeatedClicks, verifyCombinedSameWords, verifyCombinedSameButtons,
   verifyCombinedForgottenWayBack, verifyCombinedUnansweredStop } from './combined-web-rows.mjs';
 import assert from 'node:assert/strict';
 import { verifyCombinedWorkflowUi, verifyCombinedReselection, verifyCombinedEscape, verifyCombinedStay, verifyCombinedLongForm, prepareCombinedInvalidCell, verifyCombinedStaleCellReturn,
@@ -503,6 +503,7 @@ async function verifyRows(kit) {
   await verifyCombinedReopen({...rowTools,page:c});
   c=await newScope(c,comboSites[0]+'/confirm','品名\nSAME-1\nSAME-2\nSAME-3\n');
   await verifyCombinedSameWords({...rowTools,page:c});
+  await verifyCombinedSameButtons({...panelTools,open:async(path,keep)=>(c=await newScope(c,comboSites[0]+path,null,keep))});
   c=await newScope(c,comboSites[0]+'/confirm','品名\nKEPT-1\nKEPT-2\n');
   await verifyCombinedForgottenWayBack({...rowTools,page:c,reopen:async()=>(c=await newScope(c,comboSites[0]+'/confirm',null,true))});
   c=await newScope(c,comboSites[0]+'/confirm','品名\nLOST-1\nLOST-2\nLOST-3\nLOST-4\n');
