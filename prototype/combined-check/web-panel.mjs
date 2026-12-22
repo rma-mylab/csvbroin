@@ -504,11 +504,13 @@ function written(field, text, worded) {
   const value=fitValue(field,text);
   return value===null || value===text ? { value:text, note:'' } : { value, note:'（「'+text+'」を欄の形に直します）' };
 }
-// The first earlier click step that looks for its element by the same clues, or 0.
+// The first earlier click step that looks for the same element, or 0. What the buttons around it
+// say is left out: the page may show other ones by the time it is chosen again.
 function sameClickStep(s, step) {
   const clueAt=i => {
     const op=s.plan[i], entry=op.kind==='click' ? s.entries.find(x=>x.target===op.target) : null;
-    return entry && own.clues.has(entry.id) ? JSON.stringify(own.clues.get(entry.id)) : null;
+    const clue=entry && own.clues.get(entry.id);
+    return clue ? JSON.stringify([clue.type,clue.id,clue.name,clue.label,clue.dialog]) : null;
   };
   const clue=clueAt(step-1);
   return clue===null ? 0 : s.plan.findIndex((_,i)=>i<step-1 && clueAt(i)===clue)+1;
@@ -1045,8 +1047,10 @@ function startPick(s, pickRole, id, target, repick, mark) {
   Object.assign(s,{stage:'selecting',target,pickRole,pickingId:id,repick,mark});
   state();
   // The page releases every mapping that is no longer used here.
-  // Several click steps may have one element (#92), the way back to the first page may not.
-  post(s,{action:'select',target,role:pickRole,repick,mark,keep:keepSet(s),...(id===returnId ? {alone:true} : {})});
+  // Several click steps may have one element (#92), but never the one of the way back to the
+  // first page, whichever of the two is chosen first.
+  const back=id===returnId ? null : returnEntry(s);
+  post(s,{action:'select',target,role:pickRole,repick,mark,keep:keepSet(s),...(id===returnId ? {alone:true} : back ? {back:back.mark} : {})});
 }
 async function pick(pickRole,id,columnId) {
   // Only for a step in the list.

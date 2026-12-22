@@ -419,10 +419,12 @@
         quiet();
         hold();
         // The same number is the target being replaced. A scroll may share its element, and so
-        // may several click steps (#92), but not the button that leads back to the first page
-        // (alone). One of another page that is only called the same is not this one.
-        const taken = chosen?.el && (m.role === 'input' || m.alone) && s.targets.some(other => {
-          if (other.mark === m.mark || other.role === 'scroll') return false;
+        // may several click steps (#92), but not with the button that leads back to the first
+        // page, whichever is chosen first (alone: it is being chosen; back: its number). One of
+        // another page that is only called the same is not this one.
+        const apart = other => m.role === 'input' || m.alone || other.mark === m.back;
+        const taken = chosen?.el && s.targets.some(other => {
+          if (other.mark === m.mark || other.role === 'scroll' || !apart(other)) return false;
           const { el, moved } = resolve(other, view);
           return el === chosen.el && !moved;
         });

@@ -823,6 +823,7 @@ test('a way back is asked for only when the first target is missing after a row;
   ui.reject();
   assert.match($('webReturnText').textContent, /^この要素は使えません。Webページの中の/);
   assert.equal(ui.page.sent.at(-1).alone, true, 'the way back may not be a button of a step');
+  assert.equal(ui.page.sent.at(-1).back, undefined);
   assert.deepEqual(told(), [false, true, true, false, 'true'], 'another one can be clicked at once');
   $('webReturnCancel').onclick();
   assert.equal(ui.page.pending, null);
@@ -2146,7 +2147,8 @@ test('steps that lost their page can look for it again', async () => {
 test('click steps on one element keep their order and number: in the check, saved, reopened and through a file', async () => {
   const ui = await open(), add = () => ({ shape: 'button', name: '追加', clue: clueFor('click', 'add') });
   ui.add('click'); ui.choose('add', undefined, add());
-  ui.add('click'); ui.choose('add', undefined, add());
+  // The buttons around it are others by now: still the same one.
+  ui.add('click'); ui.choose('add', undefined, { ...add(), clue: { ...clueFor('click', 'add'), buttons: 7 } });
   ui.add('fill', 0); ui.choose('a', 'text', { clue: clueFor('input', 'a') });
   ui.add('click'); ui.choose('add', undefined, add());
   ui.add('click'); ui.choose('other', undefined, { shape: 'button', name: '追加', clue: clueFor('click', 'other') });
@@ -2158,6 +2160,7 @@ test('click steps on one element keep their order and number: in the check, save
     'クリック｜印4：ボタン「追加」（手順1と同じ対象）', 'クリック｜印5：ボタン「追加」']);
   const [{ plan }] = kept(ui.storage);
   assert.deepEqual(plan.steps.map(x => x.target.id), ['add', 'add', 'a', 'add', 'other']);
+  assert.deepEqual(plan.steps.map(x => x.target.buttons), [undefined, 7, undefined, undefined, undefined]);
   assert.deepEqual(acceptPlansFile(JSON.parse(JSON.stringify(plansFile([plan])))).plans, [plan]);
   const again = await open(undefined, { storage: memoryOf(ui.storage), url: site + '/entry' });
   again.reply({ kind: 'place', at: 'page', missing: [] });

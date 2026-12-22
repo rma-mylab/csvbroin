@@ -807,6 +807,19 @@ test('several click steps may choose one element and each clicks it in turn; two
   gesture();
   document.elementFromPoint = elementFromPoint;
   assert.equal(port.last().kind, 'rejected', 'the way back is not a button of a step');
+  // The other order: the way back is chosen first, then a step.
+  const home = new Button('戻る', { id: 'home' });
+  onPage = [add, name, home];
+  assert.equal(port.choose(9, 'click', home).kind, 'mapped');
+  for (const [element, kind] of [[home, 'rejected'], [add, 'mapped']]) {
+    document.elementFromPoint = () => element;
+    port.say({ action: 'select', id: ++port.id, role: 'click', mark: 7, back: 9 });
+    gesture();
+    document.elementFromPoint = elementFromPoint;
+    assert.equal(port.last().kind, kind);
+  }
+  port.say({ action: 'targets', targets: [1, 2, 3, 4].map(mark => port.targets.get(mark)) });
+  onPage = [add, name];
   assert.deepEqual(boxes().map(box => [box.dataset.mark, box.firstChild.textContent]), [['1,3,4', '印1・3・4'], ['2', '印2']]);
   assert.deepEqual(await port.run([1, 3, 2, 4], ['A']), { kind: 'filled', changed: 0 });
   assert.deepEqual([order, add.clicks], [['click', 'click', 'input', 'click'], 3]);

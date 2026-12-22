@@ -499,6 +499,9 @@ test('steps that click one element are each sent once and in order; one without 
     await kit.panel.say({ action: 'select', target: '3', role: 'click', repick: false, keep: { inputs: [], actions: ['1', '2'] }, mark: 3, alone: true });
     assert.equal(kit.page().sent.at(-1).alone, true, 'the way back is told apart for the page');
     await kit.answer({ kind: 'rejected' });
+    await kit.panel.say({ action: 'select', target: '3', role: 'click', repick: false, keep: { inputs: [], actions: ['1', '2'] }, mark: 3, back: 2 });
+    assert.equal(kit.page().sent.at(-1).back, 2, 'and so is its number, while a step is chosen');
+    await kit.answer({ kind: 'rejected' });
     await kit.panel.say({ action: 'workflow', steps: [{ kind: 'click', target: '1' }, { kind: 'click', target: '2' }], rows: [[]] });
     await kit.answer({ kind: 'checked' });
     await kit.panel.say(start);
