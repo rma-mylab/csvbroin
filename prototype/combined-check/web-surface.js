@@ -516,7 +516,7 @@
   // Punctuation and spacing in identifiers and search terms can be significant.
   function focusValueOf(type, value) {
     if (type !== 'text') return value;
-    const digits = value.replace(/[０-９]/g, digit => digit.normalize('NFKC'));
+    const digits = value.replace(/[０-９，．／－]/g, character => character.normalize('NFKC'));
     if (/^-?(?:\d+|[1-9]\d{0,2}(?:,\d{3})+)(?:\.\d+)?$/.test(digits)) return digits.replaceAll(',', '');
     if (/^\d{4}(?:[-/.]\d{1,2}[-/.]\d{1,2}|年\d{1,2}月\d{1,2}日)$/.test(digits)) return fitValue('date', digits) ?? value;
     if (/^0\d{1,4}-\d{1,4}-\d{4}$/.test(digits)) {
@@ -525,10 +525,11 @@
     }
     return value;
   }
-  function sameFocusValue(type, expected, shown) {
+  const decimalInput = el => ['decimal', 'numeric'].includes(el.inputMode);
+  function sameFocusValue(type, expected, shown, numericMode) {
     // A site can add grouping to an ungrouped number. A comma already present
     // in the transferred text can be part of a literal search term.
-    return (!expected.includes(',') || shown.includes(',')) &&
+    return (numericMode || !/[,，]/.test(expected) || /[,，]/.test(shown)) &&
       focusValueOf(type, expected) === focusValueOf(type, shown);
   }
   // A written field may be reformatted by the page. It must not be empty, or back to what it
@@ -557,7 +558,8 @@
         // Focus can run page handlers on any previously written field. Keep the
         // comparison until the next click, including changes queued by a handler.
         entry.focusValue ??= current;
-        if (!sameFocusValue(type, entry.focusValue, current)) return false;
+        entry.numericMode ??= decimalInput(found.el);
+        if (!sameFocusValue(type, entry.focusValue, current, entry.numericMode)) return false;
       }
       if (current !== entry.value) s.reshaped.add(mark);
     }
@@ -902,6 +904,7 @@
     if (why) return answer(s, m, 'notyet');
     const textInput = type === 'text' || type === 'search';
     const willFocus = textInput && document.activeElement !== el;
+    const numericMode = textInput && decimalInput(el);
     if (!intact(s, willFocus)) return answer(s, m, 'reverted');
     const lines = m.mark ? markLines(m.mark) : null;
     const mark = lines ? followMark(s, m, lines, false) : null;
@@ -972,7 +975,7 @@
       }
       aimed = afterFocus;
     }
-    const entry = { target, el, value: goalOf(found, type, aimed), before: stateOf(found, type), checkLength: textInput };
+    const entry = { target, el, value: goalOf(found, type, aimed), before: stateOf(found, type), checkLength: textInput, numericMode };
     s.written.set(target.mark, entry);
     if (isPressed(type)) {
       // As the user does it: one press, with every event that belongs to it. Not if it is so already.
@@ -989,7 +992,7 @@
         // Check a synchronous rewrite before letting the page act on change.
         // Keep the same comparison for later handlers and clicks.
         entry.focusValue = entry.value;
-        if (!sameFocusValue(type, entry.focusValue, shown)) {
+        if (!sameFocusValue(type, entry.focusValue, shown, entry.numericMode)) {
           watch.abort();
           return answer(s, m, 'reverted');
         }

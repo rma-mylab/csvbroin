@@ -739,9 +739,12 @@ test('a site that writes back the old formatting of the same value continues; a 
   }
 });
 
-test('date and telephone formatting also works when the text field starts empty', async () => {
-  for (const [data, shown] of [['2026-1-5', '2026/01/05'], ['0312345678', '03-1234-5678']]) {
+test('date, telephone and numeric formatting works when the text field starts empty', async () => {
+  for (const [data, shown, inputMode] of [['2026-1-5', '2026/01/05'], ['0312345678', '03-1234-5678'],
+    ['２０２６／１／５', '2026/01/05'], ['１，２３４．５０', '1234.50', 'decimal'],
+    ['1,234.50', '1234.50', 'decimal'], ['１２３４．５０', '1234.50', 'decimal']]) {
     const field = input('first'), port = fields(field);
+    field.inputMode = inputMode;
     field.effect = event => { if (event === 'input') field.value = shown; };
     assert.deepEqual(await run(port, data), { kind: 'filled', changed: 1 });
     assert.equal(field.value, shown);
