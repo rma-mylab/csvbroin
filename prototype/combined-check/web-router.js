@@ -464,7 +464,8 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
   }
   // Does one step. Returns why the row cannot go on, or null. mark: the text that tells a
   // success, for the last step that operates the page. blank: only waits for the field.
-  async function perform(s, turn, op, value, progress, { mark = null, blank = false, skip = () => false, clickDelay = 0 } = {}) {
+  const checkHomeAgain = Symbol();
+  async function perform(s, turn, op, value, progress, { mark = null, blank = false, skip = () => false, clickDelay = 0, returning = false } = {}) {
     const target = targetOf(s, op), over = () => !live.has(s) || s.turn !== turn;
     for (let tries = 0; tries < 30; tries++) {
       if (!await linked(s, turn)) return null;
@@ -480,6 +481,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
       if (over()) return null;
       if (run.pause && await pauseAtBoundary(s)) {
         if (over()) return null;
+        if (returning) return checkHomeAgain;
         continue;
       }
       if (found.kind === 'moved') continue;
@@ -510,6 +512,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
       // Prepare again after resuming because the target may have changed.
       if (run.pause && await pauseAtBoundary(s)) {
         if (over()) return null;
+        if (returning) return checkHomeAgain;
         continue;
       }
       if (!progress.issue(op.kind !== 'scroll')) return 'unknown';
@@ -602,29 +605,34 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
   async function goHome(s, turn, first, home, stay) {
     const over = () => !live.has(s) || s.turn !== turn;
     const back = home?.how === 'button' ? s.targets.get(keyOf(home.back, 'click')) : null;
-    let at;
-    do {
-      at = await seek(s, turn, { first, back, stay, ...(home?.how === 'open' ? { patience: 1000 } : {}),
+    for (;;) {
+      const at = await seek(s, turn, { first, back, stay, ...(home?.how === 'open' ? { patience: 1000 } : {}),
         ...(s.run.resuming ? { unique: true } : {}) });
       if (over()) return null;
       if (at !== 'first' && home?.how === 'open' && (!s.start || !await linked(s, turn))) return over() ? null : 'lost';
-      // This is still between rows. Discard the old lookup after a pause.
-    } while (s.run.pause && await pauseAtBoundary(s) && !over());
-    if (over() || at === 'first') return null;
-    if (at === 'many') return 'many';
-    if (!home) return 'lost';
-    if (home.how === 'button') {
-      if (at !== 'back') return 'back';
-      const code = await perform(s, turn, { kind: 'click', target: home.back }, undefined, createStepRun(1));
-      if (over()) return null;
-      if (code) return 'back';
-    } else {
-      await chrome.tabs.update(s.tabId, { url: s.start });
-      if (over()) return null;
+      if (s.run.pause) {
+        await pauseAtBoundary(s);
+        if (over()) return null;
+        continue;
+      }
+      if (at === 'first') return null;
+      if (at === 'many') return 'many';
+      if (!home) return 'lost';
+      if (home.how === 'button') {
+        if (at !== 'back') return 'back';
+        const code = await perform(s, turn, { kind: 'click', target: home.back }, undefined, createStepRun(1), { returning: true });
+        if (over()) return null;
+        // The user may have brought back the first target while paused.
+        if (code === checkHomeAgain) continue;
+        if (code) return 'back';
+      } else {
+        await chrome.tabs.update(s.tabId, { url: s.start });
+        if (over()) return null;
+      }
+      const arrived = await seek(s, turn, { first, ...(s.run.resuming ? { unique: true } : {}) });
+      if (arrived === 'many') return 'many';
+      return over() || arrived === 'first' ? null : 'lost';
     }
-    const arrived = await seek(s, turn, { first, ...(s.run.resuming ? { unique: true } : {}) });
-    if (arrived === 'many') return 'many';
-    return over() || arrived === 'first' ? null : 'lost';
   }
   // Tries the way back that the user has just chosen, right on the page after a row.
   async function tryHome(s, { home, first }) {

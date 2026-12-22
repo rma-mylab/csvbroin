@@ -593,6 +593,40 @@ test('when a row result crosses a pause request, the next row waits for resume o
   }
 });
 
+test('a halt at a paused row boundary can continue at the next unsettled row', async () => {
+  for (const pauseInPanel of [true, false]) {
+    for (const remaining of [true, false]) {
+      const ui = await inputAndSend(letters(remaining ? 3 : 2));
+      ui.$('webRowNext').onclick();
+      ui.press('1行だけ試す');
+      ui.reply({ kind: 'checked', overwrite: 0 });
+      ui.$('webStart').onclick();
+      done(ui); // Row 2 has a result before the batch starts.
+      while (ui.table().at > 0) ui.$('webRowPrev').onclick();
+      checkAll(ui);
+      ui.$('webAgain').checked = true;
+      ui.$('webStart').onclick();
+      if (!pauseInPanel) done(ui);
+      ui.$('webPauseRun').onclick();
+      if (pauseInPanel) done(ui);
+      else ui.reply({ kind: 'paused', position: 2 });
+      assert.match(ui.status(), /一時停止中/);
+      ui.$('webCancel').onclick();
+      if (!pauseInPanel) ui.reply({ kind: 'stopped', code: 'cancel', position: 2, step: 0, done: 0, touched: false, unsure: false });
+      if (remaining) {
+        assert.match(ui.status(), /3行目から続けられます/);
+        ui.press('次の行から続ける');
+        assert.equal(ui.page.sent.at(-1).action, 'workflow');
+        ui.reply({ kind: 'checked', overwrite: 0 });
+        assert.match(sheet(ui), /実行する行：1件（3行目から）/);
+      } else {
+        assert.equal(ui.button('次の行から続ける'), undefined);
+        assert.doesNotMatch(ui.status(), /から続けられます/);
+      }
+    }
+  }
+});
+
 test('a missing halt acknowledgement keeps the row for review and resumes through a new port', async t => {
   const ui = await inputAndSend(letters(3), true);
   t.mock.timers.enable({ apis: ['setTimeout'] });

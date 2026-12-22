@@ -124,6 +124,14 @@ const nextAfter = id => {
   const ids=webRowIds(), at=ids.indexOf(id);
   return at<0 ? null : ids.slice(at+1).find(next=>!results.settled(next)) ?? null;
 };
+// After a halt before writing, offer this row or the first unsettled row after it.
+function offerResumeAt(s, id) {
+  const next = results.settled(id) ? nextAfter(id) : id;
+  if (next===null) return '';
+  halted={id:next,mode:s.mode,atNext:true};
+  webShowRow(next);
+  return (webRowIds().indexOf(next)+1)+'行目から続けられます。';
+}
 // Whether there are results that were not saved as a file yet.
 let unsaved=false;
 const noteResult=(id,result)=>{ results.record(id,result); unsaved=true; };
@@ -964,11 +972,12 @@ function stopped(s, { code, step, done, touched, unsure }) {
   const { id, number:row }=s.rows[s.position-1], byUser=code==='cancel';
   if (step===0) { // Before the row: nothing of it was done.
     if (Object.hasOwn(homeProblems,code)) s.homeFailed=true;
-    if (id!==null && byUser && !results.settled(id)) halted={id,mode:s.mode,atNext:true};
+    let next='';
+    if (id!==null && byUser && (s.pauseState==='paused' || !results.settled(id))) next=offerResumeAt(s,id);
     else if (id!==null && id===s.force) halted={id,mode:s.mode}; // Still the row to do again.
     toSettings(s);
     say(row+'行目の前で'+(byUser ? '中止しました。' : '止まりました：'+(homeProblems[code] ?? reasons[code] ?? reasons.unknown)+'。')+
-      'この行には何も入力していません。'+reviewText(s)+'選んだ対象は残っています。'+(byUser || homeProblems[code] ? 'この行から続けられます。' : ''));
+      'この行には何も入力していません。'+reviewText(s)+'選んだ対象は残っています。'+(homeProblems[code] ? 'この行から続けられます。' : next));
     return state();
   }
   const reason=reasonOf(s,{code,step}), review=touched || unsure;
@@ -1138,9 +1147,8 @@ function stop() {
   if (s.stage==='selecting') return cancelPick();
   if (s.stage==='preflight' || s.stage==='ready') return backToSettings(s,'中止しました。何も入力していません。選んだ対象は残っています。');
   if (s.stage==='paused-next') {
-    const { id, number }=s.rows[s.position-1];
-    halted={id,mode:s.mode,atNext:true};
-    return backToSettings(s,'中止しました。'+number+'行目から続けられます。選んだ対象は残っています。');
+    const next=offerResumeAt(s,s.rows[s.position-1].id);
+    return backToSettings(s,'中止しました。'+next+'選んだ対象は残っています。');
   }
   if (s.stage==='next') return backToSettings(s,'中止しました。残りの行は入力していません。選んだ対象は残っています。');
 }

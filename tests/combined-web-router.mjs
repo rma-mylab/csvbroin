@@ -232,6 +232,44 @@ test('rows whose values do not fit are passed on as places only, and no row can 
   assert.equal(kit.panel.sent.at(-1).kind, 'end');
 });
 
+test('resuming before the return click checks the first target again', async () => {
+  for (const at of ['first', 'back', 'many']) {
+    const kit = await inputAndClick();
+    await kit.panel.say({ ...check(undefined, [[[1, 'a']], [[1, 'b']]]), home: { how: 'button', back: '2' } });
+    await kit.answer({ kind: 'checked' });
+    await kit.panel.say({ action: 'fill', position: 1 });
+    await kit.answer({ kind: 'ready' });
+    await kit.answer({ kind: 'done' });
+    await kit.panel.say({ action: 'fill', position: 2 });
+    assert.equal(kit.page.sent.at(-1).action, 'home');
+    await kit.answer({ kind: 'ready', at: 'back' });
+    assert.equal(kit.page.sent.at(-1).target.mark, 2);
+    await kit.panel.say({ action: 'pause' });
+    await kit.answer({ kind: 'ready' });
+    assert.deepEqual(kit.panel.sent.at(-1), { kind: 'paused', position: 2 });
+    await kit.panel.say({ action: 'resume' });
+    const lookup = kit.page.sent.at(-1);
+    assert.equal(lookup.action, 'home');
+    assert.equal(lookup.first.mark, 1);
+    assert.equal(lookup.unique, true);
+    if (at === 'many') {
+      await kit.answer({ kind: 'stuck', why: 'many' });
+      assert.equal(kit.panel.sent.at(-1).code, 'many');
+    } else {
+      await kit.answer({ kind: 'ready', at });
+      if (at === 'back') {
+        assert.equal(kit.page.sent.at(-1).target.mark, 2);
+        await kit.answer({ kind: 'ready' });
+        await kit.answer({ kind: 'done' });
+        assert.equal(kit.page.sent.at(-1).action, 'home');
+        await kit.answer({ kind: 'ready', at: 'first' });
+      }
+      assert.equal(kit.page.sent.at(-1).target.mark, 1);
+    }
+    assert.equal(kit.page.sent.filter(x => x.action === 'act' && x.target.mark === 2).length, at === 'back' ? 1 : 0);
+  }
+});
+
 test('up to 2000 rows are taken, one more is refused', async () => {
   for (const [count, ok] of [[2000, true], [2001, false]]) {
     const kit = await selecting('input', 1);
