@@ -950,7 +950,7 @@
       }
       const focused = resolve(target);
       const afterFocus = !focused.why && focused.el === el ? aim(focused, type, m.value) : null;
-      if (leaving || location.href !== href || !afterFocus || !intact(s)) {
+      if (leaving || location.href !== href || document.activeElement !== el || !afterFocus || !intact(s)) {
         watch.abort();
         return answer(s, m, 'reverted');
       }
@@ -969,6 +969,12 @@
       // The page may have built the field again because of it.
       const now = again(target, el);
       if (now.el && !lost(now, entry)) now.el.dispatchEvent(new Event('change', { bubbles: true }));
+      if (willFocus) {
+        const written = again(target, el);
+        // Retain synchronous input formatting, but also check this field for
+        // replacements by queued handlers before any later click.
+        entry.focusValue = focusValueOf(type, written.el ? stateOf(written, type) : entry.value);
+      }
     }
     await arm();
     // Let queued page effects run before any later field is touched.

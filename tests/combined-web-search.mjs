@@ -87,13 +87,18 @@ export async function verifyCombinedSearch({ page, act, choose, until, reopen })
   }
   console.log('COMBO_WEB_SEARCH_PASS: CSV and restored steps use the same search condition as keyboard input; unresolved targets stop');
 
-  for (const [change, source, memoValue] of [['format', '1234', '1,234'], ['replace', '12-34', '1234'], ['limit', '1234', '1234']]) {
+  for (const [change, source, memoValue] of [['format', '1234', '1,234'], ['replace', '12-34', '1234'],
+    ['limit', '1234', '1234'], ['redirect', '1234', '1234'], ['queued-replacement', '1234', '1234']]) {
     page = await reopen('備考,品名\n' + source + ',' + word + '\n', false);
     await page.evaluate(change => {
       const memo = document.getElementById('memo');
       const query = document.getElementById('query');
       if (change === 'limit') query.addEventListener('focus', () => { setTimeout(() => { query.maxLength = 1; }, 0); });
-      else memo.addEventListener('blur', () => { memo.value = change === 'format' ? '1,234' : '1234'; });
+      if (change === 'redirect') query.addEventListener('focus', () => document.getElementById('find').focus());
+      if (change === 'queued-replacement') query.addEventListener('input', () => { queueMicrotask(() => { query.value = '別の語'; }); });
+      if (change === 'format' || change === 'replace') {
+        memo.addEventListener('blur', () => { memo.value = change === 'format' ? '1,234' : '1234'; });
+      }
     }, change);
     await choose(page, { index: 0, kind: 'fill', column: 'A' }, '#memo', 1);
     await choose(page, { index: 1, kind: 'fill', column: 'B' }, '#query', 2);
@@ -108,8 +113,8 @@ export async function verifyCombinedSearch({ page, act, choose, until, reopen })
     }, 'focus effects row did not report the expected result: ' + change);
     const transfer = checks(page);
     assert.equal(await page.locator('#memo').inputValue(), memoValue);
-    assert.equal(await transfer.query.inputValue(), formatted ? word : '');
+    assert.equal(await transfer.query.inputValue(), formatted ? word : change === 'queued-replacement' ? '別の語' : '');
     assert.deepEqual(await transfer.searches(), formatted ? [word] : []);
   }
-  console.log('COMBO_WEB_SEARCH_FOCUS_PASS: blur formatting continues; changed data and tightened input limits stop before searching');
+  console.log('COMBO_WEB_SEARCH_FOCUS_PASS: blur formatting continues; changed data, focus and input limits stop before searching');
 }
