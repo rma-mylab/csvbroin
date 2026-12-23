@@ -7,7 +7,7 @@ import { verifyCombinedNewTab, verifyCombinedRows, verifyCombinedReopen, verifyC
   verifyCombinedSelfReload, verifyCombinedLook, verifyCombinedLongTable, verifyCombinedBlankCells,
   verifyCombinedFields, fieldsCsv, keepCombinedShots,
   verifyCombinedOldForm, oldCsv, verifyCombinedShiftingIds, shiftCsv, verifyCombinedSaved, verifyCombinedSharedColumns,
-  verifyCombinedRepeatedClicks, verifyCombinedSameWords, verifyCombinedSameButtons, verifyCombinedSameFields,
+  verifyCombinedRepeatedClicks, verifyCombinedSameWords, verifyCombinedSameButtons, verifyCombinedSameFields, verifyCombinedSlowScreens,
   verifyCombinedForgottenWayBack, verifyCombinedUnansweredStop } from './combined-web-rows.mjs';
 import assert from 'node:assert/strict';
 import { verifyCombinedWorkflowUi, verifyCombinedReselection, verifyCombinedEscape, verifyCombinedStay, verifyCombinedLongForm, prepareCombinedInvalidCell, verifyCombinedStaleCellReturn,
@@ -107,6 +107,12 @@ export async function verifyComboWeb({ part, context, ungrantedViewer, grantedOr
       [...root.querySelectorAll('.workflow-step')[value.after-1].querySelectorAll('button')]
         .find(button=>button.textContent==='この後に追加').click();
       root.querySelector('[data-workflow-kind="'+value.kind+'"]').click();
+    } else if (op==='down') {
+      // Moves the step at this place one place down.
+      const button=()=>[...el('webPane').querySelectorAll('.workflow-step')[value].querySelectorAll('button')].find(x=>x.textContent==='↓ 下へ');
+      if (!button()) el('webPane').querySelectorAll('.workflow-step')[value].querySelector('[data-workflow-selected]').click();
+      if (button().disabled) throw Error('the step cannot be moved');
+      button().click();
     } else if (op==='workflow') {
       const row=el('webPane').querySelectorAll('.workflow-step')[panel.csvbroinRow];
       const button=value==='この手順を削除' ? row?.querySelector('[data-workflow-delete]') :
@@ -505,6 +511,7 @@ async function verifyRows(kit) {
   await verifyCombinedSameWords({...rowTools,page:c});
   await verifyCombinedSameButtons({...panelTools,open:async(path,keep)=>(c=await newScope(c,comboSites[0]+path,null,keep))});
   await verifyCombinedSameFields({...panelTools,open:async(path,seed,keep)=>(c=await newScope(c,comboSites[0]+path,seed,keep))});
+  await verifyCombinedSlowScreens({...panelTools,open:async seed=>(c=await newScope(c,comboSites[0]+'/slow-screens',seed))});
   c=await newScope(c,comboSites[0]+'/confirm','品名\nKEPT-1\nKEPT-2\n');
   await verifyCombinedForgottenWayBack({...rowTools,page:c,reopen:async()=>(c=await newScope(c,comboSites[0]+'/confirm',null,true))});
   c=await newScope(c,comboSites[0]+'/confirm','品名\nLOST-1\nLOST-2\nLOST-3\nLOST-4\n');

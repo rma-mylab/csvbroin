@@ -2282,6 +2282,48 @@ test('click steps on one element keep their order and number: in the check, save
   assert.deepEqual(again.prepared(), ['click:saved-add', 'click:saved-add', 'saved-a=SAMPLE-A', 'click:saved-add', 'click:saved-other']);
 });
 
+test('clicks with the same words that cannot be told apart by their screens are pointed out before the start (#108)', async () => {
+  // What is noted for these steps: a click by its words and screen, or another kind of step.
+  const told = async (...steps) => {
+    const ui = await open();
+    for (const [i, step] of steps.entries()) {
+      if (step === 'wait') {
+        ui.add('wait');
+        Object.assign(descendants(ui.rows()[i].item).find(x => x.attrs['aria-label'] === (i + 1) + '：待つ文字'), { value: '完了' }).oninput();
+        continue;
+      }
+      if (step === 'fill') { ui.add('fill', 0); ui.choose('a', 'text', { clue: clueFor('input', 'a') }); continue; }
+      const [label, screen, more] = step;
+      ui.add('click');
+      ui.choose('b' + i, undefined, { shape: 'button', name: '登録', clue: { ...clueFor('click', ''), label, ...(screen ? { screen } : {}), ...more } });
+    }
+    review(ui);
+    return sheet(ui).split('\n').filter(line => line.includes('続けて押します'));
+  };
+  const text = (steps, older) => ['手順' + steps + 'は同じ文字のボタンを続けて押します。' + (older ? '以前に選んだ手順のため、' : '画面の違いを見分けられないため、') +
+    '切り替わりが遅いと前の画面のボタンをもう一度押し、二重に登録することがあります。別の画面のボタンなら、間に「待機」（次の画面だけに出る文字）を足してください。' +
+    (older ? '選び直すと見分けやすくなります。' : '') + '同じ画面で続けて押すだけなら、このままで大丈夫です。'];
+  assert.deepEqual(await told('fill', [5, [1, 2]], [5, [1, 2]]), text('2・3'));
+  assert.deepEqual(await told([5], [5, [1, 2]]), text('1・2', true));
+  assert.deepEqual(await told([5, [1]], [5, [1]], [5, [1]], [6, [1]], [6, [1]]), text('1・2・3、4・5'));
+  for (const steps of [[[5, [1]], [5, [1, 2]]], [[5, [1]], [6, [1]]], [[5], 'wait', [5]], [[5], 'fill', [5]], [[0, [1], { id: 'x' }], [0, [1], { id: 'y' }]], [[5], [5, [1], { dialog: 3 }]]])
+    assert.deepEqual(await told(...steps), [], JSON.stringify(steps));
+});
+
+test('a stop on the former screen says so, and what to do (#108)', async () => {
+  const click = '前の画面のまま変わらないため、押していません。ページを確かめてください。同じ画面で2回押す手順なら、同じ状態の画面で選び直してください。';
+  const input = '前の画面のまま変わらないため、入力していません。ページを確かめてください。画面が変わっているのに止まるときは、その画面の欄を選び直してください。';
+  for (const [code, reason] of [['former-click', click], ['former-input', input]]) for (const step of [2, 0]) {
+    const ui = await inputAndSend(letters(2)), stop = { kind: 'stopped', code, position: 1, step, done: Math.max(0, step - 1), touched: step > 0, unsure: false };
+    review(ui);
+    ui.$('webStart').onclick();
+    ui.reply({ kind: 'progress', step: 2, waiting: code });
+    assert.match(ui.status(), /画面が変わるのを待っています。$/);
+    ui.reply(stop);
+    assert(ui.status().includes(step ? '手順2で止まりました：' + reason : '1行目の前で止まりました：' + reason + 'この行には何も入力していません。'), ui.status());
+  }
+});
+
 test('a file brings the same steps back; a bad one changes nothing', async () => {
   const ui = await build(), files = [];
   ui.reply({ kind: 'end', code: 'context' });

@@ -5,7 +5,7 @@ import { searchForm } from './combined-web-search.mjs';
 export const sendSites = ['http://combo-a.csvbroin.invalid', 'https://combo-b.csvbroin.invalid'];
 export const sendPaths = ['/fictional-demo', '/mock-accept', '/fictional-send', '/mock-send', '/wizard-1', '/wizard-2', '/wizard-done', '/wizard-away',
   '/entry', '/entry-done', '/entry-menu', '/slow-entry', '/slow-done', '/depend', '/depend-lost', '/edit', '/fields', '/old', '/shift', '/completion-dialog', '/search-form', '/repeat', '/confirm', '/twins', '/slow-confirm',
-  '/twin-names', '/twin-headings', '/twin-radios', '/slow-fields'];
+  '/twin-names', '/twin-headings', '/twin-radios', '/slow-fields', '/slow-screens'];
 const head = '<!doctype html><html lang="ja"><meta charset="utf-8"><link rel="icon" href="data:,"><title>架空受付</title>';
 // The page handles the send itself and stays. It writes its words again without taking the
 // former ones away; they stay as they are for 202, and go for an error.
@@ -121,6 +121,28 @@ const wizard = {
   window.show = name => { document.getElementById('screen').innerHTML = screens[name];
     if (name === 'first') document.getElementById('next').onclick = () => setTimeout(() => { left = held(); show('second'); }, 1500); };
   show('first');
+</script>`,
+  // An entry screen and a next one, 1.5 seconds after a press, with nothing but the words of their buttons in
+  // common (#108). sessionStorage.kind: which ones; "post" sends the form, and the entry screen comes again. What the
+  // extension pressed and wrote is kept in order, as screen.class.
+  '/slow-screens': `<div id="screen"></div><script>
+  const { kind = 'submit' } = sessionStorage;
+  const button = (cls, words = '登録', more = '') => '<button class="' + cls + '" type="' + (['submit', 'post'].includes(kind) ? 'submit' : 'button') + '"' + more + '>' + words + '</button>';
+  const item = (cls, id) => '<label>品名<input class="' + cls + '" name="n"' + id + '></label>';
+  const memo = '<label>備考<input class="m" name="memo"></label>', next = cls => button(cls, '次へ', ' id="nx"');
+  const screens = kind === 'fields' ? { e: item('a', '') + next('t'), k: item('c', ' id="p2"') + next('u') } :
+    kind === 'plus' ? { e: memo + button('u', '＋') } : { e: memo + button('t'), k: '<h2>確認</h2>内容の確認 ' + button('c') };
+  let now;
+  const log = text => { sessionStorage.log = (sessionStorage.log ?? '') + ' ' + now + '.' + text; };
+  window.show = name => { now = name; document.getElementById('screen').innerHTML = '<form method="post" action="/slow-screens">' + screens[name] + '</form>'; };
+  addEventListener('submit', ev => { if (kind !== 'post') ev.preventDefault(); });
+  addEventListener('input', ev => log(ev.target.className + '=' + ev.target.value));
+  addEventListener('click', ev => { const { className } = ev.target;
+    if (ev.isTrusted || ev.target.tagName !== 'BUTTON') return;
+    log(className);
+    if (className === 't' && kind !== 'post') setTimeout(show, 1500, 'k');
+    if (className === 'c') setTimeout(show, 700, 'e'); });
+  show('e');
 </script>`,
   // One button that several steps press (#92), right under a field: its mark lies over that field.
   '/repeat': `<style>form{width:320px;margin-top:40px} input,#add{display:block;width:100%;box-sizing:border-box}</style>

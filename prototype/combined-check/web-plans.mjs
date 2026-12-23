@@ -10,13 +10,15 @@ const planVersion = 1;
 // Older versions would drop the dialog scope and could click a button outside it.
 const dialogPlanVersion = 2;
 const planSteps = 20;
+// The most numbers that tell the screen of a step. The page script (web-surface.js) keeps as many.
+const planScreen = 256;
 const planRoles = { fill: 'input', click: 'click', scroll: 'scroll' };
 
 // The make of the clues (DESIGN.md). form only for radio buttons; heading only for other
-// fields; place only where there is no heading.
+// fields; place only where there is no heading; screen only for steps that were chosen since 0.9.5.
 export function clueValid(c, role) {
   const field = role === 'input', radio = field && c?.type === 'radio', whole = n => Number.isSafeInteger(n) && n >= 0;
-  const { heading, place } = c ?? {};
+  const { heading, place, screen } = c ?? {};
   return c?.role === role && typeof c.type === 'string' &&
     (field ? isFieldType(c.type) : role === 'click' ? /^(A|(BUTTON|INPUT):(button|submit))$/.test(c.type) : c.type !== '' && c.type.length <= 40) &&
     ['id', 'name'].every(key => typeof c[key] === 'string' && c[key].length <= 5000) && whole(c.label) &&
@@ -25,14 +27,16 @@ export function clueValid(c, role) {
     (heading === undefined || (field && !radio && whole(heading))) &&
     (c.buttons === undefined || whole(c.buttons)) &&
     (c.dialog === undefined || (role === 'click' && whole(c.dialog) && c.dialog > 0 && (c.id || c.label) && c.buttons === undefined)) &&
-    (place === undefined || (heading === 0 && [place?.at, place?.of, place?.page].every(whole) && place.at >= 1 && place.at <= place.of));
+    (place === undefined || (heading === 0 && [place?.at, place?.of, place?.page].every(whole) && place.at >= 1 && place.at <= place.of)) &&
+    (screen === undefined || (role !== 'scroll' && Array.isArray(screen) && screen.length <= planScreen &&
+      screen.every((n, i) => whole(n) && (i === 0 || n > screen[i - 1]))));
 }
 // Only what is known of the clues is kept.
-export function clueOf({ role, type, id, name, label, form, heading, buttons, place, dialog }) {
+export function clueOf({ role, type, id, name, label, form, heading, buttons, place, dialog, screen }) {
   return { role, type, id, name, label, ...(form === undefined ? {} : { form }),
     ...(heading === undefined ? {} : { heading }), ...(buttons === undefined ? {} : { buttons }),
     ...(place === undefined ? {} : { place: { at: place.at, of: place.of, page: place.page } }),
-    ...(dialog === undefined ? {} : { dialog }) };
+    ...(dialog === undefined ? {} : { dialog }), ...(screen === undefined ? {} : { screen: [...screen] }) };
 }
 // The address of the first page, without "?" and what follows. Null if it is not one of this site.
 export function pageAddress(origin, path) {
@@ -106,10 +110,13 @@ export function acceptPlansFile(raw) {
   const found = raw.plans.map(acceptPlan), bad = found.find(({ plan }) => !plan);
   return bad ?? { plans: found.map(({ plan }) => plan) };
 }
-// Whether two are the same steps. A number that freePlanName gave to the name makes no difference.
+// Whether two are the same steps. A number that freePlanName gave to the name makes no difference,
+// nor does a screen that only one of them has: it was chosen by an older version (#108).
 export function samePlan(a, b) {
-  const text = plan => JSON.stringify({ ...plan, name: plan.name.replace(/（\d+）$/, '') });
-  return text(a) === text(b);
+  const text = plan => JSON.stringify({ ...plan, name: plan.name.replace(/（\d+）$/, '') }, (key, value) => key === 'screen' ? undefined : value);
+  const screens = plan => [...plan.steps, plan.home].map(x => x?.target?.screen?.join());
+  const theirs = screens(b);
+  return text(a) === text(b) && screens(a).every((x, i) => x === undefined || theirs[i] === undefined || x === theirs[i]);
 }
 // Which column of a table each saved step takes: by the name of its header, or else by its
 // number. names: the headers, or null. taken: places that are not free. Returns { at, sure }
