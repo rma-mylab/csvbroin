@@ -121,7 +121,14 @@ export async function verifyCombinedTutorial({ context, viewer, origin, csv, unt
       assert(now.seen, 'what to press is not on screen: ' + key);
       assert.deepEqual(await pointed(other), [], 'the other practice tab is not pointed at');
       if (now.title.includes('おわり')) break;
-      if (now.marked[0] === '結果をCSVで保存') assert.equal(now.height, low, 'the button to save was looked for on a low panel');
+      if (now.marked[0] === '結果をCSVで保存') {
+        assert.equal(now.height, low, 'the button to save was looked for on a low panel');
+        // Fetched again, the guide scrolls to the button anew; nothing after that may move it back (#111).
+        await panel('click', 'webGuideQuit');
+        await panel('click', 'webGuideOpen');
+        const again = await panel();
+        assert.deepEqual([again.marked, again.seen], [now.marked, true], 'the button to save after the guide is opened again');
+      }
       if (key.endsWith('登録する') || key.endsWith('practice-count')) {
         await page.screenshot(); // The marks are painted.
       }

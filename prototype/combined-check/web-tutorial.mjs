@@ -109,7 +109,7 @@ export function mountTutorial(doc, tab, panel) {
   }
   $('webGuideNext').onclick = () => { seen = true; draw(); };
   $('webGuideQuit').onclick = () => { off = true; draw(); $('webGuideOpen').focus(); };
-  $('webGuideOpen').onclick = () => { off = false; draw(); $('webGuideQuit').focus(); };
+  $('webGuideOpen').onclick = () => { off = false; draw(); $('webGuideQuit').focus({ preventScroll: true }); }; // Stays where draw() scrolled to.
   $('webGuideRestart').onclick = () => { tell({ at: null, reset: true }, true); panel.restart(); };
   // Both start once, with the practice page. The list and the bar are built anew at every change.
   function start() {
