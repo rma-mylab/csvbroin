@@ -2314,7 +2314,10 @@ test('a stop on the former screen says so, and what to do (#108)', async () => {
   const click = '前の画面のまま変わらないため、押していません。ページを確かめてください。同じ画面で2回押す手順なら、どちらも同じ状態の画面で選び直してください。画面が変わっているのに止まるときは、間に「待機」（次の画面だけに出る文字）を足してください。0.9.4以前に選んだ手順は待機では直らないので、両方を選び直してください。';
   const input = '前の画面のまま変わらないため、入力していません。ページを確かめてください。画面が変わっているのに止まるときは、画面を移るクリックの後に「待機」（次の画面だけに出る文字）を足してください。0.9.4以前に選んだ手順は待機では直らないので、両方の欄を選び直してください。';
   const between = '前の行の最後の画面のまま変わらないため、次の行を始めていません。ページを確かめてください。画面が変わっているのに止まるときは、手順の最後に「待機」（変わった後の画面だけに出る文字）を足してください。0.9.4以前に選んだ手順は待機では直らないので、選び直してください。';
-  for (const [code, reason] of [['former-click', click], ['former-input', input]]) for (const step of [2, 0]) {
+  // The screen of the last click, whatever its words (#118): a wait may not help there, so it is not proposed.
+  const last = done => '直前のクリックをした画面のまま変わらないと判断したため、' + done + 'いません。登録などが済んでいないか、ページを確かめてください。' +
+    '前の行と同じ人などで、検索しても画面が変わらない行なら、選び直さず、その行だけ手で処理してください。ほかの場合は、直前のクリックとこの手順を、どちらも実行の時と同じ状態の画面（「お知らせ」、検索の結果、明細の行などの出方が同じ画面）で選び直してください。';
+  for (const [code, reason, steps = [2, 0]] of [['former-click', click], ['former-input', input], ['former-last-click', last('押して'), [2]], ['former-last-input', last('入力して'), [2]]]) for (const step of steps) {
     const ui = await inputAndSend(letters(2)), stop = { kind: 'stopped', code, position: 1, step, done: Math.max(0, step - 1), touched: step > 0, unsure: false };
     review(ui);
     ui.$('webStart').onclick();

@@ -125,15 +125,19 @@ const wizard = {
   // An entry screen and a next one, 1.5 seconds after a press, with nothing but the words of their buttons in
   // common (#108). sessionStorage.kind: which ones; "post" sends the form, and the entry screen comes again; "names"
   // has nothing but the name in sessionStorage.who and plain words on the next screen, and so has "said", where the
-  // entry screen says at once that it was sent. What the
+  // entry screen says at once that it was sent. "print" has a button with other words on the entry screen, beside the one
+  // of the next screen; "search" shows a result under the search, which stays there (#118). What the
   // extension pressed and wrote is kept in order, as screen.class.
   '/slow-screens': `<div id="screen"></div><script>
   const { kind = 'submit' } = sessionStorage;
   const button = (cls, words = '登録', more = '') => '<button class="' + cls + '" type="' + (['submit', 'post'].includes(kind) ? 'submit' : 'button') + '"' + more + '>' + words + '</button>';
   const item = (cls, id) => '<label>品名<input class="' + cls + '" name="n"' + id + '></label>';
   const memo = '<label>備考<input class="m" name="memo"></label>', next = cls => button(cls, '次へ', ' id="nx"');
+  const find = '<label>番号<input class="m" name="kw"></label>' + button('s', '検索');
   const screens = kind === 'fields' ? { e: item('a', '') + next('t'), k: item('c', ' id="p2"') + next('u') } :
     ['names', 'said'].includes(kind) ? { e: memo + button('t'), k: '<h2>山田 様</h2><p>以下の内容で登録します</p>' + button('c') } :
+    kind === 'print' ? { e: memo + button('p', '印刷') + button('b'), k: '<h2>確認</h2>' + button('c') } :
+    kind === 'search' ? { e: find, k: find + '<h2>検索結果</h2><label>数量<input class="q" name="qty"></label>' + button('c') } :
     kind === 'plus' ? { e: memo + button('u', '＋') } : { e: memo + button('t'), k: '<h2>確認</h2>内容の確認 ' + button('c') };
   let now;
   const log = text => { sessionStorage.log = (sessionStorage.log ?? '') + ' ' + now + '.' + text; };
@@ -144,8 +148,8 @@ const wizard = {
     if (ev.isTrusted || ev.target.tagName !== 'BUTTON') return;
     log(className);
     if (kind === 'said' && className === 't') document.getElementById('screen').append('登録しました');
-    if (className === 't' && kind !== 'post') setTimeout(show, 1500, 'k');
-    if (className === 'c') setTimeout(show, 700, 'e'); });
+    if (['t', 'p', 's'].includes(className) && kind !== 'post') setTimeout(show, 1500, 'k');
+    if (className === 'c' && kind !== 'search') setTimeout(show, 700, 'e'); });
   show('e');
 </script>`,
   // One button that several steps press (#92), right under a field: its mark lies over that field.

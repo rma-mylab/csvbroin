@@ -220,9 +220,16 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     s.noted = key;
     tell(s, { kind: 'progress', step, waiting, ...(left === undefined ? {} : { left }) });
   }
-  const hindrances = ['missing', 'many', 'changed', 'blocked', 'value', 'text', 'mark', 'stale', 'reload', 'former-click', 'former-input'];
+  const hindrances = ['missing', 'many', 'changed', 'blocked', 'value', 'text', 'mark', 'stale', 'reload', 'former-click', 'former-input',
+    'former-last-click', 'former-last-input'];
   // Where the text that tells a success was shown before, as numbers. Never the text itself.
   const keepLines = (s, { lines }) => { if (s.run && Array.isArray(lines)) s.run.lines = lines.filter(Number.isSafeInteger); };
+  // What the page showed right before the click that is on its way. Only numbers, and marks that are known.
+  function keepSeen(s, { seen }) {
+    const { last } = s.plan ?? {}, known = [...s.targets.values()].map(x => x.mark);
+    if (last && [seen?.screen, seen?.there].every(list => Array.isArray(list) && list.every(Number.isSafeInteger)))
+      last.seen = { screen: seen.screen, there: seen.there.filter(mark => known.includes(mark)) };
+  }
   const count = (n, most) => Number.isSafeInteger(n) && n > 0 && n <= most ? n : 0;
   function receive(s, m) {
     if (!live.has(s)) return;
@@ -238,6 +245,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
       if (m.kind === 'commit-request') {
         if (!s.asked.commit) return;
         s.asked.commit = false;
+        if (s.asked.click) keepSeen(s, m);
         return post(s, { action: 'commit', id: m.id });
       }
       if (m.kind === 'clicked' && s.asked.click) {
@@ -355,16 +363,21 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
   const targetOf = (s, op) => s.targets.get(keyOf(op.target, op.kind));
   // The step that was clicked last with the same words, for the page to tell whether its screen is
   // still shown (#108). Kept with the plan: over documents and rows, never for another run.
-  // told: a text that the user waits for has come since that click.
+  // told: a text that the user waits for has come since that click. was: what the page showed right before it.
+  // last: the step that was clicked last in this row, with any words, if its page had this target too (#118).
   const afterOf = (s, target) => {
-    const after = target.role === 'click' && s.plan?.clicked.get(target.label);
-    return after ? { after: s.plan.told.has(target.label) ? { ...after, told: true } : after } : {};
+    const { clicked, told, last } = s.plan ?? {}, after = target.role === 'click' && clicked?.get(target.label);
+    return { ...(after ? { after: { ...after.target, ...(told.has(target.label) ? { told: true, ...(after.seen ? { was: after.seen.screen } : {}) } : {}) } } : {}),
+      ...(last?.target.screen && last.seen?.there.includes(target.mark) ? { last: { screen: last.target.screen, was: last.seen.screen } } : {}) };
   };
-  // Notes a click before it is sent. Returns what takes the note back.
-  function noteClick({ clicked, told }, target) {
-    const { label } = target, former = clicked.get(label), was = told.delete(label);
-    clicked.set(label, target);
+  // Notes a click before it is sent. Returns what takes the note back. returning: the way back is no last click.
+  function noteClick(plan, target, returning) {
+    const { clicked, told, last } = plan, { label } = target, former = clicked.get(label), was = told.delete(label);
+    const click = { target, seen: null };
+    clicked.set(label, click);
+    plan.last = returning ? null : click;
     return () => {
+      plan.last = last;
       if (former) clicked.set(label, former); else clicked.delete(label);
       if (was) told.add(label);
     };
@@ -426,7 +439,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     if (!away) s.start = url;
     s.stage = 'ready';
     s.position = 1;
-    s.plan = { steps: plan.steps, rows, home, away, mark, markSeconds, choices, page, url, begun: false, clicked: new Map(), told: new Set() };
+    s.plan = { steps: plan.steps, rows, home, away, mark, markSeconds, choices, page, url, begun: false, clicked: new Map(), told: new Set(), last: null };
     const path = url === practicePage.href ? practicePage.pathname : new URL(url).pathname;
     tell(s, { kind: 'checked', ...(away ? {} : { path, ...(pageAddress(s.origin, path) === url ? {} : { canReopen: false }) }),
       overwrite: count(found.overwrite, 30), ...(found.holds ? { holds: places(found.holds) } : {}), later: places(found.later), blocked: places(found.blocked),
@@ -539,7 +552,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
         run.typed.set(target.mark, { target, value });
         run.page = page;
       }
-      const before = afterOf(s, target), takeBack = op.kind === 'click' && s.plan ? noteClick(s.plan, target) : null;
+      const before = afterOf(s, target), takeBack = op.kind === 'click' && s.plan ? noteClick(s.plan, target, returning) : null;
       const done = await ask(s, { action: 'act', target, ...before, value, row, ...told, ...(clickDelay ? { paced: true } : {}) });
       if (over()) return null;
       // Only the page's own word that nothing was done allows this step to be sent again.
@@ -613,7 +626,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     (home.how === 'button' && pickValid(home.back, 'click') && s.targets.get(keyOf(home.back, 'click'))?.role === 'click');
   // Waits for the first target, or for the button that leads back to it. "first", "back",
   // "many", the code of a former screen that stayed (#108), or null if neither came.
-  const isFormer = code => ['former-click', 'former-input'].includes(code);
+  const isFormer = code => Boolean(code?.startsWith('former-'));
   async function seek(s, turn, command) {
     for (let tries = 0; tries < 30; tries++) {
       if (!await linked(s, turn)) return null;
@@ -705,6 +718,9 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     if (!begun) s.plan.delay = speed === 'slow' ? 1500 : speed === 'normal' ? 500 : 0;
     const delay = s.plan.delay;
     s.plan.begun = true;
+    // What was shown before a click of the former row tells nothing about this one.
+    s.plan.last = null;
+    for (const click of s.plan.clicked.values()) click.seen = null;
     const over = () => !live.has(s) || s.turn !== turn;
     // Nothing of this row was done: it is passed over, and the next one may come.
     const pass = step => {

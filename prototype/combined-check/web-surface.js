@@ -145,6 +145,12 @@
     });
     return { reader, alike,
       shows: trait => traits().has(trait),
+      // All of it, for the next steps of this run; and whether there is nothing now that was not there then.
+      traits: () => [...traits()],
+      nothingNew(was) {
+        const before = new Set(was);
+        return before.size > 0 && [...traits()].every(trait => before.has(trait));
+      },
       // The screen as it is kept with a step that is chosen on it.
       screen: () => [...traits()].sort((a, b) => a - b).slice(0, screenMost),
       // What the buttons of the same form say, as a number: those that send it, or else all. It
@@ -218,7 +224,9 @@
   // two had when they were chosen. null: nothing tells them apart. undefined: an older version chose one.
   // told: a text that the user waits for has come since. Then nothing of "own" needs to be seen (a name may be
   // another one than when it was chosen), if "other" had something of its own and all of it is gone.
-  function stillOn(other, own, view, told) {
+  // last: "other" was only clicked last, with any words (#118). Then it need not have had something of its own.
+  // Both only if something is there that was not in was: all that the page showed right before the click.
+  function stillOn(other, own, view, { told, last, was }) {
     if (!other.screen || !own.screen) return undefined;
     // Of a long list only the lowest numbers were kept: whether it had a higher one is not known.
     const only = (a, b) => a.filter(x => !b.includes(x) && (b.length < screenMost || x < b.at(-1)));
@@ -226,7 +234,8 @@
     const theirs = only(other.screen, own.screen), mine = only(own.screen, other.screen);
     if (!theirs.length && !mine.length) return null;
     const left = share(theirs), here = share(mine);
-    return mine.length ? (here ? left > here : told ? !theirs.length || left > 0 : true) : left > 0;
+    if (!mine.length || here) return left > here;
+    return !(last || (told && theirs.length)) || left > 0 || view.nothingNew(was);
   }
   // after: the step that was clicked last with the same words. Where nothing tells the screens apart the
   // button is pressed: one button may belong to several steps (#92).
@@ -234,20 +243,21 @@
     if (!after || after.mark === target.mark || target.dialog !== undefined) return false;
     // Its own id tells enough, unless the former one has the same.
     if (target.id && !found.moved && (after.id !== target.id || after.type !== target.type)) return false;
-    const still = stillOn(after, target, view, after.told);
+    const still = stillOn(after, target, view, after);
     // Without screens: only another button that was there beside the pressed one, taken because its id is gone.
     return still === undefined ? Boolean(found.moved) && live.beside.get(target.label)?.get(found.el) === found.el.id : still === true;
   }
+  const named = clue => Boolean(clue.id || clue.form?.startsWith('#'));
   // Only a field that was written before a click on this document can be one of a former screen.
   function formerField(target, found, view) {
-    const { el } = found, named = clue => Boolean(clue.id || clue.form?.startsWith('#'));
+    const { el } = found;
     if (named(target) && !found.moved) return false;
     let taken = false, gone = false;
     for (const x of live.behind.values()) {
       if (x.target.mark === target.mark || x.target.type !== target.type) continue;
       const now = resolve(x.target, view), same = x.el === el && x.id === el.id;
       if (!same && now.el !== el) continue;
-      const still = stillOn(x.target, target, view, x.told);
+      const still = stillOn(x.target, target, view, x);
       if (still) return true;
       gone ||= still === false;
       // The screens do not tell. It is the one that was written, or was built again with the same id or value.
@@ -258,16 +268,25 @@
     return taken && !gone;
   }
   // The target of the step to do now. What is still that of a former step does not count as found.
-  function due(target, after) {
+  // last: the step that was clicked last, if its page had this target too. Its own id tells enough.
+  function due(target, { after, last } = {}) {
     const view = pageView(), found = resolve(target, view);
     if (found.why || target.role === 'scroll') return found;
-    return (target.role === 'click' ? formerButton(target, found, after, view) : formerField(target, found, view)) ? { why: 'former-' + target.role } : found;
+    if (target.role === 'click' ? formerButton(target, found, after, view) : formerField(target, found, view)) return { why: 'former-' + target.role };
+    const sure = target.dialog !== undefined || (named(target) && !found.moved);
+    return last && !sure && stillOn(last, target, view, { last: true, was: last.was }) ? { why: 'former-last-' + target.role } : found;
   }
-  // Right before a click: what the next steps must not take for theirs.
-  function leaveBehind(s, target, { el, moved }) {
+  // Right before a click: all that the page shows, and which other targets are found on it already (#118).
+  function seenNow(s, { mark }) {
+    const view = pageView();
+    return { screen: view.traits(), there: s.targets.filter(other => other.mark !== mark && other.role !== 'scroll' &&
+      resolve(other, view).why !== 'missing').map(other => other.mark) };
+  }
+  // And what the next steps must not take for theirs. was: that screen.
+  function leaveBehind(s, target, { el, moved }, was) {
     for (const [mark, x] of s.written) {
       const el = again(x.target, x.el).el ?? x.el;
-      if (el) s.behind.set(mark, { target: x.target, el, id: el.id, value: x.value });
+      if (el) s.behind.set(mark, { target: x.target, el, id: el.id, value: x.value, was });
     }
     const others = target.id && !moved && target.type !== 'A' ? Array.from(document.querySelectorAll('button,input'))
       .filter(other => other !== el && typeOf(other, 'click') && wordsNumber(captionOf(other)) === target.label) : [];
@@ -760,6 +779,7 @@
       s.row = m.row;
       s.written.clear();
       s.reshaped.clear();
+      for (const x of s.behind.values()) x.was = null; // Only for the row of the click, as in the worker.
     }
     s.marksOff = true;
     s.choice = null;
@@ -916,7 +936,7 @@
   function homeWait({ first, back, stay, patience, unique, after }) {
     let there = null, gone = null;
     return spent => {
-      const { why } = due(first, after);
+      const { why } = due(first, { after });
       if (!why) {
         there ??= spent;
         gone = null;
@@ -934,9 +954,9 @@
   // Why the step cannot be done now. Nothing is written; a field is brought into view.
   // blank: an empty cell that is left alone. The field must be there, so that the steps after
   // it are not done on a former page, but it need not be usable and is not brought into view.
-  // after: the step that was clicked last with the same words.
-  function hindrance({ target, value, blank, after }) {
-    const found = due(target, after), { el, why } = found;
+  // after: the step that was clicked last with the same words. last: with any words.
+  function hindrance({ target, value, blank, after, last }) {
+    const found = due(target, { after, last }), { el, why } = found;
     if (blank && el) return { el };
     if (why) return { why, final: why === 'many' && target.dialog !== undefined };
     if (target.role !== 'input') return { el, found };
@@ -992,12 +1012,13 @@
   // Operates the page once. "notyet" is the only answer that says nothing was done.
   async function act(s, m) {
     s.job = m.id;
+    const seen = m.target.role === 'click' ? seenNow(s, m.target) : null;
     // A page resuming after a pause cannot act on a command that the worker
     // cancelled while it was queued.
     if (m.target.role !== 'scroll') {
       const accepted = await new Promise(done => {
         s.commit = { id: m.id, done };
-        answer(s, m, 'commit-request');
+        answer(s, m, 'commit-request', seen ? { seen } : {});
       });
       if (!accepted) return;
     }
@@ -1048,7 +1069,7 @@
     window.navigation?.addEventListener('navigate', event => { leaving ||= event.destination?.sameDocument === false; },
       { signal: watch.signal });
     if (target.role === 'click') {
-      leaveBehind(s, target, found);
+      leaveBehind(s, target, found, seen.screen);
       s.written.clear();
       try {
         let dismissed = false;
