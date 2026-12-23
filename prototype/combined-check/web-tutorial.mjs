@@ -98,7 +98,13 @@ export function mountTutorial(doc, tab, panel) {
     tell({ at: now.page });
     // Something new to press is brought into view, once.
     const key = now.at + (now.mark ?? '') + now.text;
-    if (key !== shown) marked?.scrollIntoView({ block: 'nearest' });
+    if (key !== shown) {
+      // Scrolling keeps clear of the bar and the guide by these two heights. The panel writes them a
+      // frame late, so they are taken as they are now; else the place may end up behind the bar (#111).
+      for (const [name, id] of [['--web-bar', 'webBar'], ['--web-guide', 'webGuide']])
+        doc.documentElement.style.setProperty(name, $(id).offsetHeight + 'px');
+      marked?.scrollIntoView({ block: 'nearest' });
+    }
     shown = key;
   }
   $('webGuideNext').onclick = () => { seen = true; draw(); };
