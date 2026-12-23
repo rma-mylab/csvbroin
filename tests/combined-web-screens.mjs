@@ -377,7 +377,7 @@ test('what is known to remain: the README tells what to do there', async () => {
   // A wait counts until the next click with the same words, also when another screen comes in between: neither the
   // heading of the last screen nor what the first one had tells then that the one in between is still there.
   const only = wait => ({ ...early, wait }), first = only('途中の文字'), last = only('最後の文字'), words = ({ wait }) => '<p>' + wait + '</p>';
-  const on = { 'p.t': { to: 'q', ms: 1500 }, 'q.i': { to: 'r', ms: 1500 } }, print = button('i', { type: 'button', words: '印刷' });
+  const on = { 'p.t': { to: 'q', ms: 1500 }, 'q.i': { to: 'r', ms: 1500 } }, apart = { ...on, 'p.t': { ...on['p.t'], nav: true } }, print = button('i', { type: 'button', words: '印刷' });
   const between = (...waits) => ({ screens: { p: entry, q: form(print, button('b')) + words(first), r: title + form(button('c')) + words(last) },
     steps: [['p', 't'], ...waits.slice(0, 1).flat(), ['q', 'i'], ...waits.slice(1), ['r', 'c']], on });
   // The form has the same button on every screen: a field without its id is looked for beside that.
@@ -391,8 +391,15 @@ test('what is known to remain: the README tells what to do there', async () => {
     ['a button of a screen in between, no wait', between(), 'p.t q.i r.c'],
     ['a button of a screen in between', between(first), 'p.t q.i q.b'],
     ['a button of a screen in between, a wait after each click', between(first, last), 'p.t q.i r.c'],
+    ['a field of a screen in between, no wait', written(), 'p.a=V1 p.t q.i r.c=V2'],
     ['a field of a screen in between', written(first), 'p.a=V1 p.t q.i q.b=V2'],
     ['a field of a screen in between, a wait after each click', written(first, last), 'p.a=V1 p.t q.i r.c=V2'],
+    // Another document knows nothing of the field that was written on the one before.
+    ['a field of a screen in between that is another document, no wait', { ...written(), on: apart }, 'p.a=V1 p.t q.i q.b=V2'],
+    ['a field of a screen in between that is another document, a wait after each click', { ...written(first, last), on: apart }, 'p.a=V1 p.t q.i r.c=V2'],
+    // Between two rows: a button that no step means, on the last screen, with the words of the first step.
+    ['a button of the last screen, a wait after each click', { screens: { p: entry, q: form(field('v', { name: 'reason', words: '理由' }), print) + words(first), r: title + form(button('b')) + words(last) }, steps: [['p', 't'], first, ['q', 'v', 'V'], ['q', 'i'], last], rows: 2, on },
+      'p.t q.v=V q.i r.b', ['text', 2]],
     // No click before it had the same words: nothing is compared.
     ...[[], [first]].map(wait => ['another button before it', { screens: { p: form(print, button('b')), r: title + form(button('c')) + words(first) }, steps: [['p', 'i'], ...wait, ['r', 'c']], on: { 'p.i': { to: 'r', ms: 1500 } } }, wait.length ? 'p.i r.c' : 'p.i p.b']),
   ]);
