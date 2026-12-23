@@ -55,9 +55,11 @@
     const all = [...groups.values()], keyOf = options => formKey(options[0].form);
     let own = all.filter(options => keyOf(options) === form), moved = false;
     if (!own.length && form.startsWith('#')) {
-      // The form may have got another id. Then no other group of this name may be on the page.
+      // The form may have got another id. Then no other group of this name may be on the page,
+      // also not one of another target: what those leave over may be another group (#107).
       const rest = all.filter(options => !others.some(other => other.type === 'radio' && other.name === name && other.form === keyOf(options)));
       if (rest.some(options => keyOf(options).startsWith('#') && view.buttonsOf(options[0]) === buttons)) own = rest;
+      if (own.length === 1 && all.length > 1) return { why: 'many', loose: true };
       moved = true;
     }
     if (own.length !== 1) return { why: own.length ? 'many' : 'missing' };
@@ -147,15 +149,20 @@
   };
   // A field that is not found by its id: by the same name if it has one, and by its heading, or
   // else its place. Another page may have a field that is called the same, so that the buttons
-  // of its form must be the same too.
+  // of its form must be the same too. A field of another target is never taken, but it counts, so
+  // that none is taken only because the others are spoken for (#107).
   function fieldAway({ type, id, name, heading, buttons, place }, view, others) {
     const theirs = el => Boolean(id) && others.some(other => other.id && other.id === el.id);
-    const all = view.alike(type).filter(el => (!name || el.getAttribute('name') === name) && !theirs(el));
     const called = el => wordsNumber(view.reader().headingOf(el)) === heading;
-    if (heading) return among(name && type !== 'checkbox' ? all : all.filter(called), el => called(el) && view.buttonsOf(el) === buttons);
+    const every = view.alike(type).filter(el => (!name || el.getAttribute('name') === name) &&
+      (!heading || (name && type !== 'checkbox') || called(el)));
+    const all = every.filter(el => !theirs(el));
+    const alone = found => found.el && every.length > 1 ? { why: 'many', loose: true } : found; // Loose as for a button.
+    if (heading) return alone(among(all, el => called(el) && view.buttonsOf(el) === buttons));
     const el = place && view.at(place, type);
     if (!el || !all.includes(el)) return { why: 'missing' };
-    return name && all.length > 1 ? { why: 'many' } : { el, placed: !name };
+    if (!name) return { el, placed: true };
+    return all.length > 1 ? { why: 'many' } : alone({ el });
   }
   // A button or link with an id that is not there: the same kind and words, beside the same buttons.
   // Every one of those words counts, also one of another target, so that none is taken only because

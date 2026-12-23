@@ -308,6 +308,73 @@ export async function verifyCombinedSameButtons(scope) {
   console.log('COMBO_WEB_SLOW_CONFIRM_PASS: a slow confirm screen is waited for; each screen is sent once');
 }
 
+// The same for two fields of one heading and two groups of radio buttons of one name (#107).
+export async function verifyCombinedSameFields(scope) {
+  const { choose, act, until, open } = scope;
+  let page;
+  const says = text => until(async () => ((await act())?.status ?? '').includes(text), 'the panel did not say: ' + text, 40000)
+    .catch(async error => { throw Error(error.message + ' / ' + (await act())?.status); });
+  const fill = (index, selector) => choose(page, { index, kind: 'fill', column: 'ABCD'[index] }, selector + ' >> nth=0', index + 1);
+  const rename = () => page.evaluate(() => { const x = document.querySelector('.x'); (x.type === 'radio' ? x.form : x).id = 'i2'; });
+  const held = () => page.evaluate(() => [...document.querySelectorAll('input')].filter(x => x.type === 'radio' ? x.checked : x.value).map(x => x.className));
+  // The button can be pressed a moment after the last choice, or after the steps were opened.
+  const press = () => until(() => act('workflow', '1行だけ試す').catch(error => {
+    if (!error.message.includes('workflow control unavailable')) throw error;
+  }), 'the row cannot be tried');
+  // The check stops at the first step: nothing can be started, and nothing is written.
+  const refused = async how => {
+    assert.equal((await act()).problem, '', 'an answer from before: ' + how);
+    await press();
+    await until(async () => { const { start, problem } = await act(); return start || problem; }, 'no answer of the check: ' + how);
+    const { start, problem } = await act();
+    assert.equal(start, false, how);
+    assert.match(problem, /手順1：対象が複数あり、1つに決められません。/, how);
+    assert.deepEqual(await held(), [], how);
+  };
+  for (const [path, seed] of [['/twin-names', 'a,b\nV1,V2\n'], ['/twin-headings', 'a,b\nV1,V2\n'], ['/twin-radios', 'a,b\n乙,甲\n']]) {
+    // One field, chosen for a step before and after its id changed.
+    page = await open(path, seed);
+    await fill(0, '.x');
+    await rename();
+    await fill(1, '.x');
+    await refused(path + ' chosen');
+    page = await open(path, seed, true);
+    await says('保存した手順「手順1」を開きました');
+    await rename();
+    await refused(path + ' saved');
+    const file = (await savedAct(scope, 'export')).text;
+    page = await open(path, seed);
+    await rename();
+    await savedAct(scope, 'import', file);
+    await until(async () => (await savedAct(scope, 'state')).note.includes('1件の手順を読み込みました。'), 'the file was not read');
+    await savedAct(scope, 'press', 'この手順に切り替える');
+    await says('保存した手順「手順1」を開きました');
+    await refused(path + ' file');
+    // Two fields, one step each; the first one has got another id since.
+    await fill(1, '.y');
+    await refused(path + ' one step each');
+  }
+  console.log('COMBO_WEB_SAME_FIELDS_PASS: chosen, saved or from a file, the other field or group that is called the same is not written');
+
+  // The next screen is slow: its steps wait for it, and nothing goes into the other field or group of this one.
+  page = await open('/slow-fields', 'a,b,c,d\nV1,乙,V2,甲\n');
+  const show = which => page.evaluate(which => window.show(which), which);
+  await fill(0, '.a');
+  await fill(1, '.ga');
+  await choose(page, { index: 2, kind: 'click' }, '#next', 3);
+  await show('second');
+  await choose(page, { index: 3, kind: 'fill', column: 'C' }, '.c', 4);
+  await choose(page, { index: 4, kind: 'fill', column: 'D' }, '.gc >> nth=0', 5);
+  await show('first');
+  await press();
+  await until(async () => (await act()).start, 'the steps of two screens did not pass the check');
+  assert.match((await act()).preview, /あとのページで探す対象：手順4、5/);
+  await act('click', 'webStart');
+  await says('最後の行まで終わりました');
+  assert.deepEqual(await page.evaluate(() => [window.left, window.held()]), [{ a: 'V1', ga: '乙' }, { c: 'V2', gc: '甲' }]);
+  console.log('COMBO_WEB_SLOW_FIELDS_PASS: a slow next screen is waited for; the field and the group that no step means stay as they were');
+}
+
 // A link that opens another tab: the click counts as done, and only the first tab is used.
 export async function verifyCombinedNewTab(scope) {
   const { page, choose, context } = scope, { says, names, run } = tools(scope), before = context.pages();
@@ -1015,9 +1082,9 @@ export async function verifyCombinedRepeatedClicks(scope) {
     return { title: $('about').querySelector('summary').textContent, shown: $('aboutVersion').getClientRects().length > 0,
       version: $('aboutVersion').textContent, manifest: side.chrome.runtime.getManifest().version };
   }, panelUrl());
-  assert.deepEqual(about, { title: 'このアプリについて', shown: true, version: '0.9.3', manifest: '0.9.3' });
+  assert.deepEqual(about, { title: 'このアプリについて', shown: true, version: '0.9.4', manifest: '0.9.4' });
   await look(scope, '13-about-version');
-  console.log('COMBO_WEB_VERSION_PASS: このアプリについて shows 0.9.3 in the ordinary Web panel');
+  console.log('COMBO_WEB_VERSION_PASS: このアプリについて shows 0.9.4 in the ordinary Web panel');
 }
 
 export async function verifyCombinedSaved(scope) {

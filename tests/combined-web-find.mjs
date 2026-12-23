@@ -329,7 +329,10 @@ test('the next button of the page before is not pressed for the one that is wait
 // The clues as they are after being saved and opened again, on a page that has chosen nothing.
 function reopen(page, marks) {
   const { plan } = acceptPlan(JSON.parse(JSON.stringify({ format: 'csvbroin-web-plan', version: 1, name: '架空',
-    origin: 'https://sample.invalid', path: '/', steps: marks.map(mark => ({ kind: 'click', target: page.targets.get(mark) })) })));
+    origin: 'https://sample.invalid', path: '/', steps: marks.map((mark, i) => {
+      const target = page.targets.get(mark);
+      return target.role === 'click' ? { kind: 'click', target } : { kind: 'fill', column: i + 1, header: null, target };
+    }) })));
   const opened = openPage(code), targets = plan.steps.map((step, i) => ({ ...step.target, mark: marks[i] }));
   for (const target of targets) opened.targets.set(target.mark, target);
   opened.port.say({ action: 'targets', targets });
@@ -415,6 +418,140 @@ test('neither of the send buttons of one screen is pressed for the step of the n
     assert.equal((await page.ask('act', 2)).kind, 'done');
     assert.deepEqual([first.map(x => x.clicks), next.map(x => x.clicks)], [first.map((_, i) => Number(!i)), [1]], before);
   }
+});
+
+// ---- Several fields or groups that are called the same, and the id of a chosen one is another (#107) ----
+const box = (cls, id, { name = '', words = '品名', kind = 'input' } = {}) => {
+  const attrs = ' class=' + cls + ' id=' + id + (name && ' name=' + name);
+  return '<label>' + words + ' ' + (kind === 'select' ? '<select' + attrs + '><option></option><option>V</option></select>' :
+    '<input' + attrs + (kind === 'checkbox' ? ' type=checkbox>' : '>')) + '</label><br>';
+};
+const choices = (cls, id, button = '登録') => '<form id=' + id + '><label><input type=radio name=g class=' + cls + '>甲</label><label><input type=radio name=g class=' +
+  cls + '>乙</label><button>' + button + '</button></form>';
+const own = (page, cls) => page.find('[class=' + cls + ']')[0];
+const written = page => [...new Set(touched(page).map(el => el.getAttribute('class')))].join();
+const named = { name: 'n' };
+// Each makes a page of X and Y from the id of X.
+const twinFields = [
+  { value: 'V', make: x => form(box('x', x, named) + box('y', 'other', named)) },
+  { value: 'V', make: x => form(box('x', x)) + form(box('y', 'other')) },
+  { value: 'V', make: x => form(box('x', x, { kind: 'select' }) + box('y', 'other', { kind: 'select' })) },
+  { value: '1', make: x => form(box('x', x, { ...named, kind: 'checkbox' }) + box('y', 'other', { ...named, kind: 'checkbox' })) },
+  { value: '乙', make: x => choices('x', x) + choices('y', 'other') },
+];
+// Chooses each [html, class] for the step of its place, one after the other.
+function chosen(...picks) {
+  const page = openPage(code);
+  picks.forEach(([html, cls], i) => {
+    if (html) page.show(html);
+    assert.equal(page.choose(i + 1, own(page, cls)).kind, 'mapped', html + cls);
+  });
+  return page;
+}
+async function refusedFirst(page, value, html) {
+  const answer = page.check([1, 2], [value, value]);
+  assert.deepEqual([answer.kind, answer.code, answer.step, answer.why], ['refused', 'target', 1, 'many'], html);
+  assert.equal(await page.step(1, value), 'many', html);
+  assert.equal(written(page), '', html);
+}
+
+test('a field or a group is not written because the others of its name or heading belong to other steps', async () => {
+  for (const { value, make } of twinFields) {
+    const before = make('i1'), after = make('i2');
+    // X, chosen for a step before and after its id changed; also saved and opened again.
+    const page = chosen([before, 'x'], [after, 'x']), opened = reopen(page, [1, 2]);
+    opened.show(after);
+    for (const at of [page, opened]) {
+      await refusedFirst(at, value, after);
+      // In the other order the run can start, and stops at the step that cannot be told.
+      assert.deepEqual(at.check([2, 1], [value, value]).later, [2], after);
+      assert.deepEqual(at.look().missing, [1]);
+      assert.equal(at.choose(1, own(at, 'x')).kind, 'rejected', 'one field is no target of two steps');
+      assert.equal(await at.step(2, value), 'done', after);
+      assert.equal(await at.step(1, value), 'many', after);
+      assert.equal(written(at), 'x', after);
+    }
+    // X and Y, one step each, then X gets another id: the clues are the same as above.
+    const apart = chosen([before, 'x'], [null, 'y']);
+    apart.show(after);
+    await refusedFirst(apart, value, after);
+  }
+});
+
+test('what counts as called the same: the name, or else the heading, whatever else changed with the id', async () => {
+  const pair = (x, y, button = '登録') => form(x, button) + form(y), y = box('y', 'other', named);
+  // The same name under another heading, a form with another button, no heading at all.
+  for (const [before, after] of [
+    [pair(box('x', 'i1', named), box('y', 'other', { ...named, words: '数量' })), pair(box('x', 'i2', named), box('y', 'other', { ...named, words: '数量' }))],
+    [pair(box('x', 'i1', named), y, '検索'), pair(box('x', 'i2', named), y, '検索')],
+    [choices('x', 'f1', '検索') + choices('y', 'other'), choices('x', 'f2', '検索') + choices('y', 'other')],
+    [form('<input class=x id=i1 name=n><input class=y id=other name=n>'), form('<input class=x id=i2 name=n><input class=y id=other name=n>')],
+  ]) {
+    const page = chosen([before, 'x'], [null, 'y']);
+    page.show(after);
+    await refusedFirst(page, before.includes('radio') ? '乙' : 'V', after);
+  }
+  // X got another heading or other buttons too, so that only Y is as X was.
+  for (const [before, after] of [
+    [pair(box('x', 'i1', named), y), pair(box('x', 'i2', { ...named, words: '品名（必須）' }), y)],
+    [pair(box('x', 'i1', named), y), pair(box('x', 'i2', named), y, '更新')],
+    [pair(box('x', 'i1'), box('y', 'other')), pair(box('x', 'i2'), box('y', 'other'), '更新')],
+    [choices('x', 'f1') + choices('y', 'other'), choices('x', 'f2', '更新') + choices('y', 'other')],
+  ]) await refusedFirst(chosen([before, 'x'], [after, 'x']), before.includes('radio') ? '乙' : 'V', after);
+  // Another name tells them apart, and so does the place where there is neither name nor heading.
+  for (const make of [x => form(box('x', x, named) + box('y', 'other', { name: 'm' })), x => form('<input class=x id=' + x + '><input class=y id=other>')]) {
+    const page = chosen([make('i1'), 'x'], [null, 'y']);
+    page.show(make('i2'));
+    assert.deepEqual([await page.step(1, 'V'), await page.step(2, 'W')], ['done', 'done']);
+    assert.deepEqual([own(page, 'x').value, own(page, 'y').value], ['V', 'W']);
+  }
+});
+
+test('the only field or group of its name, in two steps, is found for both when its id changes', async () => {
+  for (const [value, make] of [['V', id => form(box('x', id, named))], ['乙', id => choices('x', id)]]) {
+    const page = chosen([make('i1'), 'x'], [make('i2'), 'x']);
+    page.show(make('i3'));
+    assert.equal(page.check([1, 2], [value, value]).kind, 'checked');
+    for (const mark of [1, 2]) assert.equal(await page.step(mark, value), 'done');
+    assert.equal(written(page), 'x');
+  }
+});
+
+test('what is meant for the next screen is not written into the other field of this one while that is slow to come', async () => {
+  for (const [value, before, after] of [
+    ['V', form(box('a', 'p1', named) + box('b', 'q1', named), '次へ'), form(box('c', 'p2', named), '次へ')],
+    ['乙', choices('a', 'p1', '次へ') + choices('b', 'q1', '次へ'), choices('c', 'p2', '次へ')],
+  ]) for (const slow of [false, true]) {
+    const page = chosen([before, 'a'], [after, 'c']);
+    page.show(before);
+    page.find('button')[0].attrs.id = 'next';
+    assert.equal(page.choose(3, page.find('button')[0], 'click').kind, 'mapped');
+    const { kind, later } = page.check([1, 3, 2], [value, '', value]);
+    assert.deepEqual([kind, later], ['checked', [3]], 'the run can start');
+    assert.equal(await page.step(1, value), 'done');
+    assert.equal(await page.step(3), 'done');
+    const other = own(page, 'b');
+    if (slow) setTimeout(() => page.show(after), 150); else page.show(after);
+    assert.equal((await page.ask('ready', 2, { value, limit: 5000 })).kind, 'ready');
+    assert.equal((await page.ask('act', 2, { value })).kind, 'done');
+    assert.deepEqual([written(page), other.events, other.clicks], ['c', [], 0], before);
+  }
+});
+
+test('between two rows and inside a row, a field whose id changed is not told by what the other steps leave over', async () => {
+  const { make } = twinFields[1], page = chosen([make('i1') + '<a id=back class=back>戻る</a>', 'x'], [null, 'y']);
+  assert.equal(page.choose(3, own(page, 'back'), 'click').kind, 'mapped');
+  const home = async extra => { const { kind, at, why } = await page.ask('home', 1, { first: page.targets.get(1), back: null, stay: 0, patience: 0, ...extra }); return [kind, at ?? why]; };
+  page.show(make('i2') + '<a id=back>戻る</a>');
+  assert.deepEqual(await home(), ['stuck', 'many']);
+  assert.deepEqual(await home({ back: page.targets.get(3) }), ['ready', 'back'], 'the way back is taken');
+  assert.deepEqual(await home({ back: page.targets.get(3), unique: true }), ['stuck', 'many'], 'not right after a pause');
+  // X gets another id while Y is written.
+  page.show(make('i1'));
+  assert.equal(await page.step(1, 'V'), 'done');
+  own(page, 'y').effect = () => { own(page, 'x').attrs.id = 'i2'; };
+  assert.equal(await page.step(2, 'W'), 'reverted');
+  assert.deepEqual([own(page, 'x').value, own(page, 'y').value], ['V', 'W']);
 });
 
 // ---- Checkboxes of one name ----

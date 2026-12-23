@@ -4,7 +4,8 @@ import { searchForm } from './combined-web-search.mjs';
 // All requests are fulfilled from memory or blocked. Never put this file in an extension ZIP.
 export const sendSites = ['http://combo-a.csvbroin.invalid', 'https://combo-b.csvbroin.invalid'];
 export const sendPaths = ['/fictional-demo', '/mock-accept', '/fictional-send', '/mock-send', '/wizard-1', '/wizard-2', '/wizard-done', '/wizard-away',
-  '/entry', '/entry-done', '/entry-menu', '/slow-entry', '/slow-done', '/depend', '/depend-lost', '/edit', '/fields', '/old', '/shift', '/completion-dialog', '/search-form', '/repeat', '/confirm', '/twins', '/slow-confirm'];
+  '/entry', '/entry-done', '/entry-menu', '/slow-entry', '/slow-done', '/depend', '/depend-lost', '/edit', '/fields', '/old', '/shift', '/completion-dialog', '/search-form', '/repeat', '/confirm', '/twins', '/slow-confirm',
+  '/twin-names', '/twin-headings', '/twin-radios', '/slow-fields'];
 const head = '<!doctype html><html lang="ja"><meta charset="utf-8"><link rel="icon" href="data:,"><title>架空受付</title>';
 // The page handles the send itself and stays. It writes its words again without taking the
 // former ones away; they stay as they are for 202, and go for an error.
@@ -73,6 +74,9 @@ const shift = body => { const id = n => 'ctl' + (1000 * ++loads + n); return `${
 <p><label><input type="checkbox" id="${id(3)}" name="opt" value="east">東</label> <label><input type="checkbox" id="${id(4)}" name="opt" value="west">西</label></p>
 <p><input type="radio" id="${id(5)}" name="way" value="1">標準 <input type="radio" id="${id(6)}" name="way" value="2">急ぎ</p>
 <input type="hidden" name="code"><button id="${id(7)}" onclick="this.form.elements.code.value=document.querySelector('.b').value">登録する</button></form>`; };
+const field = (cls, id, name = 'n') => `<label>品名<input class="${cls}" id="${id}"${name && ` name="${name}"`}></label><br>`;
+const twinForm = fields => `<form>${fields}<button type="button">登録</button></form>`;
+const group = (cls, id) => `<form id="${id}">${['甲', '乙'].map(x => `<label><input type="radio" class="${cls}" name="g" value="${x}">${x}</label>`).join('')}</form>`;
 const wizard = {
   '/search-form': searchForm,
   // Two screens on one page (#98). "次へ" shows the second one, whose button is built anew each time, with
@@ -102,6 +106,21 @@ const wizard = {
   addEventListener('submit', ev => { ev.preventDefault(); pressed.push(ev.submitter.className);
     if (ev.submitter.className !== 'confirm') setTimeout(show, 1500, 'confirm'); });
   show('pair');
+</script>`,
+  // Two fields of one heading, with one name or none, and two groups of radio buttons of one name (#107).
+  '/twin-names': twinForm(field('x', 'i1') + field('y', 'other')),
+  '/twin-headings': twinForm(field('x', 'i1', '') + field('y', 'other', '')),
+  '/twin-radios': group('x', 'i1') + group('y', 'other'),
+  // A screen with two such fields and groups, and the next one, with one of each, a moment after a press.
+  // window.left keeps what the first screen held when it went.
+  '/slow-fields': `<div id="screen"></div><script>
+  window.left = null;
+  const screens = ${JSON.stringify({ first: twinForm(field('a', 'p1') + field('b', 'q1')) + group('ga', 'f1') + group('gb', 'g1') + '<button type="button" id="next">次へ</button>',
+    second: twinForm(field('c', 'p2')) + group('gc', 'f2') }).replaceAll('</', '<\\/')};
+  window.held = () => Object.fromEntries([...document.querySelectorAll('input')].filter(x => x.type === 'radio' ? x.checked : x.value).map(x => [x.className, x.value]));
+  window.show = name => { document.getElementById('screen').innerHTML = screens[name];
+    if (name === 'first') document.getElementById('next').onclick = () => setTimeout(() => { left = held(); show('second'); }, 1500); };
+  show('first');
 </script>`,
   // One button that several steps press (#92), right under a field: its mark lies over that field.
   '/repeat': `<style>form{width:320px;margin-top:40px} input,#add{display:block;width:100%;box-sizing:border-box}</style>
