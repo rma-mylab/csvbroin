@@ -270,8 +270,9 @@
     }
     return taken && !gone;
   }
-  // Whether a target is found on the screen of the step that was clicked last. Its own id tells enough.
-  const onLast = (target, found, last, view) => target.dialog === undefined && !(named(target) && !found.moved) &&
+  // Whether a target is found on the screen of the step that was clicked last. Its own id tells enough, except (ids) for the
+  // first target of a row: that one may be on every page.
+  const onLast = (target, found, last, view) => target.dialog === undefined && (last.ids || !named(target) || found.moved) &&
     stillOn(last, target, view, { last: true, was: last.was }) === true;
   // The target of the step to do now. What is still that of a former step does not count as found.
   // last: the step that was clicked last, if its page had this target too.
@@ -945,7 +946,7 @@
     let there = null, gone = null, held = false;
     // Where the first target was chosen on a screen with nothing of its own, that screen tells nothing here: a site of
     // one screen begins every row on the last one.
-    const begins = last?.first && last.screen && first.screen && only(first.screen, last.screen).length ? last : undefined;
+    const begins = last?.first && last.screen && first.screen && only(first.screen, last.screen).length ? { ...last, ids: true } : undefined;
     // What only the screen has where the way back was chosen.
     const beyond = back?.screen && last?.screen ? only(back.screen, last.screen) : [];
     return spent => {
@@ -967,8 +968,9 @@
       const early = why.startsWith('former-') && spent - gone < stay, way = back && resolve(back, view);
       if (last?.back && !beyond.some(view.shows) && view.asBefore(last.was)) {
         if (spent < grace) return { why: 'former-back' };
-        // It was chosen on the screen that comes after the click, and that one does not come: the click may have done nothing.
-        if (way && !way.why && onLast(back, way, last, view)) return { why: 'former-back', final: spent - grace >= patience };
+        // It was chosen on the screen that comes after the click, that one does not come, and all of the former one is
+        // there: the click may have done nothing.
+        if (way && !way.why && last.was.every(view.shows) && onLast(back, way, last, view)) return { why: 'former-back', final: spent - grace >= patience };
       }
       if (!early && way && !way.why) return { at: 'back' };
       return { why, final: !early && spent - gone >= patience };

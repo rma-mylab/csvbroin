@@ -2344,7 +2344,7 @@ test('a stop before the way back tells why, and asks for the way back again (#11
   ui.reply({ kind: 'progress', step: 0, waiting: 'former-back' });
   assert.match(ui.status(), /最初の対象のあるページを確かめています。画面が変わるのを待っています。$/);
   ui.reply({ kind: 'stopped', code: 'former-back', position: 1, step: 0, done: 0, touched: false, unsure: false });
-  assert(ui.status().includes('2行目の前で止まりました：最後のクリック（「登録」など）の後も画面が変わらないため、戻らずに止まりました。登録できていないおそれがあるので、ページで登録を確かめてください。登録できていて、いつも画面が変わらないサイトなら、最後のクリックの手順、次に戻り方の順に、どちらもいま出ている画面で選び直すか、戻り方に「最初のページを開き直す」を選んでください。この行には何も入力していません。'), ui.status());
+  assert(ui.status().includes('2行目の前で止まりました：最後のクリック（「登録」など）の後も画面が変わらないため、戻らずに止まりました。登録できていないおそれがあるので、ページで登録を確かめてください。登録できていれば、戻り方に「最初のページを開き直す」を選ぶか、手順の最後に「待機」（登録した後の画面だけに出る文字）を足してください。どちらも使えず、いつも画面が変わらないサイトなら、最後のクリックの手順、次に戻り方の順に、どちらもいま出ている画面で選び直してください。この行には何も入力していません。'), ui.status());
   assert(!ui.status().includes('見つからないか、押せません'));
   ui.reply({ kind: 'place', at: 'page', missing: [1, 2] });
   assert.deepEqual([ui.$('webReturn').hidden, ui.$('webReturnPress').hidden, ui.$('webReturnOpen').hidden], [false, false, false]);
