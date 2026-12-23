@@ -336,8 +336,21 @@ test('a text that is waited for and comes too early does not let a former screen
   await all([['three screens, one wait', third([]), 'p.x q.y', ['former-click', 4]], ['three screens, two waits', third([until]), 'p.x q.y r.z']]);
 });
 
+test('news that only one of the two screens had when it was chosen: chosen again in one state, and with a wait, the run goes on (#108)', async () => {
+  const text = '次だけの文字', until = { wait: text, mode: 'appear', seconds: 5 }, news = '<h2>お知らせ</h2>';
+  const next = who => '<h2>' + who + ' 様</h2>' + form(button('c')) + '<p>' + text + '</p>';
+  // Both screens have news at the run.
+  const make = (e0, k0, ...wait) => ({ screens: { e0, k0, e: news + entry, k: news + next('佐藤') }, steps: [['e0', 't'], ...wait, ['k0', 'c']], start: 'e', on: { 'e.t': slow } });
+  await all([
+    ['in two states, with a wait', make(news + entry, next('山田'), until), 'e.t', ['former-click', 3]],
+    ['both with news, no wait', make(news + entry, news + next('山田')), 'e.t', ['former-click', 2]],
+    ['both with news, and a wait', make(news + entry, news + next('山田'), until), 'e.t k.c'],
+    ['both without news, and a wait', make(entry, next('山田'), until), 'e.t k.c'],
+  ]);
+});
+
 test('what is known to remain: the README tells what to do there', async () => {
-  const early = { wait: '登録', mode: 'appear' }, called = (who, html) => '<h2>' + who + ' 様</h2>' + html;
+  const early = { wait: '登録', mode: 'appear' }, sureOf = { ...early, wait: '次だけの文字' }, sureText = '<p>次だけの文字</p>', called = (who, html) => '<h2>' + who + ' 様</h2>' + html;
   const same = [form(memo, button('t')), form(memo, button('c'))];
   await all([
     ['nothing but plain words differs', two(same[0], '<p>以下の内容で登録します</p>' + same[1]), 'e.t e.t'],
@@ -347,5 +360,40 @@ test('what is known to remain: the README tells what to do there', async () => {
       steps: [['e0', 't'], early, ['k0', 't']], start: 'e', on: { 'e.t': slow } }, 'e.t e.t'],
     ['a wait for a text that a screen in between has, without the fields', { screens: { e: entry, busy: form(button('t')) + '<p>登録しました</p>', k0: called('山田', form(button('c'))), k: called('佐藤', form(button('c'))) },
       steps: [['e', 't'], { ...early, wait: '登録しました' }, ['k0', 'c']], on: { 'e.t': { ...slow, now: (page, el, draw) => draw(page, 'busy') } } }, 'e.t busy.t'],
+    // A text that only the next screen has is what helps.
+    ['names on both, the right text', { screens: { e0: called('山田', entry), e: called('佐藤', entry), k0: '<h2>確認 山田 様</h2>' + entry + sureText, k: '<h2>確認 佐藤 様</h2>' + entry + sureText },
+      steps: [['e0', 't'], sureOf, ['k0', 't']], start: 'e', on: { 'e.t': slow } }, 'e.t k.t'],
+    ['a screen in between without the fields, the right text', { screens: { e: entry, busy: form(button('t')) + '<p>登録しました</p>', k0: called('山田', form(button('c'))) + sureText, k: called('佐藤', form(button('c'))) + sureText },
+      steps: [['e', 't'], sureOf, ['k0', 'c']], on: { 'e.t': { ...slow, now: (page, el, draw) => draw(page, 'busy') } } }, 'e.t k.c'],
+  ]);
+  // Only news that was there when it was chosen tells the entry screen from the next one, which has a heading of its own.
+  const news = '<h2>お知らせ</h2>', sure = title + entry + sureText;
+  const heading = (first, start, ...wait) => ({ screens: { n: news + entry, e: entry, k: sure }, steps: [[first, 't'], ...wait, ['k', 't']], start, on: { [start + '.t']: slow } });
+  await all([
+    ['a heading that stays, no wait', heading('n', 'e'), 'e.t k.t'],
+    ['a heading that stays, and a wait for a text of both screens', heading('n', 'e', early), 'e.t e.t'],
+    ['a heading that stays, and a wait for a text of the next one', heading('n', 'e', sureOf), 'e.t k.t'],
+  ]);
+  // A wait counts until the next click with the same words, also when another screen comes in between: neither the
+  // heading of the last screen nor what the first one had tells then that the one in between is still there.
+  const only = wait => ({ ...early, wait }), first = only('途中の文字'), last = only('最後の文字'), words = ({ wait }) => '<p>' + wait + '</p>';
+  const on = { 'p.t': { to: 'q', ms: 1500 }, 'q.i': { to: 'r', ms: 1500 } }, print = button('i', { type: 'button', words: '印刷' });
+  const between = (...waits) => ({ screens: { p: entry, q: form(print, button('b')) + words(first), r: title + form(button('c')) + words(last) },
+    steps: [['p', 't'], ...waits.slice(0, 1).flat(), ['q', 'i'], ...waits.slice(1), ['r', 'c']], on });
+  // The form has the same button on every screen: a field without its id is looked for beside that.
+  const item = (cls, id) => field(cls, { id, name: 'n' }), next = cls => button(cls, { type: 'button', words: '次へ' });
+  const written = (...waits) => {
+    const steps = [['p', 'a', 'V1'], ['p', 't'], ...waits.slice(0, 1).flat(), ['q', 'i'], ...waits.slice(1), ['r', 'c', 'V2']];
+    return { shuffle: true, start: 'p', steps, order: [steps.length - 1, 0, 1, steps.findIndex(step => step[1] === 'i')], on,
+      screens: { p: form(item('a', ''), memo, next('t')), q: form(item('b', ''), next('i')) + words(first), r: title + form(item('c', 'p2'), next('u')) + words(last) } };
+  };
+  await all([
+    ['a button of a screen in between, no wait', between(), 'p.t q.i r.c'],
+    ['a button of a screen in between', between(first), 'p.t q.i q.b'],
+    ['a button of a screen in between, a wait after each click', between(first, last), 'p.t q.i r.c'],
+    ['a field of a screen in between', written(first), 'p.a=V1 p.t q.i q.b=V2'],
+    ['a field of a screen in between, a wait after each click', written(first, last), 'p.a=V1 p.t q.i r.c=V2'],
+    // No click before it had the same words: nothing is compared.
+    ...[[], [first]].map(wait => ['another button before it', { screens: { p: form(print, button('b')), r: title + form(button('c')) + words(first) }, steps: [['p', 'i'], ...wait, ['r', 'c']], on: { 'p.i': { to: 'r', ms: 1500 } } }, wait.length ? 'p.i r.c' : 'p.i p.b']),
   ]);
 });
