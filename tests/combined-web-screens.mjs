@@ -569,9 +569,13 @@ test('a slow search on one screen may still be sent for the former person: what 
     ['A-2 some seconds', rows(name, { now: true, wait: [pause] }), right],
     ['A-3 both chosen with a result', rows(name, { first: 't' }), 'a.m=V a.s r0.b r0.m=V r0.s r0.b'],
     ['A-3 some seconds', rows(name, { first: 't', wait: [pause] }), right],
+    ['only plain words differ, some seconds', rows(who => A + p(who + ' 様'), { wait: [pause] }), right],
+    ['older steps, some seconds', { ...rows(name, { wait: [pause] }), as: 'old' }, right],
     ['the same person, some seconds: it still stops', { ...rows(name, { wait: [pause] }), on: { 'a.s': then('r0') } }, 'a.m=V a.s r0.b r0.m=V r0.s', ['former-last-click', 4]],
   ]);
   // Only the second step was chosen with news, and news is there before and after the press: also within one row.
+  // Chosen again on the one screen with news and a name, nothing is left to compare.
+  const again = (...wait) => { const { screens, on } = told(news); return { screens, on, start: 'a', steps: [['t', 's'], ...wait, ['t', 'b']] }; };
   const told = chosen => ({ screens: { l: chosen + A, t: news + name('山田'), a: news + A, r: news + name('佐藤') }, start: 'a', steps: [['l', 's'], ['t', 'b']], on: { 'a.s': then('r', 1500) } });
   // Two screens, where the next one has all of the former one.
   const less = words => form(press('i', words), button('b')), printed = (...wait) => ({ screens: { q: less('印刷'), busy: less('印刷中…'), r: title + form(print, button('c')) + p('次だけ') },
@@ -582,6 +586,8 @@ test('a slow search on one screen may still be sent for the former person: what 
   await each([
     ['A-1 news when the second was chosen, and all the time at the run', told(''), 'a.s a.b'],
     ['A-1 both chosen with news', told(news), 'a.s r.b'],
+    ['A-1 both chosen with news and a name', again(), 'a.s a.b'],
+    ['A-1 both chosen with news and a name, some seconds', again(pause), 'a.s r.b'],
     ['A-2 two screens', printed(), 'q.i busy.b'],
     ['A-2 two screens, a wait for a text of the next one', printed(...text('次だけ')), 'q.i r.c'],
     ['a row is taken away, chosen in two states', less1(2, 1), 'a.d', ['former-last-click', 2]],
