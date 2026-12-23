@@ -355,10 +355,20 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
   const targetOf = (s, op) => s.targets.get(keyOf(op.target, op.kind));
   // The step that was clicked last with the same words, for the page to tell whether its screen is
   // still shown (#108). Kept with the plan: over documents and rows, never for another run.
+  // told: a text that the user waits for has come since that click.
   const afterOf = (s, target) => {
     const after = target.role === 'click' && s.plan?.clicked.get(target.label);
-    return after ? { after } : {};
+    return after ? { after: s.plan.told.has(target.label) ? { ...after, told: true } : after } : {};
   };
+  // Notes a click before it is sent. Returns what takes the note back.
+  function noteClick({ clicked, told }, target) {
+    const { label } = target, former = clicked.get(label), was = told.delete(label);
+    clicked.set(label, target);
+    return () => {
+      if (former) clicked.set(label, former); else clicked.delete(label);
+      if (was) told.add(label);
+    };
+  }
   async function check(s, m) {
     const turn = ++s.turn;
     s.stage = 'preflight';
@@ -416,7 +426,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     if (!away) s.start = url;
     s.stage = 'ready';
     s.position = 1;
-    s.plan = { steps: plan.steps, rows, home, away, mark, markSeconds, choices, page, url, begun: false, clicked: new Map() };
+    s.plan = { steps: plan.steps, rows, home, away, mark, markSeconds, choices, page, url, begun: false, clicked: new Map(), told: new Set() };
     const path = url === practicePage.href ? practicePage.pathname : new URL(url).pathname;
     tell(s, { kind: 'checked', ...(away ? {} : { path, ...(pageAddress(s.origin, path) === url ? {} : { canReopen: false }) }),
       overwrite: count(found.overwrite, 30), ...(found.holds ? { holds: places(found.holds) } : {}), later: places(found.later), blocked: places(found.blocked),
@@ -529,17 +539,13 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
         run.typed.set(target.mark, { target, value });
         run.page = page;
       }
-      const before = afterOf(s, target);
-      if (op.kind === 'click') s.plan?.clicked.set(target.label, target);
+      const before = afterOf(s, target), takeBack = op.kind === 'click' && s.plan ? noteClick(s.plan, target) : null;
       const done = await ask(s, { action: 'act', target, ...before, value, row, ...told, ...(clickDelay ? { paced: true } : {}) });
       if (over()) return null;
       // Only the page's own word that nothing was done allows this step to be sent again.
       if (done.kind === 'notyet') {
         progress.notDone();
-        if (op.kind === 'click') {
-          if (before.after) s.plan?.clicked.set(target.label, before.after);
-          else s.plan?.clicked.delete(target.label);
-        }
+        takeBack?.();
         if (run.resuming) return hindrances.includes(done.why) ? done.why : 'changed';
         if (target.dialog !== undefined && ['many', 'changed'].includes(done.why)) return done.why;
         if (clickDelay) return done.why === 'page-changed' ? done.why : 'pace-changed';
@@ -576,7 +582,11 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
       }
       return null;
     }
-    return watch(s, turn, op.seconds, 'text', () => ({ action: 'watch', mode: op.mode, text: op.text }));
+    const code = await watch(s, turn, op.seconds, 'text', () => ({ action: 'watch', mode: op.mode, text: op.text }));
+    // The text that the user named is there. It may be on the former screen too, so the clicks are not forgotten:
+    // the page only needs less to tell that their screens are over (#108).
+    if (!code && op.mode === 'appear' && live.has(s) && s.turn === turn) for (const label of s.plan.clicked.keys()) s.plan.told.add(label);
+    return code;
   }
   // After the last step: the text that tells a success, and only if it is new for this row.
   const succeeded = (s, turn, mark) => watch(s, turn, s.plan.markSeconds, 'mark', () => ({ action: 'mark', mark, lines: s.run.lines }));

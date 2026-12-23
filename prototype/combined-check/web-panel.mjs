@@ -44,8 +44,8 @@ const reasons = Object.freeze({
   stale: '目印の文字は前から出ていたため、この行で出たものか見分けられません',
   reload: 'ページが読み込み直され、入力した値が残っていません',
   'confirm-dismissed': 'Chrome の確認でキャンセルされました',
-  'former-click': '前の画面のまま変わらないため、押していません。ページを確かめてください。同じ画面で2回押す手順なら、同じ状態の画面で選び直してください',
-  'former-input': '前の画面のまま変わらないため、入力していません。ページを確かめてください。画面が変わっているのに止まるときは、その画面の欄を選び直してください',
+  'former-click': '前の画面のまま変わらないため、押していません。ページを確かめてください。同じ画面で2回押す手順なら、どちらも同じ状態の画面で選び直してください。画面が変わっているのに止まるときは、間に「待機」（次の画面だけに出る文字）を足してください。0.9.4以前に選んだ手順は待機では直らないので、両方を選び直してください',
+  'former-input': '前の画面のまま変わらないため、入力していません。ページを確かめてください。画面が変わっているのに止まるときは、画面を移るクリックの後に「待機」（次の画面だけに出る文字）を足してください。0.9.4以前に選んだ手順は待機では直らないので、両方の欄を選び直してください',
   unknown: '入力の途中で応答が途切れました',
   context: 'タブ・パネル・接続が変わりました',
   cancel: '中止しました',
@@ -75,6 +75,8 @@ const homeProblems = Object.freeze({
   lost: '次の行の最初の対象が見つかりません',
   back: 'ページ内の戻るボタンかリンクが、見つからないか、押せません',
 });
+// The last screen of the former row stayed (#108): no step lies between, so that a wait goes to the end.
+const formerRow = '前の行の最後の画面のまま変わらないため、次の行を始めていません。ページを確かめてください。画面が変わっているのに止まるときは、手順の最後に「待機」（変わった後の画面だけに出る文字）を足してください。0.9.4以前に選んだ手順は待機では直らないので、選び直してください';
 const labels = { text: '入力欄', textarea: '複数行入力欄', select: '選択肢', email: 'メール欄', tel: '電話番号欄', number: '数値欄', date: '日付欄',
   search: '検索欄', url: 'URL欄', checkbox: 'チェックボックス', radio: 'ラジオボタン', click:'クリック', scroll:'スクロール' };
 const pickNotices = Object.freeze({
@@ -1039,7 +1041,7 @@ function stopped(s, { code, step, done, touched, unsure }) {
     if (id!==null && byUser && (s.pauseState || !results.settled(id))) next=offerResumeAt(s,id);
     else if (id!==null && id===s.force) halted={id,mode:s.mode}; // Still the row to do again.
     toSettings(s);
-    say(row+'行目の前で'+(byUser ? '中止しました。' : '止まりました：'+(homeProblems[code] ?? reasons[code] ?? reasons.unknown)+'。')+
+    say(row+'行目の前で'+(byUser ? '中止しました。' : '止まりました：'+(homeProblems[code] ?? (code.startsWith('former-') ? formerRow : reasons[code]) ?? reasons.unknown)+'。')+
       'この行には何も入力していません。'+reviewText(s)+'選んだ対象は残っています。'+(homeProblems[code] ? 'この行から続けられます。' : next));
     return state();
   }

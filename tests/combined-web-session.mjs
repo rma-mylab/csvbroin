@@ -573,6 +573,56 @@ test('the step that was clicked last with the same words goes along, only within
   assert.deepEqual(acts(w), ['a', 'a', 'b', 'a', 'a', 'b']);
 });
 
+test('that a text came goes along with the last click until the next one is sent (#108)', async () => {
+  const w = world(), kit = await mapping(w);
+  await kit.panel.say(second);
+  await kit.answer(chosen('b'));
+  await kit.panel.say({ ...second, target: '3', keep: { inputs: [], actions: ['1', '2'] }, mark: 3 });
+  await kit.answer(chosen('c'));
+  const [a, b, c] = kit.page().sent.at(-1).targets, click = target => ({ kind: 'click', target }), wait = { kind: 'wait', mode: 'appear', text: '完了', seconds: 5 };
+  const asked = (action, target, after) => assert.deepEqual([asks(kit).action, asks(kit).target, asks(kit).after], [action, target, after]);
+  const press = async () => { await kit.answer({ kind: 'ready' }); await kit.answer({ kind: 'done', reshaped: 0 }); };
+  await kit.panel.say({ action: 'workflow', steps: [wait, click('1'), wait, click('2'), click('3')], rows: [[]] });
+  await kit.answer({ kind: 'checked' });
+  await kit.panel.say(start);
+  await kit.answer({ kind: 'ready' });
+  asked('ready', a); // Nothing was clicked before the first wait.
+  await press();
+  assert.equal(asks(kit).action, 'watch');
+  await kit.answer({ kind: 'ready' });
+  const known = { ...a, told: true };
+  // Nothing was pressed: what was known before holds again.
+  for (let tries = 0; tries < 2; tries++) {
+    asked('ready', b, known);
+    await kit.answer({ kind: 'ready' });
+    asked('act', b, known);
+    await kit.answer({ kind: 'notyet' });
+  }
+  asked('ready', b, known);
+  await press();
+  asked('ready', c, b); // No text came since this click.
+  await kit.answer({ kind: 'ready' });
+  await kit.answer({ kind: 'notyet' });
+  asked('ready', c, b);
+  await press();
+  assert.equal(kit.last().kind, 'filled');
+  // The run is stopped while a text is waited for: the next one knows nothing of it.
+  await kit.panel.say({ action: 'reset' });
+  await kit.panel.say({ action: 'workflow', steps: [click('1'), wait, click('2')], rows: [[]] });
+  await kit.answer({ kind: 'checked' });
+  await kit.panel.say(start);
+  asked('ready', a);
+  await press();
+  assert.equal(asks(kit).action, 'watch');
+  await kit.panel.say({ action: 'halt' });
+  await kit.panel.say({ action: 'workflow', steps: [click('2'), click('1')], rows: [[]] });
+  await kit.answer({ kind: 'checked' });
+  await kit.panel.say(start);
+  asked('ready', b);
+  await press();
+  asked('ready', a, b);
+});
+
 test('where the first target is on the page, the next row goes on without any way back', async () => {
   const w = world(), kit = await ready(w);
   await kit.panel.say(start);

@@ -123,7 +123,9 @@ const wizard = {
   show('first');
 </script>`,
   // An entry screen and a next one, 1.5 seconds after a press, with nothing but the words of their buttons in
-  // common (#108). sessionStorage.kind: which ones; "post" sends the form, and the entry screen comes again. What the
+  // common (#108). sessionStorage.kind: which ones; "post" sends the form, and the entry screen comes again; "names"
+  // has nothing but the name in sessionStorage.who and plain words on the next screen, and so has "said", where the
+  // entry screen says at once that it was sent. What the
   // extension pressed and wrote is kept in order, as screen.class.
   '/slow-screens': `<div id="screen"></div><script>
   const { kind = 'submit' } = sessionStorage;
@@ -131,15 +133,17 @@ const wizard = {
   const item = (cls, id) => '<label>品名<input class="' + cls + '" name="n"' + id + '></label>';
   const memo = '<label>備考<input class="m" name="memo"></label>', next = cls => button(cls, '次へ', ' id="nx"');
   const screens = kind === 'fields' ? { e: item('a', '') + next('t'), k: item('c', ' id="p2"') + next('u') } :
+    ['names', 'said'].includes(kind) ? { e: memo + button('t'), k: '<h2>山田 様</h2><p>以下の内容で登録します</p>' + button('c') } :
     kind === 'plus' ? { e: memo + button('u', '＋') } : { e: memo + button('t'), k: '<h2>確認</h2>内容の確認 ' + button('c') };
   let now;
   const log = text => { sessionStorage.log = (sessionStorage.log ?? '') + ' ' + now + '.' + text; };
-  window.show = name => { now = name; document.getElementById('screen').innerHTML = '<form method="post" action="/slow-screens">' + screens[name] + '</form>'; };
+  window.show = name => { now = name; document.getElementById('screen').innerHTML = '<form method="post" action="/slow-screens">' + screens[name].replace('山田', sessionStorage.who ?? '山田') + '</form>'; };
   addEventListener('submit', ev => { if (kind !== 'post') ev.preventDefault(); });
   addEventListener('input', ev => log(ev.target.className + '=' + ev.target.value));
   addEventListener('click', ev => { const { className } = ev.target;
     if (ev.isTrusted || ev.target.tagName !== 'BUTTON') return;
     log(className);
+    if (kind === 'said' && className === 't') document.getElementById('screen').append('登録しました');
     if (className === 't' && kind !== 'post') setTimeout(show, 1500, 'k');
     if (className === 'c') setTimeout(show, 700, 'e'); });
   show('e');

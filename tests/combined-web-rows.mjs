@@ -126,6 +126,8 @@ export async function verifyCombinedSameWords(scope) {
   assert.equal((await act()).count, 2);
   await until(picking, 'choosing did not go on after the refusal');
   await act('workflow', '対象選択を取り消す');
+  // The panel is ready again once the worker has answered.
+  await until(async () => (await act()).back.join() === '戻り方を選び直す', 'giving up did not show the way back again');
   assert.deepEqual(await sent(), ['SAME-1'], 'choosing presses nothing');
 
   // Taken back: the button is free for a step. Then it cannot be the way back.
@@ -138,6 +140,7 @@ export async function verifyCombinedSameWords(scope) {
   assert.match((await act()).returnText, /^この要素は、「クリック」の手順と同じ文字のため使えません。/);
   await until(picking, 'choosing did not go on after the refusal');
   await act('click', 'webReturnCancel');
+  await until(async () => (await act()).back.join() === offered.join(), 'giving up did not bring the question back');
   assert.deepEqual(await sent(), ['SAME-1']);
 
   // As a step alone it sends each of the remaining rows once.
@@ -436,6 +439,22 @@ export async function verifyCombinedSlowScreens(scope) {
   await says('最後の行まで終わりました');
   assert.equal(await log(), row('B1'));
   console.log('COMBO_WEB_SLOW_SCREENS_PASS: each screen is sent once: three rows with a pause, from a file, and without a form being sent');
+
+  // The next screen shows another name than when its button was chosen: a step that waits for a text lets the run go on.
+  // "said": the entry screen shows the text at once, 1.5 seconds before the next one comes. It is not pressed again.
+  for (const [kind, value, text] of [['names', 'N1', '以下の内容で登録します'], ['said', 'S1', '登録しました']]) {
+    await begin(kind, '備考\n' + value + '\n');
+    await fill(0, 'A', '.m');
+    await click(1, '.t');
+    await act('wait', { mode: 'appear', text, seconds: 10 });
+    await show('k');
+    await choose(page, { index: 3, kind: 'click' }, '.c', 3);
+    await page.evaluate(() => { sessionStorage.who = '佐藤'; });
+    await run('1行だけ試す');
+    await says('最後の行まで終わりました');
+    assert.equal(await log(), row(value));
+  }
+  console.log('COMBO_WEB_WAIT_TELLS_PASS: after a text was waited for, a name that is another one does not stop the run, and a former screen with that text is not pressed again');
 
   // The field of the next screen is chosen first, and only its name is on the entry screen (#115, scene 4).
   await begin('fields', 'a,b\nV1,V2\n');

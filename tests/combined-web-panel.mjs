@@ -2311,8 +2311,9 @@ test('clicks with the same words that cannot be told apart by their screens are 
 });
 
 test('a stop on the former screen says so, and what to do (#108)', async () => {
-  const click = '前の画面のまま変わらないため、押していません。ページを確かめてください。同じ画面で2回押す手順なら、同じ状態の画面で選び直してください。';
-  const input = '前の画面のまま変わらないため、入力していません。ページを確かめてください。画面が変わっているのに止まるときは、その画面の欄を選び直してください。';
+  const click = '前の画面のまま変わらないため、押していません。ページを確かめてください。同じ画面で2回押す手順なら、どちらも同じ状態の画面で選び直してください。画面が変わっているのに止まるときは、間に「待機」（次の画面だけに出る文字）を足してください。0.9.4以前に選んだ手順は待機では直らないので、両方を選び直してください。';
+  const input = '前の画面のまま変わらないため、入力していません。ページを確かめてください。画面が変わっているのに止まるときは、画面を移るクリックの後に「待機」（次の画面だけに出る文字）を足してください。0.9.4以前に選んだ手順は待機では直らないので、両方の欄を選び直してください。';
+  const between = '前の行の最後の画面のまま変わらないため、次の行を始めていません。ページを確かめてください。画面が変わっているのに止まるときは、手順の最後に「待機」（変わった後の画面だけに出る文字）を足してください。0.9.4以前に選んだ手順は待機では直らないので、選び直してください。';
   for (const [code, reason] of [['former-click', click], ['former-input', input]]) for (const step of [2, 0]) {
     const ui = await inputAndSend(letters(2)), stop = { kind: 'stopped', code, position: 1, step, done: Math.max(0, step - 1), touched: step > 0, unsure: false };
     review(ui);
@@ -2320,7 +2321,7 @@ test('a stop on the former screen says so, and what to do (#108)', async () => {
     ui.reply({ kind: 'progress', step: 2, waiting: code });
     assert.match(ui.status(), /画面が変わるのを待っています。$/);
     ui.reply(stop);
-    assert(ui.status().includes(step ? '手順2で止まりました：' + reason : '1行目の前で止まりました：' + reason + 'この行には何も入力していません。'), ui.status());
+    assert(ui.status().includes(step ? '手順2で止まりました：' + reason : '1行目の前で止まりました：' + between + 'この行には何も入力していません。'), ui.status());
   }
 });
 

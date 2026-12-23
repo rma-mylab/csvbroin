@@ -216,7 +216,9 @@
   // be found on the former one: the same button is pressed twice, or a field is written over.
   // Whether the screen of the step "other" is still shown and not that of "own", by what only one of the
   // two had when they were chosen. null: nothing tells them apart. undefined: an older version chose one.
-  function stillOn(other, own, view) {
+  // told: a text that the user waits for has come since. Then nothing of "own" needs to be seen (a name may be
+  // another one than when it was chosen), if "other" had something of its own and all of it is gone.
+  function stillOn(other, own, view, told) {
     if (!other.screen || !own.screen) return undefined;
     // Of a long list only the lowest numbers were kept: whether it had a higher one is not known.
     const only = (a, b) => a.filter(x => !b.includes(x) && (b.length < screenMost || x < b.at(-1)));
@@ -224,7 +226,7 @@
     const theirs = only(other.screen, own.screen), mine = only(own.screen, other.screen);
     if (!theirs.length && !mine.length) return null;
     const left = share(theirs), here = share(mine);
-    return mine.length ? !here || left > here : left > 0;
+    return mine.length ? (here ? left > here : told ? !theirs.length || left > 0 : true) : left > 0;
   }
   // after: the step that was clicked last with the same words. Where nothing tells the screens apart the
   // button is pressed: one button may belong to several steps (#92).
@@ -232,7 +234,7 @@
     if (!after || after.mark === target.mark || target.dialog !== undefined) return false;
     // Its own id tells enough, unless the former one has the same.
     if (target.id && !found.moved && (after.id !== target.id || after.type !== target.type)) return false;
-    const still = stillOn(after, target, view);
+    const still = stillOn(after, target, view, after.told);
     // Without screens: only another button that was there beside the pressed one, taken because its id is gone.
     return still === undefined ? Boolean(found.moved) && live.beside.get(target.label)?.get(found.el) === found.el.id : still === true;
   }
@@ -245,7 +247,7 @@
       if (x.target.mark === target.mark || x.target.type !== target.type) continue;
       const now = resolve(x.target, view), same = x.el === el && x.id === el.id;
       if (!same && now.el !== el) continue;
-      const still = stillOn(x.target, target, view);
+      const still = stillOn(x.target, target, view, x.told);
       if (still) return true;
       gone ||= still === false;
       // The screens do not tell. It is the one that was written, or was built again with the same id or value.
@@ -904,6 +906,7 @@
     return spent => {
       const shown = showsText(text);
       seen ||= shown;
+      if (mode === 'appear' && shown) for (const x of live.behind.values()) x.told = true; // As the worker notes it for clicks.
       return { why: (mode === 'appear' ? shown : !shown && (seen || spent >= 800)) ? null : 'text' };
     };
   }
