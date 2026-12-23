@@ -75,8 +75,8 @@ function parse(html, root) {
   }
   if (at !== root) throw Error('not closed: ' + at.tagName);
 }
-// Runs the page script. show(html): another page in its place.
-export function openPage(code) {
+// Runs the page script. show(html): another page in its place. clock: other timers than the real ones.
+export function openPage(code, clock = {}) {
   const html = new HTMLElement('HTML'), body = new HTMLElement('BODY');
   html.append(body);
   const beats = new Set(), listeners = {};
@@ -90,7 +90,7 @@ export function openPage(code) {
   html.document = document;
   const window = { document, location: new URL('https://sample.invalid/'), innerWidth: 800, innerHeight: 600, HTMLElement, HTMLInputElement, HTMLTextAreaElement, HTMLSelectElement,
     getComputedStyle: () => ({ visibility: 'visible', display: 'block', opacity: '1' }), CSS: { escape: x => x }, MutationObserver: class { observe() {} disconnect() {} },
-    performance, setTimeout, clearTimeout, MessageChannel, Event, AbortController, requestAnimationFrame: () => 1, cancelAnimationFrame() {},
+    performance, setTimeout, clearTimeout, ...clock, MessageChannel, Event, AbortController, requestAnimationFrame: () => 1, cancelAnimationFrame() {},
     setInterval: fn => { beats.add(fn); return fn; }, clearInterval: fn => beats.delete(fn), addEventListener: listen,
     chrome: { runtime: { id: 'ext', onConnect: { addListener: fn => { onConnect = fn; } } } } };
   window.window = window.top = window;

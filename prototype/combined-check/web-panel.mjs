@@ -44,6 +44,8 @@ const reasons = Object.freeze({
   stale: '目印の文字は前から出ていたため、この行で出たものか見分けられません',
   reload: 'ページが読み込み直され、入力した値が残っていません',
   'confirm-dismissed': 'Chrome の確認でキャンセルされました',
+  'former-click': '前の画面のまま変わらないため、押していません。ページを確かめてください。同じ画面で2回押す手順なら、どちらも同じ状態の画面で選び直してください。画面が変わっているのに止まるときは、間に「待機」（次の画面だけに出る文字）を足してください。0.9.4以前に選んだ手順は待機では直らないので、両方を選び直してください',
+  'former-input': '前の画面のまま変わらないため、入力していません。ページを確かめてください。画面が変わっているのに止まるときは、画面を移るクリックの後に「待機」（次の画面だけに出る文字）を足してください。0.9.4以前に選んだ手順は待機では直らないので、両方の欄を選び直してください',
   unknown: '入力の途中で応答が途切れました',
   context: 'タブ・パネル・接続が変わりました',
   cancel: '中止しました',
@@ -54,6 +56,8 @@ const waits = Object.freeze({
   changed: 'ボタンの文字などが、選んだときと同じになるのを待っています。',
   blocked: '対象が操作できるようになるのを待っています。',
   value: '選択肢が出るのを待っています。',
+  'former-click': '画面が変わるのを待っています。',
+  'former-input': '画面が変わるのを待っています。',
   mark: '目印の文字が出るのを待っています。',
   stale: '目印の文字が新しく出るのを待っています。',
   reload: 'ページが読み込み直されたため、入力した値が残っているか確かめています。',
@@ -71,6 +75,8 @@ const homeProblems = Object.freeze({
   lost: '次の行の最初の対象が見つかりません',
   back: 'ページ内の戻るボタンかリンクが、見つからないか、押せません',
 });
+// The last screen of the former row stayed (#108): no step lies between, so that a wait goes to the end.
+const formerRow = '前の行の最後の画面のまま変わらないため、次の行を始めていません。ページを確かめてください。画面が変わっているのに止まるときは、手順の最後に「待機」（変わった後の画面だけに出る文字）を足してください。0.9.4以前に選んだ手順は待機では直らないので、選び直してください';
 const labels = { text: '入力欄', textarea: '複数行入力欄', select: '選択肢', email: 'メール欄', tel: '電話番号欄', number: '数値欄', date: '日付欄',
   search: '検索欄', url: 'URL欄', checkbox: 'チェックボックス', radio: 'ラジオボタン', click:'クリック', scroll:'スクロール' };
 const pickNotices = Object.freeze({
@@ -522,6 +528,25 @@ function sameClickStep(s, step) {
   const clue=clueAt(step-1);
   return clue===null ? 0 : s.plan.findIndex((_,i)=>i<step-1 && clueAt(i)===clue)+1;
 }
+// Clicks with the same words, one right after the other, where nothing tells the page that the next screen is
+// there (#108): the screens look the same, or an older version chose a step and kept no screen.
+function sameScreenClicks(s) {
+  const clues=s.plan.map(op=>op.kind==='click' ? own.clues.get(s.entries.find(x=>x.target===op.target)?.id) : null);
+  const groups=[];
+  let older=false;
+  for (let i=1;i<clues.length;i++) {
+    const [one,two]=[clues[i-1],clues[i]];
+    if (!one || !two?.label || one.label!==two.label || two.dialog!==undefined) continue;
+    const known=one.screen && two.screen;
+    if (known && one.screen.join()!==two.screen.join()) continue;
+    older||=!known;
+    if (groups.at(-1)?.at(-1)===i) groups.at(-1).push(i+1); else groups.push([i,i+1]);
+  }
+  if (!groups.length) return [];
+  return ['手順'+groups.map(steps=>steps.join('・')).join('、')+'は同じ文字のボタンを続けて押します。'+(older ? '以前に選んだ手順のため、' : '画面の違いを見分けられないため、')+
+    '切り替わりが遅いと前の画面のボタンをもう一度押し、二重に登録することがあります。別の画面のボタンなら、間に「待機」（次の画面だけに出る文字）を足してください。'+
+    (older ? '選び直すと見分けやすくなります。' : '')+'同じ画面で続けて押すだけなら、このままで大丈夫です。'];
+}
 // One step on one line: what is done, to what, and the value that goes in. at: the place of the row.
 function planLine(s, op, row, step, at) {
   const line=node('li'), entry=s.entries.find(x=>x.target===op.target);
@@ -568,6 +593,7 @@ function preview(s) {
         ...group('実行した後に値を変えた行',s.rows.filter(x=>results.settled(x.id) && results.get(x.id).revision!==x.revision)),
         ...(s.placedSteps?.length ? [places('位置だけで探す対象：',s.placedSteps)+'。ID・名前・見出しでは決められない欄です。ページの印の場所が正しいか確かめてください。欄の数や並びが変わると止まります。'] : []),
         ...(guessedSteps().length ? [places('CSVの見出し名が合わず、列の番号で合わせました：',guessedSteps())+'。入る値が正しいか確かめてください。'] : []),
+        ...sameScreenClicks(s),
         ...(s.shown ? ['目印の文字は、今のページにも出ています。最後の手順の後に新しく出たときだけ「成功」にします。'] : []),
       ],'web-facts web-facts-warn'),
       ...factList('飛ばす行',[...group('値が欄に合わない行',bad),...group('成功の行',inState('success')),
@@ -1015,7 +1041,7 @@ function stopped(s, { code, step, done, touched, unsure }) {
     if (id!==null && byUser && (s.pauseState || !results.settled(id))) next=offerResumeAt(s,id);
     else if (id!==null && id===s.force) halted={id,mode:s.mode}; // Still the row to do again.
     toSettings(s);
-    say(row+'行目の前で'+(byUser ? '中止しました。' : '止まりました：'+(homeProblems[code] ?? reasons[code] ?? reasons.unknown)+'。')+
+    say(row+'行目の前で'+(byUser ? '中止しました。' : '止まりました：'+(homeProblems[code] ?? (code.startsWith('former-') ? formerRow : reasons[code]) ?? reasons.unknown)+'。')+
       'この行には何も入力していません。'+reviewText(s)+'選んだ対象は残っています。'+(homeProblems[code] ? 'この行から続けられます。' : next));
     return state();
   }

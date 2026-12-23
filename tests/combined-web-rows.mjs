@@ -126,6 +126,8 @@ export async function verifyCombinedSameWords(scope) {
   assert.equal((await act()).count, 2);
   await until(picking, 'choosing did not go on after the refusal');
   await act('workflow', '対象選択を取り消す');
+  // The panel is ready again once the worker has answered.
+  await until(async () => (await act()).back.join() === '戻り方を選び直す', 'giving up did not show the way back again');
   assert.deepEqual(await sent(), ['SAME-1'], 'choosing presses nothing');
 
   // Taken back: the button is free for a step. Then it cannot be the way back.
@@ -138,6 +140,7 @@ export async function verifyCombinedSameWords(scope) {
   assert.match((await act()).returnText, /^この要素は、「クリック」の手順と同じ文字のため使えません。/);
   await until(picking, 'choosing did not go on after the refusal');
   await act('click', 'webReturnCancel');
+  await until(async () => (await act()).back.join() === offered.join(), 'giving up did not bring the question back');
   assert.deepEqual(await sent(), ['SAME-1']);
 
   // As a step alone it sends each of the remaining rows once.
@@ -373,6 +376,112 @@ export async function verifyCombinedSameFields(scope) {
   await says('最後の行まで終わりました');
   assert.deepEqual(await page.evaluate(() => [window.left, window.held()]), [{ a: 'V1', ga: '乙' }, { c: 'V2', gc: '甲' }]);
   console.log('COMBO_WEB_SLOW_FIELDS_PASS: a slow next screen is waited for; the field and the group that no step means stay as they were');
+}
+
+// The next screen is slow, and its button has no id and the same words as that of this one (#108).
+export async function verifyCombinedSlowScreens(scope) {
+  const { choose, act, until, open } = scope;
+  let page;
+  const says = text => until(async () => ((await act())?.status ?? '').includes(text), 'the panel did not say: ' + text, 40000)
+    .catch(async error => { throw Error(error.message + ' / ' + (await act())?.status); });
+  const log = () => page.evaluate(() => (sessionStorage.log ?? '').trim());
+  const show = which => page.evaluate(which => window.show(which), which);
+  const click = (index, selector) => choose(page, { index, kind: 'click' }, selector, index + 1);
+  const fill = (index, column, selector) => choose(page, { index, kind: 'fill', column }, selector, index + 1);
+  const begin = async (kind, seed) => {
+    page = await open(seed);
+    await page.evaluate(kind => { sessionStorage.kind = kind; }, kind);
+    await page.reload();
+    await until(() => page.evaluate(() => typeof window.show === 'function'), 'the entry screen is missing');
+  };
+  // Returns what the confirmation says.
+  const run = async name => {
+    await show('e');
+    assert.equal(await log(), '', 'choosing presses nothing');
+    await until(() => act('workflow', name).then(() => true, error => {
+      if (!error.message.includes('workflow control unavailable')) throw error;
+    }), 'the steps cannot be run');
+    await until(async () => (await act()).start, 'the steps did not pass the check');
+    const { preview } = await act();
+    await act('click', 'webStart');
+    return preview;
+  };
+  const entry = async () => { await fill(0, 'A', '.m'); await click(1, '.t'); await show('k'); await click(2, '.c'); };
+  const row = value => 'e.m=' + value + ' e.t k.c';
+
+  // Three rows, with a pause while the confirm screen of the first one is on its way.
+  await begin('submit', '備考\nR1\nR2\nR3\n');
+  await entry();
+  assert(!(await run('最後まで実行')).includes('続けて押します'), 'the screens can be told apart');
+  await says('画面が変わるのを待っています。');
+  await act('click', 'webPauseRun');
+  await says('一時停止中です。');
+  await act('click', 'webResumeRun');
+  await says('最後の行まで終わりました');
+  assert.equal(await log(), ['R1', 'R2', 'R3'].map(row).join(' '));
+  const file = (await savedAct(scope, 'export')).text;
+  assert.equal(JSON.parse(file).plans[0].steps.every(step => step.target.screen.length > 1), true);
+
+  // The same steps from a file.
+  await begin('submit', '備考\nF1\n');
+  await savedAct(scope, 'import', file);
+  await until(async () => (await savedAct(scope, 'state')).note.includes('1件の手順を読み込みました。'), 'the file was not read');
+  await savedAct(scope, 'press', 'この手順に切り替える');
+  await says('保存した手順「手順1」を開きました');
+  await run('1行だけ試す');
+  await until(async () => await log() === row('F1'), 'the steps of the file did not send both screens', 20000);
+  await page.waitForTimeout(1000);
+  assert.equal(await log(), row('F1'));
+
+  await begin('button', '備考\nB1\n');
+  await entry();
+  await run('1行だけ試す');
+  await says('最後の行まで終わりました');
+  assert.equal(await log(), row('B1'));
+  console.log('COMBO_WEB_SLOW_SCREENS_PASS: each screen is sent once: three rows with a pause, from a file, and without a form being sent');
+
+  // The next screen shows another name than when its button was chosen: a step that waits for a text lets the run go on.
+  // "said": the entry screen shows the text at once, 1.5 seconds before the next one comes. It is not pressed again.
+  for (const [kind, value, text] of [['names', 'N1', '以下の内容で登録します'], ['said', 'S1', '登録しました']]) {
+    await begin(kind, '備考\n' + value + '\n');
+    await fill(0, 'A', '.m');
+    await click(1, '.t');
+    await act('wait', { mode: 'appear', text, seconds: 10 });
+    await show('k');
+    await choose(page, { index: 3, kind: 'click' }, '.c', 3);
+    await page.evaluate(() => { sessionStorage.who = '佐藤'; });
+    await run('1行だけ試す');
+    await says('最後の行まで終わりました');
+    assert.equal(await log(), row(value));
+  }
+  console.log('COMBO_WEB_WAIT_TELLS_PASS: after a text was waited for, a name that is another one does not stop the run, and a former screen with that text is not pressed again');
+
+  // The field of the next screen is chosen first, and only its name is on the entry screen (#115, scene 4).
+  await begin('fields', 'a,b\nV1,V2\n');
+  await show('k');
+  await fill(0, 'A', '.c');
+  await show('e');
+  await fill(1, 'B', '.a');
+  await click(2, '.t');
+  for (const index of [0, 1]) await act('down', index); // The order of the run.
+  await run('1行だけ試す');
+  await says('最後の行まで終わりました');
+  assert.equal(await log(), 'e.a=V2 e.t k.c=V1');
+
+  // One button in three steps, on a screen that stays as it is.
+  await begin('plus', null);
+  for (const index of [0, 1, 2]) await click(index, '.u');
+  assert.match(await run('実行'), /手順1・2・3は同じ文字のボタンを続けて押します。/);
+  await says('クリックまで実行しました');
+  assert.equal(await log(), 'e.u e.u e.u');
+
+  // The site shows the entry screen again, as another document: nothing is sent a second time.
+  await begin('post', '備考\nP1\n');
+  await entry();
+  await run('1行だけ試す');
+  await says('手順3で止まりました：前の画面のまま変わらないため、押していません。');
+  assert.equal(await log(), 'e.m=P1 e.t');
+  console.log('COMBO_WEB_FORMER_SCREEN_PASS: a field of the entry screen is not written over, one button is pressed three times, and an entry screen that comes back is not sent again');
 }
 
 // A link that opens another tab: the click counts as done, and only the first tab is used.
@@ -1082,9 +1191,9 @@ export async function verifyCombinedRepeatedClicks(scope) {
     return { title: $('about').querySelector('summary').textContent, shown: $('aboutVersion').getClientRects().length > 0,
       version: $('aboutVersion').textContent, manifest: side.chrome.runtime.getManifest().version };
   }, panelUrl());
-  assert.deepEqual(about, { title: 'このアプリについて', shown: true, version: '0.9.4', manifest: '0.9.4' });
+  assert.deepEqual(about, { title: 'このアプリについて', shown: true, version: '0.9.5', manifest: '0.9.5' });
   await look(scope, '13-about-version');
-  console.log('COMBO_WEB_VERSION_PASS: このアプリについて shows 0.9.4 in the ordinary Web panel');
+  console.log('COMBO_WEB_VERSION_PASS: このアプリについて shows 0.9.5 in the ordinary Web panel');
 }
 
 export async function verifyCombinedSaved(scope) {

@@ -220,7 +220,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     s.noted = key;
     tell(s, { kind: 'progress', step, waiting, ...(left === undefined ? {} : { left }) });
   }
-  const hindrances = ['missing', 'many', 'changed', 'blocked', 'value', 'text', 'mark', 'stale', 'reload'];
+  const hindrances = ['missing', 'many', 'changed', 'blocked', 'value', 'text', 'mark', 'stale', 'reload', 'former-click', 'former-input'];
   // Where the text that tells a success was shown before, as numbers. Never the text itself.
   const keepLines = (s, { lines }) => { if (s.run && Array.isArray(lines)) s.run.lines = lines.filter(Number.isSafeInteger); };
   const count = (n, most) => Number.isSafeInteger(n) && n > 0 && n <= most ? n : 0;
@@ -353,6 +353,22 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     return true;
   }
   const targetOf = (s, op) => s.targets.get(keyOf(op.target, op.kind));
+  // The step that was clicked last with the same words, for the page to tell whether its screen is
+  // still shown (#108). Kept with the plan: over documents and rows, never for another run.
+  // told: a text that the user waits for has come since that click.
+  const afterOf = (s, target) => {
+    const after = target.role === 'click' && s.plan?.clicked.get(target.label);
+    return after ? { after: s.plan.told.has(target.label) ? { ...after, told: true } : after } : {};
+  };
+  // Notes a click before it is sent. Returns what takes the note back.
+  function noteClick({ clicked, told }, target) {
+    const { label } = target, former = clicked.get(label), was = told.delete(label);
+    clicked.set(label, target);
+    return () => {
+      if (former) clicked.set(label, former); else clicked.delete(label);
+      if (was) told.add(label);
+    };
+  }
   async function check(s, m) {
     const turn = ++s.turn;
     s.stage = 'preflight';
@@ -410,7 +426,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     if (!away) s.start = url;
     s.stage = 'ready';
     s.position = 1;
-    s.plan = { steps: plan.steps, rows, home, away, mark, markSeconds, choices, page, url, begun: false };
+    s.plan = { steps: plan.steps, rows, home, away, mark, markSeconds, choices, page, url, begun: false, clicked: new Map(), told: new Set() };
     const path = url === practicePage.href ? practicePage.pathname : new URL(url).pathname;
     tell(s, { kind: 'checked', ...(away ? {} : { path, ...(pageAddress(s.origin, path) === url ? {} : { canReopen: false }) }),
       overwrite: count(found.overwrite, 30), ...(found.holds ? { holds: places(found.holds) } : {}), later: places(found.later), blocked: places(found.blocked),
@@ -478,7 +494,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
       note(s, null);
       const { page, run } = s, row = run.position, told = mark ? { mark } : {};
       // Nothing is done to the page yet. If it moves on now, the next page is asked again.
-      const found = await ask(s, { action: 'ready', target, value, row, limit: 10000, ...told,
+      const found = await ask(s, { action: 'ready', target, ...afterOf(s, target), value, row, limit: 10000, ...told,
         ...(blank ? { blank } : {}), ...(run.resuming ? { unique: true } : {}) });
       if (over()) return null;
       if (run.pause && await pauseAtBoundary(s)) {
@@ -523,11 +539,13 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
         run.typed.set(target.mark, { target, value });
         run.page = page;
       }
-      const done = await ask(s, { action: 'act', target, value, row, ...told, ...(clickDelay ? { paced: true } : {}) });
+      const before = afterOf(s, target), takeBack = op.kind === 'click' && s.plan ? noteClick(s.plan, target) : null;
+      const done = await ask(s, { action: 'act', target, ...before, value, row, ...told, ...(clickDelay ? { paced: true } : {}) });
       if (over()) return null;
       // Only the page's own word that nothing was done allows this step to be sent again.
       if (done.kind === 'notyet') {
         progress.notDone();
+        takeBack?.();
         if (run.resuming) return hindrances.includes(done.why) ? done.why : 'changed';
         if (target.dialog !== undefined && ['many', 'changed'].includes(done.why)) return done.why;
         if (clickDelay) return done.why === 'page-changed' ? done.why : 'pace-changed';
@@ -564,7 +582,11 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
       }
       return null;
     }
-    return watch(s, turn, op.seconds, 'text', () => ({ action: 'watch', mode: op.mode, text: op.text }));
+    const code = await watch(s, turn, op.seconds, 'text', () => ({ action: 'watch', mode: op.mode, text: op.text }));
+    // The text that the user named is there. It may be on the former screen too, so the clicks are not forgotten:
+    // the page only needs less to tell that their screens are over (#108).
+    if (!code && op.mode === 'appear' && live.has(s) && s.turn === turn) for (const label of s.plan.clicked.keys()) s.plan.told.add(label);
+    return code;
   }
   // After the last step: the text that tells a success, and only if it is new for this row.
   const succeeded = (s, turn, mark) => watch(s, turn, s.plan.markSeconds, 'mark', () => ({ action: 'mark', mark, lines: s.run.lines }));
@@ -590,14 +612,16 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
   const homeValid = (s, home) => home.how === 'open' ||
     (home.how === 'button' && pickValid(home.back, 'click') && s.targets.get(keyOf(home.back, 'click'))?.role === 'click');
   // Waits for the first target, or for the button that leads back to it. "first", "back",
-  // or null if neither came.
+  // "many", the code of a former screen that stayed (#108), or null if neither came.
+  const isFormer = code => ['former-click', 'former-input'].includes(code);
   async function seek(s, turn, command) {
     for (let tries = 0; tries < 30; tries++) {
       if (!await linked(s, turn)) return null;
-      const found = await ask(s, { action: 'home', back: null, stay: 0, patience: 10000, ...command, row: s.run.position, limit: 10000 });
+      const found = await ask(s, { action: 'home', back: null, stay: 0, patience: 10000, ...command, ...afterOf(s, command.first), row: s.run.position, limit: 10000 });
       if (!live.has(s) || s.turn !== turn) return null;
       if (found.kind === 'moved') continue;
       if (command.unique && found.kind === 'stuck' && found.why === 'many') return 'many';
+      if (found.kind === 'stuck' && isFormer(found.why)) return found.why;
       return found.kind !== 'ready' ? null : found.at === 'back' ? 'back' : 'first';
     }
     return null;
@@ -619,7 +643,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
       }
       if (at === 'first') return null;
       if (at === 'many') return 'many';
-      if (!home) return 'lost';
+      if (!home) return isFormer(at) ? at : 'lost';
       if (home.how === 'button') {
         if (at !== 'back') return 'back';
         const code = await perform(s, turn, { kind: 'click', target: home.back }, undefined, createStepRun(1), { returning: true });
@@ -632,7 +656,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
         if (over()) return null;
       }
       const arrived = await seek(s, turn, { first, ...(s.run.resuming ? { unique: true } : {}) });
-      if (arrived === 'many') return 'many';
+      if (arrived === 'many' || isFormer(arrived)) return arrived;
       return over() || arrived === 'first' ? null : 'lost';
     }
   }

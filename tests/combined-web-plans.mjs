@@ -26,6 +26,22 @@ test('saved steps come back as they were, and nothing else with them', () => {
   bare.steps[0].target = { role: 'input', type: 'text', id: '', name: 'n', label: 0 };
   assert.deepEqual(Object.keys(acceptPlan(bare).plan.steps[0].target), ['role', 'type', 'id', 'name', 'label']);
 });
+test('the screen of a step is numbers in their order, is not needed, and makes no other steps (#108)', () => {
+  const screen = Array.from({ length: 256 }, (_, i) => i * 2), of = (...screens) => {
+    const plan = whole();
+    [plan.steps[0], plan.steps[2], plan.home].forEach(({ target }, i) => { if (screens[i] !== undefined) target.screen = screens[i]; });
+    return plan;
+  };
+  const known = of(screen, [], [5]);
+  assert.deepEqual(acceptPlan(JSON.parse(JSON.stringify(known))).plan, known);
+  for (const bad of [null, 'SECRET', {}, ['1'], [1.5], [-1], [2, 1], [1, 1], [...screen, 999]]) for (const at of [0, 1, 2])
+    assert.deepEqual(acceptPlan(of(...Array.from({ length: 3 }, (_, i) => i === at ? bad : undefined))), { why: 'format' }, JSON.stringify(bad));
+  const scroll = { ...whole(), steps: [{ kind: 'scroll', target: { role: 'scroll', type: 'DIV', id: 'x', name: '', label: 0, screen: [1] } }] };
+  assert.deepEqual(acceptPlan(scroll), { why: 'format' });
+  // Steps that were saved before have none.
+  for (const [a, b, same] of [[whole(), known, true], [known, whole(), true], [known, of(undefined, [], [5]), true], [known, of(screen, [], [5]), true], [known, of(screen, [1], [5]), false], [known, of(screen, [], [6]), false]])
+    assert.equal(samePlan(a, { ...b, name: '申請（2）' }), same);
+});
 test('a file of another make or version is refused as a whole', () => {
   for (const raw of [null, 5, [], {}, { ...whole(), format: 'x' }]) assert.deepEqual(acceptPlan(raw), { why: 'format' });
   for (const version of [0, 2, '1', undefined]) assert.deepEqual(acceptPlan({ ...whole(), version }), { why: 'version' });

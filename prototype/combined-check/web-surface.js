@@ -3,7 +3,7 @@
   globalThis.csvbroinComboWebSurface = true;
   /* COMBO_PURE_MODULES */
   // ---- Finding a target by its clues ----
-  // The worker keeps the clues { role, type, id, name, label, form, heading, buttons, place, dialog } and
+  // The worker keeps the clues { role, type, id, name, label, form, heading, buttons, place, dialog, screen } and
   // sends them with every command, so an element that was built again, or is on the next page, is
   // found again. label and heading are numbers made from the words (wordsNumber), 0 for none.
   // DESIGN.md tells what each one means, in which order they count, and what stops.
@@ -129,7 +129,24 @@
     const page = once(() => numberOf([document.title ?? '', pressable().filter(el => el.type === 'submit').map(captionOf).join('\n'),
       reader().makeOf(document.body)].join('\n\n')));
     const alike = type => fields().filter(el => typeOf(el, 'input') === type);
+    // What the user sees of this screen, as numbers: the fields, the headings, the title and the words of the
+    // buttons. A digit in a heading or title is like any other: many of them count something.
+    const traits = once(() => {
+      const all = new Set(), add = (...parts) => all.add(numberOf(parts.join('\n')));
+      const { shown } = waitTextRules, words = text => foldText(text).replace(/[0-9０-９]+/g, '#');
+      for (const el of fields().filter(shown)) {
+        const type = typeOf(el, 'input') ?? el.type, name = el.getAttribute('name'), heading = reader().headingOf(el);
+        if (name) add('name', type, name);
+        if (heading) add('field', type, heading);
+      }
+      for (const el of document.querySelectorAll('h1,h2,h3')) if (shown(el)) add('heading', words(el.textContent));
+      for (const el of pressable()) if (shown(el)) add('button', captionOf(el));
+      return all.add(numberOf('title\n' + words(document.title ?? '')));
+    });
     return { reader, alike,
+      shows: trait => traits().has(trait),
+      // The screen as it is kept with a step that is chosen on it.
+      screen: () => [...traits()].sort((a, b) => a - b).slice(0, screenMost),
       // What the buttons of the same form say, as a number: those that send it, or else all. It
       // tells a form to search from one to register where the fields are called the same.
       buttonsOf: el => groups().get(el.form ?? null) ?? 0,
@@ -192,6 +209,69 @@
     const el = found[0];
     if (typeOf(el, role) !== type || (role === 'click' && wordsNumber(captionOf(el)) !== label)) return { why: 'changed' };
     return usable(el, role) ? { el, ...extra } : { el, ...extra, why: 'blocked' };
+  }
+  // ---- The screen of a former step (#108) ----
+  const screenMost = 256; // As web-plans.mjs takes them in.
+  // After a click the page may take a while to show the next screen. Until then the target of the next step may
+  // be found on the former one: the same button is pressed twice, or a field is written over.
+  // Whether the screen of the step "other" is still shown and not that of "own", by what only one of the
+  // two had when they were chosen. null: nothing tells them apart. undefined: an older version chose one.
+  // told: a text that the user waits for has come since. Then nothing of "own" needs to be seen (a name may be
+  // another one than when it was chosen), if "other" had something of its own and all of it is gone.
+  function stillOn(other, own, view, told) {
+    if (!other.screen || !own.screen) return undefined;
+    // Of a long list only the lowest numbers were kept: whether it had a higher one is not known.
+    const only = (a, b) => a.filter(x => !b.includes(x) && (b.length < screenMost || x < b.at(-1)));
+    const share = list => list.length && list.filter(view.shows).length / list.length;
+    const theirs = only(other.screen, own.screen), mine = only(own.screen, other.screen);
+    if (!theirs.length && !mine.length) return null;
+    const left = share(theirs), here = share(mine);
+    return mine.length ? (here ? left > here : told ? !theirs.length || left > 0 : true) : left > 0;
+  }
+  // after: the step that was clicked last with the same words. Where nothing tells the screens apart the
+  // button is pressed: one button may belong to several steps (#92).
+  function formerButton(target, found, after, view) {
+    if (!after || after.mark === target.mark || target.dialog !== undefined) return false;
+    // Its own id tells enough, unless the former one has the same.
+    if (target.id && !found.moved && (after.id !== target.id || after.type !== target.type)) return false;
+    const still = stillOn(after, target, view, after.told);
+    // Without screens: only another button that was there beside the pressed one, taken because its id is gone.
+    return still === undefined ? Boolean(found.moved) && live.beside.get(target.label)?.get(found.el) === found.el.id : still === true;
+  }
+  // Only a field that was written before a click on this document can be one of a former screen.
+  function formerField(target, found, view) {
+    const { el } = found, named = clue => Boolean(clue.id || clue.form?.startsWith('#'));
+    if (named(target) && !found.moved) return false;
+    let taken = false, gone = false;
+    for (const x of live.behind.values()) {
+      if (x.target.mark === target.mark || x.target.type !== target.type) continue;
+      const now = resolve(x.target, view), same = x.el === el && x.id === el.id;
+      if (!same && now.el !== el) continue;
+      const still = stillOn(x.target, target, view, x.told);
+      if (still) return true;
+      gone ||= still === false;
+      // The screens do not tell. It is the one that was written, or was built again with the same id or value.
+      const rebuilt = !x.el.isConnected && ((x.target.id && !now.moved) || (still === null && x.value && stateOf(now, target.type) === x.value));
+      // Of steps without screens only those count that cannot mean one field: one has an id and the other has none.
+      taken ||= Boolean(same || rebuilt) && (still === null || named(x.target) !== named(target));
+    }
+    return taken && !gone;
+  }
+  // The target of the step to do now. What is still that of a former step does not count as found.
+  function due(target, after) {
+    const view = pageView(), found = resolve(target, view);
+    if (found.why || target.role === 'scroll') return found;
+    return (target.role === 'click' ? formerButton(target, found, after, view) : formerField(target, found, view)) ? { why: 'former-' + target.role } : found;
+  }
+  // Right before a click: what the next steps must not take for theirs.
+  function leaveBehind(s, target, { el, moved }) {
+    for (const [mark, x] of s.written) {
+      const el = again(x.target, x.el).el ?? x.el;
+      if (el) s.behind.set(mark, { target: x.target, el, id: el.id, value: x.value });
+    }
+    const others = target.id && !moved && target.type !== 'A' ? Array.from(document.querySelectorAll('button,input'))
+      .filter(other => other !== el && typeOf(other, 'click') && wordsNumber(captionOf(other)) === target.label) : [];
+    s.beside.set(target.label, new Map(others.map(other => [other, other.id])));
   }
   // A field that is found by its place, after this page wrote into it: what the page shows
   // beside it may be different now. It is still the same one as long as it is in the page.
@@ -444,6 +524,7 @@
           return el === chosen.el && !moved;
         });
         if (!chosen?.el || taken) return answer(s, m, 'rejected', chosen?.why ? { why: chosen.why } : sameWords ? { why: 'words' } : {});
+        if (m.role !== 'scroll') chosen.clue.screen = view.screen();
         answer(s, m, 'mapped', { field: m.role === 'input' ? chosen.clue.type : m.role,
           ...shownAs(chosen.el, m.role, view), clue: chosen.clue });
       }, options);
@@ -466,6 +547,8 @@
     s.commit = null;
     s.marksOff = false;
     s.written.clear();
+    s.behind.clear();
+    s.beside.clear();
     s.reshaped.clear();
     forgetMark(s);
     releasePick(s);
@@ -823,16 +906,17 @@
     return spent => {
       const shown = showsText(text);
       seen ||= shown;
+      if (mode === 'appear' && shown) for (const x of live.behind.values()) x.told = true; // As the worker notes it for clicks.
       return { why: (mode === 'appear' ? shown : !shown && (seen || spent >= 800)) ? null : 'text' };
     };
   }
   // Between two rows: whether the first target can be used here, or else the button that leads
   // back to it. stay: how long the first one must be there, when the page is known to move on
   // after a row; it may just not have done so yet. patience: how long it may be missing.
-  function homeWait({ first, back, stay, patience, unique }) {
+  function homeWait({ first, back, stay, patience, unique, after }) {
     let there = null, gone = null;
     return spent => {
-      const { why } = resolve(first);
+      const { why } = due(first, after);
       if (!why) {
         there ??= spent;
         gone = null;
@@ -841,18 +925,21 @@
       if (unique && why === 'many') return { why, final: true };
       there = null;
       gone ??= spent;
-      if (back && !resolve(back).why) return { at: 'back' };
-      return { why, final: spent - gone >= patience };
+      // The screen of the last step is still there. It gets the same time to move on as above.
+      const early = why.startsWith('former-') && spent - gone < stay;
+      if (!early && back && !resolve(back).why) return { at: 'back' };
+      return { why, final: !early && spent - gone >= patience };
     };
   }
   // Why the step cannot be done now. Nothing is written; a field is brought into view.
   // blank: an empty cell that is left alone. The field must be there, so that the steps after
   // it are not done on a former page, but it need not be usable and is not brought into view.
-  function hindrance({ target, value, blank }) {
-    const found = resolve(target), { el, why } = found;
+  // after: the step that was clicked last with the same words.
+  function hindrance({ target, value, blank, after }) {
+    const found = due(target, after), { el, why } = found;
     if (blank && el) return { el };
     if (why) return { why, final: why === 'many' && target.dialog !== undefined };
-    if (target.role !== 'input') return { el };
+    if (target.role !== 'input') return { el, found };
     // Choices may still arrive. Nothing else about a value changes by waiting.
     const aimed = aim(found, target.type, value);
     if (!aimed) return { why: 'value', final: !['select', 'radio'].includes(target.type) };
@@ -961,6 +1048,7 @@
     window.navigation?.addEventListener('navigate', event => { leaving ||= event.destination?.sameDocument === false; },
       { signal: watch.signal });
     if (target.role === 'click') {
+      leaveBehind(s, target, found);
       s.written.clear();
       try {
         let dismissed = false;
@@ -1064,7 +1152,9 @@
     // The worker keeps one session per tab. A newer connection replaces one it gave up.
     if (live) dispose(live);
     const s = { port, life: new AbortController(), targets: [], unnamed: new Set(), drawn: [], told: null, choice: null, hold: 0,
-      marksOff: false, job: null, row: null, written: new Map(), reshaped: new Set(), mark: null, pacedClick: null, dialogReady: null, timer: 0 };
+      marksOff: false, job: null, row: null, written: new Map(), reshaped: new Set(), mark: null, pacedClick: null, dialogReady: null, timer: 0,
+      // Fields written before a click, by their mark; buttons beside a pressed one, by their words.
+      behind: new Map(), beside: new Map() };
     live = s;
     port.onDisconnect.addListener(() => { void chrome.runtime.lastError; dispose(s); });
     // Only another document ends this one. A change of the URL inside it does not.

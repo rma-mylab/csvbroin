@@ -9,7 +9,7 @@ import { after, test } from 'node:test';
 import { buildCombinedCheck } from './combined-check-kit.mjs';
 import { openPage } from './mini-page.mjs';
 import { acceptPlan } from '../prototype/combined-check/web-plans.mjs';
-import { wordsNumber } from '../prototype/combined-check/web-values.mjs';
+import { numberOf, wordsNumber } from '../prototype/combined-check/web-values.mjs';
 
 const root = await mkdtemp(join(tmpdir(), 'csvbroin-web-find-'));
 after(() => rm(root, { recursive: true, force: true }));
@@ -197,7 +197,8 @@ test('a field without a name is refused while several have the same one; only ch
   assert.equal(page.choose(1, page.find('[me]')[0]).why, 'many');
   page.show('甲 <input name=a me>');
   page.choose(1, page.find('[me]')[0]);
-  assert.deepEqual(page.targets.get(1), { role: 'input', type: 'text', id: '', name: 'a', label: 0, mark: 1 }, 'one name alone is enough, as before');
+  assert.deepEqual(page.targets.get(1), { role: 'input', type: 'text', id: '', name: 'a', label: 0, mark: 1,
+    screen: ['name\ntext\na', 'field\ntext\n甲', 'title\n'].map(numberOf).sort((a, b) => a - b) }, 'one name alone is enough, as before');
 });
 
 // ---- Place ----
