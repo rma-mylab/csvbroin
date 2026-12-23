@@ -787,6 +787,9 @@ test('the next row does not begin on the last screen of the former one while tha
 
 test('what is known to remain between two rows (#116)', async () => {
   const news2 = news + over;
+  const find = form(field('k', { name: 'kw', words: '番号' }), press('s', '検索')), found = 'a.k=V a.s r.q=5 r.g';
+  const everywhere = (own, how, ...wait) => ({ screens: { a: find + own, r: find + h2('検索結果') + form(field('q', { name: 'qty', words: '数量' }), button('g')), busy: find + h2('処理中'), d: find + h2('完了') }, start: 'a',
+    steps: [['a', 'k', 'V'], ['a', 's'], ['r', 'q', '5'], ['r', 'g'], ...wait], rows: 2, on: { ...Object.fromEntries(['a', 'r', 'busy', 'd'].map(name => [name + '.s', then('r')])), 'r.g': then('d', 3000, how) } });
   const working = (how, ...wait) => reg(0, how === 'open' ? how : ['res', 'w'], { wait, screens: { e: entered, k: sent, busy: how === 'open' ? sent.replace('確認', '処理中') : sent.replace('登録</button>', '登録中…</button>'), res: over }, on: { 'k.c': then('res', 3000, { now: shows('busy') }) } });
   await each([
     ['E3 later than the time to wait, chosen on the confirm screen', reg(7000, ['k', 'w']), once + ' k.w e.m=V e.n k.c'],
@@ -800,6 +803,11 @@ test('what is known to remain between two rows (#116)', async () => {
     ['the button goes, and the last screen comes later than the time to wait', reg(0, ['res', 'w'], { screens: { e: entered, k: sent, less: title + back, res: over }, on: { 'k.c': then('res', 7000, { now: shows('less') }), 'less.w': then('e', 100) } }), once + ' less.w e.m=V e.n k.c'],
     ['an id of its own, later than the time to wait', withId(reg(7000, ['res', 'w'])), once + ' k.w e.m=V e.n k.c'],
     ['an id of its own, a wait helps', withId(reg(7000, ['res', 'w'], { wait: [until('登録完了', 20)] })), once + ' res.w ' + once],
+    // The search is on every page. The first one has nothing of its own, or all of the details go while it works.
+    ...[[], [until('完了')]].flatMap(wait => [
+      ['the first screen has nothing of its own, ' + wait.length + ' waits', everywhere('', {}, ...wait), found + (wait.length ? ' d' : ' r') + '.k=V' + (wait.length ? ' d' : ' r') + '.s r.q=5 r.g'],
+      ['only that it works, ' + wait.length + ' waits', everywhere(h2('トップ'), { now: shows('busy') }, ...wait), found + (wait.length ? ' d' : ' busy') + '.k=V' + (wait.length ? ' d' : ' busy') + '.s r.q=5 r.g']]),
+    ['the name of the person of whom the way back was chosen', reg(0, ['res', 'w'], { screens: { e: entered, k0: calls('山田') + sent, k: calls('佐藤') + sent, res: calls('佐藤') + over }, steps: [['e', 'm', 'V'], ['e', 'n'], ['k0', 'c']], on: { 'k.c': then('res', 3000) } }), once + ' k.w ' + once],
     // News on the last screen when the way back was chosen, and always at the run: it counts as something of the last screen.
     ['news that was there before', reg(4000, ['last', 'w'], { screens: { e: entered, k0: sent, k: news + sent, last: news2, res: news2 }, steps: [['e', 'm', 'V'], ['e', 'n'], ['k0', 'c']] }), once + ' k.w ' + once],
   ]);
