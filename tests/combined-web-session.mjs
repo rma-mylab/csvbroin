@@ -705,9 +705,9 @@ test('what was shown before a click is forgotten with the row and with the run, 
   await kit.commit({ screen: [2, 3], there: [1, 2] });
   await kit.answer({ kind: 'done', reshaped: 0 });
   assert.equal(kit.last().kind, 'filled');
-  // The next row: the way back is looked for, pressed, and followed by the first step, as before.
+  // The next row: only where the way back is looked for it is told (#116). That is pressed, and followed by the first step, as before.
   await kit.panel.say({ action: 'fill', position: 2 });
-  assert.deepEqual([asks(kit).action, asks(kit).last], ['home', undefined]);
+  assert.deepEqual([asks(kit).action, asks(kit).last, asks(kit).grace], ['home', { screen: [2, 3], was: [2, 3], first: true, back: false }, 5000]);
   await kit.answer({ kind: 'ready', at: 'back' });
   kit.asked('back', 'ready');
   await kit.answer({ kind: 'ready' });
@@ -739,6 +739,118 @@ test('what was shown before a click is forgotten with the row and with the run, 
   await w.move('https://a.invalid/next');
   await w.pass(400);
   kit.asked('c', 'ready', lastly);
+});
+
+test('between two rows the page gets some time to move on after the last click, once, and unless something told that it did (#116)', async () => {
+  const seen = { screen: [2, 3, 9], there: [1, 4] }, last = { screen: [2, 3], was: [2, 3, 9], first: true, back: true };
+  const next = async (kit, position = 2) => { await kit.panel.say({ action: 'fill', position }); return asks(kit); };
+  const told = ({ action, last, grace, limit }) => [action, last, grace, limit], waits = ['home', last, 5000, 15000], none = ['home', undefined, undefined, 10000];
+  const row = async (kit, mark) => { await kit.until('c', 'act'); await kit.commit(seen); await kit.answer({ kind: 'done', reshaped: 0 }); if (!mark) assert.equal(kit.last().kind, 'filled'); };
+  const begun = async (home = true, extra) => {
+    const w = world(), kit = await screened(w, home), { check } = kit;
+    kit.begin = async (more = extra) => {
+      if (!more) await check();
+      else { await kit.panel.say({ action: 'workflow', steps: [{ kind: 'input', target: 1, column: 1 }, { kind: 'click', target: '3' }, ...(more.steps ?? [])], rows: [[[1, 'x']], [[1, 'y']], [[1, 'z']]], home: { how: 'button', back: '4' }, ...more.plan }); await kit.answer({ kind: 'checked' }); }
+      await kit.panel.say(more?.start ?? start);
+    };
+    await kit.begin();
+    return { w, kit };
+  };
+  // The page moves on meanwhile: the next document has what is left. After a pause nothing is left, and nothing is forgotten.
+  let { w, kit } = await begun();
+  await row(kit);
+  assert.deepEqual(told(await next(kit)), waits);
+  await kit.answer({ kind: 'waiting', why: 'former-back', left: 15000 });
+  assert.deepEqual(kit.last(), { kind: 'progress', step: 0, waiting: 'former-back' });
+  await kit.answer({ kind: 'waiting', why: 'former-back', left: 13000 });
+  await w.move('https://a.invalid/next');
+  await w.pass(400);
+  assert.deepEqual([asks(kit).last, asks(kit).grace, asks(kit).limit], [last, 3000, 13000]);
+  await kit.panel.say({ action: 'pause' });
+  await kit.answer({ kind: 'ready', at: 'back' });
+  assert.equal(kit.last().kind, 'paused');
+  await kit.panel.say({ action: 'resume' });
+  assert.deepEqual(told(asks(kit)), ['home', last, 0, 10000]);
+  // The way back was not pressed after all: the same holds, and once it was, nothing is left of the former row.
+  await kit.answer({ kind: 'ready', at: 'back' });
+  kit.asked('back', 'ready');
+  await kit.answer({ kind: 'ready' });
+  await kit.commit({ screen: [3], there: [1] });
+  await kit.panel.say({ action: 'pause' });
+  await kit.answer({ kind: 'notyet' });
+  assert.deepEqual([kit.last().kind, kit.last().code], ['stopped', 'back'], 'right after a pause it is not tried again');
+  // The page says that the screen after the click does not come.
+  ({ w, kit } = await begun());
+  await row(kit);
+  await next(kit);
+  await kit.answer({ kind: 'stuck', why: 'former-back' });
+  assert.deepEqual(kit.last(), { kind: 'stopped', code: 'former-back', position: 2, step: 0, done: 0, touched: false, unsure: false });
+  assert.deepEqual(acts(w), ['m=x', 'i', 'c'], 'the way back is not pressed');
+  // The next run, and the trial of a way back, know nothing of it.
+  await kit.panel.say({ action: 'home', home: { how: 'button', back: '4' }, first: { role: 'input', target: 1 } });
+  assert.deepEqual(told(asks(kit)), none);
+  await kit.panel.say({ action: 'halt' });
+  // Pressed, and its answer lost or not: the first target is looked for as before.
+  for (const lost of [true, false]) {
+    ({ w, kit } = await begun());
+    await row(kit);
+    await next(kit);
+    await kit.answer({ kind: 'ready', at: 'back' });
+    await kit.answer({ kind: 'ready' });
+    await kit.commit({ screen: [3], there: [1, 3] });
+    if (lost) { await kit.answer({ kind: 'clicked' }); await w.move('https://a.invalid/p'); await w.pass(400); }
+    else await kit.answer({ kind: 'done', reshaped: 0 });
+    assert.deepEqual(told(asks(kit)), none);
+    await kit.answer({ kind: 'ready', at: 'first' });
+    kit.asked('m', 'ready');
+  }
+  // Without a way back only the first target counts.
+  ({ w, kit } = await begun(false));
+  await row(kit);
+  assert.deepEqual((await next(kit)).last, { ...last, back: false });
+  // A text that came after the last click, or that tells a success, says that its screen is over. One that did not come does not.
+  const wait = { kind: 'wait', mode: 'appear', text: '完了', seconds: 5 }, onward = { ...start, onward: true };
+  for (const [name, extra, answer, want] of [['a text', { steps: [wait] }, { kind: 'ready' }, none], ['a text that goes', { steps: [{ ...wait, mode: 'vanish' }] }, { kind: 'ready' }, waits],
+    ['no text', { steps: [wait], start: onward }, { kind: 'stuck', why: 'text' }, waits], ['a success', { plan: { mark: '受付' } }, { kind: 'ready' }, none],
+    ['no success', { plan: { mark: '受付' }, start: onward }, { kind: 'stuck', why: 'mark' }, waits]]) {
+    ({ w, kit } = await begun(true, extra));
+    await row(kit, true);
+    await kit.answer(answer);
+    assert.equal(kit.last().kind, answer.why ? 'review' : 'filled', name);
+    // The panel may pass over a row: the same holds for the one after it.
+    assert.deepEqual(told(await next(kit, 3)), want, name);
+  }
+  // The user said no to the site's own question: nothing is on its way.
+  ({ w, kit } = await begun(true, { start: onward }));
+  await kit.until('c', 'act');
+  await kit.commit(seen);
+  await kit.answer({ kind: 'confirm-dismissed' });
+  assert.equal(kit.last().kind, 'review');
+  assert.deepEqual(told(await next(kit)), none);
+  // A row that ends before its first click leaves nothing for the one after it.
+  ({ w, kit } = await begun(true, {}));
+  await row(kit);
+  await next(kit);
+  await kit.answer({ kind: 'ready', at: 'first' });
+  await kit.answer({ kind: 'stuck', why: 'value' });
+  assert.equal(kit.last().kind, 'skipped');
+  assert.deepEqual(told(await next(kit, 3)), none);
+});
+
+test('the first page is opened again only after that time, and the row then begins as before (#116)', async () => {
+  const w = world(), kit = await screened(w);
+  await kit.panel.say({ action: 'workflow', steps: [{ kind: 'input', target: 1, column: 1 }, { kind: 'click', target: '3' }], rows: [[[1, 'x']], [[1, 'y']]], home: { how: 'open' } });
+  await kit.answer({ kind: 'checked' });
+  await kit.panel.say(start);
+  await kit.until('c', 'act');
+  await kit.commit({ screen: [2, 3], there: [] });
+  await kit.answer({ kind: 'done', reshaped: 0 });
+  await kit.panel.say({ action: 'fill', position: 2 });
+  assert.deepEqual([asks(kit).last, asks(kit).grace], [{ screen: [2, 3], was: [2, 3], first: false, back: true }, 5000]);
+  assert.equal(w.opened.length, 0);
+  await kit.answer({ kind: 'stuck', why: 'missing' });
+  assert.equal(w.opened.length, 1);
+  assert.deepEqual([asks(kit).action, asks(kit).last, asks(kit).grace], ['home', undefined, undefined]);
 });
 
 test('that a text came goes along with what was shown before that click, within its row (#118)', async () => {

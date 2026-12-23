@@ -126,7 +126,8 @@ const wizard = {
   // common (#108). sessionStorage.kind: which ones; "post" sends the form, and the entry screen comes again; "names"
   // has nothing but the name in sessionStorage.who and plain words on the next screen, and so has "said", where the
   // entry screen says at once that it was sent. "print" has a button with other words on the entry screen, beside the one
-  // of the next screen; "search" shows a result under the search, which stays there (#118). What the
+  // of the next screen; "search" shows a result under the search, which stays there (#118). "back" and
+  // "stays" have a way back on the confirm screen: the last screen comes 2.5 seconds after the send button, or never (#116). What the
   // extension pressed and wrote is kept in order, as screen.class.
   '/slow-screens': `<div id="screen"></div><script>
   const { kind = 'submit' } = sessionStorage;
@@ -138,6 +139,7 @@ const wizard = {
     ['names', 'said'].includes(kind) ? { e: memo + button('t'), k: '<h2>山田 様</h2><p>以下の内容で登録します</p>' + button('c') } :
     kind === 'print' ? { e: memo + button('p', '印刷') + button('b'), k: '<h2>確認</h2>' + button('c') } :
     kind === 'search' ? { e: find, k: find + '<h2>検索結果</h2><label>数量<input class="q" name="qty"></label>' + button('c') } :
+    ['back', 'stays'].includes(kind) ? { e: memo + button('n', '次へ'), k: '<h2>確認</h2>' + button('c') + button('w', '一覧へ戻る'), d: '<h2>登録完了</h2>' + button('w', '一覧へ戻る') } :
     kind === 'plus' ? { e: memo + button('u', '＋') } : { e: memo + button('t'), k: '<h2>確認</h2>内容の確認 ' + button('c') };
   let now;
   const log = text => { sessionStorage.log = (sessionStorage.log ?? '') + ' ' + now + '.' + text; };
@@ -149,7 +151,10 @@ const wizard = {
     log(className);
     if (kind === 'said' && className === 't') document.getElementById('screen').append('登録しました');
     if (['t', 'p', 's'].includes(className) && kind !== 'post') setTimeout(show, 1500, 'k');
-    if (className === 'c' && kind !== 'search') setTimeout(show, 700, 'e'); });
+    if (className === 'n') setTimeout(show, 100, 'k');
+    if (className === 'w') setTimeout(show, 100, 'e');
+    if (className === 'c' && kind === 'back') setTimeout(show, 2500, 'd');
+    if (className === 'c' && !['search', 'back', 'stays'].includes(kind)) setTimeout(show, 700, 'e'); });
   show('e');
 </script>`,
   // One button that several steps press (#92), right under a field: its mark lies over that field.

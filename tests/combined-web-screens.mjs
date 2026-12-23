@@ -22,8 +22,9 @@ const clock = { setTimeout: (fn, ms = 0) => setTimeout(fn, ms / fast), clearTime
 // the screen where it is chosen; or { wait, mode, seconds }: waits for that text. on: 'screen.class' -> { now(page), to, ms, nav }: what a press does at once,
 // and which screen comes how much later; nav: as another document. as: how the steps are kept ('json',
 // 'old': without screens). shuffle: other ids at the run. rows: how many. pause(page, draw): the user pauses while
-// this is waited for (while: a text), does this once the run has paused, and lets it go on.
-async function run({ screens, steps, order = steps.flatMap((step, i) => step.mode ? [] : [i]), start = steps[0][0], on = {}, as, shuffle, rows = 1, home, pause, during = 'text' }) {
+// this is waited for (during: a text), does this once the run has paused, and lets it go on.
+// home: the way back, [screen, class] or 'open'. mark: the text that tells a success, for a second. onward: a row that needs a look does not end the run.
+async function run({ screens, steps, order = steps.flatMap((step, i) => step.mode ? [] : [i]), start = steps[0][0], on = {}, as, shuffle, rows = 1, home, pause, during = 'text', mark, onward }) {
   const log = [], clues = [], htmlOf = name => [screens[name]].flat();
   const draw = (page, name) => {
     page.current = name;
@@ -42,9 +43,9 @@ async function run({ screens, steps, order = steps.flatMap((step, i) => step.mod
     }
   };
   // Every screen is chosen on its own document.
-  const chooser = openPage(surface);
-  for (const i of [...order, ...(home ? [steps.length] : [])]) {
-    const [screen, cls, value] = steps[i] ?? home;
+  const chooser = openPage(surface), way = Array.isArray(home) && home;
+  for (const i of [...order, ...(way ? [steps.length] : [])]) {
+    const [screen, cls, value] = steps[i] ?? way;
     draw(chooser, screen);
     const answer = chooser.choose(i + 1, chooser.find('[class=' + cls + ']')[0], value === undefined ? 'click' : 'input');
     assert.equal(answer.kind, 'mapped', JSON.stringify([screen, cls, answer]));
@@ -52,7 +53,7 @@ async function run({ screens, steps, order = steps.flatMap((step, i) => step.mod
     assert(clues[i].screen.length > 0 && clues[i].screen.every(Number.isSafeInteger));
     if (as === 'old') delete clues[i].screen;
   }
-  const kindOf = i => steps[i]?.mode ? 'wait' : (steps[i] ?? home)[2] === undefined ? 'click' : 'input';
+  const kindOf = i => steps[i]?.mode ? 'wait' : (steps[i] ?? way)[2] === undefined ? 'click' : 'input';
   const waitOf = ({ wait, mode, seconds = 30 }) => ({ kind: 'wait', mode, text: wait, seconds });
   if (as === 'json') {
     const plan = makePlan({ name: '架空', origin, path: '/', steps: steps.map((step, i) => step.mode ? waitOf(step) : ({ kind: kindOf(i) === 'input' ? 'fill' : 'click', target: clues[i] })) });
@@ -73,7 +74,7 @@ async function run({ screens, steps, order = steps.flatMap((step, i) => step.mod
   };
   const sandbox = { structuredClone, URL, Event, crypto, ...clock, setInterval: () => 1, clearInterval() {}, chrome: {
     runtime: { id: 'ext', getURL: path => 'chrome-extension://ext/' + path, getContexts: async () => [], getPlatformInfo: async () => {} },
-    tabs: { get: async id => ({ id, status: 'complete', url: origin + '/' }), onUpdated: updated, onDetached: event(), onRemoved: event(),
+    tabs: { get: async id => ({ id, status: 'complete', url: origin + '/' }), update: async () => { log.push('open'); clock.setTimeout(() => page.leave(start), 50); }, onUpdated: updated, onDetached: event(), onRemoved: event(),
       connect() {
         const mine = page, heard = event();
         link = event();
@@ -105,20 +106,23 @@ async function run({ screens, steps, order = steps.flatMap((step, i) => step.mod
   load(start);
   const slot = i => kindOf(i) === 'input' ? i + 1 : String(i + 1);
   assert.equal((await say({ action: 'restore', origin, path: '/', targets: clues.flatMap((clue, i) => ({ role: kindOf(i), target: slot(i), mark: i + 1, clue })) }, 'bound')).kind, 'bound');
-  const result = {};
+  const result = {}, gaps = []; // How long each row took to do something, by that clock.
   const checked = await say({ action: 'workflow', steps: steps.map((step, i) => step.mode ? waitOf(step) : ({ kind: kindOf(i), target: slot(i), ...(step[2] === undefined ? {} : { column: i + 1 }) })),
     rows: Array.from({ length: rows }, () => steps.flatMap((step, i) => step[2] === undefined ? [] : [[i + 1, step[2]]])),
-    ...(home ? { home: { how: 'button', back: slot(steps.length) } } : {}) }, 'checked');
+    ...(way ? { home: { how: 'button', back: slot(steps.length) } } : home ? { home: { how: home } } : {}), ...(mark ? { mark, markSeconds: 1 } : {}) }, 'checked');
   assert.equal(checked.kind, 'checked', JSON.stringify(checked));
   for (let position = 1; position <= rows; position++) {
-    const { kind, code, step } = await say({ action: 'fill', position }, 'filled', 'stopped');
-    if (kind !== 'filled') { Object.assign(result, { code, step }); break; }
+    const from = performance.now(), count = log.length, begun = clock.setTimeout(function look() { if (log.length > count) gaps.push((performance.now() - from) * fast); else if (gaps.length < position) clock.setTimeout(look, 20); });
+    const { kind, code, step } = await say({ action: 'fill', position, ...(onward ? { onward } : {}) }, 'filled', 'stopped', 'review');
+    clearTimeout(begun);
+    if (gaps.length < position) gaps.push(log.length > count ? (performance.now() - from) * fast : Infinity);
+    if (kind === 'stopped') { Object.assign(result, { code, step }); break; }
   }
-  return { log: log.join(' '), ...result, waits: told.filter(m => m.kind === 'progress' && m.waiting?.startsWith('former-')).length > 0 };
+  return { log: log.join(' '), ...result, gaps, between: told.filter(m => m.kind === 'progress' && m.step === 0 && m.waiting).map(m => m.waiting), waits: told.filter(m => m.kind === 'progress' && m.waiting?.startsWith('former-')).length > 0 };
 }
 // Several scenes at once: [name, scene, what is pressed and written, why it stops at which step].
 const all = scenes => Promise.all(scenes.map(async ([name, scene, log, stop]) => {
-  const { waits, ...found } = await run(scene);
+  const { waits, gaps, between, ...found } = await run(scene);
   assert.deepEqual(found, { log, ...(stop ? { code: stop[0], step: stop[1] } : {}) }, name);
 }));
 // One after the other: many scenes at once make each other late.
@@ -625,7 +629,7 @@ test('what is known to remain after the last click is compared: the README tells
   ]);
 });
 
-test('between two rows all is as before: what was shown before a click of the former row is not compared (#118)', async () => {
+test('between two rows a text that was waited for is believed, as before: nothing more is compared (#118)', async () => {
   const text = '登録する人', words = p(text), named = (who, html) => calls(who) + html + words, item = (cls, id) => form(field(cls, { id, name: 'n' }), ...(cls === 'a' ? [memo] : []), press(cls + 'n', '次へ'));
   // The last step waits for a text that the last screen has too, and only names tell the screens apart: the first
   // step of the next row is done on the last screen. A text that only the screen after it has is what helps.
@@ -638,9 +642,155 @@ test('between two rows all is as before: what was shown before a click of the fo
   await each([
     ['a text of both screens', rows(text), line + ' k.c', ['former-last-input', 3]],
     ['a text of the screen after it', rows('次の人', p('次の人'), { 'k.c': then('e1', 2500) }), line + ' ' + line],
-    // The last screen goes back by itself, late, and has a button with the words of the first step that no step means.
+    // The last screen goes back late, and has a button with the words of the first step that no step means. Until 0.9.6 that
+    // one was pressed without the wait; now the last screen has some time to go (#116).
     ...[[], [until('最初だけ')]].map(wait => ['a button of the last screen, ' + wait.length + ' waits', { screens: { p: entry + p('最初だけ'), r: h2('結果') + form(field('v', { name: 'reason', words: '理由' }), button('b')) + '<a class=w>戻る</a>' },
-      steps: [['p', 't'], ['r', 'v', 'V'], ['r', 'w'], ...wait], rows: 2, on: { 'p.t': then('r'), 'r.w': then('p', 1500) } }, wait.length ? 'p.t r.v=V r.w p.t r.v=V r.w' : 'p.t r.v=V r.w r.b r.v=V r.w']),
+      steps: [['p', 't'], ['r', 'v', 'V'], ['r', 'w'], ...wait], rows: 2, on: { 'p.t': then('r'), 'r.w': then('p', 1500) } }, 'p.t r.v=V r.w p.t r.v=V r.w']),
     ['a field', fields, 'e.a=V1 e.an k.c=V2 k.cn k.c=V1 k.cn', ['former-input', 4]],
   ]);
+});
+
+// ---- Between two rows: the way back, and where the next row begins (#116) ----
+const back = '<a class=w>一覧へ戻る</a>', entered = form(memo, press('n', '次へ')), sent = title + form(button('c')) + back, over = h2('登録完了') + back, thanks = '登録しました';
+const once = 'e.m=V e.n k.c', reg = (ms, home, more = {}) => ({ screens: { e: entered, k: sent, res: over, plain: sent + p(thanks), head: sent + h2(thanks), busy: h2('処理中') + sent }, start: 'e',
+  steps: [['e', 'm', 'V'], ['e', 'n'], ['k', 'c'], ...(more.wait ?? [])], rows: 2, home, ...more, on: { 'e.n': then('k', 100), 'k.c': then('res', ms), ...Object.fromEntries(['res', 'k', 'plain', 'head', 'busy'].map(name => [name + '.w', then('e', 100)])), ...more.on } });
+const stays = { on: { 'k.c': {} } }, says = { on: { 'k.c': then('plain', 300) } };
+
+test('the way back is not used while the screen of the last click is still there, for some seconds (#116)', async () => {
+  const chosen = { 'on the confirm screen': ['k', 'w'], 'on the last screen': ['res', 'w'] };
+  await each([
+    ...Object.entries(chosen).flatMap(([name, home]) => [300, 1200, 2500, 4500].map(ms => ['chosen ' + name + ', ' + ms, reg(ms, home), once + ' res.w ' + once])),
+    ['another document', reg(0, ['k', 'w'], { on: { 'k.c': then('res', 1200, { nav: true }) } }), once + ' res.w ' + once],
+    ['a heading while it works', reg(0, ['k', 'w'], { on: { 'k.c': then('res', 2500, { now: shows('busy') }) } }), once + ' res.w ' + once],
+    ['the button goes first', reg(0, ['k', 'w'], { screens: { e: entered, k: sent, less: title + back, res: over }, on: { 'k.c': then('res', 2500, { now: shows('less') }) } }), once + ' res.w ' + once],
+    ['plain words tell it', reg(0, ['k', 'w'], says), once + ' plain.w ' + once],
+    ['a heading tells it', reg(0, ['head', 'w'], { on: { 'k.c': then('head', 300) } }), once + ' head.w ' + once],
+    ['older steps', { ...reg(2500, ['k', 'w']), as: 'old' }, once + ' res.w ' + once],
+    ['from a file', { ...reg(2500, ['k', 'w']), as: 'json' }, once + ' res.w ' + once],
+    ['the way back has an id of its own', (s => ({ ...s, screens: Object.fromEntries(Object.entries(s.screens).map(([name, html]) => [name, html.replace('class=w', 'class=w id=ow')])) }))(reg(2500, ['k', 'w'])), once + ' res.w ' + once],
+    ['opened again', reg(1500, 'open'), once + ' open ' + once],
+    // Nothing changes: the way back is used after that time, as before.
+    ['it stays', reg(0, ['k', 'w'], stays), once + ' k.w ' + once],
+    ['it stays, older steps', { ...reg(0, ['k', 'w'], stays), as: 'old' }, once + ' k.w ' + once],
+    ['it stays, opened again', reg(0, 'open', stays), once + ' open ' + once],
+    // The way back is only on the last screen: it came, so nothing more is waited for.
+    ['the confirm screen has no way back', reg(2500, ['res', 'w'], { screens: { e: entered, k: title + form(button('c')), res: over } }), once + ' res.w ' + once],
+  ]);
+  const { waits } = await run(reg(2500, ['k', 'w']));
+  assert.equal(waits, true, 'the panel is told what is waited for');
+});
+
+test('chosen on the last screen, and that one does not come: the run stops before the way back and tells why (#116)', async () => {
+  const stop = ['former-back', 0], who = name => calls(name) + form(button('c')) + back, named = (home, step = 'k0', ...wait) => reg(0, home, { screens: { e: entered, k0: who('山田'), k1: who('佐藤'), k: who('鈴木') },
+    steps: [['e', 'm', 'V'], ['e', 'n'], [step, 'c'], ...wait], on: { 'e.n': then('k', 100), 'k.c': {}, 'k.w': then('e', 100) } });
+  await each([
+    ['it stays', reg(0, ['res', 'w'], stays), once, stop],
+    ['it stays, from a file', { ...reg(0, ['res', 'w'], stays), as: 'json' }, once, stop],
+    ['it comes later than the time to wait', reg(7000, ['res', 'w']), once + ' res.w ' + once],
+    ['as before: an id of its own is not compared', (s => ({ ...s, screens: Object.fromEntries(Object.entries(s.screens).map(([name, html]) => [name, html.replace('class=w', 'class=w id=ow')])) }))(reg(0, ['res', 'w'], stays)), once + ' k.w ' + once],
+    ['as before: older steps', { ...reg(0, ['res', 'w'], stays), as: 'old' }, once + ' k.w ' + once],
+    // What the panel and the README tell to do: the last click and then the way back, both on the screen that is there.
+    ['both chosen on the screen that stays', reg(0, ['k', 'w'], stays), once + ' k.w ' + once],
+    ['only the way back, and a name is the difference', named(['k1', 'w']), once, stop],
+    ['both, and a name', named(['k1', 'w'], 'k1'), once + ' k.w ' + once],
+    ['opened again instead', { ...named('open'), home: 'open' }, once + ' open ' + once],
+    ['a wait for the words that tell it', reg(0, ['res', 'w'], { ...says, wait: [until(thanks)] }), once + ' plain.w ' + once],
+    ['the text of a success', reg(0, ['res', 'w'], { ...says, mark: thanks }), once + ' plain.w ' + once],
+    // The screen changed, only not to the very one where the way back was chosen: no stop.
+    ['another name in the heading that tells it', reg(0, ['last', 'w'], { screens: { e: entered, k: sent, last: sent + calls('山田'), now: sent + calls('佐藤') }, on: { 'k.c': then('now', 300), 'now.w': then('e', 100) } }), once + ' now.w ' + once],
+  ]);
+});
+
+test('nothing is waited for once a text told it, and the time that rows take has a limit (#116)', async () => {
+  // How long the second row took to do something. One second of the page is a tenth of a second here.
+  const gap = async (name, scene, least, most) => {
+    const { gaps, code } = await run(scene);
+    assert.equal(code, undefined, name);
+    assert(gaps[1] >= least && gaps[1] <= most, name + ': ' + gaps[1]);
+  };
+  const quick = [0, 4500], slow = [4900, 9000], early = { ...stays, wait: [until('確認')] };
+  await gap('the last screen comes', reg(0, ['k', 'w']), ...quick);
+  await gap('it stays', reg(0, ['k', 'w'], stays), ...slow);
+  await gap('it stays, opened again', reg(0, 'open', stays), ...slow);
+  await gap('plain words', reg(0, ['k', 'w'], says), ...slow);
+  await gap('plain words, a wait for them', reg(0, ['k', 'w'], { ...says, wait: [until(thanks)] }), ...quick);
+  await gap('plain words, opened again, a wait for them', reg(0, 'open', { ...says, wait: [until(thanks)] }), ...quick);
+  await gap('plain words, the text of a success', reg(0, ['k', 'w'], { ...says, mark: thanks }), ...quick);
+  await gap('plain words, opened again, the text of a success', reg(0, 'open', { ...says, mark: thanks }), ...quick);
+  await gap('a heading where the way back was chosen', reg(0, ['head', 'w'], { on: { 'k.c': then('head') } }), ...quick);
+  await gap('a wait before the last click does not count', reg(0, ['k', 'w'], { ...stays, steps: [['e', 'm', 'V'], ['e', 'n'], until('確認'), ['k', 'c']] }), ...slow);
+  await gap('a wait for a text of the confirm screen is believed', reg(0, ['k', 'w'], early), ...quick);
+  await gap('some seconds tell nothing', reg(0, ['k', 'w'], { ...stays, wait: [{ mode: 'seconds', seconds: 1 }] }), ...slow);
+  // The text of a success did not come: the row needs a look, and the screen may still be on its way.
+  const late = reg(3500, ['k', 'w'], { mark: '登録完了', onward: true });
+  await each([['the text of a success comes too late', late, once + ' res.w ' + once]]);
+  await gap('the text of a success does not come', reg(0, ['k', 'w'], { ...stays, mark: thanks, onward: true }), ...slow);
+  // A site of one screen, and pages that have the search everywhere.
+  const find = form(field('k', { name: 'kw', words: '番号' }), press('s', '検索')), result = find + h2('検索結果') + form(field('q', { name: 'qty', words: '数量' }), button('g'));
+  const site = more => ({ screens: { a: find, r: result }, start: 'a', steps: [['a', 'k', 'V'], ['a', 's'], ['r', 'q', '5'], ['r', 'g']], rows: 2, on: { 'a.s': then('r') }, ...more });
+  await gap('A1 one screen', site(), 0, 3000);
+  await gap('A5 all chosen with the result', site({ steps: [['r', 'k', 'V'], ['r', 's'], ['r', 'q', '5'], ['r', 'g']] }), 0, 3000);
+  await gap('A9 one screen, opened again', site({ home: 'open' }), ...quick);
+  const top = find + h2('トップ'), pages = more => site({ screens: { a: top, r: result, d: find + h2('完了') }, ...more });
+  await gap('N5 a last page', pages({ on: { 'a.s': then('r'), 'd.s': then('r'), 'r.g': then('d') } }), 0, 3000);
+  await gap('N4 the details stay', pages(), ...slow);
+  // With a way back the first target must stay for a moment. It did, while it was waited for.
+  const { between } = await run(pages({ home: 'open' }));
+  assert.deepEqual([...new Set(between)], ['former-last-input']);
+  await gap('N4 with a wait at the end', pages({ screens: { a: top, r: result, d: result + p(thanks) }, on: { 'a.s': then('r'), 'r.g': then('d') }, steps: [...site().steps, until(thanks)] }), 0, 3000);
+  await gap('the first step was chosen with news', site({ screens: { a: news + find, r: result, b: find }, start: 'b', on: { 'b.s': then('r') } }), ...slow);
+});
+
+test('the next row does not begin on the last screen of the former one while that may still go (#116)', async () => {
+  const first = h2('入力') + form(memo, button('t')), rest = (...parts) => h2('結果') + form(...parts) + '<a class=w>戻る</a>', other = field('z', { name: 'zz', words: '区分' });
+  const end = (p, r, steps, on) => ({ screens: { p, r }, steps, rows: 2, on: { 'p.t': then('r'), 'r.w': then('p', 1500), ...on } });
+  const line = 'p.t r.z=V r.w', steps = [['p', 't'], ['r', 'z', 'V'], ['r', 'w']], fields = [['p', 'm', 'V'], ['p', 't'], ['r', 'w']], none = form(button('t'));
+  // The last screen of these has a button with the words of the first step, that no step means.
+  const three = (more = {}) => ({ screens: { p: entry + p('最初だけ'), q: form(field('v', { name: 'reason', words: '理由' }), print), r: title + form(button('b')) + '<a class=w>戻る</a>' }, steps: [['p', 't'], ['q', 'v', 'V'], ['q', 'i'], ...(more.last ?? [])], rows: 2,
+    on: { 'p.t': then('q'), 'q.i': then('r'), 'r.w': then('p', 1500) }, ...more }), row = 'p.t q.v=V q.i', leave = ['r', 'w'], sure = until('最初だけ', 20);
+  await each([
+    ['N1 a button', end(first, rest(other, button('b')), steps), line + ' ' + line],
+    ['N2 a field', end(first, rest(memo, press('b', '保存')), fields), 'p.m=V p.t r.w p.m=V p.t r.w'],
+    ['N1 another document', end(first, rest(other, button('b')), steps, { 'r.w': then('p', 1500, { nav: true }) }), line + ' ' + line],
+    ['N3 the first screen has nothing of its own: as before', end(none, rest(other, button('b')), steps), line + ' r.b r.z=V r.w'],
+    ['N3 with a wait', end(none + p('最初だけ'), rest(other, button('b')), [...steps, sure]), line + ' ' + line],
+    // It goes on where it was possible before, and does not stop: this remains.
+    ['N1 it stays', end(first, rest(other, button('b')), steps, { 'r.w': {} }), line + ' r.b r.z=V r.w'],
+    ['118-5 no click leads back', three(), row + ' r.b', ['missing', 2]],
+    ['P2 a way back is not looked for where the first step is found', three({ home: ['r', 'w'] }), row + ' r.b', ['missing', 2]],
+    // What the README tells to do.
+    ['P3 a click that leads back at the end', three({ last: [leave] }), row + ' r.w ' + row + ' r.w'],
+    ['P3 later than the time to wait', three({ last: [leave], on: { ...three().on, 'r.w': then('p', 8000) } }), row + ' r.w r.b', ['missing', 2]],
+    ['P3 later, with a wait', three({ last: [leave, sure], on: { ...three().on, 'r.w': then('p', 8000) } }), row + ' r.w ' + row + ' r.w'],
+    ['P3 the text of a success is looked for after that click', three({ last: [leave], mark: '確認', on: { ...three().on, 'r.w': then('p', 300) } }), row + ' r.w', ['mark', 4]],
+  ]);
+});
+
+test('what is known to remain between two rows (#116)', async () => {
+  const news2 = news + over;
+  await each([
+    ['E3 later than the time to wait, chosen on the confirm screen', reg(7000, ['k', 'w']), once + ' k.w e.m=V e.n k.c'],
+    ['E3 a wait helps', reg(7000, ['k', 'w'], { wait: [until('登録完了', 20)] }), once + ' res.w ' + once],
+    ['E10 later than the time to wait, opened again', reg(7000, 'open'), once + ' open ' + once],
+    // News on the last screen when the way back was chosen, and always at the run: it counts as something of the last screen.
+    ['news that was there before', reg(4000, ['last', 'w'], { screens: { e: entered, k0: sent, k: news + sent, last: news2, res: news2 }, steps: [['e', 'm', 'V'], ['e', 'n'], ['k0', 'c']] }), once + ' k.w ' + once],
+  ]);
+  const { log } = await run(reg(1500, ['k', 'w'], { wait: [until('確認')] }));
+  assert(log.startsWith(once + ' k.w'), 'E7 a wait for a text of the confirm screen: ' + log);
+});
+
+test('a pause between two rows adds no time and forgets nothing (#116)', async () => {
+  const during = 'former-back', slow = reg(2500, ['k', 'w']);
+  await each([
+    ['paused while it waits', { ...slow, pause: () => {}, during }, once + ' res.w ' + once],
+    // The user brings the first screen back.
+    ['paused, and back on the first screen', { ...slow, pause: (page, draw) => draw(page, 'e'), during }, once + ' ' + once],
+  ]);
+  const { gaps, log } = await run({ ...reg(0, ['k', 'w'], stays), pause: () => {}, during });
+  assert.equal(log, once + ' k.w ' + once);
+  assert(gaps[1] < 9000, 'it is not waited for twice: ' + gaps[1]);
+  // The same screen comes as another document: it has only what is left of that time.
+  const again = await run(reg(0, ['k', 'w'], { on: { 'k.c': then('k', 4000, { nav: true }) } }));
+  assert.equal(again.log, once + ' k.w ' + once);
+  assert(again.gaps[1] > 4500 && again.gaps[1] < 7500, 'another document: ' + again.gaps[1]);
 });

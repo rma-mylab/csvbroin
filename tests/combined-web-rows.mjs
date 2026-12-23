@@ -503,6 +503,30 @@ export async function verifyCombinedSlowScreens(scope) {
   await says('最後の行まで終わりました');
   assert.equal(await log(), 'e.m=S1 e.s k.q=5 k.c k.m=S2 k.s k.q=6 k.c');
   console.log('COMBO_WEB_LAST_CLICK_PASS: after a button with other words the former send button is not pressed, and a search with its result takes two rows');
+  // The confirm screen has the way back too. It is not pressed before the last screen comes, 2.5 seconds after the send
+  // button; where nothing comes, it is pressed after some seconds, and the next row goes on (#116).
+  for (const [kind, last] of [['back', 'd'], ['stays', 'k']]) {
+    await begin(kind, '備考\nW1\nW2\nW3\n');
+    await fill(0, 'A', '.m');
+    await click(1, '.n');
+    await show('k');
+    await click(2, '.c');
+    const { back } = tools({ ...scope, page }), once = value => 'e.m=' + value + ' e.n k.c';
+    await run('1行だけ試す');
+    await says('次の行へ進みました');
+    await until(async () => await page.evaluate(() => document.querySelector('.w')) !== null && (last === 'k' || await page.evaluate(() => document.querySelector('.c')) === null), 'the last screen did not come');
+    await show('k');
+    await until(async () => (await act()).back.join() === offered.join(), 'the way back was not asked for');
+    await back('.w');
+    await says('最初の対象が見つかりました');
+    assert.equal(await log(), once('W1') + ' k.w');
+    await page.evaluate(() => { sessionStorage.log = ''; });
+    await run('最後まで実行');
+    if (kind === 'stays') await says('画面が変わるのを待っています。');
+    await says('最後の行まで終わりました');
+    assert.equal(await log(), once('W2') + ' ' + last + '.w ' + once('W3'));
+  }
+  console.log('COMBO_WEB_WAY_BACK_WAITS_PASS: the way back is pressed once, after the last screen came, or after some seconds where none comes');
   console.log('COMBO_WEB_FORMER_SCREEN_PASS: a field of the entry screen is not written over, one button is pressed three times, and an entry screen that comes back is not sent again');
 }
 
@@ -1213,9 +1237,9 @@ export async function verifyCombinedRepeatedClicks(scope) {
     return { title: $('about').querySelector('summary').textContent, shown: $('aboutVersion').getClientRects().length > 0,
       version: $('aboutVersion').textContent, manifest: side.chrome.runtime.getManifest().version };
   }, panelUrl());
-  assert.deepEqual(about, { title: 'このアプリについて', shown: true, version: '0.9.6', manifest: '0.9.6' });
+  assert.deepEqual(about, { title: 'このアプリについて', shown: true, version: '0.9.7', manifest: '0.9.7' });
   await look(scope, '13-about-version');
-  console.log('COMBO_WEB_VERSION_PASS: このアプリについて shows 0.9.6 in the ordinary Web panel');
+  console.log('COMBO_WEB_VERSION_PASS: このアプリについて shows 0.9.7 in the ordinary Web panel');
 }
 
 export async function verifyCombinedSaved(scope) {
