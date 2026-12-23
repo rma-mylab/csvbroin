@@ -2328,6 +2328,28 @@ test('a stop on the former screen says so, and what to do (#108)', async () => {
   }
 });
 
+test('a stop before the way back tells why, and asks for the way back again (#116)', async () => {
+  const ui = await build(memory(), [['1', '2'], ['3', '4'], ['5', '6']]);
+  review(ui);
+  ui.$('webStart').onclick();
+  ui.reply({ kind: 'filled', position: 1, changed: 0, success: true });
+  ui.reply({ kind: 'place', at: 'page', missing: [1, 2] });
+  ui.$('webReturnPress').onclick();
+  ui.point('again-link', 'click', { shape: 'link', name: '一覧へ戻る', clue: clueFor('click', 'again') });
+  ui.reply({ kind: 'home', code: null });
+  ui.reply({ kind: 'place', at: 'page', missing: [] });
+  assert.equal(ui.$('webReturnPress').hidden, true);
+  checkAll(ui);
+  ui.$('webStart').onclick();
+  ui.reply({ kind: 'progress', step: 0, waiting: 'former-back' });
+  assert.match(ui.status(), /最初の対象のあるページを確かめています。画面が変わるのを待っています。$/);
+  ui.reply({ kind: 'stopped', code: 'former-back', position: 1, step: 0, done: 0, touched: false, unsure: false });
+  assert(ui.status().includes('2行目の前で止まりました：最後のクリック（「登録」など）の後も画面が変わらないため、戻らずに止まりました。登録できていないおそれがあるので、ページで登録を確かめてください。登録できていれば、戻り方に「最初のページを開き直す」を選ぶか、手順の最後に「待機」（登録した後の画面だけに出る文字）を足してください。どちらも使えず、いつも画面が変わらないサイトなら、最後のクリックの手順、次に戻り方の順に、どちらもいま出ている画面で選び直してください。この行には何も入力していません。'), ui.status());
+  assert(!ui.status().includes('見つからないか、押せません'));
+  ui.reply({ kind: 'place', at: 'page', missing: [1, 2] });
+  assert.deepEqual([ui.$('webReturn').hidden, ui.$('webReturnPress').hidden, ui.$('webReturnOpen').hidden], [false, false, false]);
+});
+
 test('a file brings the same steps back; a bad one changes nothing', async () => {
   const ui = await build(), files = [];
   ui.reply({ kind: 'end', code: 'context' });
