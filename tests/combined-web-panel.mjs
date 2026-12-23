@@ -1464,6 +1464,98 @@ test('a wait step needs no target, only its text or seconds', async () => {
   assert.deepEqual(ui.page.sent.at(-1).steps[1], { kind: 'wait', mode: 'seconds', text: undefined, seconds: 5 });
 });
 
+// ---- A wait for the value of the row (#121) ----
+async function valueWait(data = [['P1', 'ノート'], ['P2', ''], ['P3', '鉛筆']], options) {
+  const ui = await open(data, options);
+  ui.add('fill', 0);
+  ui.choose('code', undefined, { clue: { role: 'input', type: 'text', id: 'code', name: '', label: 0, heading: 5, buttons: 6 } });
+  ui.add('click');
+  ui.choose('find', undefined, { clue: { role: 'click', type: 'BUTTON:button', id: 'find', name: '', label: 7 } });
+  ui.add('wait');
+  const field = name => descendants(ui.rows()[2].item).find(x => x.attrs['aria-label'] === '3：' + name);
+  field('待機の種類').value = 'value';
+  field('待機の種類').onchange();
+  ui.valueColumn = at => { field('待つ列').value = String(at); field('待つ列').onchange(); };
+  ui.names = () => ui.rows().map(({ name }) => name.textContent);
+  return ui;
+}
+test('a wait for the value of the row is sent as a column; the value is shown, and an empty one passes over the row (#121)', async () => {
+  const ui = await valueWait();
+  assert.equal(ui.button('最後まで実行').disabled, true);
+  ui.valueColumn(1);
+  assert.equal(ui.names()[2], '待機｜「B列：地区」の値が出るまで');
+  ui.press('最後まで実行');
+  const { steps, rows } = ui.page.sent.at(-1);
+  assert.deepEqual(steps[2], { kind: 'wait', mode: 'value', column: 21, seconds: 30 });
+  assert.deepEqual(rows[0], [[17, 'P1'], [21, 'ノート']]);
+  ui.reply({ kind: 'checked', overwrite: 0, bad: [{ position: 2, step: 3 }] });
+  assert.match(sheet(ui), /待機｜「ノート」が出るまで（最大30秒）/);
+  assert.match(sheet(ui), /飛ばす行\n待つ列が空の行：1件（2行目）/);
+  assert.doesNotMatch(sheet(ui), /値が欄に合わない行/);
+  assert.equal(ui.$('webBlankRow').hidden, true, 'no field has an empty cell');
+  ui.$('webStart').onclick();
+  ui.reply({ kind: 'progress', step: 3, waiting: 'text', left: 12 });
+  assert.equal(waiting(ui), '「ノート」が出るのを待っています。｜あと最大12秒');
+  ui.reply({ kind: 'progress', step: 3, waiting: 'same', left: 11 });
+  assert.equal(waiting(ui), '「ノート」が新しく出るのを待っています。｜あと最大11秒');
+  ui.reply({ kind: 'filled', position: 1, changed: 0 });
+  assert.equal(ui.page.sent.at(-1).position, 3, 'the row with the empty value is passed over');
+  ui.reply({ kind: 'stopped', code: 'text', position: 3, step: 3, done: 2, touched: true, unsure: false });
+  assert.match(ui.status(), /3行目の手順3で止まりました：「鉛筆」が、30秒以内に出ませんでした。次の手順はしていません。/);
+  ui.table().at = 1;
+  globalThis.csvbroinTestChanged();
+  assert.match(own(ui), /飛ばした[^]*待つ列が空のため、実行していません/);
+});
+test('why a value does not count is told with the next step; what is kept of the row holds no value (#121)', async () => {
+  for (const [code, step, shown, fixed] of [
+    ['same', 3, /「ノート」は検索の前から出ていて、この行の検索結果か見分けられません。.*やり直してください/, /待つ列の値は検索の前から出ていて/],
+    ['gone', 4, /待っていた列の値が画面から消えたか/, /待っていた列の値が画面から消えたか/]]) {
+    const ui = await valueWait([['P1', 'ノート']]);
+    ui.valueColumn(1);
+    ui.add('click');
+    ui.choose('send');
+    review(ui);
+    ui.$('webStart').onclick();
+    ui.reply({ kind: 'stopped', code, position: 1, step, done: step - 1, touched: true, unsure: false });
+    assert.match(ui.status(), shown);
+    assert.match(own(ui), fixed);
+    assert(!own(ui).includes('ノート'), 'the result keeps a fixed text');
+  }
+  // Nothing but empty values: the check says which cell.
+  const ui = await valueWait([['P1', ' ']]);
+  ui.valueColumn(1);
+  ui.press('1行だけ試す');
+  ui.reply({ kind: 'refused', code: 'value', step: 3, position: 1, columnId: 21 });
+  assert.match(ui.text(), /1行目・2列目：手順3：待つ列の値が空です。/);
+});
+test('the column of a wait is found again by its name only; its number alone is not enough (#121)', async () => {
+  const url = 'https://combo-b.csvbroin.invalid/entry', first = await valueWait([['P1', 'ノート']], { url }), { storage } = first;
+  first.valueColumn(1);
+  const kept = () => JSON.parse([...storage.map.values()][0]).plan;
+  assert.equal(kept().version, 3);
+  assert.deepEqual(kept().steps[2], { kind: 'wait', mode: 'value', column: 2, header: '地区', seconds: 30 });
+  assert(!JSON.stringify(kept()).includes('ノート'));
+  const reopen = async rows => {
+    const ui = await open(undefined, { storage, url, table: false });
+    ui.load(rows);
+    return Object.assign(ui, { names: () => ui.rows().map(({ name }) => name.textContent) });
+  };
+  assert.equal((await reopen([['地区', '品名'], ['X', 'Y']])).names()[2], '待機｜「A列：地区」の値が出るまで');
+  const other = await reopen([['品名', 'ほか'], ['X', 'Y']]);
+  assert.equal(other.names()[2], '待機｜CSVの値が出るまで（列を選択）');
+  assert.equal(other.button('1行だけ試す').disabled, true);
+  assert.equal(kept().steps[2].header, '地区', 'the name is kept for the next table');
+  // Carried over to another table on screen as well.
+  const ui = await valueWait([['P1', 'ノート']]);
+  ui.valueColumn(1);
+  ui.load([['地区', '品名'], ['ノート', 'P1']]);
+  ui.answer('Keep');
+  assert.equal(ui.names()[2], '待機｜「A列：地区」の値が出るまで');
+  ui.load([['品名'], ['P1']]);
+  ui.answer('Keep');
+  assert.equal(ui.names()[2], '待機｜CSVの値が出るまで（列を選択）');
+});
+
 // ---- Loading another table while there are steps (#62) ----
 async function twoFields() {
   const ui = await open();

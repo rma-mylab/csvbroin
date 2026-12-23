@@ -275,11 +275,13 @@
   const onLast = (target, found, last, view) => target.dialog === undefined && (last.ids || !named(target) || found.moved) &&
     stillOn(last, target, view, { last: true, was: last.was }) === true;
   // The target of the step to do now. What is still that of a former step does not count as found.
-  // last: the step that was clicked last, if its page had this target too.
+  // last: the step that was clicked last, if its page had this target too. Its same: see sameScreen in the worker.
   function due(target, { after, last } = {}, view = pageView()) {
     const found = resolve(target, view);
     if (found.why || target.role === 'scroll') return found;
     if (target.role === 'click' ? formerButton(target, found, after, view) : formerField(target, found, view)) return { why: 'former-' + target.role };
+    // The same thing twice (#121): all that was shown when this step was done for the row before is there again.
+    if (last?.same?.length && last.same.every(view.shows)) return found;
     return last && onLast(target, found, last, view) ? { why: 'former-last-' + target.role } : found;
   }
   // Right before a click: all that the page shows, and which other targets are found on it already (#118).
@@ -800,8 +802,8 @@
     s.job = m.id;
     let spent = 0, told = -1000, last = performance.now();
     for (;;) {
-      const { why, final, at, lines } = check(spent);
-      const extra = { ...(at ? { at } : {}), ...(lines ? { lines } : {}) };
+      const { why, final, at, lines, known } = check(spent);
+      const extra = { ...(at ? { at } : {}), ...(lines ? { lines } : {}), ...(known ? { known } : {}) };
       if (!why) return answer(s, m, 'ready', extra);
       if (final || spent >= m.limit) return answer(s, m, 'stuck', { why });
       if (spent - told >= 1000) { told = spent; answer(s, m, 'waiting', { why, left: Math.max(0, m.limit - spent), ...extra }); }
@@ -836,7 +838,8 @@
   function shownText(parent, nodes, rules = waitTextRules) {
     let all = '';
     for (const child of nodes) {
-      if (child.nodeType === 3) {
+      if (rules.breaks && child.tagName === 'BR') all += '\n';
+      else if (child.nodeType === 3) {
         const part = rules.clean(child.data);
         if (part && rules.shown(parent)) all += part;
       } else if (child.nodeType === 1 && !rules.skip(child)) {
@@ -848,6 +851,43 @@
       }
     }
     return all;
+  }
+// ---- The value of the row (#121) ----
+  // Unlike the other texts it keeps its spaces, and a line ends at a BR.
+  const valueTextRules = { ...waitTextRules, clean: text => text.replace(/\s+/g, ' '), breaks: true };
+  const wordless = ['hidden', 'password', 'checkbox', 'radio', 'button', 'submit', 'reset', 'image', 'file'];
+  // Every line that has the value, as a number. Of the fields only those where nobody can type now, and never one
+  // that a step writes: a site may close it while it searches, and it holds what was typed, not what was found.
+  function valueLines(value) {
+    const lines = shownText(document.body, document.body.childNodes, valueTextRules).split('\n');
+    const closed = Array.from(document.querySelectorAll('input,textarea,select')).filter(el => !wordless.includes(el.type) &&
+      (el.matches(':disabled') || el.hasAttribute('readonly')) && waitTextRules.shown(el));
+    if (closed.length) {
+      const view = pageView(), own = new Set(live.targets.filter(({ role }) => role === 'input').map(target => resolve(target, view).el));
+      for (const el of closed) if (!own.has(el)) lines.push(el.tagName === 'SELECT' ? el.options[el.selectedIndex]?.label ?? '' : el.value);
+    }
+    return lines.map(plainForm).filter(line => holdsValue(line, value)).map(numberOf);
+  }
+  // Takes the known lines away, each as often as it was there. fresh: whether one is left. stayed: the known ones that are there.
+  function beyond(value, known) {
+    const rest = known?.slice() ?? [], stayed = [], lines = valueLines(value);
+    let fresh = false;
+    for (const line of lines) {
+      const at = rest.indexOf(line);
+      if (at < 0) fresh = true; else { rest.splice(at, 1); stayed.push(line); }
+    }
+    return { fresh, stayed, some: lines.length > 0 };
+  }
+  // known: the lines that had the value before the row searched for it.
+  function valueWait({ value, known, first }) {
+    let left = known;
+    return () => {
+      const { fresh, stayed, some } = beyond(value, left);
+      if (left) left = stayed; // What went away counts as new when it comes back.
+      if (!fresh) return { why: some ? 'same' : 'text' };
+      if (first) for (const x of live.behind.values()) x.told = true; // As for a text.
+      return left ? { known: left } : {};
+    };
   }
   const linesWith = text => !document.body || !bareText(document.body.textContent).includes(text) ? [] :
     shownText(document.body, document.body.childNodes).split('\n').filter(line => line.includes(text));
@@ -980,7 +1020,9 @@
   // blank: an empty cell that is left alone. The field must be there, so that the steps after
   // it are not done on a former page, but it need not be usable and is not brought into view.
   // after: the step that was clicked last with the same words. last: with any words.
-  function hindrance({ target, value, blank, after, last }) {
+  // still: the value that was waited for (#121). It must be there yet, beside the lines that are known.
+  function hindrance({ target, value, blank, after, last, still, known }) {
+    if (still !== undefined && !beyond(still, known).fresh) return { why: 'gone' };
     const found = due(target, { after, last }), { el, why } = found;
     if (blank && el) return { el };
     if (why) return { why, final: why === 'many' && target.dialog !== undefined };
@@ -1043,7 +1085,10 @@
     if (m.target.role !== 'scroll') {
       const accepted = await new Promise(done => {
         s.commit = { id: m.id, done };
-        answer(s, m, 'commit-request', seen ? { seen } : {});
+        // What is there right before, for the worker: the lines with the values that this row waits for, those with the
+        // one that it waited for already, and the screen (#121).
+        answer(s, m, 'commit-request', { ...(seen ? { seen } : {}), ...(m.values ? { before: m.values.map(valueLines) } : {}),
+          ...(m.still !== undefined ? { sure: valueLines(m.still) } : {}), ...(m.look ? { screen: seen?.screen ?? pageView().traits() } : {}) });
       });
       if (!accepted) return;
     }
@@ -1234,7 +1279,7 @@
               return m.mark ? { lines: markLines(m.mark) } : {};
             }).catch(failed);
           case 'home': operate(s, m); return void wait(s, m, 100, homeWait(m)).catch(failed);
-          case 'watch': operate(s, m); return void wait(s, m, 200, textWait(m)).catch(failed);
+          case 'watch': operate(s, m); return void wait(s, m, 200, m.mode === 'value' ? valueWait(m) : textWait(m)).catch(failed);
           case 'mark': operate(s, m); return void wait(s, m, 200, markWait(s, m)).catch(failed);
           case 'held': operate(s, m); return void wait(s, m, 100, heldWait(s, m)).catch(failed);
           case 'act': operate(s, m); return void act(s, m).catch(failed);

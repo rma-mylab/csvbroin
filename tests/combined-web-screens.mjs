@@ -19,12 +19,15 @@ const origin = 'https://sample.invalid', fast = 10;
 const clock = { setTimeout: (fn, ms = 0) => setTimeout(fn, ms / fast), clearTimeout, performance: { now: () => performance.now() * fast } };
 
 // screens: name -> HTML, or [HTML, title]. Every step is [screen, class, value]: the class names the element, on
-// the screen where it is chosen; or { wait, mode, seconds }: waits for that text. on: 'screen.class' -> { now(page), to, ms, nav }: what a press does at once,
+// the screen where it is chosen, and a list of values has one for each row; or { wait, mode, seconds }: waits for that text, or with
+// mode 'value' for that of the row, from the list wait. on: 'screen.class' -> { now(page), to, ms, nav }: what a press does at once,
 // and which screen comes how much later; nav: as another document. as: how the steps are kept ('json',
 // 'old': without screens). shuffle: other ids at the run. rows: how many. pause(page, draw): the user pauses while
 // this is waited for (during: a text), does this once the run has paused, and lets it go on.
 // home: the way back, [screen, class] or 'open'. mark: the text that tells a success, for a second. onward: a row that needs a look does not end the run.
-async function run({ screens, steps, order = steps.flatMap((step, i) => step.mode ? [] : [i]), start = steps[0][0], on = {}, as, shuffle, rows = 1, home, pause, during = 'text', mark, onward }) {
+// parts: the rows [from, to) of each run, one run after the other.
+async function run({ screens, steps, order = steps.flatMap((step, i) => step.mode ? [] : [i]), start = steps[0][0], on = {}, as, shuffle, rows = 1, home, pause, during = 'text', mark, onward, parts = [[0, rows]] }) {
+  const cell = (step, row) => { const value = !step.mode ? step[2] : step.mode === 'value' ? step.wait : undefined; return Array.isArray(value) ? value[row] : value; };
   const log = [], clues = [], htmlOf = name => [screens[name]].flat();
   const draw = (page, name) => {
     page.current = name;
@@ -54,7 +57,7 @@ async function run({ screens, steps, order = steps.flatMap((step, i) => step.mod
     if (as === 'old') delete clues[i].screen;
   }
   const kindOf = i => steps[i]?.mode ? 'wait' : (steps[i] ?? way)[2] === undefined ? 'click' : 'input';
-  const waitOf = ({ wait, mode, seconds = 30 }) => ({ kind: 'wait', mode, text: wait, seconds });
+  const waitOf = step => ({ kind: 'wait', mode: step.mode, ...(step.mode === 'value' ? { column: steps.indexOf(step) + 1 } : { text: step.wait }), seconds: step.seconds ?? 30 });
   if (as === 'json') {
     const plan = makePlan({ name: '架空', origin, path: '/', steps: steps.map((step, i) => step.mode ? waitOf(step) : ({ kind: kindOf(i) === 'input' ? 'fill' : 'click', target: clues[i] })) });
     acceptPlansFile(JSON.parse(JSON.stringify(plansFile([plan])))).plans[0].steps.forEach(({ target }, i) => { if (target) clues[i] = target; });
@@ -107,22 +110,29 @@ async function run({ screens, steps, order = steps.flatMap((step, i) => step.mod
   const slot = i => kindOf(i) === 'input' ? i + 1 : String(i + 1);
   assert.equal((await say({ action: 'restore', origin, path: '/', targets: clues.flatMap((clue, i) => ({ role: kindOf(i), target: slot(i), mark: i + 1, clue })) }, 'bound')).kind, 'bound');
   const result = {}, gaps = []; // How long each row took to do something, by that clock.
+  const ends = [];
+  for (const [first, last] of parts) {
+  if (ends.length && !result.code) await say({ action: 'reset' }, 'reset');
+  for (const key of ['code', 'step']) delete result[key];
   const checked = await say({ action: 'workflow', steps: steps.map((step, i) => step.mode ? waitOf(step) : ({ kind: kindOf(i), target: slot(i), ...(step[2] === undefined ? {} : { column: i + 1 }) })),
-    rows: Array.from({ length: rows }, () => steps.flatMap((step, i) => step[2] === undefined ? [] : [[i + 1, step[2]]])),
+    rows: Array.from({ length: last - first }, (_, row) => steps.flatMap((step, i) => cell(step, first + row) === undefined ? [] : [[i + 1, cell(step, first + row)]])),
     ...(way ? { home: { how: 'button', back: slot(steps.length) } } : home ? { home: { how: home } } : {}), ...(mark ? { mark, markSeconds: 1 } : {}) }, 'checked');
   assert.equal(checked.kind, 'checked', JSON.stringify(checked));
-  for (let position = 1; position <= rows; position++) {
+  for (let position = 1; position <= last - first; position++) {
+    if (checked.bad?.some(x => x.position === position)) { ends.push('skipped'); continue; }
     const from = performance.now(), count = log.length, begun = clock.setTimeout(function look() { if (log.length > count) gaps.push((performance.now() - from) * fast); else if (gaps.length < position) clock.setTimeout(look, 20); });
     const { kind, code, step } = await say({ action: 'fill', position, ...(onward ? { onward } : {}) }, 'filled', 'stopped', 'review');
     clearTimeout(begun);
     if (gaps.length < position) gaps.push(log.length > count ? (performance.now() - from) * fast : Infinity);
+    ends.push(code ?? kind);
     if (kind === 'stopped') { Object.assign(result, { code, step }); break; }
   }
-  return { log: log.join(' '), ...result, gaps, between: told.filter(m => m.kind === 'progress' && m.step === 0 && m.waiting).map(m => m.waiting), waits: told.filter(m => m.kind === 'progress' && m.waiting?.startsWith('former-')).length > 0 };
+  }
+  return { log: log.join(' '), ...result, ends, told, gaps, between: told.filter(m => m.kind === 'progress' && m.step === 0 && m.waiting).map(m => m.waiting), waits: told.filter(m => m.kind === 'progress' && m.waiting?.startsWith('former-')).length > 0 };
 }
 // Several scenes at once: [name, scene, what is pressed and written, why it stops at which step].
 const all = scenes => Promise.all(scenes.map(async ([name, scene, log, stop]) => {
-  const { waits, gaps, between, ...found } = await run(scene);
+  const { waits, gaps, between, ends, told, ...found } = await run(scene);
   assert.deepEqual(found, { log, ...(stop ? { code: stop[0], step: stop[1] } : {}) }, name);
 }));
 // One after the other: many scenes at once make each other late.
@@ -829,4 +839,158 @@ test('a pause between two rows adds no time and forgets nothing (#116)', async (
   const again = await run(reg(0, ['k', 'w'], { on: { 'k.c': then('k', 4000, { nav: true }) } }));
   assert.equal(again.log, once + ' k.w ' + once);
   assert(again.gaps[1] > 4500 && again.gaps[1] < 7500, 'another document: ' + again.gaps[1]);
+});
+
+// ---- A wait for the value of the row (#121) ----
+// One screen with a search, and a result that stays. brings: the thing that each search shows, one after the other, whatever is on
+// screen; ms: how long it takes (each). keys: what is typed; values: what is waited for. busy: the screen while it searches.
+const seek = form(field('m', { name: 'no', words: '番号' }), press('s', '検索'), button('b')), valueOf = (values, seconds = 5) => ({ mode: 'value', wait: values, seconds });
+const headed = who => h2('検索結果') + h2(who + ' 様') + seek, named = who => h2(who + ' 様') + seek;
+const found = ({ brings, keys = brings, values = brings, show = headed, ms = 1500, first = 'a', busy, more = {}, waits = [valueOf(values)], ...rest }) => () => {
+  let count = 0;
+  const screens = { a: seek, t: show('見本', -1), ...more }, search = { now: (page, el, draw) => {
+    const n = count++, time = [ms].flat()[n] ?? [ms].flat().at(-1);
+    if (n >= brings.length) return;
+    if (busy && n) { screens['w' + n] = busy(show(brings[n - 1], n - 1), values[n]); draw(page, 'w' + n); }
+    clock.setTimeout(() => draw(page, 'r' + n), time);
+  } };
+  brings.forEach((who, i) => { screens['r' + i] = show(who, i); });
+  const on = Object.fromEntries([...Object.keys(screens), ...brings.map((_, i) => 'w' + i)].map(name => [name + '.s', search]));
+  return { screens, start: 'a', rows: keys.length, steps: [[first, 'm', keys], [first, 's'], ...waits, ['t', 'b']], on, ...rest };
+};
+// What was sent, screen by screen, and how each row ended.
+const sends = async scenes => {
+  for (const [name, scene, log, ends] of scenes) {
+    const got = await run(scene());
+    assert.deepEqual([got.log.split(' ').filter(x => /\.(b|x)$/.test(x)).join(' '), got.ends.join(' ')], [log, ends], name);
+  }
+};
+const ok = n => [Array.from({ length: n }, (_, i) => 'r' + i + '.b').join(' '), Array(n).fill('filled').join(' ')];
+const people = ['佐藤', '鈴木', '田中'], twice = ['佐藤', '佐藤'], working = html => html.replace('検索</button>', '検索中…</button>');
+
+test('a slow search on one screen: with a wait for the value of the row, each row is sent for its own thing (#121)', async () => {
+  await sends([0, 1500, 4000].flatMap(ms => [
+    ['1 a heading that stays, ' + ms, found({ brings: people, ms }), ...ok(3)],
+    ['2 the button gets other words, ' + ms, found({ brings: people, ms, show: named, busy: working }), ...ok(3)],
+    ['3 both chosen with a result, ' + ms, found({ brings: people, ms, show: named, first: 't' }), ...ok(3)],
+  ]));
+  const cells = (...all) => '<table><tr>' + all.map(x => '<td>' + x + '</td>').join('') + '</tr></table>';
+  await sends([
+    ['older steps', found({ brings: people, as: 'old' }), ...ok(3)],
+    ['goods', found({ brings: ['ノート A4', 'ノート', '青りんご', 'りんご'], show: x => h2('検索結果') + p('品名：' + x) + seek }), ...ok(4)],
+    ['a part of the former value', found({ brings: ['山田太郎', '山田'] }), ...ok(2)],
+    ['two columns that are often the same, and a name', found({ brings: ['ノート', '鉛筆', '机'], show: (x, i) => h2('検索結果') + cells(1, i < 2 ? 1 : 2, x) + seek }), ...ok(3)],
+    ['later than the limit', found({ brings: people, ms: [0, 9000], waits: [valueOf(people, 3)] }), 'r0.b', 'filled text'],
+    ['nothing is found', found({ brings: ['佐藤', '×'], values: ['佐藤', '鈴木'], ms: 0 }), 'r0.b', 'filled text'],
+    ['an empty value', found({ brings: ['佐藤', '田中'], keys: ['1', '2', '3'], values: ['佐藤', ' ', '田中'] }), 'r0.b r1.b', 'filled skipped filled'],
+  ]);
+});
+
+test('what was there before the search does not count, except for the same thing in the row after it (#121)', async () => {
+  const same = 'filled same', beside = (who, i) => headed(who) + p('担当：' + ['鈴木', '田中', '高橋'][Math.max(i, 0)]);
+  const all = who => '<table><tr><td>佐藤</td></tr><tr><td>鈴木</td></tr></table>' + headed(who);
+  await sends([0, 1500].flatMap(ms => [
+    ['the same thing, only the name tells the result, ' + ms, found({ brings: twice, show: named, ms }), ms ? 'r0.b r0.b' : 'r0.b r1.b', 'filled filled'],
+    ['the same thing, a heading, ' + ms, found({ brings: twice, ms }), ms ? 'r0.b r0.b' : 'r0.b r1.b', 'filled filled'],
+    ['another one of the same name, ' + ms, found({ brings: twice, keys: ['1', '2'], ms }), 'r0.b', same],
+    ['the same, only the name tells the result, ' + ms, found({ brings: twice, keys: ['1', '2'], show: named, ms }), 'r0.b', same],
+    ['the same, by the number, ' + ms, found({ brings: twice, keys: ['1001', '1002'], values: ['1001', '1002'], show: (who, i) => headed(who) + p('番号：100' + (i + 1)), ms }), ...ok(2)],
+  ]));
+  // Sending shows words with the name, and then something else.
+  const goesOn = (next, words) => () => {
+    const scene = found({ brings: twice, more: { n: words + next } })();
+    scene.on['r0.b'] = { now: (page, el, draw) => draw(page, 'n') };
+    return scene;
+  };
+  await sends([
+    ['the value stands beside the former one', found({ brings: ['佐藤', '鈴木'], show: beside }), ...ok(2)],
+    ['the pages of a list', found({ brings: ['3', '1'], show: x => h2('検索結果') + p('番号：' + x) + p('1') + p('2') + p('3') + seek }), ...ok(2)],
+    ['a list of all', found({ brings: ['佐藤', '鈴木'], show: all }), ...ok(2)],
+    ['nothing but a list of all', found({ brings: ['佐藤', '鈴木'], show: () => all('見本') }), 'r0.b', same],
+    ['it is there before the run', found({ brings: ['佐藤'], start: 'x', more: { x: headed('佐藤') } }), '', 'same'],
+    // Every run begins anew: what is there is not taken for right.
+    ['run one by one, two of one name', found({ brings: twice, keys: ['1', '2'], ms: [0, 1500], parts: [[0, 1], [1, 2]] }), 'r0.b', 'filled same'],
+    ['stopped, and run again', found({ brings: [...twice, '佐藤'], keys: ['1', '2'], ms: [0, 9000, 9000], parts: [[0, 2], [1, 2]] }), 'r0.b', 'filled same same'],
+    ['one by one, beside the former one', found({ brings: ['佐藤', '鈴木'], show: beside, ms: [0, 1500], parts: [[0, 1], [1, 2]] }), ...ok(2)],
+    // The same thing again, but the screen went on after it was sent.
+    ['the next one is shown after sending', goesOn(headed('鈴木'), p('登録しました：佐藤 様')), ...ok(2)],
+    ['nothing is shown after sending', goesOn(h2('検索結果') + seek, p('登録しました：佐藤 様')), ...ok(2)],
+    ['the row between them failed', found({ brings: ['佐藤', '鈴木', '佐藤'], keys: ['1', '2', '1'], onward: true, waits: [valueOf(['佐藤', '田中', '佐藤'], 3)] }), 'r0.b r2.b', 'filled text filled'],
+  ]);
+});
+
+test('the value is read where the result is: not in a field of a step, also while that is closed (#121)', async () => {
+  const inside = how => who => h2('検索結果') + form('<label>氏名 <input name=nm value=' + who + ' ' + how + '></label>') + seek;
+  const closed = how => (html, next) => html.replace('name=no', 'name=no value=' + next + ' ' + how);
+  await sends([
+    ...['readonly', 'disabled'].flatMap(how => [
+      ['a result in a field, ' + how, found({ brings: people, show: inside(how) }), ...ok(3)],
+      ['the search is closed while it works, ' + how, found({ brings: ['1001', '1002'], show: x => h2('検索結果') + p('番号：' + x) + seek, busy: closed(how) }), ...ok(2)],
+    ]),
+    ['a field that can be written', found({ brings: ['佐藤'], show: inside('') }), '', 'text'],
+  ]);
+});
+
+test('until the next click the value must stay; between two rows it tells nothing (#121)', async () => {
+  const both = ['佐藤', '鈴木'], other = { x: headed('鈴木'), gone: h2('検索結果') + seek }, all = '<table><tr><td>佐藤</td></tr><tr><td>鈴木</td></tr></table>';
+  await sends([
+    ['paused while it waits', found({ brings: both, ms: 2500, pause: () => {} }), ...ok(2)],
+    ...['x', 'gone'].map(name => ['paused, then ' + name, found({ brings: ['佐藤'], more: other, pause: (page, draw) => draw(page, name) }), '', 'gone']),
+    ['paused, another one beside a list of all', found({ brings: ['佐藤'], more: { a: all + seek, x: all + headed('鈴木') }, show: who => all + headed(who), pause: (page, draw) => draw(page, 'x') }), '', 'gone'],
+  ]);
+  // The confirm screen shows the name too, and the way back is there: it is not used before the last screen comes.
+  const confirms = who => title + p(who + ' 様') + form(button('b')) + back, screens = { e0: entered, e1: entered, e2: entered, t: confirms('見本') }, on = {};
+  both.forEach((who, i) => {
+    Object.assign(screens, { ['r' + i]: confirms(who), ['d' + i]: over + p(who + ' 様') });
+    Object.assign(on, { ['e' + i + '.n']: then('r' + i, 300), ['r' + i + '.b']: then('d' + i, 2500), ['d' + i + '.w']: then('e' + (i + 1), 100), ['r' + i + '.w']: then('e' + (i + 1), 100) });
+  });
+  await sends([['a wait at the end', () => ({ screens, start: 'e0', rows: 2, on, home: ['t', 'w'], steps: [['e0', 'm', both], ['e0', 'n'], ['t', 'b'], valueOf(both)] }), ...ok(2)]]);
+});
+
+test('a wait for the value does not let a button of a former screen be pressed (#121)', async () => {
+  // The entry screen shows the name too, and has a button with the words of the next one that no step means.
+  const both = ['佐藤', '鈴木'], sum = field('q', { name: 'qty', words: '数量' }), entries = who => calls(who) + form(sum, press('k', '確認'), button('x'));
+  const heading = who => calls(who) + title + form(sum, press('k', '確認'), button('b')), name = who => h2(who + ' 様の確認') + calls(who) + form(sum, press('k', '確認'), button('b'));
+  const scene = (next, things, nav) => () => {
+    const screens = { t: entries('見本'), u: next('見本'), e2: entries('次') }, on = {};
+    things.forEach((who, i) => {
+      Object.assign(screens, { ['e' + i]: entries(who), ['r' + i]: next(who) });
+      on['e' + i + '.k'] = then('r' + i, 1500, { nav });
+      on['r' + i + '.b'] = { now: (page, el, draw) => draw(page, 'e' + (i + 1)) };
+    });
+    return { screens, start: 'e0', rows: 2, on, steps: [['t', 'q', '5'], ['t', 'k'], valueOf(things), ['u', 'b']] };
+  };
+  await sends([
+    ['the name is there already, and nothing new shows it', scene(heading, both), '', 'same'],
+    ['another document', scene(heading, both, true), ...ok(2)], ['the same thing, another document', scene(heading, twice, true), ...ok(2)],
+    ['only the name is new', scene(name, both), ...ok(2)], ['only the name is new, the same thing', scene(name, twice), ...ok(2)],
+  ]);
+  // A list, the details and a confirm screen, with a wait on each.
+  const page = (words, who, ...parts) => h2(words) + '<table><tr><td>' + who + '</td></tr></table>' + form(...parts), look = form(field('m', { name: 'no', words: '番号' }), press('s', '検索'));
+  const shown = who => ({ l: look + page('一覧', who, press('d', '詳細')), d: page('詳細', who, sum, press('k', '確認')), r: page('確認', who, button('b')) });
+  for (const nav of [false, true]) for (const things of [both, twice]) await sends([['three screens', () => {
+    const screens = { a0: look, a1: look, a2: look }, on = {};
+    ['見本', ...things].forEach((who, i) => { for (const [key, html] of Object.entries(shown(who))) screens[key + (i ? i - 1 : 't')] = html; });
+    for (const i of [0, 1]) Object.assign(on, { ['a' + i + '.s']: then('l' + i, 1500, { nav }), ['l' + i + '.d']: then('d' + i, 1500, { nav }), ['d' + i + '.k']: then('r' + i, 1500, { nav }), ['r' + i + '.b']: then('a' + (i + 1), 300, { nav }) });
+    return { screens, start: 'a0', rows: 2, on, steps: [['a0', 'm', things], ['a0', 's'], valueOf(things), ['lt', 'd'], valueOf(things), ['dt', 'q', '5'], ['dt', 'k'], valueOf(things), ['rt', 'b']] };
+  }, ...ok(2)]]);
+});
+
+test('what is known to remain with a wait for the value: the README tells which column to choose (#121)', async () => {
+  const both = ['佐藤', '鈴木'], says = (html, next) => html + p('「' + next + '」を検索しています'), numbered = (who, i) => headed(who) + p('番号：100' + (i + 1)), numbers = ['1001', '1002'];
+  await sends([
+    ['the value is written before the result', found({ brings: both, busy: says }), 'r0.b w1.b', 'filled filled'],
+    ['a column that only the result has', found({ brings: both, keys: ['1', '2'], busy: html => says(html, '2') }), ...ok(2)],
+    ['two of one name, and words with it come late', found({ brings: twice, keys: ['1', '2'], busy: html => html + p('登録しました：佐藤 様') }), 'r0.b w1.b', 'filled filled'],
+    ['a column that is the same for all', found({ brings: both, values: ['一般', '一般'], show: who => headed(who) + p('一般') }), 'r0.b', 'filled same'],
+    ['number and name, the number first', found({ brings: twice, keys: numbers, show: numbered, waits: [valueOf(numbers), valueOf(twice)] }), ...ok(2)],
+    ['the name first', found({ brings: twice, keys: numbers, show: numbered, waits: [valueOf(twice), valueOf(numbers)] }), 'r0.b', 'filled same'],
+  ]);
+});
+
+test('the value of a row goes to the page only, never back to the panel (#121)', async () => {
+  const names = ['架空ノート', '架空鉛筆', '架空机'];
+  const { told, ends } = await run(found({ brings: ['架空ノート', '架空鉛筆', '×'], keys: ['K-1', 'K-2', 'K-3'], waits: [valueOf(names, 2)] })());
+  assert.deepEqual(ends, ['filled', 'filled', 'text']);
+  assert.doesNotMatch(JSON.stringify(told), /架空|K-[123]/);
 });

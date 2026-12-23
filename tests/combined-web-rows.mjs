@@ -530,6 +530,79 @@ export async function verifyCombinedSlowScreens(scope) {
   console.log('COMBO_WEB_FORMER_SCREEN_PASS: a field of the entry screen is not written over, one button is pressed three times, and an entry screen that comes back is not sent again');
 }
 
+// One screen with a search and its result, and the search is slow from the second row on: the row waits until its own
+// value is there, and never sends the thing of the row before (#121).
+export async function verifyCombinedValueWait(scope) {
+  const { choose, act, until, open } = scope;
+  let page;
+  const says = text => until(async () => ((await act())?.status ?? '').includes(text), 'the panel did not say: ' + text, 40000)
+    .catch(async error => { throw Error(error.message + ' / ' + (await act())?.status); });
+  const sent = () => page.evaluate(() => (sessionStorage.sent ?? '').split('|').filter(Boolean));
+  const show = code => page.evaluate(code => window.show(code), code);
+  const begin = async (seed, column, keep) => {
+    page = await open(seed, keep);
+    if (keep) return;
+    await choose(page, { index: 0, kind: 'fill', column: 'A' }, '.m', 1);
+    await choose(page, { index: 1, kind: 'click' }, '.s', 2);
+    await act('wait', { mode: 'value', column, seconds: 5 });
+    await show('X9');
+    await choose(page, { index: 3, kind: 'click' }, '.c', 3);
+    await show(null);
+  };
+  const run = async name => {
+    await until(() => act('workflow', name).then(() => true, error => {
+      if (!error.message.includes('workflow control unavailable')) throw error;
+    }), 'the steps cannot be run');
+    await until(async () => (await act()).start, 'the steps did not pass the check');
+    const { preview } = await act();
+    await act('click', 'webStart');
+    return preview;
+  };
+  await begin('品番,品名\nP1,ノート A4\nP2,ノート\nP3,鉛筆\n', 'B');
+  assert.match((await act()).list[2], /^待機｜「B列：品名」の値が出るまで$/);
+  assert.match(await run('最後まで実行'), /待機\n?｜「ノート A4」が出るまで（最大5秒）/);
+  await until(async () => (await act()).wait.startsWith('「ノート」が'), 'the value of the second row is not shown as waited for');
+  await says('最後の行まで終わりました');
+  assert.deepEqual(await sent(), ['P1:ノート A4', 'P2:ノート', 'P3:鉛筆']);
+  const file = (await savedAct(scope, 'export')).text, [plan] = JSON.parse(file).plans;
+  assert.equal(plan.version, 3);
+  assert.deepEqual(plan.steps[2], { kind: 'wait', mode: 'value', column: 2, header: '品名', seconds: 5 });
+  assert(!/ノート|鉛筆/.test(file), 'no value is saved');
+
+  // Opened again with another table: the column is found by its name.
+  await begin('品名,品番\nノート,P2\nノート,P2\n', null, true);
+  await says('保存した手順「手順1」を開きました');
+  await until(async () => (await act()).list[2] === '待機｜「A列：品名」の値が出るまで', 'the column was not found by its name');
+  await page.evaluate(() => { sessionStorage.sent = ''; });
+  await run('最後まで実行');
+  await says('最後の行まで終わりました'); // The same thing twice: it is there already, and right.
+  assert.deepEqual(await sent(), ['P2:ノート', 'P2:ノート']);
+
+  // Two things of one name: what is there may be the former one, and the row stops. Their numbers tell them apart.
+  await begin('品番,品名\nP2,ノート\nP4,ノート\n', 'B');
+  await run('最後まで実行');
+  await says('2行目の手順3で止まりました：「ノート」は検索の前から出ていて');
+  assert.deepEqual(await sent(), ['P2:ノート']);
+  await begin('品番,品名\nP2,ノート\nP4,ノート\nP7,ない品\n', 'A');
+  await run('最後まで実行');
+  await says('3行目の手順3で止まりました：「P7」が、5秒以内に出ませんでした');
+  assert.deepEqual(await sent(), ['P2:ノート', 'P4:ノート']);
+
+  // Two columns are often the same, and only the third tells the rows apart. The choices of the second one come late.
+  page = await open('区分,種類,品名\n1,1,ノート\n1,1,鉛筆\n1,2,机\n', false, '/find-sorts');
+  for (const [index, [column, selector]] of [['A', '#kind'], ['B', '#sort'], ['C', '#name']].entries()) await choose(page, { index, kind: 'fill', column }, selector, index + 1);
+  await choose(page, { index: 3, kind: 'click' }, '#find', 4);
+  await act('wait', { mode: 'value', column: 'C', seconds: 5 });
+  await page.evaluate(() => window.show(['9', '9', '見本']));
+  await choose(page, { index: 5, kind: 'click' }, '#send', 5);
+  await page.evaluate(() => { window.show(null); document.getElementById('kind').dispatchEvent(new Event('change')); });
+  await page.waitForTimeout(1200); // The check looks at the choices that are there.
+  await run('最後まで実行');
+  await says('最後の行まで終わりました');
+  assert.deepEqual(await sent(), ['1,1,ノート', '1,1,鉛筆', '1,2,机']);
+  console.log('COMBO_WEB_VALUE_WAIT_PASS: a slow search is waited for by the value of each row; the thing of the row before is not sent, also with another table, and two of one name stop');
+}
+
 // A link that opens another tab: the click counts as done, and only the first tab is used.
 export async function verifyCombinedNewTab(scope) {
   const { page, choose, context } = scope, { says, names, run } = tools(scope), before = context.pages();
@@ -1237,9 +1310,9 @@ export async function verifyCombinedRepeatedClicks(scope) {
     return { title: $('about').querySelector('summary').textContent, shown: $('aboutVersion').getClientRects().length > 0,
       version: $('aboutVersion').textContent, manifest: side.chrome.runtime.getManifest().version };
   }, panelUrl());
-  assert.deepEqual(about, { title: 'このアプリについて', shown: true, version: '0.9.7', manifest: '0.9.7' });
+  assert.deepEqual(about, { title: 'このアプリについて', shown: true, version: '0.9.8', manifest: '0.9.8' });
   await look(scope, '13-about-version');
-  console.log('COMBO_WEB_VERSION_PASS: このアプリについて shows 0.9.7 in the ordinary Web panel');
+  console.log('COMBO_WEB_VERSION_PASS: このアプリについて shows 0.9.8 in the ordinary Web panel');
 }
 
 export async function verifyCombinedSaved(scope) {

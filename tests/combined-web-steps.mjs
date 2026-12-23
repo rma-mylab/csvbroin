@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createStepRun } from '../prototype/combined-check/web-steps.mjs';
-import { bareText, normalizeWebWorkflow, waitProblem } from '../prototype/combined-check/web-workflow.mjs';
+import { bareText, normalizeWebWorkflow, waitProblem, waitsTooSoon } from '../prototype/combined-check/web-workflow.mjs';
 
 test('a step is sent once; only the page itself can say that nothing was done', () => {
   const run = createStepRun(2);
@@ -50,4 +50,16 @@ test('a wait step needs a text or a time from 1 to 300 seconds', () => {
   assert.equal(bareText(' 登録　し\nました '), '登録しました');
   assert.deepEqual(normalizeWebWorkflow([{ kind: 'wait', mode: 'appear', text: '受付 完了', seconds: 5, more: 1 }], [[]]).steps,
     [{ kind: 'wait', mode: 'appear', seconds: 5, text: '受付完了' }]);
+});
+
+test('a wait for the value of the row needs a column, and something of the row before it (#121)', () => {
+  const click = { kind: 'click', target: '1' }, scroll = { kind: 'scroll', target: '2' }, wait = { kind: 'wait', mode: 'value', seconds: 30, column: 4 }, rows = [[[4, 'ノート']], [[4, '']]];
+  assert.deepEqual(normalizeWebWorkflow([click, { ...wait, text: 'x', header: 'x' }], rows), { ok: true, steps: [click, wait], rows });
+  for (const [bad, problem] of [[{ column: undefined }, 'column'], [{ column: 0 }, 'column'], [{ column: '4' }, 'column'], [{ seconds: 0 }, 'seconds']]) {
+    assert.equal(waitProblem({ ...wait, ...bad }), problem);
+    assert.equal(normalizeWebWorkflow([click, { ...wait, ...bad }], rows).ok, false);
+  }
+  assert.equal(normalizeWebWorkflow([click, wait], [[]]).ok, false, 'the cell is part of the row');
+  for (const steps of [[wait, click], [scroll, wait, click]]) assert.deepEqual(normalizeWebWorkflow(steps, rows), { ok: false, code: 'target' });
+  assert.deepEqual([[click, wait], [wait], [{ kind: 'wait', mode: 'seconds', seconds: 1 }]].map(steps => waitsTooSoon(steps, steps.length - 1)), [false, true, false]);
 });
