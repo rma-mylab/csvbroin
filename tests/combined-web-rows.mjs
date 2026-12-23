@@ -481,6 +481,28 @@ export async function verifyCombinedSlowScreens(scope) {
   await run('1行だけ試す');
   await says('手順3で止まりました：前の画面のまま変わらないため、押していません。');
   assert.equal(await log(), 'e.m=P1 e.t');
+  // After a button with other words, the send button of the entry screen is not pressed in place of the next one (#118).
+  await begin('print', '備考\nQ1\n');
+  await fill(0, 'A', '.m');
+  await click(1, '.p');
+  await show('k');
+  await click(2, '.c');
+  await run('1行だけ試す');
+  await says('画面が変わるのを待っています。');
+  await says('最後の行まで終わりました');
+  assert.equal(await log(), 'e.m=Q1 e.p k.c');
+
+  // Search, result, send, on one screen where the result stays: two rows go through.
+  await begin('search', '番号,数量\nS1,5\nS2,6\n');
+  await fill(0, 'A', '.m');
+  await click(1, '.s');
+  await show('k');
+  await fill(2, 'B', '.q');
+  await click(3, '.c');
+  await run('最後まで実行');
+  await says('最後の行まで終わりました');
+  assert.equal(await log(), 'e.m=S1 e.s k.q=5 k.c k.m=S2 k.s k.q=6 k.c');
+  console.log('COMBO_WEB_LAST_CLICK_PASS: after a button with other words the former send button is not pressed, and a search with its result takes two rows');
   console.log('COMBO_WEB_FORMER_SCREEN_PASS: a field of the entry screen is not written over, one button is pressed three times, and an entry screen that comes back is not sent again');
 }
 
@@ -1191,9 +1213,9 @@ export async function verifyCombinedRepeatedClicks(scope) {
     return { title: $('about').querySelector('summary').textContent, shown: $('aboutVersion').getClientRects().length > 0,
       version: $('aboutVersion').textContent, manifest: side.chrome.runtime.getManifest().version };
   }, panelUrl());
-  assert.deepEqual(about, { title: 'このアプリについて', shown: true, version: '0.9.5', manifest: '0.9.5' });
+  assert.deepEqual(about, { title: 'このアプリについて', shown: true, version: '0.9.6', manifest: '0.9.6' });
   await look(scope, '13-about-version');
-  console.log('COMBO_WEB_VERSION_PASS: このアプリについて shows 0.9.5 in the ordinary Web panel');
+  console.log('COMBO_WEB_VERSION_PASS: このアプリについて shows 0.9.6 in the ordinary Web panel');
 }
 
 export async function verifyCombinedSaved(scope) {

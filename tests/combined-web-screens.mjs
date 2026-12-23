@@ -22,8 +22,8 @@ const clock = { setTimeout: (fn, ms = 0) => setTimeout(fn, ms / fast), clearTime
 // the screen where it is chosen; or { wait, mode, seconds }: waits for that text. on: 'screen.class' -> { now(page), to, ms, nav }: what a press does at once,
 // and which screen comes how much later; nav: as another document. as: how the steps are kept ('json',
 // 'old': without screens). shuffle: other ids at the run. rows: how many. pause(page, draw): the user pauses while
-// a text is waited for, does this once the run has paused, and lets it go on.
-async function run({ screens, steps, order = steps.flatMap((step, i) => step.mode ? [] : [i]), start = steps[0][0], on = {}, as, shuffle, rows = 1, home, pause }) {
+// this is waited for (while: a text), does this once the run has paused, and lets it go on.
+async function run({ screens, steps, order = steps.flatMap((step, i) => step.mode ? [] : [i]), start = steps[0][0], on = {}, as, shuffle, rows = 1, home, pause, during = 'text' }) {
   const log = [], clues = [], htmlOf = name => [screens[name]].flat();
   const draw = (page, name) => {
     page.current = name;
@@ -88,7 +88,7 @@ async function run({ screens, steps, order = steps.flatMap((step, i) => step.mod
   sandbox.createComboWebRouter({ panelScope, isDemoBusy: () => false }).connect({ name: 'combo-web-panel', sender: { id: 'ext', url: 'x' }, disconnect() {},
     onDisconnect: event(), onMessage: { addListener: fn => hears.push(fn) }, postMessage: m => {
       told.push(structuredClone(m));
-      if (pause && m.kind === 'progress' && m.waiting === 'text') tell('pause');
+      if (pause && m.kind === 'progress' && m.waiting === during) tell('pause');
       if (m.kind === 'paused') { pause(page, draw); pause = null; tell('resume'); }
       wake.forEach(fn => fn());
     } });
@@ -121,6 +121,8 @@ const all = scenes => Promise.all(scenes.map(async ([name, scene, log, stop]) =>
   const { waits, ...found } = await run(scene);
   assert.deepEqual(found, { log, ...(stop ? { code: stop[0], step: stop[1] } : {}) }, name);
 }));
+// One after the other: many scenes at once make each other late.
+const each = async scenes => { for (const scene of scenes) await all([scene]); };
 
 const button = (cls, { id = '', type = 'submit', words = '登録' } = {}) => '<button class=' + cls + (id && ' id=' + id) + ' type=' + type + '>' + words + '</button>';
 const input = (cls, id) => '<input type=submit class=' + cls + ' id=' + id + ' value=登録>';
@@ -349,17 +351,18 @@ test('news that only one of the two screens had when it was chosen: chosen again
   ]);
 });
 
-test('what is known to remain: the README tells what to do there', async () => {
+test('screens where a former one was used until 0.9.5, and what remains (#108, #118)', async () => {
   const early = { wait: '登録', mode: 'appear' }, sureOf = { ...early, wait: '次だけの文字' }, sureText = '<p>次だけの文字</p>', called = (who, html) => '<h2>' + who + ' 様</h2>' + html;
   const same = [form(memo, button('t')), form(memo, button('c'))];
   await all([
     ['nothing but plain words differs', two(same[0], '<p>以下の内容で登録します</p>' + same[1]), 'e.t e.t'],
     ['the other button has the id of the next one', two(form(memo, button('t', { id: 'nt' }), button('b', { id: 'n2' })), cases.a[1]), 'e.t e.b'],
     // The text is on the former screen too, and what only that one had when it was chosen is not there at the run either.
+    // Since #118 also what was there right before the press is compared.
     ['a wait for a text of both screens, and names on both', { screens: { e0: called('山田', entry), e: called('佐藤', entry), k0: '<h2>確認 山田 様</h2>' + entry, k: '<h2>確認 佐藤 様</h2>' + entry },
-      steps: [['e0', 't'], early, ['k0', 't']], start: 'e', on: { 'e.t': slow } }, 'e.t e.t'],
+      steps: [['e0', 't'], early, ['k0', 't']], start: 'e', on: { 'e.t': slow } }, 'e.t k.t'],
     ['a wait for a text that a screen in between has, without the fields', { screens: { e: entry, busy: form(button('t')) + '<p>登録しました</p>', k0: called('山田', form(button('c'))), k: called('佐藤', form(button('c'))) },
-      steps: [['e', 't'], { ...early, wait: '登録しました' }, ['k0', 'c']], on: { 'e.t': { ...slow, now: (page, el, draw) => draw(page, 'busy') } } }, 'e.t busy.t'],
+      steps: [['e', 't'], { ...early, wait: '登録しました' }, ['k0', 'c']], on: { 'e.t': { ...slow, now: (page, el, draw) => draw(page, 'busy') } } }, 'e.t k.c'],
     // A text that only the next screen has is what helps.
     ['names on both, the right text', { screens: { e0: called('山田', entry), e: called('佐藤', entry), k0: '<h2>確認 山田 様</h2>' + entry + sureText, k: '<h2>確認 佐藤 様</h2>' + entry + sureText },
       steps: [['e0', 't'], sureOf, ['k0', 't']], start: 'e', on: { 'e.t': slow } }, 'e.t k.t'],
@@ -371,11 +374,11 @@ test('what is known to remain: the README tells what to do there', async () => {
   const heading = (first, start, ...wait) => ({ screens: { n: news + entry, e: entry, k: sure }, steps: [[first, 't'], ...wait, ['k', 't']], start, on: { [start + '.t']: slow } });
   await all([
     ['a heading that stays, no wait', heading('n', 'e'), 'e.t k.t'],
-    ['a heading that stays, and a wait for a text of both screens', heading('n', 'e', early), 'e.t e.t'],
+    ['a heading that stays, and a wait for a text of both screens', heading('n', 'e', early), 'e.t k.t'],
     ['a heading that stays, and a wait for a text of the next one', heading('n', 'e', sureOf), 'e.t k.t'],
   ]);
-  // A wait counts until the next click with the same words, also when another screen comes in between: neither the
-  // heading of the last screen nor what the first one had tells then that the one in between is still there.
+  // A wait counts until the next click with the same words, also when another screen comes in between. Neither the
+  // heading of the last screen nor what the first one had tells then that the one in between is still there: the last click does (#118).
   const only = wait => ({ ...early, wait }), first = only('途中の文字'), last = only('最後の文字'), words = ({ wait }) => '<p>' + wait + '</p>';
   const on = { 'p.t': { to: 'q', ms: 1500 }, 'q.i': { to: 'r', ms: 1500 } }, apart = { ...on, 'p.t': { ...on['p.t'], nav: true } }, print = button('i', { type: 'button', words: '印刷' });
   const between = (...waits) => ({ screens: { p: entry, q: form(print, button('b')) + words(first), r: title + form(button('c')) + words(last) },
@@ -389,18 +392,205 @@ test('what is known to remain: the README tells what to do there', async () => {
   };
   await all([
     ['a button of a screen in between, no wait', between(), 'p.t q.i r.c'],
-    ['a button of a screen in between', between(first), 'p.t q.i q.b'],
+    ['a button of a screen in between', between(first), 'p.t q.i r.c'],
     ['a button of a screen in between, a wait after each click', between(first, last), 'p.t q.i r.c'],
     ['a field of a screen in between, no wait', written(), 'p.a=V1 p.t q.i r.c=V2'],
-    ['a field of a screen in between', written(first), 'p.a=V1 p.t q.i q.b=V2'],
+    ['a field of a screen in between', written(first), 'p.a=V1 p.t q.i r.c=V2'],
     ['a field of a screen in between, a wait after each click', written(first, last), 'p.a=V1 p.t q.i r.c=V2'],
     // Another document knows nothing of the field that was written on the one before.
-    ['a field of a screen in between that is another document, no wait', { ...written(), on: apart }, 'p.a=V1 p.t q.i q.b=V2'],
+    ['a field of a screen in between that is another document, no wait', { ...written(), on: apart }, 'p.a=V1 p.t q.i r.c=V2'],
     ['a field of a screen in between that is another document, a wait after each click', { ...written(first, last), on: apart }, 'p.a=V1 p.t q.i r.c=V2'],
     // Between two rows: a button that no step means, on the last screen, with the words of the first step.
     ['a button of the last screen, a wait after each click', { screens: { p: entry, q: form(field('v', { name: 'reason', words: '理由' }), print) + words(first), r: title + form(button('b')) + words(last) }, steps: [['p', 't'], first, ['q', 'v', 'V'], ['q', 'i'], last], rows: 2, on },
       'p.t q.v=V q.i r.b', ['text', 2]],
-    // No click before it had the same words: nothing is compared.
-    ...[[], [first]].map(wait => ['another button before it', { screens: { p: form(print, button('b')), r: title + form(button('c')) + words(first) }, steps: [['p', 'i'], ...wait, ['r', 'c']], on: { 'p.i': { to: 'r', ms: 1500 } } }, wait.length ? 'p.i r.c' : 'p.i p.b']),
+    // No click before it had the same words: the last one is compared.
+    ...[[], [first]].map(wait => ['another button before it', { screens: { p: form(print, button('b')), r: title + form(button('c')) + words(first) }, steps: [['p', 'i'], ...wait, ['r', 'c']], on: { 'p.i': { to: 'r', ms: 1500 } } }, 'p.i r.c']),
+  ]);
+});
+
+// ---- The step that was clicked last, whatever its words (#118) ----
+const until = (wait, seconds = 5) => ({ wait, mode: 'appear', seconds }), then = (to, ms = 0, more) => ({ to, ms, ...more });
+const h2 = words => '<h2>' + words + '</h2>', p = words => '<p>' + words + '</p>', press = (cls, words, more) => button(cls, { type: 'button', words, ...more });
+const calls = who => h2(who + ' 様'), news = h2('お知らせ'), print = press('i', '印刷');
+const shows = name => (page, el, draw) => draw(page, name);
+
+test('a button or field of the screen that was left is not taken after a button with other words (#118)', async () => {
+  const q = form(field('m', { name: 'b', words: '住所' }), print, button('b')), one = form(button('c')), more = form(print, button('c')), less = form(print, button('b'));
+  const two = (q, r0, r, how, screens) => ({ screens: { q, r0, r, ...screens }, start: 'q', steps: [['q', 'i'], ['r0', 'c']], on: { 'q.i': then('r', 1500, how) } });
+  const fixed = [title + one, title + one], names = [calls('山田') + one, calls('佐藤') + one], next = cls => press(cls, '次へ');
+  await each([
+    ...[undefined, { nav: true }].flatMap(how => [['118-1 a heading', two(q, ...fixed, how), 'q.i r.c'], ['118-1 only a name', two(q, ...names, how), 'q.i r.c']]),
+    ['118-1 a heading, all of the former one is there too', two(less, title + more, title + more), 'q.i r.c'],
+    ['118-1 a name, all of the former one is there too', two(less, calls('山田') + more, calls('佐藤') + more), 'q.i r.c'],
+    ['118-1 a heading while it works', two(q, ...fixed, { now: shows('busy') }, { busy: h2('処理中') + q }), 'q.i r.c'],
+    ['118-1 the next one has only a part', two(q, one + p('確認'), one + p('確認')), 'q.i r.c'],
+    ['118-1 a field', { screens: { q: form(field('b', { name: 'n' }), print, next('x')), r: title + form(field('c', { name: 'n' }), next('x')) }, steps: [['q', 'i'], ['r', 'c', 'V']], on: { 'q.i': then('r', 1500) } }, 'q.i r.c=V'],
+    ['it stays', { ...two(q, ...fixed), on: {} }, 'q.i', ['former-last-click', 2]],
+    ['a field, it stays', { screens: { q: form(field('b', { name: 'n' }), print, next('x')), r: title + form(field('c', { name: 'n' }), next('x')) }, steps: [['q', 'i'], ['r', 'c', 'V']] }, 'q.i', ['former-last-input', 2]],
+    // The user pauses while the next screen is waited for.
+    ['paused', { ...two(q, ...fixed), pause: () => {}, during: 'former-last-click' }, 'q.i r.c'],
+    ['paused, and back on the former one', { ...two(q, ...fixed), pause: (page, draw) => draw(page, 'q'), during: 'former-last-click' }, 'q.i', ['former-last-click', 2]],
+    ['paused, and back on it as another document', { ...two(q, ...fixed), pause: page => page.leave('q'), during: 'former-last-click' }, 'q.i', ['former-last-click', 2]],
+  ]);
+  const { waits } = await run(two(q, ...fixed));
+  assert.equal(waits, true, 'the panel is told what is waited for');
+});
+
+test('a wait for a text counts for its own click only, also where a third screen follows (#118)', async () => {
+  const text = '途中', q = form(field('m', { name: 'b', words: '住所' }), print, button('b')) + p(text), one = form(button('c'));
+  const item = (cls, id) => field(cls, { id, name: 'n' }), next = cls => press(cls, '次へ');
+  const fields = (nav, ...wait) => ({ shuffle: true, start: 'p', steps: [['p', 'a', 'V1'], ['p', 't'], ...wait, ['q', 'i'], ['r', 'c', 'V2']], order: wait.length ? [4, 0, 1, 3] : [3, 0, 1, 2],
+    on: { 'p.t': then('q', 1500, { nav }), 'q.i': then('r', 1500) },
+    screens: { p: form(item('a', ''), memo, next('t')), q: form(item('b', ''), next('i')) + p(text), r: title + form(item('c', 'p2'), next('u')) } });
+  await each([
+    ...[['a heading', title + one, title + one], ['only a name', calls('山田') + one, calls('佐藤') + one]].map(([name, r0, r]) => ['118-2 ' + name,
+      { screens: { p: entry, q, r0, r }, steps: [['p', 't'], until(text), ['q', 'i'], ['r0', 'c']], on: { 'p.t': then('q', 1500), 'q.i': then('r', 1500) } }, 'p.t q.i r.c']),
+    ['118-2 a field', fields(false, until(text)), 'p.a=V1 p.t q.i r.c=V2'],
+    ['118-6 a field, another document, no wait', fields(true), 'p.a=V1 p.t q.i r.c=V2'],
+  ]);
+});
+
+test('a text that comes too early lets nothing be pressed while nothing new is shown (#118)', async () => {
+  const text = '登録しました', only = '次だけ', one = form(button('c')), all4 = form(memo, button('c'));
+  const early = (e0, e, k0, k, wait, more) => ({ screens: { e0, e, k0, k, z: done, busy: form(button('t')) + p(text) }, start: 'e', steps: [['e0', 't'], until(wait), ['k0', 'c']], on: { 'e.t': then('k', 1500), 'k.c': then('z') }, ...more });
+  const busy = { on: { 'e.t': then('k', 1500, { now: shows('busy') }), 'k.c': then('z') } }, both = ['山田', '佐藤'].map(who => h2('確認 ' + who + ' 様') + all4), names = ['山田', '佐藤'].map(calls);
+  const right = [calls('山田') + one + p(only), calls('佐藤') + one + p(only)];
+  await each([
+    ['118-3A names on both screens', early(names[0] + entry, names[1] + entry, ...both, '登録'), 'e.t k.c'],
+    ['118-3B a screen in between, only a name', early(entry, entry, names[0] + one, names[1] + one, text, busy), 'e.t k.c'],
+    ['118-3B2 a screen in between, a heading', early(entry, entry, title + one, title + one, text, busy), 'e.t k.c'],
+    ['118-3C the former one had news when it was chosen, only a name', early(news + entry, entry, names[0] + all4, names[1] + all4, '登録'), 'e.t k.c'],
+    ['118-3C2 the same, a heading', early(news + entry, entry, title + all4, title + all4, '登録'), 'e.t k.c'],
+    ['118-3b the text is written first', early(names[0] + entry, names[1] + entry, both[0] + p(only), both[1] + p(only), only), 'e.t k.c'],
+    ['118-4 paused, and back on the former one', early(names[0] + entry, names[1] + entry, both[0] + p(only), both[1] + p(only), only, { pause: (page, draw) => draw(page, 'e') }), 'e.t', ['former-click', 3]],
+    ['118 only a name, and the right text', early(entry, entry, ...right, only), 'e.t k.c'],
+    ['118-3C the right text', early(news + entry, entry, names[0] + all4 + p(only), names[1] + all4 + p(only), only), 'e.t k.c'],
+  ]);
+});
+
+test('a site of one screen takes two rows, and the ordinary ways to use a page do not stop (#118)', async () => {
+  const key = (more) => field('k', { name: 'kw', words: '番号', ...more }), quantity = form(field('q', { name: 'qty', words: '数量' }), button('g'));
+  const site = more => { const top = form(key(more), press('s', '検索')), r = top + h2('検索結果') + quantity; return { a: top, r, r2: r + p(text) }; }, text = '登録しました';
+  const on = { 'a.s': then('r'), 'r.s': then('r'), 'r2.s': then('r'), 'r.g': then('r2') }, steps = [['a', 'k', 'V'], ['a', 's'], ['r', 'q', '5'], ['r', 'g']];
+  const rows = (more, screens = site()) => ({ screens, start: 'a', steps, rows: 2, on, ...more });
+  const top = site().a, person = who => top + calls(who) + quantity, row = 'a.k=V a.s r.q=5 r.g', twice = row + ' r2.k=V r2.s r.q=5 r.g';
+  // Every page has the search, and it stays on the page of the details.
+  const every = form(key(), press('s', '検索')), detail = every + h2('詳細') + form(memo, button('g'));
+  const details = more => ({ screens: { a: every + h2('トップ'), r: detail, d: every + h2('完了') }, start: 'a', steps: [['a', 'k', 'V'], ['a', 's'], ['r', 'm', 'x'], ['r', 'g']], rows: 2, on: { 'a.s': then('r'), 'd.s': then('r'), ...more } });
+  await each([
+    ['A1 from the field to search', rows(), twice],
+    ['A2 from the button to search', rows({ steps: steps.slice(1) }), 'a.s r.q=5 r.g r2.s r.q=5 r.g'],
+    ['A3 a field with an id', rows({}, site({ id: 'kid' })), twice],
+    ['A4 a wait at the end', rows({ steps: [...steps, until(text)] }), twice],
+    ['A5 all chosen with the result', rows({ steps: steps.map(([, ...step]) => ['r', ...step]) }), twice],
+    ['A7 a name with the result', rows({ steps: steps.map(([screen, ...step]) => [screen === 'r' ? 'r0' : screen, ...step]) }, { a: top, r0: person('山田'), r: person('佐藤'), r2: person('佐藤') + p(text) }), twice],
+    ['N4 the details stay', details(), 'a.k=V a.s r.m=x r.g r.k=V r.s r.m=x r.g'],
+    ['N5 another page comes', details({ 'r.g': then('d') }), 'a.k=V a.s r.m=x r.g d.k=V d.s r.m=x r.g'],
+  ]);
+  const A = form(memo, press('s', '検索'), button('b')), A2 = form(memo, field('r2', { name: 'row2', words: '明細' }), press('s', '検索'), button('b'));
+  const same = (l, t, a, b, ms = 0, more) => ({ screens: { l, t, a, b }, start: 'a', steps: [['l', 's'], ['t', 'b']], on: { 'a.s': then('b', ms) }, ...more });
+  const tabs = (first, second) => press('t1', '基本') + press('t2', '詳細') + (first ? form(field('x', { name: 'x', words: '氏名' })) : '') + (second ? form(field('y', { name: 'y', words: '住所' })) : '') + form(button('g'));
+  const tab = chosen => ({ screens: { a: tabs(true, false), b: tabs(false, true) }, steps: [['a', 't2'], ['b', 'y', 'V'], [chosen, 'g']], on: { 'a.t2': then('b') } });
+  const sum = who => calls(who) + form(field('m', { name: 'memo' }), press('k', '計算'), button('g'));
+  const saved = words => form(press('v', words), button('g')), agree = usable => form(press('v', '同意'), usable ? button('g') : button('g').replace(' type', ' disabled type'));
+  const lines = [form(field('m', { name: 'm1', words: 'あ' }), press('v', '＋')), form(field('m', { name: 'm1', words: 'あ' }), field('n', { name: 'm2', words: 'い' }), press('v', '＋'))];
+  const step2 = (a, b, first, second) => ({ screens: { a, b }, steps: [['a', first], ['b', second]], on: { ['a.' + first]: then('b') } });
+  const dialog = '<div role=dialog>' + title + press('o', 'はい') + '</div>', asks = form(memo, press('d', '確認'), button('g'));
+  await each([
+    ['F1 a name comes', same(A, calls('山田') + A, A, calls('佐藤') + A, 300), 'a.s b.b'],
+    ['F1b a heading and a name come', same(A, title + calls('山田') + A, A, title + calls('佐藤') + A, 300), 'a.s b.b'],
+    ['F2 nothing changes', same(A, A, A, A), 'a.s b.b'],
+    ['F3c news only when the first was chosen', same(news + A, A, A, A), 'a.s b.b'],
+    ['F5 a row is added', same(A, A2, A, A2, 300), 'a.s b.b'],
+    ['C1 another tab of the page', tab('b'), 'a.t2 b.y=V b.g'], ['C2 chosen on the first tab', tab('a'), 'a.t2 b.y=V b.g'],
+    ['C3 it is open already', { screens: { a: tabs(true, false), b: tabs(true, true) }, start: 'b', steps: [['a', 't2'], ['b', 'g']] }, 'b.t2 b.g'],
+    ['D2 a sum, chosen for one person', { screens: { x: sum('山田'), a: sum('佐藤') }, start: 'a', steps: [['x', 'k'], ['x', 'g']] }, 'a.k a.g'],
+    ['D4 the pressed button gets other words', step2(saved('保存'), saved('保存済み'), 'v', 'g'), 'a.v b.g'],
+    ['D5 the button can be used from then on', step2(agree(false), agree(true), 'v', 'g'), 'a.v b.g'],
+    ['D6 the second press was chosen with one more row (#92)', step2(...lines, 'v', 'v'), 'a.v b.v'],
+    ['J1 older steps', { ...step2(form(press('s', '検索'), button('g')), h2('結果') + form(press('s', '検索'), button('g')), 's', 'g'), as: 'old' }, 'a.s b.g'],
+    ['M1 a dialog opens and closes', { screens: { a: asks, b: asks + dialog }, steps: [['a', 'd'], ['b', 'o'], ['a', 'g']], on: { 'a.d': then('b'), 'b.o': then('a') } }, 'a.d b.o a.g'],
+    ['M2 the same page as another document', { screens: { a: A }, steps: [['a', 's'], ['a', 'b']], on: { 'a.s': then('a', 300, { nav: true }) } }, 'a.s a.b'],
+  ]);
+  // Decided: chosen in two states of the page, it stops before the second step. Chosen in one, it does not.
+  const stop = ['former-last-click', 2], none = A + p('該当なし'), found = calls('山田') + A;
+  await each([
+    ['F3 news when the first was chosen, and at the run', same(news + A, A, news + A, news + A), 'a.s', stop],
+    ['F3b news only when the second was chosen', same(A, news + A, A, A), 'a.s', stop],
+    ['F4 a result only when it was chosen', same(A, found, A, none), 'a.s', stop],
+    ['F5b the first was chosen with one more row', same(A2, A, A, A2), 'a.s', stop],
+    ['D1 a sum, chosen for two persons', { screens: { x: sum('山田'), y: sum('鈴木'), a: sum('佐藤') }, start: 'a', steps: [['x', 'k'], ['y', 'g']] }, 'a.k', stop],
+    ['K1 F4 with a wait', same(A, found, A, none, 0, { steps: [['l', 's'], until('該当'), ['t', 'b']] }), 'a.s', ['former-last-click', 3]],
+    ['K2 F4 with a field', same(A, found, A, none, 0, { steps: [['l', 's'], ['t', 'm', 'V']] }), 'a.s', ['former-last-input', 2]],
+    ['K3 F3 with a field', { screens: { l: news + A, t: A }, steps: [['l', 's'], ['t', 'm', 'V']] }, 'l.s', ['former-last-input', 2]],
+  ]);
+});
+
+test('the same person in two rows of a site of one screen: it stops where only the name tells the result, as a slow search looks the same (#118)', async () => {
+  const find = press('s', '検索'), A = form(memo, find, button('b')), of = (who, html = A) => calls(who) + html, stop = ['former-last-click', 3];
+  // a: before the first search. b, c: the result of the first and of the second row. The search is chosen on "first".
+  const rows = (second, ms, { first = 'l', result = of, before = A, ...more } = {}) => ({ screens: { l: before, t: result('山田'), a: before, b: result('佐藤'), c: result(second) }, start: 'a',
+    steps: [[first, 'm', 'V'], [first, 's'], ['t', 'b']], rows: 2, on: { 'a.s': then('b'), 'b.s': then('c', ms) }, ...more });
+  const one = 'a.m=V a.s b.b', same = one + ' b.m=V b.s', both = same + ' c.b';
+  await each([
+    ['the same person', rows('佐藤', 0), same, stop],
+    ['the same person, slow', rows('佐藤', 1500), same, stop],
+    ['the same person is there before the first row', rows('佐藤', 0, { start: 'b' }), 'b.m=V b.s', stop],
+    ['another person, slow: not sent for the former one', rows('鈴木', 1500), both],
+    ['a heading that is always there with a result', rows('佐藤', 0, { result: who => h2('検索結果') + of(who) }), both],
+    ['the button comes with the result', rows('佐藤', 0, { before: form(memo, find) }), both],
+    ['the first screen comes back after each row', rows('佐藤', 0, { on: { 'a.s': then('b'), 'b.b': then('a') } }), one + ' ' + one],
+    // This remains, so that the README does not propose it here: chosen on one screen, nothing tells the former person apart.
+    ['both chosen with a result, another person, slow', rows('鈴木', 1500, { first: 't' }), same + ' b.b'],
+  ]);
+});
+
+test('screens of more than 256 traits are compared by what was kept of both (#118)', async () => {
+  const many = n => Array.from({ length: n }, (_, i) => press('z' + i, '明細' + i)).join(''), one = form(print, button('c'));
+  const three = form(...['あ', 'い', 'う'].map((words, i) => field('a' + i, { name: 'a' + i, words })), print, button('b')), A = form(memo, press('s', '検索'), button('b'));
+  const left = (n, q, r0, r) => ({ screens: { q: many(n) + q, r0: many(n) + r0, r: many(n) + r }, start: 'q', steps: [['q', 'i'], ['r0', 'c']], on: { 'q.i': then('r', 1500) } });
+  const names = n => left(n, form(print, button('b')), calls('山田') + one, calls('佐藤') + one), fields = n => left(n, three, one, one);
+  await each([
+    ['G1 a heading', left(270, form(field('m', { name: 'b', words: '住所' }), print, button('b')), title + form(button('c')), title + form(button('c'))), 'q.i r.c'],
+    ['G2 only a name', names(270), 'q.i r.c'], ['G3 three fields', fields(270), 'q.i r.c'],
+    ...[255, 262, 300, 400].flatMap(n => [
+      ['G4 F1, ' + n, { screens: { l: many(n) + A, t: many(n) + calls('山田') + A, a: many(n) + A, b: many(n) + calls('佐藤') + A }, start: 'a', steps: [['l', 's'], ['t', 'b']], on: { 'a.s': then('b') } }, 'a.s b.b'],
+      // Of 400 the name is not among the numbers that were kept: this one remains.
+      ['G5 only a name, ' + n, names(n), n === 400 ? 'q.i q.b' : 'q.i r.c'],
+      ['G6 three fields, ' + n, fields(n), 'q.i r.c']]),
+  ]);
+});
+
+test('what is known to remain after the last click is compared: the README tells what to do there (#118)', async () => {
+  const same = id => [form(field('m', { name: 'b', words: '住所' }), print, button('b', { id })), title + form(button('c', { id }))], [q, r] = same('reg'), text = '登録しました';
+  const less = form(print, button('b')), more = title + form(print, button('c')), busy = h2('処理中'), later = { 'q.i': then('r', 1500, { now: shows('busy') }) };
+  const middle = { 'e.t': then('k', 1500, { now: shows('busy') }), 'k.c': then('z') };
+  await each([
+    ['B1 both buttons have one id', { screens: { q, r }, steps: [['q', 'i'], ['r', 'c']], on: { 'q.i': then('r', 1500) } }, 'q.i q.b'],
+    ['B2 both fields have one id', { screens: { q: form(field('b', { id: 'n' }), press('i', '次へ')), r: title + form(field('c', { id: 'n' }), press('x', '次へ')) }, steps: [['q', 'i'], ['r', 'c', 'V']], on: { 'q.i': then('r', 1500) } }, 'q.i q.b=V'],
+    ['118-1 a heading while it works, and the next one has all of the former one', { screens: { q: less, busy: busy + less, r: more }, steps: [['q', 'i'], ['r', 'c']], on: later }, 'q.i busy.b'],
+    ['P1 the same with a wait for a text of the next one', { screens: { q: less, busy: busy + less, r: more + p('次だけ') }, steps: [['q', 'i'], until('次だけ'), ['r', 'c']], on: later }, 'q.i r.c'],
+    ['118-3 a heading while it works, and the text comes with it', { screens: { e: entry, busy: busy + form(button('t')) + p(text), k0: calls('山田') + form(button('c')), k: calls('佐藤') + form(button('c')), z: done }, steps: [['e', 't'], until(text), ['k0', 'c']], on: middle }, 'e.t busy.t'],
+    ['118-5 a button of the last screen that no step means', { screens: { p: entry, q: form(field('v', { name: 'reason', words: '理由' }), print), r: title + form(button('b')) }, steps: [['p', 't'], ['q', 'v', 'V'], ['q', 'i']], rows: 2, on: { 'p.t': then('q', 1500), 'q.i': then('r', 1500) } }, 'p.t q.v=V q.i r.b', ['missing', 2]],
+  ]);
+});
+
+test('between two rows all is as before: what was shown before a click of the former row is not compared (#118)', async () => {
+  const text = '登録する人', words = p(text), named = (who, html) => calls(who) + html + words, item = (cls, id) => form(field(cls, { id, name: 'n' }), ...(cls === 'a' ? [memo] : []), press(cls + 'n', '次へ'));
+  // The last step waits for a text that the last screen has too, and only names tell the screens apart: the first
+  // step of the next row is done on the last screen. A text that only the screen after it has is what helps.
+  const first = (who, sure) => named(who, form(memo, button('t'))) + sure, last = who => h2('確認 ' + who + ' 様') + form(memo, button('c')) + words;
+  const rows = (wait, sure = '', on) => ({ screens: { e0: first('山田', sure), e1: first('佐藤', sure), k0: last('山田'), k: last('佐藤') }, steps: [['e0', 't'], until(text), ['k0', 'm', 'V'], ['k0', 'c'], until(wait)], rows: 2, start: 'e1',
+    on: { 'e1.t': then('k', 300), ...on } });
+  const line = 'e1.t k.m=V k.c';
+  const fields = { shuffle: true, screens: { e: item('a', '') + words, k0: named('山田', item('c', 'p2')), k: named('佐藤', item('c', 'p2')) }, start: 'e',
+    steps: [['e', 'a', 'V1'], ['e', 'an'], until(text), ['k0', 'c', 'V2'], ['k0', 'cn'], until(text)], order: [3, 4, 0, 1], rows: 2, on: { 'e.an': then('k', 300) } };
+  await each([
+    ['a text of both screens', rows(text), line + ' k.c', ['former-last-input', 3]],
+    ['a text of the screen after it', rows('次の人', p('次の人'), { 'k.c': then('e1', 2500) }), line + ' ' + line],
+    // The last screen goes back by itself, late, and has a button with the words of the first step that no step means.
+    ...[[], [until('最初だけ')]].map(wait => ['a button of the last screen, ' + wait.length + ' waits', { screens: { p: entry + p('最初だけ'), r: h2('結果') + form(field('v', { name: 'reason', words: '理由' }), button('b')) + '<a class=w>戻る</a>' },
+      steps: [['p', 't'], ['r', 'v', 'V'], ['r', 'w'], ...wait], rows: 2, on: { 'p.t': then('r'), 'r.w': then('p', 1500) } }, wait.length ? 'p.t r.v=V r.w p.t r.v=V r.w' : 'p.t r.v=V r.w r.b r.v=V r.w']),
+    ['a field', fields, 'e.a=V1 e.an k.c=V2 k.cn k.c=V1 k.cn', ['former-input', 4]],
   ]);
 });

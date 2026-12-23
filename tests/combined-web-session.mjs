@@ -623,6 +623,156 @@ test('that a text came goes along with the last click until the next one is sent
   asked('ready', a, b);
 });
 
+// A row of three steps that were chosen on two screens: a field, a button, and a button with other words.
+async function screened(w, home) {
+  const kit = await w.open(1, 'input', 1), pick = (target, role, mark, keep) => kit.panel.say({ action: 'select', target, role, repick: false, keep, mark });
+  const tell = (id, role, screen, more) => kit.answer({ ...chosen(id, role), clue: { ...clue(id, role), screen, ...more } });
+  await tell('m', 'input', [1, 2]);
+  await pick('2', 'click', 2, { inputs: [1], actions: [] });
+  await tell('i', 'click', [1, 2], { label: 66 });
+  await pick('3', 'click', 3, { inputs: [1], actions: ['2'] });
+  await tell('c', 'click', [2, 3]);
+  await pick('4', 'click', 4, { inputs: [1], actions: ['2', '3'] });
+  await tell('back', 'click', [3, 4], { label: 88 });
+  kit.check = async () => {
+    await kit.panel.say({ action: 'workflow', steps: [{ kind: 'input', target: 1, column: 1 }, { kind: 'click', target: '2' }, { kind: 'click', target: '3' }],
+      rows: [[[1, 'x']], [[1, 'y']]], ...(home ? { home: { how: 'button', back: '4' } } : {}) });
+    await kit.answer({ kind: 'checked' });
+  };
+  kit.begin = async () => { await kit.check(); await kit.panel.say(start); };
+  // Answers as the page does, up to this command.
+  kit.until = (id, action) => go(kit, at(id, action));
+  kit.commit = seen => kit.answer({ kind: 'commit-request', seen });
+  kit.asked = (id, action, last) => assert.deepEqual([asks(kit).target.id, asks(kit).action, asks(kit).last], [id, action, last]);
+  return kit;
+}
+const shown = { screen: [1, 2, 9], there: [1, 3, 50] }, lastly = { screen: [1, 2], was: [1, 2, 9] };
+
+test('what the page showed right before a click goes along with the next steps of the row that were there already (#118)', async () => {
+  const w = world(), kit = await screened(w);
+  await kit.begin();
+  await kit.until('i', 'act');
+  kit.asked('i', 'act');
+  await kit.commit(shown);
+  assert.equal(asks(kit).action, 'commit');
+  await kit.answer({ kind: 'done', reshaped: 0 });
+  kit.asked('c', 'ready', lastly);
+  // The user pauses and goes on: it still holds.
+  await kit.panel.say({ action: 'pause' });
+  await kit.answer({ kind: 'ready' });
+  assert.equal(kit.last().kind, 'paused');
+  await kit.panel.say({ action: 'resume' });
+  kit.asked('c', 'ready', lastly);
+  await kit.answer({ kind: 'waiting', why: 'former-last-click' });
+  assert.deepEqual(kit.last(), { kind: 'progress', step: 3, waiting: 'former-last-click' });
+  // Another document: the same.
+  await w.move('https://a.invalid/next');
+  await w.pass(400);
+  kit.asked('c', 'ready', lastly);
+  await kit.answer({ kind: 'ready' });
+  kit.asked('c', 'act', lastly);
+});
+
+test('a click that was not done leaves no trace of what was shown (#118)', async () => {
+  const w = world(), kit = await screened(w);
+  await kit.begin();
+  await kit.until('i', 'act');
+  for (let tries = 0; tries < 2; tries++) {
+    await kit.commit({ screen: [7], there: [2, 3] });
+    await kit.answer({ kind: 'notyet' });
+    kit.asked('i', 'ready');
+    await kit.answer({ kind: 'ready' });
+    kit.asked('i', 'act');
+  }
+  await kit.commit(shown);
+  await kit.answer({ kind: 'done', reshaped: 0 });
+  await kit.answer({ kind: 'ready' });
+  await kit.commit({ screen: [7], there: [3] });
+  await kit.answer({ kind: 'notyet' });
+  kit.asked('c', 'ready', lastly);
+  await kit.answer({ kind: 'ready' });
+  await kit.answer({ kind: 'done', reshaped: 0 });
+  assert.equal(kit.last().kind, 'filled');
+});
+
+test('what was shown before a click is forgotten with the row and with the run, and is never told for the way back (#118)', async () => {
+  const w = world(), kit = await screened(w, true);
+  await kit.begin();
+  const click = async () => { await kit.until('i', 'act'); await kit.commit(shown); };
+  await click();
+  await kit.answer({ kind: 'done', reshaped: 0 });
+  await kit.until('c', 'act');
+  await kit.commit({ screen: [2, 3], there: [1, 2] });
+  await kit.answer({ kind: 'done', reshaped: 0 });
+  assert.equal(kit.last().kind, 'filled');
+  // The next row: the way back is looked for, pressed, and followed by the first step, as before.
+  await kit.panel.say({ action: 'fill', position: 2 });
+  assert.deepEqual([asks(kit).action, asks(kit).last], ['home', undefined]);
+  await kit.answer({ kind: 'ready', at: 'back' });
+  kit.asked('back', 'ready');
+  await kit.answer({ kind: 'ready' });
+  kit.asked('back', 'act');
+  await kit.commit({ screen: [3, 4], there: [1, 2, 3] });
+  await kit.answer({ kind: 'done', reshaped: 0 });
+  assert.deepEqual([asks(kit).action, asks(kit).last], ['home', undefined]);
+  await kit.answer({ kind: 'ready', at: 'first' });
+  kit.asked('m', 'ready');
+  // The run is stopped, or the answer to a click is lost: the next run knows nothing of it.
+  for (const end of ['halt', 'lost', 'halt after the click', 'lost after the click']) {
+    if (end.includes('after')) { await click(); await kit.answer({ kind: 'done', reshaped: 0 }); kit.asked('c', 'ready', lastly); }
+    else await click();
+    if (end.includes('halt')) await kit.panel.say({ action: 'halt' });
+    else {
+      if (end.includes('after')) { await kit.answer({ kind: 'ready' }); await kit.commit(shown); }
+      await w.move('https://a.invalid/p');
+      await w.pass(400);
+    }
+    assert.deepEqual([kit.last().kind, kit.last().code], ['stopped', end.includes('halt') ? 'cancel' : 'unknown'], end);
+    await kit.begin();
+    kit.asked('m', 'ready');
+    await kit.until('i', 'ready');
+    kit.asked('i', 'ready');
+  }
+  // A click that was acknowledged before the next document came: what was shown before it goes along there.
+  await click();
+  await kit.answer({ kind: 'clicked' });
+  await w.move('https://a.invalid/next');
+  await w.pass(400);
+  kit.asked('c', 'ready', lastly);
+});
+
+test('that a text came goes along with what was shown before that click, within its row (#118)', async () => {
+  const w = world(), kit = await ready(w), click = target => ({ kind: 'click', target }), wait = { kind: 'wait', mode: 'appear', text: '完了', seconds: 5 };
+  await kit.panel.say({ action: 'reset' });
+  await kit.panel.say({ action: 'select', target: '4', role: 'click', repick: false, keep: { inputs: [1], actions: ['2'] }, mark: 4 });
+  await kit.answer(chosen('b'));
+  await kit.panel.say({ action: 'workflow', steps: [click('2'), wait, click('4'), wait, { kind: 'input', target: 1, column: 1 }], rows: [[[1, 'x']], [[1, 'y']]] });
+  await kit.answer({ kind: 'checked' });
+  await kit.panel.say(start);
+  const press = async screen => { await kit.answer({ kind: 'ready' }); await kit.answer({ kind: 'commit-request', seen: { screen, there: [] } }); await kit.answer({ kind: 'done', reshaped: 0 }); };
+  await press([5, 6]);
+  await kit.answer({ kind: 'ready' });
+  assert.deepEqual([asks(kit).after.told, asks(kit).after.was], [true, [5, 6]]);
+  await press([7]);
+  await go(kit);
+  assert.equal(kit.last().kind, 'filled');
+  await kit.panel.say({ action: 'fill', position: 2 });
+  assert.deepEqual([asks(kit).action, asks(kit).after.told, asks(kit).after.was], ['home', true, undefined], 'as before between two rows');
+  await kit.answer({ kind: 'ready', at: 'first' });
+  assert.deepEqual([asks(kit).action, asks(kit).after.told, asks(kit).after.was], ['ready', true, undefined]);
+});
+
+test('what a page says about its screen is taken only as whole numbers and known marks (#118)', async () => {
+  for (const seen of [undefined, null, 'x', { screen: 'x', there: [3] }, { screen: [1, 'SECRET'], there: [3] }, { screen: [1.5], there: [3] }, { screen: [1] }, { screen: [1], there: [50] }, { screen: [1], there: ['3'] }]) {
+    const w = world(), kit = await screened(w);
+    await kit.begin();
+    await kit.until('i', 'act');
+    await kit.commit(seen);
+    await kit.answer({ kind: 'done', reshaped: 0 });
+    kit.asked('c', 'ready');
+  }
+});
+
 test('where the first target is on the page, the next row goes on without any way back', async () => {
   const w = world(), kit = await ready(w);
   await kit.panel.say(start);
