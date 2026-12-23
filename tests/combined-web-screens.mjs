@@ -545,6 +545,50 @@ test('the same person in two rows of a site of one screen: it stops where only t
   ]);
 });
 
+test('a slow search on one screen may still be sent for the former person: what remains, and what the README tells to do there (#118)', async () => {
+  const find = (words = '検索') => press('s', words), A = form(memo, find(), button('b')), result = who => h2('検索結果') + calls(who) + A, name = who => calls(who) + A;
+  // The clock of the worker's seconds is not ten times as fast: one of them is ten here, and the slow search takes 1.5.
+  const pause = { mode: 'seconds', seconds: 1 }, text = wait => [until(wait)];
+  const rows = (show, { first = 'l', wait = [], now, count = 2, ms = 1500 } = {}) => {
+    const people = ['佐藤', '鈴木', '田中'].slice(0, count), screens = { l: A, t: show('山田'), a: A }, on = { 'a.s': then('r0') };
+    people.forEach((who, i) => {
+      screens['r' + i] = show(who);
+      // While it searches: the former person, and other words on the button.
+      screens['w' + i] = show(who).replace('検索</button>', '検索中…</button>');
+      if (i + 1 < count) on['r' + i + '.s'] = then('r' + (i + 1), ms, now && { now: shows('w' + i) });
+    });
+    return { screens, start: 'a', steps: [[first, 'm', 'V'], [first, 's'], ...wait, ['t', 'b']], rows: count, on };
+  };
+  const right = 'a.m=V a.s r0.b r0.m=V r0.s r1.b';
+  await each([
+    // The heading was there before the press too, and still counts as something of the next screen.
+    ['A-1 a heading that stays, three rows: the first person is sent three times', rows(result, { count: 3, ms: 5000 }), 'a.m=V a.s r0.b r0.m=V r0.s r0.b r0.m=V r0.s r0.b'],
+    ['A-1 a wait for that heading', rows(result, { wait: text('検索結果') }), 'a.m=V a.s r0.b r0.m=V r0.s r0.b'],
+    ['A-1 some seconds', rows(result, { wait: [pause] }), right],
+    ['A-2 the button gets other words', rows(name, { now: true }), 'a.m=V a.s r0.b r0.m=V r0.s w0.b'],
+    ['A-2 some seconds', rows(name, { now: true, wait: [pause] }), right],
+    ['A-3 both chosen with a result', rows(name, { first: 't' }), 'a.m=V a.s r0.b r0.m=V r0.s r0.b'],
+    ['A-3 some seconds', rows(name, { first: 't', wait: [pause] }), right],
+    ['the same person, some seconds: it still stops', { ...rows(name, { wait: [pause] }), on: { 'a.s': then('r0') } }, 'a.m=V a.s r0.b r0.m=V r0.s', ['former-last-click', 4]],
+  ]);
+  // Only the second step was chosen with news, and news is there before and after the press: also within one row.
+  const told = chosen => ({ screens: { l: chosen + A, t: news + name('山田'), a: news + A, r: news + name('佐藤') }, start: 'a', steps: [['l', 's'], ['t', 'b']], on: { 'a.s': then('r', 1500) } });
+  // Two screens, where the next one has all of the former one.
+  const less = words => form(press('i', words), button('b')), printed = (...wait) => ({ screens: { q: less('印刷'), busy: less('印刷中…'), r: title + form(print, button('c')) + p('次だけ') },
+    steps: [['q', 'i'], ...wait, ['r', 'c']], on: { 'q.i': then('r', 1500, { now: shows('busy') }) } });
+  // A row of the list is taken away: chosen from two to one, done from three to two.
+  const list = n => form(...['あ', 'い', 'う'].slice(0, n).map((words, i) => field('n' + i, { name: 'item' + i, words })), press('d', '行を削除'), button('g'));
+  const less1 = (first, second) => ({ screens: { x: list(first), y: list(second), a: list(3), b: list(2) }, start: 'a', steps: [['x', 'd'], ['y', 'g']], on: { 'a.d': then('b') } });
+  await each([
+    ['A-1 news when the second was chosen, and all the time at the run', told(''), 'a.s a.b'],
+    ['A-1 both chosen with news', told(news), 'a.s r.b'],
+    ['A-2 two screens', printed(), 'q.i busy.b'],
+    ['A-2 two screens, a wait for a text of the next one', printed(...text('次だけ')), 'q.i r.c'],
+    ['a row is taken away, chosen in two states', less1(2, 1), 'a.d', ['former-last-click', 2]],
+    ['a row is taken away, chosen in one state', less1(2, 2), 'a.d b.g'],
+  ]);
+});
+
 test('screens of more than 256 traits are compared by what was kept of both (#118)', async () => {
   const many = n => Array.from({ length: n }, (_, i) => press('z' + i, '明細' + i)).join(''), one = form(print, button('c'));
   const three = form(...['あ', 'い', 'う'].map((words, i) => field('a' + i, { name: 'a' + i, words })), print, button('b')), A = form(memo, press('s', '検索'), button('b'));
