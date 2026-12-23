@@ -1015,9 +1015,9 @@ export async function verifyCombinedRepeatedClicks(scope) {
     return { title: $('about').querySelector('summary').textContent, shown: $('aboutVersion').getClientRects().length > 0,
       version: $('aboutVersion').textContent, manifest: side.chrome.runtime.getManifest().version };
   }, panelUrl());
-  assert.deepEqual(about, { title: 'このアプリについて', shown: true, version: '0.9.2', manifest: '0.9.2' });
+  assert.deepEqual(about, { title: 'このアプリについて', shown: true, version: '0.9.3', manifest: '0.9.3' });
   await look(scope, '13-about-version');
-  console.log('COMBO_WEB_VERSION_PASS: このアプリについて shows 0.9.2 in the ordinary Web panel');
+  console.log('COMBO_WEB_VERSION_PASS: このアプリについて shows 0.9.3 in the ordinary Web panel');
 }
 
 export async function verifyCombinedSaved(scope) {

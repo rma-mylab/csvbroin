@@ -4,6 +4,11 @@ import assert from 'node:assert/strict';
 import { fits } from './combined-entry.mjs';
 import { look } from './combined-web-rows.mjs';
 
+// The places on the practice page that are chosen by a click there. "received" is only looked at.
+const choices = ['practice-name', 'practice-count', 'practice-kind', 'practice-send'];
+// A panel height at which the last thing to press is behind the bar unless the guide scrolls well (#111).
+const low = 500;
+
 export async function verifyCombinedTutorial({ context, viewer, origin, csv, until, shots }) {
   const errors = [], pages = [];
   const open = async () => {
@@ -53,7 +58,7 @@ export async function verifyCombinedTutorial({ context, viewer, origin, csv, unt
         // On screen: in the guide or the bar, or between them.
         seen: !box || Boolean(marked[0].closest('#webGuide, #webBar')) || (box.top >= guide.bottom - 1 && box.bottom <= bar + 1),
         grant: $('webGrant').getClientRects().length, saved: $('webSaved').getClientRects().length, note: $('webGuideNote').getClientRects().length,
-        status: $('webStatus').textContent, total: $('webTotal').textContent, speed: $('webSpeed').value,
+        height: side.innerHeight, status: $('webStatus').textContent, total: $('webTotal').textContent, speed: $('webSpeed').value,
         speeds: [...$('webSpeed').options].map(option => option.text), errors: side.csvbroinErrors,
         kept: Object.keys(side.localStorage).filter(key => key.startsWith('csvbroin.web-plan.')).length };
     }, { url: panelUrl, op, value });
@@ -84,12 +89,27 @@ export async function verifyCombinedTutorial({ context, viewer, origin, csv, unt
       }
     };
     const drawn = name => look({ view: viewer, panelUrl: () => panelUrl, context, origin, shots }, name);
+    // The panel is as high as the window allows, and the window follows the page: how much of it the
+    // panel gets differs from system to system, so the height is read back from the panel.
+    const lower = async () => {
+      const height = async () => (await panel()).height;
+      const resize = async wanted => {
+        const before = await height();
+        await page.setViewportSize({ width: 900, height: wanted });
+        return until(async () => { const now = await height(); return now !== before && now; }, 'the panel did not follow the window');
+      };
+      if (await height() === low) return;
+      const got = await resize(643);
+      if (got !== low) await resize(643 + low - got);
+    };
     await drawn('T1-tutorial-start');
     for (let turn = 0; ; turn++) {
       assert(turn < 40, 'the guide goes round in circles: ' + way.join(' > '));
       const now = await until(async () => {
+        // The two are read one after the other: a row may end in between. With nothing marked in the
+        // panel, only a place that is chosen by a click counts, so "received" alone is read again (#111).
         const state = await panel(), at = await pointed(page);
-        if (!state || (!state.marked.length && !at.length && !state.title.includes('おわり'))) return null;
+        if (!state || (!state.marked.length && !at.some(x => choices.includes(x)) && !state.title.includes('おわり'))) return null;
         return { ...state, page: at };
       }, 'the guide points at nothing: ' + JSON.stringify(await panel())), key = now.at.slice(3) + ' ' + (now.marked[0] ?? now.page[0] ?? now.title);
       if (way.at(-1) === key) { // Not taken in yet.
@@ -101,6 +121,14 @@ export async function verifyCombinedTutorial({ context, viewer, origin, csv, unt
       assert(now.seen, 'what to press is not on screen: ' + key);
       assert.deepEqual(await pointed(other), [], 'the other practice tab is not pointed at');
       if (now.title.includes('おわり')) break;
+      if (now.marked[0] === '結果をCSVで保存') {
+        assert.equal(now.height, low, 'the button to save was looked for on a low panel');
+        // Fetched again, the guide scrolls to the button anew; nothing after that may move it back (#111).
+        await panel('click', 'webGuideQuit');
+        await panel('click', 'webGuideOpen');
+        const again = await panel();
+        assert.deepEqual([again.marked, again.seen], [now.marked, true], 'the button to save after the guide is opened again');
+      }
       if (key.endsWith('登録する') || key.endsWith('practice-count')) {
         await page.screenshot(); // The marks are painted.
       }
@@ -113,6 +141,8 @@ export async function verifyCombinedTutorial({ context, viewer, origin, csv, unt
         shots.push({ name: 'the practice page', width: 900, data: shot.toString('base64') });
       }
       if (now.marked[0] === '開始') {
+        // The last run ends in 6／6, where the bar grows and the button to save is above the list.
+        if (way.includes('5／6 次の行から続ける')) await lower();
         const speed = key.startsWith('3') ? 'normal' : 'slow';
         assert.deepEqual([now.speed, now.speeds], ['fast', ['早い', '普通', '遅い']]);
         await panel('speed', speed);
@@ -131,6 +161,7 @@ export async function verifyCombinedTutorial({ context, viewer, origin, csv, unt
     }
     assert.deepEqual(way, ['1／6 CSVを読み込む', '2／6 連続で選ぶ', '2／6 practice-name', '2／6 practice-count', '2／6 practice-kind', '2／6 ＋追加', '2／6 クリック', '2／6 practice-send',
       '3／6 1行だけ試す', '3／6 開始', '4／6 次へ', '5／6 最後まで実行', '5／6 開始', '5／6 次の行から続ける', '5／6 開始', '6／6 結果をCSVで保存', '6／6 練習はおわりです']);
+    await page.setViewportSize({ width: 900, height: 900 }); // Not low any more.
     assert.deepEqual(await received(page), ['1|架空一郎|3|新規', '2|架空二郎|10|継続', '3|架空四郎|1|新規', '4|架空五郎|25|継続'], 'each row once, and the refused one never');
     assert.deepEqual(await received(other), []);
     const runs = await page.evaluate(() => window.speedRuns);
