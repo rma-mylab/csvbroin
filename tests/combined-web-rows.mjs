@@ -1,13 +1,12 @@
 // Several rows in one go, in the unpacked ZIP (#51 B-2a). Each row must be sent exactly once.
 import assert from 'node:assert/strict';
-import { said } from './combined-said.mjs';
 import { fits } from './combined-entry.mjs';
 import { readPageMarks } from './combined-final-ui.mjs';
 
 function tools({ page, act, choose, until, sendFixture }) {
   const from = sendFixture.posts().length;
   const status = async () => (await act())?.status ?? '';
-  const says = text => until(async () => said(await status(), text), 'the panel did not say: ' + text, 40000)
+  const says = text => until(async () => (await status()).includes(text), 'the panel did not say: ' + text, 40000)
     .catch(async error => { throw Error(error.message + ' / ' + await status()); });
   // The names that arrived since this scenario began, in order.
   const names = () => sendFixture.posts().slice(from).map(([path, body]) => path + ' ' + new URLSearchParams(body).get('name'));
@@ -93,8 +92,8 @@ export async function verifyCombinedReopen(scope) {
   const again = await tools(scope).prepare('1行だけ試す');
   assert.match(again, /この行は実行済み（未確認）です。[^]*開始すると、先に最初のページへ戻ります/);
   assert.equal(path(page), '/entry-done', 'not before the start');
-  await act('click', 'webCancel');
-  await says('中止しました');
+  await act('leave');
+  await says('操作設定に戻りました');
   assert.equal(names().length, 3);
   console.log('COMBO_WEB_REOPEN_PASS: the first page is opened again between the rows; each sent once');
 }
@@ -239,7 +238,7 @@ export async function verifyCombinedSameButtons(scope) {
   let page;
   const pressed = () => page.evaluate(() => window.pressed);
   const status = async () => (await act())?.status ?? '';
-  const says = text => until(async () => said(await status(), text), 'the panel did not say: ' + text, 40000)
+  const says = text => until(async () => (await status()).includes(text), 'the panel did not say: ' + text, 40000)
     .catch(async error => { throw Error(error.message + ' / ' + await status()); });
   const click = (index, selector) => choose(page, { index, kind: 'click' }, selector, index + 1);
   const rename = () => page.evaluate(() => { document.querySelector('.x').id = 'i2'; });
@@ -327,7 +326,7 @@ export async function verifyCombinedSameButtons(scope) {
 export async function verifyCombinedSameFields(scope) {
   const { choose, act, until, open } = scope;
   let page;
-  const says = text => until(async () => said((await act())?.status ?? '', text), 'the panel did not say: ' + text, 40000)
+  const says = text => until(async () => ((await act())?.status ?? '').includes(text), 'the panel did not say: ' + text, 40000)
     .catch(async error => { throw Error(error.message + ' / ' + (await act())?.status); });
   const fill = (index, selector) => choose(page, { index, kind: 'fill', column: 'ABCD'[index] }, selector + ' >> nth=0', index + 1);
   const rename = () => page.evaluate(() => { const x = document.querySelector('.x'); (x.type === 'radio' ? x.form : x).id = 'i2'; });
@@ -422,7 +421,7 @@ export async function verifyCombinedSameFields(scope) {
 export async function verifyCombinedSlowScreens(scope) {
   const { choose, act, until, open } = scope;
   let page;
-  const says = text => until(async () => said((await act())?.status ?? '', text), 'the panel did not say: ' + text, 40000)
+  const says = text => until(async () => ((await act())?.status ?? '').includes(text), 'the panel did not say: ' + text, 40000)
     .catch(async error => { throw Error(error.message + ' / ' + (await act())?.status); });
   const log = () => page.evaluate(() => (sessionStorage.log ?? '').trim());
   const show = which => page.evaluate(which => window.show(which), which);
@@ -575,7 +574,7 @@ export async function verifyCombinedSlowScreens(scope) {
 export async function verifyCombinedValueWait(scope) {
   const { choose, act, until, open } = scope;
   let page;
-  const says = text => until(async () => said((await act())?.status ?? '', text), 'the panel did not say: ' + text, 40000)
+  const says = text => until(async () => ((await act())?.status ?? '').includes(text), 'the panel did not say: ' + text, 40000)
     .catch(async error => { throw Error(error.message + ' / ' + (await act())?.status); });
   const sent = () => page.evaluate(() => (sessionStorage.sent ?? '').split('|').filter(Boolean));
   const show = code => page.evaluate(code => window.show(code), code);
@@ -600,6 +599,7 @@ export async function verifyCombinedValueWait(scope) {
   };
   await begin('品番,品名\nP1,ノート A4\nP2,ノート\nP3,鉛筆\n', 'B');
   assert.match((await act()).list[2], /^待機｜B列 品名 の値が出るまで待つ$/);
+  assert.equal((await act()).shown[2], 'B列 品名 の値が出るまで待つ');
   assert.match(await run('最後まで実行'), /待機｜\n「ノート A4」が出るまで待つ（最大5秒）/);
   await until(async () => (await act()).wait.startsWith('「ノート」が'), 'the value of the second row is not shown as waited for');
   await says('最後の行まで終わりました');
@@ -803,6 +803,18 @@ export async function look({ view, panelUrl, context, origin, shots }, name) {
         document.documentElement.style.setProperty('--web-bar', document.getElementById('webBar').offsetHeight + 'px');
       }, { html, screen });
       await fits(page, name + ' at ' + width);
+      // The kind of a step is told by the shape of its number, in the list and on the confirmation screen alike (#94).
+      const shapes = await page.evaluate(() => [...document.querySelectorAll('.workflow-step, .web-plan li')].filter(item => item.getClientRects().length).map(item => {
+        const style = getComputedStyle(item.querySelector('.workflow-number'));
+        return [item.closest('.web-plan') ? 'plan' : 'list', item.dataset.kind, style.borderRadius, style.clipPath];
+      }));
+      const wanted = { fill: ['50%', 'none'], click: ['5px', 'none'], wait: ['0px', 'polygon'], scroll: ['0px', 'polygon'] };
+      for (const [where, kind, radius, clip] of shapes) {
+        assert(wanted[kind], where + ': unknown kind ' + kind);
+        assert(radius.startsWith(wanted[kind][0]) && clip.startsWith(wanted[kind][1]), where + ' ' + kind + ' has the wrong shape: ' + [radius, clip]);
+      }
+      const clips = Object.fromEntries(shapes.filter(([, kind]) => kind === 'wait' || kind === 'scroll').map(([, kind, , clip]) => [kind, clip]));
+      if (clips.wait && clips.scroll) assert.notEqual(clips.wait, clips.scroll, 'waiting and scrolling look the same');
       // The number of each step is a badge at the left edge of its line, counting up from 1.
       const numbers = await page.evaluate(() => [...document.querySelectorAll('.web-plan li')].filter(item => item.getClientRects().length).map((item, i) => {
         const badge = item.querySelector('.workflow-number');
@@ -836,6 +848,8 @@ export async function verifyCombinedLook(scope) {
   await act('wait', { mode: 'seconds', seconds: 1 });
   await choose(page, { index: 3, kind: 'click' }, 'form button', 3);
   await act('configure', { webMark: '受付しました' });
+  // The list says each step in the words the user reads: input, input, seconds to wait, click.
+  assert.deepEqual((await act()).shown, ['A列 name → 氏名', 'B列 kind → 区分', '1秒待つ', '「登録する」を押す']);
   // Each step of the plan is a number, the kind said for the screen reader, then the line itself.
   assert.match(await prepare('1行だけ試す'), new RegExp('実行する行：1行目だけ\\n1\\n入力｜\\nA列 name → 氏名：LOOK-1　印1\\n2\\n入力｜\\nB列 kind → 区分：N　印2\\n3\\n待機｜\\n1秒待つ\\n4\\nクリック｜\\n「登録する」を押す　印3\\n'));
   assert.deepEqual([(await act()).boxes, (await act()).focus], [[], 'webSheet']);
@@ -872,8 +886,8 @@ export async function verifyCombinedLook(scope) {
   await look(scope, '6-confirm-all-rows');
   await act('configure', { webBlank: true, webAgain: true });
   assert.match((await act()).preview, /実行する行：3件（1行目から）/);
-  await act('click', 'webCancel');
-  await says('中止しました');
+  await act('leave');
+  await says('操作設定に戻りました');
   assert.deepEqual(names(), sent(['LOOK-1']));
   console.log('COMBO_WEB_LOOK_PASS: steps with their values, the result, the boxes and the way back; nothing runs over at 280 and 360 px');
 }
@@ -1146,8 +1160,8 @@ export async function verifyCombinedSharedColumns(scope) {
 
   await reopenSaved();
   checkSharedPreview(await prepare('1行だけ試す'));
-  await act('click', 'webCancel');
-  await says('中止しました');
+  await act('leave');
+  await says('操作設定に戻りました');
   const file = (await savedAct(scope, 'export')).text;
   await act('column', { index: 4, column: 'B' });
   await assertSaved(ids, [1, 4, undefined, 3, 2]);
@@ -1159,15 +1173,15 @@ export async function verifyCombinedSharedColumns(scope) {
   await act('workflow', 'この手順を削除');
   await assertSaved(ids.slice(0, 4), [1, 4, undefined, 3]);
   assert.match(await prepare('1行だけ試す'), /メモ：SAMPLE-D/);
-  await act('click', 'webCancel');
-  await says('中止しました');
+  await act('leave');
+  await says('操作設定に戻りました');
 
   await savedAct(scope, 'press', '削除');
   await importSaved(file);
   await assertSaved(ids, [1, 4, undefined, 3, 4]);
   checkSharedPreview(await prepare('1行だけ試す'));
-  await act('click', 'webCancel');
-  await says('中止しました');
+  await act('leave');
+  await says('操作設定に戻りました');
 
   await page.locator('#copy').evaluate(el => el.after(el.cloneNode()));
   await act('workflow', '1行だけ試す');
@@ -1212,8 +1226,8 @@ export async function verifyCombinedSharedColumns(scope) {
     assert.match(shown, /メモ：SAMPLE-B[\s\S]*品名：SAMPLE-B/);
     assert.match(shown, /列の番号で合わせました：手順1、2。/);
     assert.deepEqual((await savedPlans(scope))[0].steps.map(step=>[step.column,step.header]), [[column, 'メモ'], [column, 'メモ']]);
-    await act('click', 'webCancel');
-    await says('中止しました');
+    await act('leave');
+    await says('操作設定に戻りました');
   };
   await checkFallback();
   const fallbackFile = (await savedAct(scope, 'export')).text;
@@ -1229,8 +1243,8 @@ export async function verifyCombinedSharedColumns(scope) {
   await checkFallback(1);
   await reopenSaved('品名,追加見出し,メモ\nSAMPLE-A,SAMPLE-B,SAMPLE-MEMO\n');
   assert.match(await prepare('1行だけ試す'), /メモ：SAMPLE-MEMO[\s\S]*品名：SAMPLE-MEMO/);
-  await act('click', 'webCancel');
-  await says('中止しました');
+  await act('leave');
+  await says('操作設定に戻りました');
   console.log('COMBO_WEB_SHARED_SAVED_FALLBACK_PASS: saved plan and JSON keep the shared source and show both fallback warnings until confirmed');
 
   const legacyUnassigned = { ...plan, name: '従来の未割り当て', steps: [
@@ -1434,8 +1448,8 @@ export async function verifyCombinedSaved(scope) {
   for (const [index, name] of [[2, 'c'], [3, 'd']]) await choose(page, { index, kind: 'fill' }, '.main .' + name, 9);
   await until(async () => (await act()).list.every(step => !step.includes('ありません')), 'choosing the two again was not enough');
   assert.match(await prepare('1行だけ試す'), /電話1 → 入力欄：03/);
-  await act('click', 'webCancel');
-  await says('中止しました');
+  await act('leave');
+  await says('操作設定に戻りました');
   assert.equal(sendFixture.posts().length, from + 4);
 
   // Another page with the panel open: only told after a change, and followed by steps that were just opened.

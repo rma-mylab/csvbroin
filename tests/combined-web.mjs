@@ -1,5 +1,4 @@
 import { searchCsv, verifyCombinedSearch } from './combined-web-search.mjs';
-import { said } from './combined-said.mjs';
 import { verifyCombinedToolbarEntry } from './combined-entry.mjs';
 import { openCombinedToolbar } from './combined-toolbar-scope.mjs';
 import { verifyCombinedPages } from './combined-web-pages.mjs';
@@ -47,10 +46,12 @@ export async function verifyComboWeb({ part, context, ungrantedViewer, grantedOr
       if (rows()[index] && !rows()[index].querySelector('.workflow-step-body')) rows()[index].querySelector('[data-workflow-selected]').click();
       return rows()[index];
     };
-    // Before the start the way out is the bar's 「戻って直す」; the stop button belongs to a run.
-    const leave = () => [...el('webPane').querySelectorAll('[data-workflow-bar] button')].find(node => node.textContent === '戻って直す');
-    if (op === 'click' && value === 'webCancel' && leave()) leave().click();
-    else if (op === 'click') click(value);
+    // Before the start the way out is the bar's 「戻って直す」; 「中止」 belongs to a run and is pressed as it is.
+    if (op === 'leave') {
+      const leave = [...el('webPane').querySelectorAll('[data-workflow-bar] button')].find(node => node.textContent === '戻って直す');
+      if (!leave || leave.disabled) throw Error('unavailable Web control: 戻って直す');
+      leave.click();
+    } else if (op === 'click') click(value);
     else if (op === 'drop-halt-reply') {
       // Fault injection in the test panel only. Deliver halt to the real worker
       // and suppress its reply on the original port, not on the recovery port.
@@ -182,6 +183,8 @@ export async function verifyComboWeb({ part, context, ungrantedViewer, grantedOr
         const [, , kind, target] = /^\d+：(.*?)（(入力|クリック|スクロール|待機)｜(.*)）$/.exec(node.getAttribute('aria-label'));
         return kind + '｜' + target;
       }),
+      // The words of each step as the user reads them in the list.
+      shown: [...el('webPane').querySelectorAll('[data-workflow-selected]')].map(node => node.textContent),
       // Settings that are really on screen.
       settings: el('webPane').querySelector('[data-workflow-column]') ? ['column'] : [],
       // The question how to come back to the first page, with the buttons that are shown.
@@ -225,7 +228,7 @@ export async function verifyComboWeb({ part, context, ungrantedViewer, grantedOr
     await page.goto(url);
     return scope(page,seed,keep);
   }
-  const waitStatus = text => until(async () => said((await act())?.status ?? '', text), 'Web state: ' + text);
+  const waitStatus = text => until(async () => (await act())?.status.includes(text), 'Web state: ' + text);
   // A step is { index, kind, column }.
   async function choose(page, setting, selector, count, double = false) {
     await page.bringToFront();
@@ -371,8 +374,8 @@ async function verifyStart(kit) {
 
   b=await newScope(b,comboSites[1]+'/practice');
   await mapThree(b);
-  await act('click', 'webCancel');
-  await waitStatus('中止しました');
+  await act('leave');
+  await waitStatus('操作設定に戻りました');
   const threeMarks={'#item':'1','#note':'2','#region':'3'};
   for (const move of [() => b.goto(comboSites[1] + '/another-document'), () => b.reload()]) {
     await move();
@@ -441,8 +444,8 @@ async function verifyStart(kit) {
   await until(async () => (await act()).start, 'the row could not be prepared again');
   assert.match((await act()).preview, /この行は要確認です。もう一度実行すると、二重に/);
   assert.deepEqual(await values(b), ['', '', ''], 'nothing runs before the start');
-  await act('click', 'webCancel');
-  await waitStatus('中止しました');
+  await act('leave');
+  await waitStatus('操作設定に戻りました');
   assert.equal((await act()).pick, true);
   assert.equal((await act()).count, 3, 'the targets must stay');
   console.log('COMBO_WEB_UNKNOWN_PASS: navigation during the first field stops later fields and rows, no retry; the user goes on after a look');
@@ -473,8 +476,8 @@ async function verifyStart(kit) {
   await waitStatus('次の行へ進みました');
   await act('workflow','1行だけ試す');
   await until(async()=>(await act()).start,'the next row did not pass the check');
-  await act('click','webCancel');
-  await waitStatus('中止しました');
+  await act('leave');
+  await waitStatus('操作設定に戻りました');
   assert.equal((await act()).count,2,'the targets must stay after a stop');
   assert.equal(sendFixture.counts().attempts,1);
   await runRow();

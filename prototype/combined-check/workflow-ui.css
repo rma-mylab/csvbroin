@@ -117,9 +117,9 @@ body.web-screen .web-plan li+li{border-top:0}
 .workflow-step::before,body.web-screen .web-plan li.web-plan-step::before{content:'';position:absolute;left:13px;top:28px;bottom:0;width:2px;background:#b8c5cc;counter-increment:none;text-align:left;font-weight:normal}
 .workflow-step:last-child::before,body.web-screen .web-plan li.web-plan-step:last-child::before{display:none}
 .workflow-number{position:absolute;left:0;top:0;width:28px;height:28px;box-sizing:border-box;display:flex;align-items:center;justify-content:center;border-radius:50%;background:#51626d;color:#fff;font-weight:bold;font-size:12px}
-[data-kind=click]>.workflow-number{border-radius:5px}
-[data-kind=wait]>.workflow-number{border-radius:0;clip-path:polygon(25% 0,75% 0,100% 50%,75% 100%,25% 100%,0 50%)}
-[data-kind=scroll]>.workflow-number{border-radius:0;clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%);left:-2px;width:32px;height:32px;top:-2px}
+[data-kind=click] .workflow-number{border-radius:5px}
+[data-kind=wait] .workflow-number{border-radius:0;clip-path:polygon(25% 0,75% 0,100% 50%,75% 100%,25% 100%,0 50%)}
+[data-kind=scroll] .workflow-number{border-radius:0;clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%);left:-2px;width:32px;height:32px;top:-2px}
 .workflow-step[data-attention=true]>.workflow-step-head+.workflow-step-warn{display:block}
 .workflow-ui button.workflow-step-name{display:block;width:100%;text-align:start;border-color:transparent;background:none;padding:4px;font-size:14px;font-weight:bold;min-height:28px;line-height:1.4}
 .workflow-ui button.workflow-step-name[aria-expanded=true]{background:#e9eff2}

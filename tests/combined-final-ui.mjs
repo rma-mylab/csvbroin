@@ -57,6 +57,8 @@ async function ui(viewer, panelUrl, command, value) {
       dataAbsent: panel.document.getElementById('workspace')?.hidden === true,
       columnSelectors: root.querySelectorAll('[data-workflow-column]').length,
       list: [...rows()].map(summary),
+      // The words of each step as the user reads them in the list.
+      shown: [...rows()].map(row => row.querySelector('[data-workflow-selected]').textContent),
       detail: current()?.textContent ?? '',
       text: root.textContent + bar.textContent,
       problem: root.querySelector('.workflow-problem')?.textContent ?? '',
@@ -275,10 +277,12 @@ export async function verifyCombinedReselection({ act, ...scope }) {
   await add('fill', 'A');
   await selectTarget(scope, '#case');
   assert.match((await get()).list[0], /^入力｜印1：入力欄「依頼番号」 ← A列/);
+  assert.equal((await get()).shown[0], 'A列 依頼番号 → 依頼番号');
   await expectPageMarks(page, until, { '#case': '1' }, 'the first target did not get mark 1');
   await add('click');
   await selectTarget(scope, '#next');
   assert.equal((await get()).list[1], 'クリック｜印2：ボタン「詳細を表示」');
+  assert.equal((await get()).shown[1], '「詳細を表示」を押す');
   await expectPageMarks(page, until, { '#case': '1', '#next': '2' }, 'the second target did not get mark 2');
   assert((await get()).canReview);
   await act('release');
