@@ -35,6 +35,18 @@ test('from the table to the saved results, each state points at exactly what com
   assert.deepEqual(points({ results: count(0, 4, false) }), [6, null, null, false]);
   assert.match(guideFor(facts({ results: count(0, 4, false) })).title, /おわり/);
 });
+test('the part of a run is told by what is run: no "5／6" flashes up while the first row ends (#94)', () => {
+  // The first row is recorded before the stage of its run is over: the results already say 4 rows are left.
+  for (const stage of ['applying', 'stopping', 'resetting', 'returning', 'preflight'])
+    assert.equal(guideFor(facts({ stage, mode: 'one', results: count(4, 1) })).at, 3, stage);
+  // The run of all rows is part 5 until it is over, also when its last row is recorded.
+  for (const stage of ['ready', 'applying', 'next']) {
+    assert.equal(guideFor(facts({ stage, mode: 'all', results: count(0, 5), seen: true })).at, 5, stage);
+    assert.equal(guideFor(facts({ stage, mode: 'all', results: count(2, 3), seen: true })).at, 5, stage);
+  }
+  // Once the run is over, what the results say decides again.
+  assert.equal(guideFor(facts({ mode: 'one', results: count(4, 1) })).at, 4);
+});
 test('off the path it says how to come back', () => {
   assert.deepEqual(points({ away: true }), [2, 'webBack', null, false]);
   // A wrong field, a lost target, a step without its column.

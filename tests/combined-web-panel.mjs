@@ -34,7 +34,7 @@ export const webShowRow = id => { const at = table().list.findIndex(row => row.i
 
 class Element {
   constructor(ownerDocument, tagName) {
-    Object.assign(this, { ownerDocument, tagName, children: [], attrs: {}, dataset: {}, classList: { add() {} },
+    Object.assign(this, { ownerDocument, tagName, children: [], attrs: {}, dataset: {}, classList: { add() {}, remove() {}, toggle() {} },
       textContent: '', value: '', disabled: false, hidden: false, checked: false });
   }
   append(...children) { this.children.push(...children); }
@@ -48,7 +48,7 @@ class Element {
 }
 const event = () => ({ addListener() {} });
 // What the confirmation shows: one line for each step, sentence and heading.
-const textOf = node => node.children.length ? node.children.map(textOf).join(['li', 'p'].includes(node.tagName) ? '' : '\n') : node.textContent;
+const textOf = node => node.className === 'workflow-number' ? '' : node.children.length ? node.children.map(textOf).join(['li', 'p', 'span'].includes(node.tagName) ? '' : '\n') : node.textContent;
 const sheet = ui => textOf(ui.$('webPreview'));
 // The result of the row in view, as its two lines.
 const own = ui => ui.$('webRowResult').hidden ? '' : ui.$('webRowState').textContent + '\n' + ui.$('webRowReason').textContent;
@@ -90,6 +90,7 @@ async function open(data = [['SAMPLE-A', 'SAMPLE-B']], { storage = memory(), url
   let nextColumn = 30;
   const document = {
     createElement: tag => new Element(document, tag),
+    body: new Element(null, 'body'),
     getElementById(id) {
       if (!ids.has(id)) ids.set(id, id === 'grid' ? grid(document) : new Element(document, 'div'));
       return ids.get(id);
@@ -155,12 +156,19 @@ async function open(data = [['SAMPLE-A', 'SAMPLE-B']], { storage = memory(), url
     assert.equal(control.disabled, false, 'disabled control: ' + control.textContent);
     control.onclick();
   };
-  // One row of the list, with its own controls.
-  const rows = () => all().filter(x => x.className === 'workflow-step').map(item => {
-    const parts = descendants(item);
+  // One row of the list. Its controls are in it only while it is open: asking for one opens the row.
+  const steps = () => all().filter(x => x.className === 'workflow-step');
+  const opened = index => {
+    const item = steps()[index];
+    if (!descendants(item).some(x => x.className === 'workflow-step-body')) descendants(item).find(x => x.dataset.workflowSelected !== undefined).onclick();
+    return descendants(steps()[index]);
+  };
+  const rows = () => steps().map((item, index) => {
+    const parts = descendants(item), find = test => opened(index).find(test);
     return { item, name: parts.find(x => x.dataset.workflowSelected !== undefined),
-      pick: parts.find(x => x.dataset.workflowPick !== undefined), remove: parts.find(x => x.dataset.workflowDelete !== undefined),
-      select: parts.find(x => x.tagName === 'select'), up: parts.find(x => x.textContent === '↑ 上へ'), down: parts.find(x => x.textContent === '↓ 下へ') };
+      get pick() { return find(x => x.dataset.workflowPick !== undefined); }, get remove() { return find(x => x.dataset.workflowDelete !== undefined); },
+      get select() { return find(x => x.tagName === 'select'); }, get up() { return find(x => x.textContent === '↑上'); },
+      get down() { return find(x => x.textContent === '↓下'); }, parts };
   });
   let current = 0; // The row the next action is about.
   const asked = [];
@@ -186,8 +194,12 @@ async function open(data = [['SAMPLE-A', 'SAMPLE-B']], { storage = memory(), url
     table: () => globalThis.csvbroinTestTable,
     status: () => $('webStatus').textContent,
     $, page, press, button, reply, rows, all,
-    list: () => rows().map(({ name, select }) => name.textContent + (select ? ' ← ' +
-      (select.children.find(x => x.selected)?.textContent.replace(/（[^）]*）$/, '') ?? '列を選択') : '')),
+    // Each row as the list said it before the redesign: kind｜target ← column.
+    list: () => rows().map(({ name }) => {
+      const label = name.attrs['aria-label'], [, summary, kind, target] = /^\d+：(.*?)（(入力|クリック|スクロール|待機)｜(.*)）$/.exec(label), inner = kind + '｜' + target;
+      const column = / → /.test(summary) ? summary.split(' → ')[0].replace(/^(\S+列) /, '$1：') : null;
+      return inner + (inner.startsWith('入力｜') || column ? ' ← ' + (column ?? '') : '');
+    }),
     select: index => { current = index; },
     pickAgain: () => { ui.cancel(); press(rows()[current].pick); },
     remove: () => { ui.cancel(); press(rows()[current].remove); },
@@ -301,7 +313,7 @@ test('a deleted step is never checked or run, and its element and column are fre
   ui.add('click');
   ui.choose('button');
   review(ui);
-  ui.press('やめる');
+  ui.press('戻って直す');
   ui.select(0);
   ui.remove();
   ui.$('webStart').onclick(); // The former control, without reviewing the change.
@@ -326,12 +338,12 @@ test('changing the CSV column keeps the chosen field; a blank column blocks the 
   ui.add('fill', 0);
   ui.choose('field');
   review(ui);
-  ui.press('やめる');
+  ui.press('戻って直す');
   ui.column(1);
   assert.deepEqual(ui.list(), ['入力｜印1：入力欄 ← B列：地区']);
   review(ui);
   assert.deepEqual(ui.prepared(), ['field=SAMPLE-B']);
-  ui.press('やめる');
+  ui.press('戻って直す');
   ui.column(null);
   assert.equal(ui.button(ui.runName()).disabled, true);
   assert.equal(ui.rows()[0].pick.disabled, true);
@@ -384,7 +396,7 @@ test('two presses run one row: the check shows target, row and values at once, t
   ui.press(ui.runName());
   assert.deepEqual([ui.active(), ui.$('webPreview').hidden, ui.$('webStart').disabled], ['実行前確認', true, true], 'not before the page was checked');
   ui.reply({ kind: 'checked', overwrite: 2 });
-  assert.match(sheet(ui), /^対象のサイト：https:.*\n実行する行：1行目だけ\n入力｜印1：入力欄「品名」 ← SAMPLE-A\n注意\nすでに値が入っている欄が2件あります。上書きします。$/);
+  assert.match(sheet(ui), /^対象のサイト：https:.*\n実行する行：1行目だけ\n注意\nすでに値が入っている欄が2件あります。上書きします。\n入力｜A列 品名 → 品名：SAMPLE-A　印1$/);
   ui.$('webStart').onclick();
   assert.deepEqual(ui.page.sent.at(-1), { action: 'fill', position: 1 });
   ui.reply({ kind: 'filled', position: 1 });
@@ -402,7 +414,7 @@ test('going back to the settings after the check keeps every target; the data ca
   assert.equal(ui.$('dataTab').disabled, false, 'the data can be opened while setting up');
   review(ui);
   assert.equal(ui.$('dataTab').disabled, true);
-  ui.press('やめる');
+  ui.press('戻って直す');
   assert.equal(ui.page.sent.at(-1).action, 'reset');
   assert.deepEqual([ui.active(), ui.list(), ui.shown()], ['操作設定', list, shown]);
   assert.deepEqual([ui.$('dataTab').disabled, ui.$('webStart').disabled, ui.$('webPreview').hidden], [false, true, true]);
@@ -437,8 +449,8 @@ test('a problem found by the check names the step and the cell, and loses no tar
   ui.$('webCancel').onclick();
   ui.press(ui.runName());
   ui.reply({ kind: 'refused', code: 'value', position: 1, step: 2, columnId: 21 });
-  ui.press(ui.rows()[0].name);
-  ui.press('この後に追加');
+  ui.rows()[0].down; // Opens the row.
+  ui.press('後に追加');
   ui.press(ui.all().find(x => x.dataset.workflowKind === 'wait'));
   assert.equal(ui.button('該当セルへ戻る'), undefined, 'inserting a step clears the check for the former order');
 });
@@ -448,14 +460,14 @@ test('nothing can be edited while the page is checked or operated, but it can be
   ui.add('click');
   ui.choose('button');
   ui.press(ui.runName());
-  assert.equal(ui.button('やめる'), undefined, 'a control that cannot work must not be shown');
+  assert.equal(ui.button('戻って直す'), undefined, 'a control that cannot work must not be shown');
   assert.equal(ui.button('＋追加'), undefined);
   assert.equal(ui.rows()[0].pick.disabled, true);
   assert.equal(ui.$('webCancel').disabled, false);
   ui.reply({ kind: 'checked', overwrite: 0 });
   ui.$('webStart').onclick();
   assert.equal(ui.active(), '実行前確認');
-  assert.equal(ui.button('やめる'), undefined);
+  assert.equal(ui.button('戻って直す'), undefined);
   assert.equal(ui.$('webCancel').disabled, false);
   ui.reply({ kind: 'filled', position: 1 });
   assert.match(ui.$('webStatus').textContent, /ページで結果を確認してください。.*選んだ対象は残っています/);
@@ -512,11 +524,11 @@ for (const code of ['reverted', 'unknown', 'elsewhere']) test('a row stopped on 
   ui.reply({ kind: 'checked', overwrite: 0 });
   assert.deepEqual(ui.prepared(), ['field=a', 'click:submit']);
   assert.match(sheet(ui), /この行は要確認です。もう一度実行すると、二重に/);
-  ui.press('やめる');
+  ui.press('戻って直す');
   ui.press('次の行から続ける');
   ui.reply({ kind: 'checked', overwrite: 0 });
   assert.deepEqual(ui.prepared(), ['field=c', 'click:submit']);
-  ui.press('やめる');
+  ui.press('戻って直す');
   assert.deepEqual(ui.settings().runs, ['1行だけ試す', '最後まで実行'], 'another row: the usual buttons');
 });
 
@@ -535,7 +547,7 @@ test('all rows run after one start, one after another, each once; the place is s
   const ui = await inputAndSend(letters(25));
   ui.$('webRowNext').onclick(); // From the chosen row.
   checkAll(ui);
-  assert.match(sheet(ui), /実行する行：24件（2行目から）\n2行目の手順と、入力する値\n入力｜.+ ← v2\nクリック｜/);
+  assert.match(sheet(ui), /実行する行：24件（2行目から）\n2行目の手順と、入力する値\n入力｜.+：v2　印1\nクリック｜/);
   assert.deepEqual([ui.$('webPauseRow').hidden, ui.$('webAgainRow').hidden, fills(ui)], [false, true, []]);
   ui.$('webStart').onclick();
   for (let i = 1; i <= 24; i++) {
@@ -675,7 +687,7 @@ test('pausing after each row waits for a press; a stop there keeps what was done
   ui.$('webStart').onclick();
   done(ui);
   assert.deepEqual([fills(ui), ui.$('webNext').hidden], [[1], false]);
-  assert.match(sheet(ui), /実行する行：2行目（次の行）\n2行目の手順と、入力する値\n入力｜.+ ← v2/);
+  assert.match(sheet(ui), /実行する行：2行目（次の行）\n2行目の手順と、入力する値\n入力｜.+：v2/);
   ui.$('webNext').onclick();
   done(ui);
   ui.$('webCancel').onclick();
@@ -686,7 +698,7 @@ test('pausing after each row waits for a press; a stop there keeps what was done
 test('rows whose value does not fit are passed over with a reason; the number is shown before the start', async () => {
   const ui = await inputAndSend(letters(5));
   checkAll(ui, { bad: [{ position: 1, step: 1 }, { position: 3, step: 1 }, { position: 5, step: 1 }] });
-  assert.match(sheet(ui), /実行する行：2件（2行目から）[^]*\n飛ばす行\n値が欄に合わない行：3件（1、3、5行目）$/);
+  assert.match(sheet(ui), /実行する行：2件（2行目から）\n飛ばす行\n値が欄に合わない行：3件（1、3、5行目）。/);
   ui.$('webStart').onclick();
   done(ui); // Row 2. Row 4 turns out not to fit when it is its turn.
   assert.deepEqual(fills(ui), [2, 4]);
@@ -709,7 +721,7 @@ test('rows that were run are left out of the next run, unless they are taken in;
   ui.table().at = 0;
   changed();
   checkAll(ui);
-  assert.match(sheet(ui), /実行する行：2件（1行目から）\n.*\n.* ← new[^]*\n注意\n実行した後に値を変えた行：1件（2行目）\n飛ばす行\n実行済み（未確認）の行：1件（2行目）\n要確認の行：1件（3行目）$/);
+  assert.match(sheet(ui), /実行する行：2件（1行目から）\n注意\n実行した後に値を変えた行：1件（2行目）\n飛ばす行\n実行済み（未確認）の行：1件（2行目）\n要確認の行：1件（3行目）\n.*\n入力｜.*：new/);
   assert.match(ui.$('webAgainText').textContent, /^成功・実行済み・要確認の行（2件）も実行する$/);
   ui.$('webAgain').checked = true;
   ui.$('webAgain').onchange();
@@ -722,9 +734,9 @@ test('rows that were run are left out of the next run, unless they are taken in;
   done(ui);
   assert.equal(counts(ui), '実行済み（未確認）3・要確認1');
   checkAll(ui); // Nothing is left.
-  assert.match(sheet(ui), /実行する行がありません。\n入力｜.*入力欄\n/);
+  assert.match(sheet(ui), /実行する行がありません。\n飛ばす行\n[^]*入力｜.*入力欄/);
   assert.equal(ui.$('webStart').disabled, true);
-  ui.press('やめる');
+  ui.press('戻って直す');
   ui.load([['品名', '地区'], ['v1', 'w']]);
   ui.asked.pop()(); // The unsaved results are told first.
   assert.deepEqual([own(ui), ui.$('webTotal').textContent], ['', ''], 'another table starts without results');
@@ -739,7 +751,7 @@ test('every box of the confirmation shows only where it applies, and starts off'
   done(ui);
   review(ui);
   assert.deepEqual([shown(), ui.$('webOptions').hidden], [['webBlank'], false]);
-  ui.press('やめる');
+  ui.press('戻って直す');
   ui.$('webRowPrev').onclick();
   for (const id of boxes.slice(1)) ui.$(id).checked = true;
   checkAll(ui);
@@ -753,7 +765,7 @@ test('a value of only white space is told apart from an empty one', async () => 
   ui.add('fill', 0);
   ui.choose('field');
   review(ui);
-  assert.match(sheet(ui), / ← （空白だけの値）/);
+  assert.match(sheet(ui), /：（空白だけの値）/);
 });
 
 test('a row that stopped is tried again or left out in the same kind of run', async () => {
@@ -850,7 +862,7 @@ test('a way back is asked for only when the first target is missing after a row;
   assert.deepEqual(ui.page.sent.findLast(x => x.action === 'workflow').home, { how: 'button', back: key });
   assert.equal([...ui.page.actions.values()].includes('again-link'), true);
   assert.match(sheet(ui), /次の行への戻り方：印3：リンク「続けて登録」を押す/);
-  ui.press('やめる');
+  ui.press('戻って直す');
   $('webReturnChange').onclick();
   assert.equal($('webReturn').hidden, true);
 });
@@ -1012,10 +1024,10 @@ test('each chosen target shows a fixed mark number, its kind and a short name ev
   assert.deepEqual(ui.shown(), ['field=3', 'next=1', 'place=2']);
   ui.select(0);
   review(ui);
-  assert.match(ui.text(), /クリック｜印1：ボタン「次へ」/);
-  assert.match(ui.text(), /スクロール｜印2：見出し/);
+  assert.match(ui.text(), /「次へ」を押す/);
+  assert.match(ui.text(), /見出しへ移動/);
   const preview = sheet(ui);
-  assert.match(preview, /クリック｜印1：ボタン「次へ」\nスクロール｜印2：見出し\n入力｜印3：入力欄「品名」 ← /);
+  assert.match(preview, /クリック｜「次へ」を押す　印1\nスクロール｜見出しへ移動　印2\n入力｜A列 品名 → 品名：/);
   assert.doesNotMatch(preview, /place|next|field/, 'element objects must not reach the screen');
 });
 
@@ -1090,6 +1102,7 @@ test('scroll explains that choosing the element is the setting, before and after
   assert.match(ui.text(), /移動先にしたい要素を選んでください/);
   ui.choose('place', undefined, { shape: 'section', name: '本文の一部' });
   assert.deepEqual(ui.list(), ['スクロール｜印1：区画'], 'the text of a section is never shown');
+  ui.rows()[0].down; // Opens the row.
   assert.match(ui.text(), /移動先：選んだ要素が画面の中央に来るまで移動します。/);
   assert.doesNotMatch(ui.text(), /移動先にしたい要素を選んでください|本文の一部/);
 });
@@ -1165,6 +1178,7 @@ test('the panel says that the page can be used after a choice, and how to give u
   assert.match(ui.text(), /やめるときは「対象選択を取り消す」か Esc/);
   assert.doesNotMatch(ui.text(), /そのまま操作できます/);
   ui.choose('button');
+  ui.rows()[0].down; // Opens the row.
   assert.match(ui.text(), /ページは、そのまま操作できます/);
   assert.doesNotMatch(ui.text(), /覆い|Esc/);
 });
@@ -1278,7 +1292,7 @@ test('columns that no step writes are named, and never stop a run', async () => 
   assert.doesNotMatch(ui.text(), /まだ割り当てていない列/);
   ui.add('fill', 0);
   ui.choose('field');
-  assert.match(ui.text(), /まだ割り当てていない列：B列：地区/);
+  assert.match(ui.text(), /まだ割り当てていない列：B列 地区/);
   assert.equal(ui.button(ui.runName()).disabled, false);
   ui.add('fill', 1);
   ui.choose('second');
@@ -1312,12 +1326,12 @@ test('choosing fields in a row assigns the columns from the left and ends when n
   const ui = await open();
   ui.press('連続で選ぶ');
   assert.equal(ui.page.pending.target, 1);
-  assert.match(ui.text(), /次は「A列：品名（SAMPLE-A）」/);
+  assert.match(ui.text(), /次は「A列 品名（SAMPLE-A）」/);
   ui.point('first');
   assert.equal(ui.page.pending.target, 2, 'the next selection starts by itself');
   ui.point('second');
   assert.equal(ui.page.pending, null);
-  assert.match(ui.text(), /CSVの列は、すべて割り当てました/);
+  assert.match(ui.text(), /表の列は、すべて割り当てました/);
   assert.deepEqual(ui.list(), ['入力｜印1：入力欄 ← A列：品名', '入力｜印2：入力欄 ← B列：地区']);
   review(ui);
   assert.deepEqual(ui.prepared(), ['first=SAMPLE-A', 'second=SAMPLE-B']);
@@ -1386,7 +1400,7 @@ test('a page without the target is told apart from a lost target; another site k
   assert.match(ui.$('webStatus').textContent, /戻りました/);
   ui.press(ui.runName());
   ui.reply({ kind: 'checked', overwrite: 0, later: [2], blocked: [1] });
-  assert.match(sheet(ui), /あとのページで探す対象：手順2\nまだ操作できない対象（使えるまで待ちます）：手順1/);
+  assert.match(sheet(ui), /あとのページの欄：手順2。[^\n]*\n[^]*まだ操作できない対象（使えるまで待ちます）：手順1/);
 });
 
 test('a page that moved on ends only the selection that was open', async () => {
@@ -1450,7 +1464,7 @@ test('a wait step needs no target, only its text or seconds', async () => {
   type('最大（秒）', '300');
   review(ui);
   assert.deepEqual(ui.page.sent.at(-1).steps, [{ kind: 'click', target: '1' }, { kind: 'wait', mode: 'appear', text: '登録 しました', seconds: 300 }]);
-  assert.match(sheet(ui), /クリック｜印1：ボタン\n待機｜「登録 しました」が出るまで（最大300秒）$/);
+  assert.match(sheet(ui), /クリック｜ボタンを押す　印1\n待機｜「登録 しました」が出るまで待つ（最大300秒）$/);
   ui.$('webStart').onclick();
   ui.reply({ kind: 'progress', step: 2, waiting: 'text' });
   assert.match(ui.$('webStatus').textContent, /手順2／2（待機）：「登録 しました」が出るまで（最大300秒）、待っています/);
@@ -1483,13 +1497,13 @@ test('a wait for the value of the row is sent as a column; the value is shown, a
   const ui = await valueWait();
   assert.equal(ui.button('最後まで実行').disabled, true);
   ui.valueColumn(1);
-  assert.equal(ui.names()[2], '待機｜「B列：地区」の値が出るまで');
+  assert.equal(ui.names()[2], 'B列 地区 の値が出るまで待つ');
   ui.press('最後まで実行');
   const { steps, rows } = ui.page.sent.at(-1);
   assert.deepEqual(steps[2], { kind: 'wait', mode: 'value', column: 21, seconds: 30 });
   assert.deepEqual(rows[0], [[17, 'P1'], [21, 'ノート']]);
   ui.reply({ kind: 'checked', overwrite: 0, bad: [{ position: 2, step: 3 }] });
-  assert.match(sheet(ui), /待機｜「ノート」が出るまで（最大30秒）/);
+  assert.match(sheet(ui), /待機｜「ノート」が出るまで待つ（最大30秒）/);
   assert.match(sheet(ui), /飛ばす行\n待つ列が空の行：1件（2行目）/);
   assert.doesNotMatch(sheet(ui), /値が欄に合わない行/);
   assert.equal(ui.$('webBlankRow').hidden, true, 'no field has an empty cell');
@@ -1540,9 +1554,9 @@ test('the column of a wait is found again by its name only; its number alone is 
     ui.load(rows);
     return Object.assign(ui, { names: () => ui.rows().map(({ name }) => name.textContent) });
   };
-  assert.equal((await reopen([['地区', '品名'], ['X', 'Y']])).names()[2], '待機｜「A列：地区」の値が出るまで');
+  assert.equal((await reopen([['地区', '品名'], ['X', 'Y']])).names()[2], 'A列 地区 の値が出るまで待つ');
   const other = await reopen([['品名', 'ほか'], ['X', 'Y']]);
-  assert.equal(other.names()[2], '待機｜CSVの値が出るまで（列を選択）');
+  assert.equal(other.names()[2], '表の値が出るまで待つ（列を選択）');
   assert.equal(other.button('1行だけ試す').disabled, true);
   assert.equal(kept().steps[2].header, '地区', 'the name is kept for the next table');
   // Carried over to another table on screen as well.
@@ -1550,10 +1564,10 @@ test('the column of a wait is found again by its name only; its number alone is 
   ui.valueColumn(1);
   ui.load([['地区', '品名'], ['ノート', 'P1']]);
   ui.answer('Keep');
-  assert.equal(ui.names()[2], '待機｜「A列：地区」の値が出るまで');
+  assert.equal(ui.names()[2], 'A列 地区 の値が出るまで待つ');
   ui.load([['品名'], ['P1']]);
   ui.answer('Keep');
-  assert.equal(ui.names()[2], '待機｜CSVの値が出るまで（列を選択）');
+  assert.equal(ui.names()[2], '表の値が出るまで待つ（列を選択）');
 });
 
 // ---- Loading another table while there are steps (#62) ----
@@ -1598,7 +1612,7 @@ test('a header that is missing or appears twice is never assigned by itself; the
   assert.match(ui.$('webStatus').textContent, /列を1件割り当て直しました。列を選び直す手順：1。/);
   assert.deepEqual(ui.list(), ['入力｜印1：入力欄 ← 列を選択', '入力｜印2：入力欄 ← A列：地区']);
   assert.equal(ui.button(ui.runName()).disabled, true);
-  assert.match(ui.text(), /CSVの列が未選択の手順：1。/);
+  assert.match(ui.text(), /表の列が未選択の手順：1。/);
   ui.select(0);
   ui.column(2); // Choosing the column is enough: the field is not chosen again.
   review(ui);
@@ -1634,7 +1648,7 @@ test('a table without headers carries over by position, and asks only when the w
   assert.equal(ui.dialog(), '');
   review(ui);
   assert.deepEqual(ui.prepared(), ['name-field=SAMPLE-3', 'area-field=SAMPLE-4']);
-  ui.press('やめる');
+  ui.press('戻って直す');
   ui.load([['SAMPLE-5', 'SAMPLE-6', 'SAMPLE-7']], { header: false });
   assert.match(ui.dialog(), /手順と対象を残しますか/);
   ui.answer('Keep');
@@ -1713,7 +1727,7 @@ test('with a text that tells a success the row counts as "成功"; without one i
   ui.$('webAgain').checked = true;
   ui.$('webAgain').onchange();
   assert.match(sheet(ui), /実行する行：3件/);
-  ui.press('やめる');
+  ui.press('戻って直す');
   // Without the text nothing is said to have succeeded, whatever the worker answers.
   ui.$('webMark').value = '  ';
   review(ui, 0, '1行だけ試す');
@@ -1880,9 +1894,9 @@ test('choosing to leave empty cells alone changes the rows, the numbers and the 
   const set = on => { ui.$('webBlank').checked = on; ui.$('webBlank').onchange(); }, checks = () => ui.page.sent.filter(x => x.action === 'workflow').length;
   checkAll(ui, { overwrite: 1, holds: [2], bad: [{ position: 1, step: 2, filled: 0 }, { position: 2, step: 2 }] });
   assert.deepEqual([ui.$('webBlankRow').hidden, ui.$('webBlank').checked], [false, false]);
-  assert.match(sheet(ui), /実行する行：1件（3行目から）\n.*\n入力｜.* ← （空欄：欄を空にします）\n入力｜.* ← w\n[^]*欄が1件あります[^]*値が欄に合わない行：2件（1、2行目）/);
+  assert.match(sheet(ui), /実行する行：1件（3行目から）\n[^]*欄が1件あります[^]*値が欄に合わない行：2件（1、2行目）[^]*\n3行目の手順と、入力する値\n入力｜.*：（空欄：欄を空にします）　印1\n入力｜.*：w/);
   set(true);
-  assert.match(sheet(ui), /実行する行：2件（1行目から）\n.*\n入力｜.* ← a\n入力｜.* ← （空欄：入力しません。元の値を残します）\n[^]*欄が1件あります[^]*値が欄に合わない行：1件（2行目）/);
+  assert.match(sheet(ui), /実行する行：2件（1行目から）\n[^]*欄が1件あります[^]*値が欄に合わない行：1件（2行目）[^]*\n入力｜.*：a　印1\n入力｜.*：（空欄：入力しません。元の値を残します）　印2/);
   set(false);
   set(true);
   ui.$('webStart').onclick();
@@ -1923,17 +1937,17 @@ test('the confirmation says what each kind of field gets, in the form that goes 
   ui.choose('agree', 'checkbox', { shape: 'input', name: '同意' });
   assert.deepEqual(ui.list(), ['入力｜印1：日付欄「希望日」 ← A列：品名', '入力｜印2：チェックボックス「同意」 ← B列：地区']);
   review(ui);
-  assert.match(sheet(ui), /印1：日付欄「希望日」 ← 2026-01-05（「2026\/1\/5」を欄の形に直します）\n入力｜印2：チェックボックス「同意」 ← オンにする/);
-  ui.press('やめる');
+  assert.match(sheet(ui), /→ 希望日：2026-01-05（「2026\/1\/5」を欄の形に直します）　印1\n入力｜.* → 同意：オンにする/);
+  ui.press('戻って直す');
   ui.$('webRowNext').onclick();
   ui.select(0);
   ui.choose('count', 'number');
   review(ui);
-  assert.match(sheet(ui), /数値欄 ← 1000（「1,000」を欄の形に直します）\n[^\n]* ← （空欄：オフにします）/);
+  assert.match(sheet(ui), /→ 数値欄：1000（「1,000」を欄の形に直します）　印1\n[^\n]*：（空欄：オフにします）/);
   ui.$('webBlank').checked = true;
   ui.$('webBlank').onchange();
-  assert.match(sheet(ui), / ← （空欄：入力しません。元の値を残します）/);
-  ui.press('やめる');
+  assert.match(sheet(ui), /：（空欄：入力しません。元の値を残します）/);
+  ui.press('戻って直す');
   ui.$('webRowNext').onclick();
   ui.select(0);
   ui.choose('dept', 'select');
@@ -1941,10 +1955,10 @@ test('the confirmation says what each kind of field gets, in the form that goes 
   ui.choose('plan', 'radio');
   ui.press(ui.runName());
   ui.reply({ kind: 'checked', overwrite: 0, worded: [{ step: 1, rows: [1] }] });
-  assert.match(sheet(ui), /選択肢 ← 営業（表示文字で選びます）\n入力｜印2：ラジオボタン ← 標準（表示文字で選びます）/);
-  ui.press('やめる');
+  assert.match(sheet(ui), /：営業（表示文字で選びます）　印1\n入力｜.*：標準（表示文字で選びます）　印2/);
+  ui.press('戻って直す');
   review(ui);
-  assert.match(sheet(ui), /選択肢 ← 営業\n/, 'found by the value inside');
+  assert.match(sheet(ui), /：営業　印1\n/, 'found by the value inside');
 });
 
 const waiting = ui => ui.$('webWait').hidden ? '' : ui.$('webWaitText').textContent + '｜' + ui.$('webWaitLeft').textContent;
@@ -2038,7 +2052,7 @@ test('targets looked for by place are marked in the list and in the confirmation
   ui.reply({ kind: 'checked', overwrite: 0, placed: [2] });
   assert.match(sheet(ui), /注意\n位置だけで探す対象：手順2。/);
   assert.equal(ui.$('webStart').disabled, false);
-  ui.press('やめる');
+  ui.press('戻って直す');
   review(ui);
   assert.doesNotMatch(sheet(ui), /位置だけで/);
 });
@@ -2085,7 +2099,7 @@ test('steps are saved with every change, without values or the names shown on sc
     { kind: 'fill', column: 1, header: '品名', target: clueFor('input', 'a') }, { kind: 'fill', column: 2, header: '地区', target: clueFor('input', 'b') },
     { kind: 'click', target: clueFor('click', 'go') }], success: { text: '受付', seconds: 30 }, home: null });
   assert(!/SAMPLE|登録する/.test([...full.storage.map.values()].join()));
-  assert.match(full.$('webSavedTitle').textContent, /^手順「手順1」（自動で保存しています）$/);
+  assert.match(full.$('webSavedTitle').textContent, /^手順セット「手順1」（自動で保存しています）$/);
   full.select(1);
   full.column(0);
   assert.deepEqual(kept(full.storage)[0].plan.steps.map(x => x.header), ['品名', '品名', undefined]);
@@ -2104,10 +2118,10 @@ test('the steps used last open with the panel, before any table; nothing runs, a
   assert.deepEqual(ui.page.sent, [{ action: 'restore', origin: site, path: '/entry', targets: ui.page.sent[0].targets }]);
   assert.deepEqual(ui.page.sent[0].targets.map(({ role, mark, clue }) => [role, mark, clue.id]), [['input', 1, 'a'], ['input', 2, 'b'], ['click', 3, 'go']]);
   ui.reply({ kind: 'place', at: 'page', missing: [2], named: [{ mark: 1, shape: 'input', name: '氏名' }, { mark: 3, shape: 'button', name: '登録する' }] });
-  assert.match(ui.status(), /^保存した手順「手順1」を開きました。手順2の対象は、このページにありません。.*CSVを読み込むと、実行できます。$/);
+  assert.match(ui.status(), /^保存した手順セット「手順1」を開きました。手順2の対象は、このページにありません。.*表を読み込むと、実行できます。$/);
   assert.deepEqual(ui.list(), ['入力｜印1：入力欄「氏名」 ← 列を選択', '入力｜印2：入力欄（このページにはありません） ← 列を選択', 'クリック｜印3：ボタン「登録する」']);
   assert.equal(ui.$('webMark').value, '受付');
-  assert.match(ui.text(), /CSVを読み込むと、実行できます。/);
+  assert.match(ui.text(), /表を読み込むと、実行できます。/);
   // The columns are in another order. They are found by their names.
   ui.load([['地区', 'ほか', '品名'], ['X', 'Y', 'Z']]);
   assert.deepEqual(ui.list().map(x => x.split(' ← ')[1]), ['C列：品名', 'A列：地区', undefined]);
@@ -2123,7 +2137,7 @@ test('a column found only by its number is told before the run, and becomes the 
   const { storage } = await build(), ui = await open([['P', 'Q']], { storage, url: site + '/entry', table: false });
   ui.load([['品名', '別の見出し'], ['P', 'Q']]);
   review(ui);
-  assert.match(sheet(ui), /CSVの見出し名が合わず、列の番号で合わせました：手順2。入る値が正しいか確かめてください。/);
+  assert.match(sheet(ui), /表の見出し名が合わず、列の番号で合わせました：手順2。入る値が正しいか確かめてください。/);
   assert.equal(kept(storage)[0].plan.steps[1].header, '地区', 'not taken over by only loading a table');
   ui.$('webStart').onclick();
   ui.reply({ kind: 'filled', position: 1, changed: 0 });
@@ -2213,7 +2227,7 @@ test('other sites, a list that is begun, and steps that were put away are left a
   const other = await open(undefined, { storage, url: 'https://other.invalid/' });
   assert.deepEqual(other.page.sent, []);
   assert.equal(savedRows(other).length, 0);
-  assert.match(other.$('webSavedRest').textContent, /ほかのサイトの手順：1件/);
+  assert.match(other.$('webSavedRest').textContent, /ほかのサイトの手順セット：1件/);
   await other.go({ url: site + '/entry', status: 'loading' });
   assert.deepEqual(other.page.sent, [], 'not while it loads');
   await other.go({ status: 'complete' });
@@ -2228,10 +2242,10 @@ test('other sites, a list that is begun, and steps that were put away are left a
   other.add('fill');
   other.choose('new', 'text', { clue: clueFor('input', 'new') });
   assert.deepEqual(kept(storage).map(x => [x.plan.name, x.plan.steps.length]), [['手順1', 3], ['手順2', 1]]);
-  savedRows(other).find(x => x.name === '手順1').press('この手順に切り替える');
+  savedRows(other).find(x => x.name === '手順1').press('この手順セットに切り替える');
   assert.equal(other.list().length, 3, 'another one can be opened over it');
   assert.deepEqual(savedRows(other).map(x => x.name), ['手順2'], 'the one in use has its own frame');
-  assert.deepEqual([other.$('webSavedNow').hidden, other.$('webSavedName').value, other.$('webSavedOthers').textContent], [false, '手順1', 'このサイトのほかの手順']);
+  assert.deepEqual([other.$('webSavedNow').hidden, other.$('webSavedName').value, other.$('webSavedOthers').textContent], [false, '手順1', 'このサイトのほかの手順セット']);
   assert.equal(kept(storage).find(x => x.plan.name === '手順2').plan.steps.length, 1);
   const begun = await open(undefined, { storage });
   begun.add('click');
@@ -2260,7 +2274,7 @@ test('one or all can be deleted, and put back', async () => {
   // Not in use any more: deleted from the list of the others, with its own button.
   const idle = await open(undefined, { storage: memoryOf(ui.storage), url: site + '/entry' });
   idle.$('webSavedNew').onclick();
-  assert.deepEqual([idle.$('webSavedNow').hidden, idle.$('webSavedOthers').textContent], [true, 'このサイトの手順']);
+  assert.deepEqual([idle.$('webSavedNow').hidden, idle.$('webSavedOthers').textContent], [true, 'このサイトの手順セット']);
   savedRows(idle)[0].press('削除');
   assert.equal(idle.storage.map.size, 0);
   idle.$('webSavedUndo').onclick();
@@ -2301,11 +2315,11 @@ test('going to another page with the panel open brings the steps of that page, u
   assert.equal(name(), '受付', 'not before the page was looked at');
   ui.reply({ kind: 'place', at: 'page', missing: [1, 2, 3] });
   assert.equal(name(), '住所');
-  assert.equal(ui.$('webSavedTitle').textContent, '手順「住所」（自動で保存しています）');
+  assert.equal(ui.$('webSavedTitle').textContent, '手順セット「住所」（自動で保存しています）');
   ui.reply({ kind: 'place', at: 'page', missing: [] });
-  assert.match(ui.status(), /^保存した手順「住所」を開きました。対象はすべて見つかりました。/);
+  assert.match(ui.status(), /^保存した手順セット「住所」を開きました。対象はすべて見つかりました。/);
   // Taken back by hand: it stays so on this page.
-  savedRows(ui).find(x => x.name === '受付').press('この手順に切り替える');
+  savedRows(ui).find(x => x.name === '受付').press('この手順セットに切り替える');
   ui.reply({ kind: 'place', at: 'page', missing: [1, 2, 3] });
   assert.equal(name(), '受付');
   // A second page of the same steps, and one without any steps.
@@ -2313,7 +2327,7 @@ test('going to another page with the panel open brings the steps of that page, u
   assert.equal(name(), '受付', 'one of its fields is there');
   await to('/nothing', [1, 2, 3]);
   assert.equal(name(), '受付');
-  assert.match(ui.status(), /手順「受付」の対象は、このページにありません/);
+  assert.match(ui.status(), /手順セット「受付」の対象は、このページにありません/);
   assert(!ui.page.sent.some(x => ['workflow', 'fill'].includes(x.action)), 'nothing is run');
   // The same button on both pages does not keep the former steps.
   const common = await start();
@@ -2325,7 +2339,7 @@ test('going to another page with the panel open brings the steps of that page, u
   changed.ui.remove();
   await changed.to('/address', [1, 2]);
   assert.equal(changed.name(), '受付');
-  assert.match(changed.ui.status(), /このページには、保存した手順「住所」があります/);
+  assert.match(changed.ui.status(), /このページには、保存した手順セット「住所」があります/);
   // Another column is no such change. A run is: the page after it may be the next one of the same steps.
   const moved = await start();
   moved.ui.select(0);
@@ -2338,7 +2352,7 @@ test('going to another page with the panel open brings the steps of that page, u
   ran.ui.reply({ kind: 'filled', position: 1, changed: 0 });
   await ran.to('/address', [1, 2, 3]);
   assert.equal(ran.name(), '受付');
-  assert.match(ran.ui.status(), /保存した手順「住所」があります/);
+  assert.match(ran.ui.status(), /保存した手順セット「住所」があります/);
 });
 test('steps that lost their page can look for it again', async () => {
   const ui = await build();
@@ -2362,8 +2376,8 @@ test('click steps on one element keep their order and number: in the check, save
   review(ui);
   assert.deepEqual(ui.prepared(), ['click:add', 'click:add', 'a=SAMPLE-A', 'click:add', 'click:other']);
   const lines = sheet(ui).split('\n').filter(line => line.startsWith('クリック'));
-  assert.deepEqual(lines, ['クリック｜印1：ボタン「追加」', 'クリック｜印2：ボタン「追加」（手順1と同じ対象）',
-    'クリック｜印4：ボタン「追加」（手順1と同じ対象）', 'クリック｜印5：ボタン「追加」']);
+  assert.deepEqual(lines, ['クリック｜「追加」を押す　印1', 'クリック｜「追加」を押す（手順1と同じ対象）　印2',
+    'クリック｜「追加」を押す（手順1と同じ対象）　印4', 'クリック｜「追加」を押す　印5']);
   const [{ plan }] = kept(ui.storage);
   assert.deepEqual(plan.steps.map(x => x.target.id), ['add', 'add', 'a', 'add', 'other']);
   assert.deepEqual(plan.steps.map(x => x.target.buttons), [undefined, 7, undefined, undefined, undefined]);
@@ -2455,7 +2469,7 @@ test('a file brings the same steps back; a bad one changes nothing', async () =>
   try { ui.$('webSavedExport').onclick(); } finally { URL.createObjectURL = createObjectURL; document.createElement = createElement; }
   assert.match(ui.$('webSavedNote').textContent, /CSVの値は入りません/);
   const text = await files[0].text();
-  assert.match(ui.$('webSavedNote').textContent, /全手順（2件）.*ほかのサイトの手順も入ります/);
+  assert.match(ui.$('webSavedNote').textContent, /全手順セット（2件）.*ほかのサイトの手順セットも入ります/);
   assert.deepEqual(JSON.parse(text), { format: 'csvbroin-web-plans', version: 1, plans: [first.plan, far] });
   const next = await open(undefined, { url: site + '/entry' });
   const give = async body => { await next.$('webSavedFile').onchange({ target: { files: [{ size: body.length, text: async () => body }], value: 'x' } }); await wait(); };
@@ -2468,11 +2482,11 @@ test('a file brings the same steps back; a bad one changes nothing', async () =>
   assert.deepEqual([next.storage.map.size, next.page.sent.length], [0, 0]);
   await give(text);
   assert.deepEqual([next.storage.map.size, next.page.sent.length], [2, 0], 'all are there, none is opened');
-  assert.match(next.$('webSavedNote').textContent, /^2件の手順を読み込みました。.*1件は別のサイトの手順です。/);
+  assert.match(next.$('webSavedNote').textContent, /^2件の手順セットを読み込みました。.*1件は別のサイトの手順セットです。/);
   await give(text);
-  assert.match(next.$('webSavedNote').textContent, /2件）は、すべて保存してある手順と同じです。何も変えていません。/);
+  assert.match(next.$('webSavedNote').textContent, /2件）は、すべて保存してある手順セットと同じです。何も変えていません。/);
   assert.equal(next.storage.map.size, 2, 'the same file twice adds nothing');
-  savedRows(next)[0].press('この手順に切り替える');
+  savedRows(next)[0].press('この手順セットに切り替える');
   assert.equal(next.page.sent[0].action, 'restore');
   assert.deepEqual(next.list().length, 3);
   assert(!next.page.sent.some(x => ['workflow', 'fill'].includes(x.action)), 'never run by itself');
@@ -2586,7 +2600,7 @@ test('what was changed after the noted targets were connected again does not com
     const ui = await unanswered(t), $ = ui.$;
     ui.press('次の行から続ける');
     ui.reply({ kind: 'checked', overwrite: 0 });
-    ui.press('やめる');
+    ui.press('戻って直す');
     if (change === 'step') {
       ui.press(ui.rows()[2].pick);
       ui.point('other', 'click', { shape: 'button', name: '次へ', clue: clueFor('click', 'other') });

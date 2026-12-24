@@ -17,7 +17,9 @@ export function guideFor(f) {
   if (!ready) return say(1, loading, 'この表は練習用ではありません。「CSVを読み込む」を押し、「tutorial-data.csv」を選び直します。', { mark: 'webLoad' });
 
   // While something is under way, whatever the part of the tutorial is.
-  const part = !f.results ? 3 : f.results.pending || f.halted ? 5 : 6;
+  // Which part a run belongs to is told by what is run, not by the results so far: the first row
+  // is entered before its stage ends, and "5／6" must not flash up for it (#94).
+  const part = !f.results || f.mode === 'one' ? 3 : f.mode === 'all' ? 5 : f.results.pending || f.halted ? 5 : 6;
   const trying = part === 3 ? '1行だけ試す' : '残りの行を実行する';
   if (f.stage === 'ready') return say(part, trying, '入れる欄と値を確かめます。操作を目で追うには、実行速度を「普通」か「遅い」にして「開始」を押します。', { mark: 'webStart' });
   if (f.stage === 'next') return say(part, trying, '1行終わりました。続けるときは「次の行へ」を押します。', { mark: 'webNext' });
@@ -33,11 +35,11 @@ export function guideFor(f) {
   const expected = step => step.kind === 'fill' ? practiceFields[step.header] : step.kind === 'click' ? send : undefined;
   const off = f.steps.findIndex(step => expected(step) && step.target !== null && step.target !== expected(step));
   if (off >= 0) return say(2, choosing, '手順' + (off + 1) + 'の対象が、' + (f.steps[off].kind === 'click' ? '「登録する」ボタン' : '「' + f.steps[off].header + '」の欄') +
-    'ではありません。その手順の「選び直す」を押します。', { mark: 'pick:' + off });
+    'ではありません。その手順を押して開き、「選び直す」を押します。', { mark: 'pick:' + off });
   const empty = f.steps.findIndex(step => expected(step) && step.target === null);
   if (empty >= 0) return say(2, choosing, '手順' + (empty + 1) + 'の対象がまだありません。その手順の「選ぶ」を押します。', { mark: 'pick:' + empty });
   if (Object.keys(practiceFields).some(name => !f.steps.some(step => step.kind === 'fill' && step.header === name)))
-    return say(2, choosing, '「連続で選ぶ」を押します。CSVの列の順に、入れる欄を練習ページでクリックしていきます。', { mark: 'sequence' });
+    return say(2, choosing, '「連続で選ぶ」を押します。表の列の順に、入れる欄を練習ページでクリックしていきます。', { mark: 'sequence' });
   if (!f.steps.some(step => step.kind === 'click')) return f.adding ?
     say(2, choosing, '「クリック」を押します。', { mark: 'click' }) :
     say(2, choosing, '3つの欄を選びました。次は登録のボタンです。「＋追加」を押します。', { mark: 'add' });
@@ -62,10 +64,11 @@ export function mountTutorial(doc, tab, panel) {
   const $ = id => doc.getElementById(id);
   let on = false, off = false, seen = false, channel = null, told, marked = null, shown = '';
   const bar = text => [...doc.querySelectorAll('[data-workflow-bar] button')].find(button => button.textContent === text);
-  const places = { sequence: () => bar('連続で選ぶ'), add: () => bar('＋追加'), one: () => bar('1行だけ試す'), all: () => bar('最後まで実行'),
+  const places = { sequence: () => [...doc.querySelectorAll('[data-workflow-tail] button')].find(button => button.textContent === '連続で選ぶ'), add: () => bar('＋追加'), one: () => bar('1行だけ試す'), all: () => bar('最後まで実行'),
     resume: () => bar('次の行から続ける'), click: () => doc.querySelector('[data-workflow-kind="click"]') };
   function placeOf(mark) {
-    const at = !mark ? null : mark.startsWith('pick:') ? doc.querySelectorAll('.workflow-step')[Number(mark.slice(5))]?.querySelector('[data-workflow-pick]') :
+    // A step that has its target is closed: until it is opened, its line is pointed at.
+    const at = !mark ? null : mark.startsWith('pick:') ? (step => step?.querySelector('[data-workflow-pick]') ?? step?.querySelector('.workflow-step-name'))(doc.querySelectorAll('.workflow-step')[Number(mark.slice(5))]) :
       places[mark] ? places[mark]() : $(mark);
     return at && !at.disabled && at.getClientRects().length ? at : null;
   }

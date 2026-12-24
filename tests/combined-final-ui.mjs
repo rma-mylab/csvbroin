@@ -8,7 +8,8 @@ async function ui(viewer, panelUrl, command, value) {
     if (side.length !== 1 || side[0].document.readyState !== 'complete') return null;
     const panel = side[0];
     const root = panel.document.querySelector('[data-workflow-root]'), bar = panel.document.querySelector('[data-workflow-bar]');
-    if (!root || root.hidden || !root.getClientRects().length) return null;
+    // On the confirmation screen the list is out of sight, but the bar and its 「戻って直す」 are not.
+    if (!root || root.hidden) return null;
     const rows = () => root.querySelectorAll('.workflow-step');
     function onlyButton(selector, exact, areas = [root, bar]) {
       const matches = areas.flatMap(area => [...area.querySelectorAll(selector)]).filter(
@@ -16,7 +17,12 @@ async function ui(viewer, panelUrl, command, value) {
       if (matches.length !== 1 || matches[0].disabled) throw Error('Not one enabled workflow control: ' + selector + ' ' + exact);
       return matches[0];
     }
-    const current = () => rows()[panel.csvbroinRow];
+    // A step shows its controls only while it is open.
+    const open = index => {
+      if (rows()[index] && !rows()[index].querySelector('.workflow-step-body')) rows()[index].querySelector('[data-workflow-selected]').click();
+      return rows()[index];
+    };
+    const current = () => open(panel.csvbroinRow);
     const waiting = () => [...root.querySelectorAll('button')].some(button => button.textContent === '対象選択を取り消す');
     switch (command) {
       case 'button': onlyButton('button', value).click(); break;
@@ -39,11 +45,12 @@ async function ui(viewer, panelUrl, command, value) {
         break;
       }
     }
-    const summary = row => {
-      const select = row.querySelector('select');
-      return row.querySelector('[data-workflow-selected]').textContent + (select ?
-        ' ← ' + (select.selectedOptions[0]?.textContent ?? '').replace(/（[^）]*）$/, '') : '');
-    };
+    const summary = row => (node => {
+      // Each step as the list said it before the redesign: kind｜target ← column.
+      const [, said, kind, target] = /^\d+：(.*?)（(入力|クリック|スクロール|待機)｜(.*)）$/.exec(node.getAttribute('aria-label')), inner = kind + '｜' + target;
+      const column = / → /.test(said) ? said.split(' → ')[0].replace(/^(\S+列) /, '$1：') : null;
+      return inner + (inner.startsWith('入力｜') || column ? ' ← ' + (column ?? '') : '');
+    })(row.querySelector('[data-workflow-selected]'));
     const run = [...bar.querySelectorAll('button')].find(button => ['実行', '1行だけ試す', 'この行をやり直す'].includes(button.textContent));
     return {
       active: run ? '操作設定' : '実行前確認',
@@ -310,7 +317,7 @@ export async function verifyCombinedReselection({ act, ...scope }) {
   await expectPageMarks(page, until, { '#case': '1', '#other': '2', '#removed': '3' }, 'marks after the third target');
   await click('1行だけ試す');
   await until(async () => (await get())?.active === '実行前確認' && (await act()).start, 'selected again but could not review');
-  await click('やめる');
+  await click('戻って直す');
   assert.equal((await act()).start, false);
   assert((await get()).canReview, 'going back to the settings lost a target');
   await expectPageMarks(page, until, { '#case': '1', '#other': '2', '#removed': '3' }, 'going back to the settings changed the marks');
@@ -439,7 +446,7 @@ export async function verifyCombinedLongForm({ until, act, choose, values, page,
   await until(async () => (await act()).start, 'a form longer than the screen did not pass the check');
   const { preview } = await act();
   assert.match(preview, /SAMPLE-001/);
-  assert.match(preview, /選択肢「地区」 ← （空欄：欄を空にします）/);
+  assert.match(preview, /C列 地区 → 地区：（空欄：欄を空にします）/);
   assert.match(preview, /すでに値が入っている欄が3件あります。上書きします。/);
   assert.doesNotMatch(preview, /OLD-/, 'a value of the page reached the panel');
   assert.deepEqual(await values(page), ['OLD-ITEM', 'OLD-NOTE', 'S'], 'the check must not write');
