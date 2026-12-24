@@ -260,6 +260,14 @@ test('a field of the former screen is not written over with what is meant for th
     steps: [['e', 'a', 'V1'], ['e', 't'], ['k', 'a', 'V2']], start: 'e' }, 'e.a=V1 e.t e.a=V2']]);
 });
 
+test('a button of the former screen is not pressed because it was beside the one of the next screen (#115)', async () => {
+  const find = '<label>番号 <input class=q id=q1></label><button type=button class=s id=s1>検索</button>', send = (cls, id) => '<button type=button class=' + cls + ' id=' + id + '>登録</button>';
+  const entry = id => '<h1>検索</h1>' + form(find) + send('b', id);
+  // The search is slow, and the former screen is drawn again with another id of its button.
+  for (const id of ['b1', 'b7']) await all([['the button gets ' + id, { screens: { e: entry('b1'), e2: entry(id), k: '<h1>結果</h1><h2>今の人</h2>' + form(find) + send('t', 't1') + send('b', 'b1') },
+    steps: [['e', 'q', 'A2'], ['e', 's'], ['k', 't']], on: { 'e.s': { to: 'e2', ms: 0 } } }, 'e.q=A2 e.s', ['former-last-click', 3]]]);
+});
+
 test('between two rows the way back is not pressed any earlier because the last screen is still there', async () => {
   // Both screens have a button "登録" without an id; the last screen also has the way back.
   const more = { screens: { e: entry, k: confirm + '<a class=back>戻る</a>' }, home: ['k', 'back'] };

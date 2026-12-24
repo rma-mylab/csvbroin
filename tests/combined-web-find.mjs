@@ -594,6 +594,10 @@ test('once the chosen one is gone, the other one that was called the same is not
     // Buttons and links.
     [form(press('x', 'b1') + press('y', 'c1')), form(press('y', 'c1')), 'missing', clicks],
     [form(press('x', 'b1') + press('y', '')), form(press('y', '')), 'missing', clicks],
+    ['<a class=x id=l1>選択</a><a class=y id=l2>選択</a>', '<a class=y id=l2>選択</a>', 'missing', clicks],
+    [form(box('x', 'i1', { kind: 'select' }) + box('y', 'y1', { kind: 'select' })), form(box('y', 'y1', { kind: 'select' })), 'missing'],
+    // Any of several others.
+    ...['p1', 'p2', 'p3', 'p4'].map((id, _, ids) => [form(x + ids.map(id => box('y', id)).join('')), form(box('y', id)), 'missing']),
   ]) assert.equal(await after115(before, after, more), end, before + ' > ' + after);
 });
 
@@ -646,6 +650,62 @@ test('what stops since then, and what is known to remain, where nothing tells th
   page.show(form(box('y', 'y1')));
   assert.equal(await page.step(1, 'V'), 'done');
   assert.equal(written(page), 'y');
+});
+
+test('a later step that may mean the last one of several does not keep the run from starting (#115)', () => {
+  const next = '<button type=button class=n id=n>次へ</button>';
+  for (const [make, value] of [[(cls, id) => form(box(cls, id)), 'V'], [choices, '乙']]) {
+    const page = chosen([make('x', 'i1') + make('y', 'y1'), 'x']);
+    page.show(next + make('z', 'z9'));
+    assert.equal(page.choose(2, own(page, 'n'), 'click').kind, 'mapped');
+    const { kind, later } = page.check([2, 1], ['', value]);
+    assert.deepEqual([kind, later], ['checked', [2]], value);
+  }
+});
+
+test('what looks after values and former screens still sees what is left over (#115)', async () => {
+  const held = (page, extra) => page.ask('held', 1, { fields: [{ target: page.targets.get(1), value: 'V1' }], must: null, limit: 3500, ...extra });
+  const go = '<button type=button class=s id=s1>検索</button>', both = form(box('x', 'i1') + box('y', 'y1'));
+  // Loaded again in the middle of a row, and what was typed is gone: the steps after it must not be done.
+  for (const [before, after, typed, kind] of [
+    [both, form(box('y', 'y1')), '', 'stuck'],
+    [both, form(box('y', 'y2')), '', 'stuck'],
+    [form(plain('x', 'a1') + plain('z', 'a2')), form(plain('x', 'a2') + plain('z', 'a3')), '', 'stuck'],
+    [form(plain('x', 'a1') + plain('z', 'a2')), form(plain('x', 'a2') + plain('z', 'a3')), 'V1', 'ready'],
+    // Nothing of that name: it was on the former page.
+    [both, form(box('z', 'z1', { words: '数量' })), '', 'ready'],
+  ]) {
+    const page = chosen([before, 'x']);
+    page.show(after + go);
+    const left = own(page, 'x') ?? own(page, 'y');
+    if (left) left.value = typed;
+    assert.equal((await held(page)).kind, kind, after + typed);
+    assert.equal(page.choose(2, own(page, 's'), 'click').kind, 'mapped');
+    if (kind === 'ready') assert.equal(await page.step(2), 'done');
+  }
+  // It was not there at first, and comes empty.
+  const late = chosen([both, 'x']);
+  late.show(go);
+  assert.equal(late.choose(2, own(late, 's'), 'click').kind, 'mapped');
+  assert.equal((await held(late)).kind, 'ready');
+  late.show(form(box('y', 'y1')) + go);
+  assert.notEqual(await late.step(2), 'done');
+  assert.equal(own(late, 's').clicks, 0);
+  // The field to search was built again and is closed: it holds what was typed, not what was found.
+  const search = chosen([both + go, 'x']);
+  assert.equal(search.choose(2, own(search, 's'), 'click').kind, 'mapped');
+  assert.deepEqual([await search.step(1, 'A2'), await search.step(2)], ['done', 'done']);
+  search.show(form('<label>品名 <input class=x id=i2 readonly value=A2></label>') + go);
+  assert.equal((await search.ask('watch', 1, { target: undefined, mode: 'value', value: 'A2', known: [], limit: 300 })).kind, 'stuck');
+  // The former screen was built again: what is meant for the next one is not written there.
+  const next = '<h1>確認</h1>' + form(box('c', 'w1')) + go, entry = inner => '<h1>入力</h1>' + form(inner) + go;
+  const page = chosen([next, 'c'], [entry(box('x', 'i1') + box('y', 'y1')), 'x']);
+  assert.equal(page.choose(3, own(page, 's'), 'click').kind, 'mapped');
+  assert.deepEqual([await page.step(2, 'V1'), await page.step(3)], ['done', 'done']);
+  page.show(entry(box('x', 'i2')));
+  own(page, 'x').value = 'V1';
+  assert.equal(await page.step(1, 'V3'), 'former-input');
+  assert.equal(own(page, 'x').value, 'V1');
 });
 
 // ---- Checkboxes of one name ----

@@ -237,6 +237,9 @@
     if (typeOf(el, role) !== type || (role === 'click' && wordsNumber(captionOf(el)) !== label)) return { why: 'changed' };
     return usable(el, role) ? { el, ...extra } : { el, ...extra, why: 'blocked' };
   }
+  // The same without what was beside the target (#115). That only stops what would be written or pressed. Whatever looks
+  // after values and former screens must see what is left over too: for it, nothing there would mean that all is well.
+  const leftOver = (clue, view = pageView()) => resolve(clue.beside ? { ...clue, beside: undefined } : clue, view);
   // ---- The screen of a former step (#108) ----
   const screenMost = 256; // As web-plans.mjs takes them in.
   // What only the first of two screens had. Of a long list only the lowest numbers were kept: whether it had a
@@ -277,7 +280,7 @@
     let taken = false, gone = false;
     for (const x of live.behind.values()) {
       if (x.target.mark === target.mark || x.target.type !== target.type) continue;
-      const now = resolve(x.target, view), same = x.el === el && x.id === el.id;
+      const now = leftOver(x.target, view), same = x.el === el && x.id === el.id;
       if (!same && now.el !== el) continue;
       const still = stillOn(x.target, target, view, x);
       if (still) return true;
@@ -296,19 +299,19 @@
   // The target of the step to do now. What is still that of a former step does not count as found.
   // last: the step that was clicked last, if its page had this target too. Its same: see sameScreen in the worker.
   function due(target, { after, last } = {}, view = pageView()) {
-    const found = resolve(target, view);
+    const found = leftOver(target, view), sure = () => target.beside ? resolve(target, view) : found;
     if (found.why || target.role === 'scroll') return found;
     if (target.role === 'click' ? formerButton(target, found, after, view) : formerField(target, found, view)) return { why: 'former-' + target.role };
     // The same thing twice (#121): all that was shown when this step was done for the row before is there again, and
     // nothing that only the screen of the click has. A next screen may be a part of the former one.
-    if (last?.same?.length && last.same.every(view.shows) && !(last.screen && target.screen && only(last.screen, target.screen).some(view.shows))) return found;
-    return last && onLast(target, found, last, view) ? { why: 'former-last-' + target.role } : found;
+    if (last?.same?.length && last.same.every(view.shows) && !(last.screen && target.screen && only(last.screen, target.screen).some(view.shows))) return sure();
+    return last && onLast(target, found, last, view) ? { why: 'former-last-' + target.role } : sure();
   }
   // Right before a click: all that the page shows, and which other targets are found on it already (#118).
   function seenNow(s, { mark }) {
     const view = pageView();
     return { screen: view.traits(), there: s.targets.filter(other => other.mark !== mark && other.role !== 'scroll' &&
-      resolve(other, view).why !== 'missing').map(other => other.mark) };
+      leftOver(other, view).why !== 'missing').map(other => other.mark) };
   }
   // And what the next steps must not take for theirs. was: that screen.
   function leaveBehind(s, target, { el, moved }, was) {
@@ -322,8 +325,8 @@
   }
   // A field that is found by its place, after this page wrote into it: what the page shows
   // beside it may be different now. It is still the same one as long as it is in the page.
-  function again(clue, el) {
-    const found = resolve(clue);
+  function again(clue, el, find = resolve) {
+    const found = find(clue);
     return found.why === 'missing' && clue.place && el?.isConnected && typeOf(el, 'input') === clue.type ? { el } : found;
   }
   // Whether a target is looked for by its place only, here or wherever it is.
@@ -718,7 +721,7 @@
     for (const [mark, entry] of s.written) {
       const found = again(entry.target, entry.el), { type } = entry.target;
       if (!found.el) {
-        if (entry.unseen && found.why === 'missing') continue;
+        if (entry.unseen && again(entry.target, entry.el, leftOver).why === 'missing') continue;
         return false;
       }
       entry.unseen = false;
@@ -892,7 +895,7 @@
     const closed = Array.from(document.querySelectorAll('input,textarea,select')).filter(el => !wordless.includes(el.type) &&
       (el.matches(':disabled') || el.hasAttribute('readonly')) && waitTextRules.shown(el));
     if (closed.length) {
-      const view = pageView(), own = new Set(live.targets.filter(({ role }) => role === 'input').map(target => resolve(target, view).el));
+      const view = pageView(), own = new Set(live.targets.filter(({ role }) => role === 'input').map(target => leftOver(target, view).el));
       for (const el of closed) if (!own.has(el)) lines.push(el.tagName === 'SELECT' ? el.options[el.selectedIndex]?.label ?? '' : el.value);
     }
     return lines.map(plainForm).filter(line => holdsValue(line, value)).map(numberOf);
@@ -980,7 +983,7 @@
     let off = null;
     return spent => {
       const view = pageView(), found = fields.map(field => {
-        const { target: { type }, value } = field, now = resolve(field.target, view), el = now.el;
+        const { target: { type }, value } = field, now = leftOver(field.target, view), el = now.el;
         const goal = el ? goalFor(now, type, value) : undefined, state = el ? stateOf(now, type) : undefined;
         return { ...field, el, goal, off: now.why === 'many' || (state !== goal && (goal === null || isPressed(type) || unformatted(state) !== unformatted(goal))) };
       });
