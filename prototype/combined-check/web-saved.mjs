@@ -4,7 +4,7 @@
 import { acceptPlansFile, cleanPlanName, freePlanName, plansFile, samePlan } from './web-plans.mjs';
 
 const fileNotes = Object.freeze({
-  format: 'このファイルは、csvbroinの手順のJSONとして読み込めません。何も変えていません。',
+  format: 'このファイルは、csvbroinの手順セットのJSONとして読み込めません。何も変えていません。',
   version: 'このファイルは、この版のcsvbroinでは使えない形式です。何も変えていません。',
 });
 // Steps that came from a file have no date before they are used.
@@ -17,7 +17,7 @@ export function mountSavedPlans(document, store, panel) {
   let removed = [], note = '', drawn = null;
   const say = text => { note = text; draw(); };
   const factsOf = item => item.plan.steps.length + '手順・' + dateText(item.used);
-  const use = 'この手順に切り替える';
+  const use = 'この手順セットに切り替える';
   function button(text, label, work, disabled) {
     const made = document.createElement('button');
     made.type = 'button';
@@ -38,7 +38,7 @@ export function mountSavedPlans(document, store, panel) {
     row.className = 'web-row';
     const drops = button('削除', '「' + item.plan.name + '」を削除', () => drop([item]), now.busy);
     drops.className = 'web-danger';
-    row.append(button(use, '手順「' + item.plan.name + '」に切り替える', () => open(item), now.busy), drops);
+    row.append(button(use, '手順セット「' + item.plan.name + '」に切り替える', () => open(item), now.busy), drops);
     made.append(name, facts, row);
     return made;
   }
@@ -55,8 +55,8 @@ export function mountSavedPlans(document, store, panel) {
     const key = JSON.stringify([now, own && factsOf(own), others.map(item => [item.id, item.plan.name, factsOf(item)]), rest, note, removed.length]);
     if (key === drawn) return;
     drawn = key;
-    $('webSavedTitle').textContent = now.id ? '手順「' + now.name + '」' + (now.failed ? '（保存できませんでした）' : '（自動で保存しています）') :
-      '保存した手順' + (others.length ? '（このサイトに' + others.length + '件）' : '');
+    $('webSavedTitle').textContent = now.id ? '手順セット「' + now.name + '」' + (now.failed ? '（保存できませんでした）' : '（自動で保存しています）') :
+      '保存した手順セット' + (others.length ? '（このサイトに' + others.length + '件）' : '');
     $('webSavedNow').hidden = !now.id;
     $('webSavedFacts').textContent = own ? factsOf(own) : '';
     if ($('webSavedName') !== document.activeElement) $('webSavedName').value = now.name;
@@ -65,10 +65,10 @@ export function mountSavedPlans(document, store, panel) {
     $('webSavedAgain').hidden = !own || now.live;
     $('webSavedDrop').disabled = now.busy || !own;
     $('webSavedOthers').hidden = !others.length;
-    $('webSavedOthers').textContent = now.id ? 'このサイトのほかの手順' : 'このサイトの手順';
+    $('webSavedOthers').textContent = now.id ? 'このサイトのほかの手順セット' : 'このサイトの手順セット';
     $('webSavedList').replaceChildren(...others.map(item => card(item, now)));
-    $('webSavedNote').textContent = note || (own || others.length ? '' : 'このサイトの手順は、まだありません。対象を選ぶと、自動で保存します。');
-    $('webSavedRest').textContent = rest ? 'ほかのサイトの手順：' + rest + '件（そのサイトのページで開くと出ます）' : '';
+    $('webSavedNote').textContent = note || (own || others.length ? '' : 'このサイトの手順セットは、まだありません。対象を選ぶと、自動で保存します。');
+    $('webSavedRest').textContent = rest ? 'ほかのサイトの手順セット：' + rest + '件（そのサイトのページで開くと出ます）' : '';
     $('webSavedUndo').hidden = !removed.length;
     $('webSavedNew').disabled = now.busy || !now.id;
     $('webSavedImport').disabled = now.busy;
@@ -80,8 +80,8 @@ export function mountSavedPlans(document, store, panel) {
   function drop(items) {
     removed = items;
     for (const { id } of items) store.remove(id);
-    note = items.length === 1 ? '「' + items[0].plan.name + '」を削除しました。' : items.length + '件の手順を、すべて削除しました。';
-    if (items.some(({ id }) => id === panel.state().id)) panel.clear('手順を削除しました。');
+    note = items.length === 1 ? '「' + items[0].plan.name + '」を削除しました。' : items.length + '件の手順セットを、すべて削除しました。';
+    if (items.some(({ id }) => id === panel.state().id)) panel.clear('手順セットを削除しました。');
     draw();
   }
   $('webSavedUndo').onclick = () => {
@@ -96,7 +96,7 @@ export function mountSavedPlans(document, store, panel) {
     store.clear(); // With anything that cannot be read any more.
     drop(items);
   };
-  $('webSavedNew').onclick = () => { note = ''; panel.clear('新しい手順を作れます。前の手順は保存してあります。'); draw(); };
+  $('webSavedNew').onclick = () => { note = ''; panel.clear('新しい手順セットを作れます。前の手順セットは保存してあります。'); draw(); };
   $('webSavedName').oninput = () => {
     const name = cleanPlanName($('webSavedName').value);
     if (name) panel.rename(name);
@@ -104,7 +104,7 @@ export function mountSavedPlans(document, store, panel) {
   // All of them in one file, those of other sites too.
   $('webSavedExport').onclick = () => {
     const plans = store.list().map(({ plan }) => plan);
-    if (!plans.length) return say('書き出す手順がありません。');
+    if (!plans.length) return say('書き出す手順セットがありません。');
     let url;
     try {
       const link = document.createElement('a');
@@ -113,7 +113,7 @@ export function mountSavedPlans(document, store, panel) {
       link.download = 'csvbroin-steps.json';
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 30000);
-      say('全手順（' + plans.length + '件）の書き出しを依頼しました。ほかのサイトの手順も入ります。サイトのアドレス、欄のIDやname、CSVの見出し名、自分で入れた文字がそのまま入るので、人に渡す前に確かめてください。CSVの値は入りません。');
+      say('全手順セット（' + plans.length + '件）の書き出しを依頼しました。ほかのサイトの手順セットも入ります。サイトのアドレス、欄のIDやname、表の見出し名、自分で入れた文字がそのまま入るので、人に渡す前に確かめてください。CSVの値は入りません。');
     } catch {
       if (url) URL.revokeObjectURL(url);
       say('書き出しを始められませんでした。Chromeのダウンロードの設定を確認してください。');
@@ -142,9 +142,9 @@ export function mountSavedPlans(document, store, panel) {
       added.push({ id, plan });
     }
     const same = found.plans.length - added.length, { origin } = panel.state(), away = added.filter(({ plan }) => plan.origin !== origin).length;
-    if (!added.length) return say('ファイルの手順（' + same + '件）は、すべて保存してある手順と同じです。何も変えていません。');
-    say(added.length + '件の手順を読み込みました。' + (same ? '保存してある手順と同じ' + same + '件は飛ばしました。' : '') +
-      (away < added.length ? '使うときは「' + use + '」を押してください。' : '') + (away ? away + '件は別のサイトの手順です。そのサイトのページで使えます。' : ''));
+    if (!added.length) return say('ファイルの手順セット（' + same + '件）は、すべて保存してある手順セットと同じです。何も変えていません。');
+    say(added.length + '件の手順セットを読み込みました。' + (same ? '保存してある手順セットと同じ' + same + '件は飛ばしました。' : '') +
+      (away < added.length ? '使うときは「' + use + '」を押してください。' : '') + (away ? away + '件は別のサイトの手順セットです。そのサイトのページで使えます。' : ''));
   };
   return Object.freeze({ draw });
 }

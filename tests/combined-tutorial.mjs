@@ -7,7 +7,7 @@ import { look } from './combined-web-rows.mjs';
 // The places on the practice page that are chosen by a click there. "received" is only looked at.
 const choices = ['practice-name', 'practice-count', 'practice-kind', 'practice-send'];
 // A panel height at which the last thing to press is behind the bar unless the guide scrolls well (#111).
-const low = 500;
+const low = Number(process.env.CSVBROIN_LOW) || 500; // 400 is the lowest panel at which the pointed button must still be seen (#94)
 
 export async function verifyCombinedTutorial({ context, viewer, origin, csv, until, shots }) {
   const errors = [], pages = [];

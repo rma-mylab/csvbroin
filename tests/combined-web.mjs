@@ -40,7 +40,18 @@ export async function verifyComboWeb({ part, context, ungrantedViewer, grantedOr
       if (!el(id) || el(id).disabled || !el(id).getClientRects().length) throw Error('unavailable Web control: ' + id);
       el(id).click();
     };
-    if (op === 'click') click(value);
+    // A step shows its controls only while it is open; open it first, then look it up again.
+    const openRow = index => {
+      const rows = () => el('webPane').querySelectorAll('.workflow-step');
+      if (rows()[index] && !rows()[index].querySelector('.workflow-step-body')) rows()[index].querySelector('[data-workflow-selected]').click();
+      return rows()[index];
+    };
+    // Before the start the way out is the bar's 「戻って直す」; 「中止」 belongs to a run and is pressed as it is.
+    if (op === 'leave') {
+      const leave = [...el('webPane').querySelectorAll('[data-workflow-bar] button')].find(node => node.textContent === '戻って直す');
+      if (!leave || leave.disabled) throw Error('unavailable Web control: 戻って直す');
+      leave.click();
+    } else if (op === 'click') click(value);
     else if (op === 'drop-halt-reply') {
       // Fault injection in the test panel only. Deliver halt to the real worker
       // and suppress its reply on the original port, not on the recovery port.
@@ -64,6 +75,8 @@ export async function verifyComboWeb({ part, context, ungrantedViewer, grantedOr
       };
     }
     else if (op === 'configure') {
+      // The settings besides the speed are behind 「ほかの設定」.
+      if (Object.keys(value).some(id => el(id).closest('#webMore')) && el('webMore').hidden) click('webMoreToggle');
       for (const [id,v] of Object.entries(value)) {
         if (!el(id).getClientRects().length || el(id).disabled) throw Error('unavailable Web setting: ' + id);
         if (typeof v==='boolean') el(id).checked=v;
@@ -88,12 +101,12 @@ export async function verifyComboWeb({ part, context, ungrantedViewer, grantedOr
         press(root.querySelector('[data-workflow-kind="'+value.kind+'"]'));
         if (value.column) {
           // Columns are assigned from the left, in the order these tests add them.
-          const select=rows()[value.index].querySelector('select');
+          const select=openRow(value.index).querySelector('select');
           if (!select.selectedOptions[0]?.textContent.startsWith(value.column+'列')) throw Error('unexpected column');
         }
       }
     } else if (op==='pick') {
-      const row=el('webPane').querySelectorAll('.workflow-step')[panel.csvbroinRow];
+      const row=openRow(panel.csvbroinRow);
       const button=row?.querySelector('[data-workflow-pick]');
       // A row that was just added is already waiting for its click.
       const waiting=row && [...row.querySelectorAll('button')].some(x=>x.textContent==='対象選択を取り消す');
@@ -102,19 +115,17 @@ export async function verifyComboWeb({ part, context, ungrantedViewer, grantedOr
         button.click();
       }
     } else if (op==='insert') {
-      const root=el('webPane'), row=root.querySelectorAll('.workflow-step')[value.after-1];
-      row.querySelector('[data-workflow-selected]').click();
-      [...root.querySelectorAll('.workflow-step')[value.after-1].querySelectorAll('button')]
-        .find(button=>button.textContent==='この後に追加').click();
+      const root=el('webPane');
+      [...openRow(value.after-1).querySelectorAll('button')]
+        .find(button=>button.textContent==='後に追加').click();
       root.querySelector('[data-workflow-kind="'+value.kind+'"]').click();
     } else if (op==='down') {
       // Moves the step at this place one place down.
-      const button=()=>[...el('webPane').querySelectorAll('.workflow-step')[value].querySelectorAll('button')].find(x=>x.textContent==='↓ 下へ');
-      if (!button()) el('webPane').querySelectorAll('.workflow-step')[value].querySelector('[data-workflow-selected]').click();
+      const button=()=>[...openRow(value).querySelectorAll('button')].find(x=>x.textContent==='↓下');
       if (button().disabled) throw Error('the step cannot be moved');
       button().click();
     } else if (op==='workflow') {
-      const row=el('webPane').querySelectorAll('.workflow-step')[panel.csvbroinRow];
+      const row=openRow(panel.csvbroinRow);
       const button=value==='この手順を削除' ? row?.querySelector('[data-workflow-delete]') :
         [...el('webPane').querySelectorAll('.workflow-ui button')].find(node=>node.textContent===value);
       if (!button || button.disabled) throw Error('workflow control unavailable: ' + value);
@@ -123,7 +134,7 @@ export async function verifyComboWeb({ part, context, ungrantedViewer, grantedOr
       const root=el('webPane');
       [...root.querySelectorAll('[data-workflow-bar] button')].find(button=>button.textContent==='＋追加').click();
       root.querySelector('[data-workflow-kind="wait"]').click();
-      const field=name=>[...[...root.querySelectorAll('.workflow-step')].at(-1).querySelectorAll('select, input')]
+      const field=name=>[...openRow(root.querySelectorAll('.workflow-step').length-1).querySelectorAll('select, input')]
         .find(x=>x.getAttribute('aria-label').endsWith('：'+name));
       field('待機の種類').value=value.mode;
       field('待機の種類').dispatchEvent(new panel.Event('change'));
@@ -138,7 +149,7 @@ export async function verifyComboWeb({ part, context, ungrantedViewer, grantedOr
         field(name).dispatchEvent(new panel.Event('input',{bubbles:true}));
       }
     } else if (op==='column') {
-      const select=el('webPane').querySelectorAll('.workflow-step')[value.index]?.querySelector('select');
+      const select=openRow(value.index)?.querySelector('select');
       const option=[...(select?.options ?? [])].find(x=>x.textContent.startsWith(value.column+'列'));
       if (!option || select.disabled) throw Error('workflow column unavailable');
       select.value=option.value;
@@ -166,15 +177,22 @@ export async function verifyComboWeb({ part, context, ungrantedViewer, grantedOr
       pickStatus: el('webPane').querySelector('[data-workflow-pick-status]')?.textContent ?? '',
       problem: el('webPane').querySelector('.workflow-problem')?.textContent ?? '',
       workflowReason: el('webPane').querySelector('[data-workflow-next-status]')?.textContent ?? '',
-      count: [...el('webPane').querySelectorAll('button[data-workflow-selected]')].filter(node => /印[0-9]/.test(node.textContent)).length,
-      list: [...el('webPane').querySelectorAll('[data-workflow-selected]')].map(node => node.textContent),
+      count: [...el('webPane').querySelectorAll('button[data-workflow-selected]')].filter(node => /印[0-9]/.test(node.getAttribute('aria-label'))).length,
+      list: [...el('webPane').querySelectorAll('[data-workflow-selected]')].map(node => {
+        // Each step as the list said it before the redesign: kind｜target.
+        const [, , kind, target] = /^\d+：(.*?)（(入力|クリック|スクロール|待機)｜(.*)）$/.exec(node.getAttribute('aria-label'));
+        return kind + '｜' + target;
+      }),
+      // The words of each step as the user reads them in the list.
+      shown: [...el('webPane').querySelectorAll('[data-workflow-selected]')].map(node => node.textContent),
       // Settings that are really on screen.
       settings: el('webPane').querySelector('[data-workflow-column]') ? ['column'] : [],
       // The question how to come back to the first page, with the buttons that are shown.
       back: [...el('webReturn').querySelectorAll('button')].filter(node => node.getClientRects().length).map(node => node.textContent),
       result: (el('webRowResult').hidden ? '' : el('webRowResult').innerText + '\n') + el('webTotal').textContent,
       preview: el('webPreview').hidden ? '' : el('webPreview').innerText.replace(/\n+/g, '\n'),
-      boxes: ['webPause', 'webBlank', 'webOnward', 'webAgain'].filter(id => el(id).getClientRects().length),
+      // The settings that are offered, whether 「ほかの設定」 is open or not.
+      boxes: ['webPause', 'webBlank', 'webOnward', 'webAgain'].filter(id => !el(id + 'Row').hidden),
       focus: panel.document.activeElement?.id ?? '',
       // Which parts are on screen, above the bar.
       seen: ['webRowResult', 'webReturn'].filter(id => { const r = el(id).getBoundingClientRect();
@@ -182,8 +200,9 @@ export async function verifyComboWeb({ part, context, ungrantedViewer, grantedOr
       size: panel.innerWidth + 'x' + panel.innerHeight, returnText: el('webReturn').hidden ? '' : el('webReturnText').textContent,
       wait: el('webWait').hidden ? '' : el('webWaitText').textContent + el('webWaitLeft').textContent,
       start: !el('webStart').disabled, next: !el('webNext').disabled,
-      pick: [...el('webPane').querySelectorAll('[data-workflow-pick]')].some(
-        button => !button.disabled && button.getClientRects().length) };
+      // Steps can be chosen: a visible pick button, or the way to add a step while nothing is under way.
+      pick: [...el('webPane').querySelectorAll('[data-workflow-pick], [data-workflow-bar] button')].some(
+        button => !button.disabled && button.getClientRects().length && (button.hasAttribute('data-workflow-pick') || button.textContent === '＋追加')) };
   }, { url, op, value });
   const act = (op, value) => panelAct(view, panelUrl, op, value);
   const overlay = page => page.evaluate(() => [...document.documentElement.children].some(
@@ -355,8 +374,8 @@ async function verifyStart(kit) {
 
   b=await newScope(b,comboSites[1]+'/practice');
   await mapThree(b);
-  await act('click', 'webCancel');
-  await waitStatus('中止しました');
+  await act('leave');
+  await waitStatus('操作設定に戻りました');
   const threeMarks={'#item':'1','#note':'2','#region':'3'};
   for (const move of [() => b.goto(comboSites[1] + '/another-document'), () => b.reload()]) {
     await move();
@@ -425,8 +444,8 @@ async function verifyStart(kit) {
   await until(async () => (await act()).start, 'the row could not be prepared again');
   assert.match((await act()).preview, /この行は要確認です。もう一度実行すると、二重に/);
   assert.deepEqual(await values(b), ['', '', ''], 'nothing runs before the start');
-  await act('click', 'webCancel');
-  await waitStatus('中止しました');
+  await act('leave');
+  await waitStatus('操作設定に戻りました');
   assert.equal((await act()).pick, true);
   assert.equal((await act()).count, 3, 'the targets must stay');
   console.log('COMBO_WEB_UNKNOWN_PASS: navigation during the first field stops later fields and rows, no retry; the user goes on after a look');
@@ -457,8 +476,8 @@ async function verifyStart(kit) {
   await waitStatus('次の行へ進みました');
   await act('workflow','1行だけ試す');
   await until(async()=>(await act()).start,'the next row did not pass the check');
-  await act('click','webCancel');
-  await waitStatus('中止しました');
+  await act('leave');
+  await waitStatus('操作設定に戻りました');
   assert.equal((await act()).count,2,'the targets must stay after a stop');
   assert.equal(sendFixture.counts().attempts,1);
   await runRow();

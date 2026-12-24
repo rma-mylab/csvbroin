@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 const demoOnly = '#opsTab, #planTab, #runTab, #opsPane, #planPane, #runPane, #diagnostics, #runDiagnostics';
 // The ordinary Web panel is one screen: no tabs; these are the buttons it starts with.
-const mainButtons = ['CSVを読み込む', '表を開く', '＋追加', '連続で選ぶ', '1行だけ試す', '最後まで実行'];
+const mainButtons = ['CSVを読み込む', '表を開く', '連続で選ぶ', '＋追加', '1行だけ試す', '最後まで実行'];
 const narrow = { width: 280, height: 700 };
 const widths = [280, 360, 400];
 
@@ -119,7 +119,7 @@ export async function verifyCombinedEntry({ context, origin }) {
     assert.deepEqual(logged, { own: [], control: true, bar: true });
     await page.setViewportSize(narrow);
     // What is shown before the start and between rows, with everything it can hold.
-    const parts = ['webSaveRow', 'webMarkRow', 'webSheet', 'webPauseRow', 'webBlankRow', 'webOnwardRow', 'webAgainRow', 'webOptions', 'webRowResult', 'webReturn', 'webReturnPress', 'webReturnOpen', 'webReturnChange', 'webReturnCancel'];
+    const parts = ['webSaveRow', 'webMarkRow', 'webSheet', 'webOptions', 'webSpeedRow', 'webMore', 'webMoreToggle', 'webPauseRow', 'webBlankRow', 'webOnwardRow', 'webAgainRow', 'webOptions', 'webRowResult', 'webReturn', 'webReturnPress', 'webReturnOpen', 'webReturnChange', 'webReturnCancel'];
     await page.evaluate(ids => {
       for (const id of ids) document.getElementById(id).hidden = false;
       document.getElementById('webAgainText').textContent = '成功・実行済み・要確認の行（2000件）も実行する';

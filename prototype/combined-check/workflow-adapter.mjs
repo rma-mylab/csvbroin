@@ -12,13 +12,13 @@ export function workflowColumns(table, record) {
     }
     const title = headers?.[i];
     const value = record?.values?.[i];
-    return { id, label: letter + '列' + (typeof title === 'string' && title.trim() ? '：' + title : ''),
+    return { id, label: letter + '列' + (typeof title === 'string' && title.trim() ? ' ' + title : ''),
       ...(typeof value === 'string' ? { value } : {}) };
   });
 }
 
 // The panel supplies the functions and local state. There is no execution or permission API here.
-export function connectWorkflowUI(root, bridge, { readContext, onReturnToCell, bar } = {}) {
+export function connectWorkflowUI(root, bridge, { readContext, onReturnToCell, bar, tail } = {}) {
   let current = {}, initialized = false;
   const view = mountWorkflowUI(root, {
     onPick(kind, id, columnId) {
@@ -33,7 +33,7 @@ export function connectWorkflowUI(root, bridge, { readContext, onReturnToCell, b
       if (!bridge.returnToCell?.(rowNumber,columnId)) return;
       onReturnToCell?.(rowNumber,columnId); refresh();
     },
-  }, bar);
+  }, bar, tail);
 
   function refresh() {
     const context = readContext?.() ?? {};

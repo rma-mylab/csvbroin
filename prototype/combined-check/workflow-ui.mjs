@@ -4,7 +4,7 @@
 import { waitProblem, waitsTooSoon } from './web-workflow.mjs';
 
 const kinds = Object.freeze({ fill: '入力', click: 'クリック', scroll: 'スクロール', wait: '待機' });
-const waitModes = Object.freeze({ appear: 'この文字が出るまで', vanish: 'この文字が消えるまで', value: 'CSVの値が出るまで', seconds: '○秒待つ' });
+const waitModes = Object.freeze({ appear: 'この文字が出るまで', vanish: 'この文字が消えるまで', value: '表の値が出るまで', seconds: '○秒待つ' });
 // A text has a longest wait, the other kind a length. Each keeps its own number.
 const waitOf = ({ mode, text, limit, seconds, columnId }) => mode === 'seconds' ? { mode, seconds } :
   mode === 'value' ? { mode, columnId, seconds: limit } : { mode, text, seconds: limit };
@@ -13,23 +13,28 @@ const maxSteps = 20;
 export const requiresColumn = kind => kind === 'fill';
 // Input steps write a column, and a wait may look for one (#121).
 const usesColumn = step => requiresColumn(step.kind) || (step.kind === 'wait' && step.mode === 'value');
+// What a step does, on one line, without the value of any row: "A列 氏名 → 氏名".
+const targetName = step => step.targetName || (step.targetLabel ? step.targetLabel.replace(/^印\d+：/, '') : '');
 export function stepSummary(step, columns = []) {
-  const label = Object.hasOwn(kinds, step.kind) ? kinds[step.kind] : '未設定';
-  if (step.kind === 'wait' && step.mode === 'value') {
-    const name = columns.find(item => item.id === step.columnId)?.label;
-    return label + '｜' + (name ? '「' + name + '」の値が出るまで' : 'CSVの値が出るまで（列を選択）');
+  const column = columns.find(item => item.id === step.columnId)?.label;
+  if (step.kind === 'wait') {
+    if (step.mode === 'seconds') return step.seconds + '秒待つ';
+    if (step.mode === 'value') return column ? column + ' の値が出るまで待つ' : '表の値が出るまで待つ（列を選択）';
+    return '「' + step.text + '」が' + (step.mode === 'appear' ? '出る' : '消える') + 'まで待つ';
   }
-  if (step.kind === 'wait') return label + '｜' + (step.mode === 'seconds' ? step.seconds + '秒待つ' :
-    '「' + step.text + '」が' + (step.mode === 'appear' ? '出る' : '消える') + 'まで');
-  const target = step.targetLabel ? step.targetLabel + (step.placed ? '（位置で探します）' : '') + (step.absent ? '（このページにはありません）' : '') : (step.lost ? '選び直しが必要' : '対象は未選択');
-  const column = columns.find(item => item.id === step.columnId)?.label || '列を選択';
-  return label + '｜' + target + (requiresColumn(step.kind) ? ' ← ' + column : '');
+  if (!Object.hasOwn(kinds, step.kind)) return '未設定';
+  const name = targetName(step), label = step.targetName ? '「' + step.targetName + '」' : name;
+  const target = name ? name : step.lost ? '選び直しが必要' : '対象は未選択';
+  const place = step.absent ? '（このページにはありません）' : step.placed ? '（位置で探します）' : '';
+  if (step.kind === 'click') return name ? label + 'を押す' + place : kinds.click + '：' + target;
+  if (step.kind === 'scroll') return name ? label + 'へ移動' + place : kinds.scroll + '：' + target;
+  return (column ?? '列を選択') + ' → ' + target + place;
 }
-// A CSV column as offered in a row: its name and the value of the row in view.
+// A table column as offered in a row: its name and the value of the row in view.
 const optionText = column => column.value === undefined ? column.label :
   column.label + '（' + (Array.from(column.value.replace(/\s+/g, ' ')).slice(0, 20).join('') || '空欄') + '）';
 
-export function mountWorkflowUI(root, actions = {}, bar = null) {
+export function mountWorkflowUI(root, actions = {}, bar = null, tail = null) {
   const doc = root.ownerDocument;
   let model = {};
   let steps = [];
@@ -39,6 +44,7 @@ export function mountWorkflowUI(root, actions = {}, bar = null) {
   let sequence = null; // Choosing fields one after another, columns from the left.
   let notice = '';
   const barHost = bar ?? doc.createElement('div');
+  const tailHost = tail ?? doc.createElement('div');
 
   function el(tag, text, cls) {
     const node = doc.createElement(tag);
@@ -67,6 +73,8 @@ export function mountWorkflowUI(root, actions = {}, bar = null) {
       if (found) step.lost = false;
       else if (step.targetLabel) step.lost = true;
       step.targetLabel = found?.label ?? '';
+      step.targetName = found?.name ?? '';
+      step.targetMark = found?.mark;
       step.absent = Boolean(found?.absent);
       step.placed = Boolean(found?.placed);
     }
@@ -77,15 +85,15 @@ export function mountWorkflowUI(root, actions = {}, bar = null) {
     if (picking()) return '対象の選択を終えると、実行できます。';
     if (!steps.length) return '手順がありません。「連続で選ぶ」か「追加」で作ります。';
     const column = numbers(step => usesColumn(step) && !columns().some(item => item.id === step.columnId));
-    if (column && !columns().length) return 'CSVを読み込むと、実行できます。';
-    if (column) return 'CSVの列が未選択の手順：' + column + '。';
+    if (column && !columns().length) return '表を読み込むと、実行できます。';
+    if (column) return '表の列が未選択の手順：' + column + '。';
     const lost = numbers(step => !step.targetLabel && step.lost);
     if (lost) return '選び直しが必要な手順：' + lost + '。その行の「選ぶ」を押してください。';
     const unset = numbers(step => step.kind !== 'wait' && !step.targetLabel);
     if (unset) return '対象が未選択の手順：' + unset + '。その行の「選ぶ」を押してください。';
     const wait = problem => numbers(step => step.kind === 'wait' && problemOf(step) === problem);
     const soon = steps.flatMap((step, index) => waitsTooSoon(steps, index) ? [index + 1] : []).join('、');
-    if (soon) return '「CSVの値が出るまで」の前に、検索などの入力かクリックの手順が必要です。手順：' + soon + '。';
+    if (soon) return '「表の値が出るまで」の前に、検索などの入力かクリックの手順が必要です。手順：' + soon + '。';
     if (wait('text')) return '待つ文字が未入力の手順：' + wait('text') + '。';
     return wait('seconds') ? '待つ秒数を1〜300にする手順：' + wait('seconds') + '。' : model.settingProblem ?? '';
   }
@@ -112,7 +120,7 @@ export function mountWorkflowUI(root, actions = {}, bar = null) {
     adding = null;
     notice = '';
     const step = createStep(kind, requiresColumn(kind) ? unusedColumn()?.id : undefined, index);
-    if (kind === 'wait') return update('[data-workflow-wait="' + step.id + '"]');
+    if (kind === 'wait') { open = step.id; return update('[data-workflow-wait="' + step.id + '"]'); }
     update();
     if (!requiresColumn(kind) || step.columnId !== undefined) pick(step);
   }
@@ -158,7 +166,7 @@ export function mountWorkflowUI(root, actions = {}, bar = null) {
     const column = unusedColumn(sequence.skipped);
     if (!column || steps.length >= maxSteps) {
       sequence = null;
-      notice = column ? '手順は20件までです。' : 'CSVの列は、すべて割り当てました。';
+      notice = column ? '手順は20件までです。' : '表の列は、すべて割り当てました。';
       return update();
     }
     sequence.current = null;
@@ -316,63 +324,95 @@ export function mountWorkflowUI(root, actions = {}, bar = null) {
     }
     return box;
   }
+  // A step that cannot be run yet is shown open: what it lacks is right there.
+  function needsAction(step) {
+    if (step.kind !== 'wait' && !step.targetLabel) return true;
+    if (usesColumn(step) && !columns().some(item => item.id === step.columnId)) return true;
+    return step.kind === 'wait' && Boolean(problemOf(step));
+  }
   function row(step, index) {
     const item = el('li', undefined, 'workflow-step');
+    item.dataset.kind = step.kind;
     const locked = !idle() || picking() || Boolean(sequence);
+    const attention = needsAction(step) && !sequence;
+    const isOpen = open === step.id || (attention && idle() && (columns().length || step.kind !== 'fill')) ||
+      (model.pickingStepId === step.id && !sequence);
+    item.dataset.attention = String(attention);
     const head = el('div', undefined, 'workflow-step-head');
-    const summary = stepSummary(step, columns()).split(' ← ')[0];
+    const summary = stepSummary(step, columns());
     const name = button(summary, () => { open = open === step.id ? null : step.id; update(); }, false, 'workflow-step-name');
     name.dataset.workflowSelected = String(open === step.id);
-    name.setAttribute('aria-expanded', String(open === step.id));
-    name.setAttribute('aria-label', (index + 1) + '：' + summary);
-    head.append(el('span', String(index + 1), 'workflow-number'), name);
+    name.setAttribute('aria-expanded', String(isOpen));
+    // The name holds what is seen, and the kind and the target of the page besides.
+    const fullTarget = step.kind === 'wait' ? summary : step.targetLabel ? step.targetLabel + (step.placed ? '（位置で探します）' : '') +
+      (step.absent ? '（このページにはありません）' : '') : step.lost ? '選び直しが必要' : '対象は未選択';
+    name.setAttribute('aria-label', (index + 1) + '：' + summary + '（' + kinds[step.kind] + '｜' + fullTarget + '）');
+    const badge = el('span', String(index + 1), 'workflow-number');
+    badge.setAttribute('aria-hidden', 'true');
+    head.append(badge, name);
+    item.append(head);
+    if (attention) {
+      const warn = el('p', '！ ' + (step.kind !== 'wait' && !step.targetLabel ? (step.lost ? '対象を選び直してください' : '対象を選んでください') :
+        usesColumn(step) && !columns().some(entry => entry.id === step.columnId) ? '表の列を選んでください' : '待つ内容を入れてください'), 'workflow-step-warn');
+      item.append(warn);
+    }
+    // That a target was chosen shows in the row itself; the words are only for the screen reader.
+    const feedback = !sequence && model.pickFeedback?.id === step.id ? model.pickFeedback : null;
+    if (feedback?.text) {
+      const status = el('p', feedback.text, 'workflow-pick-status' + (feedback.code === 'selected' ? ' workflow-sr' : ''));
+      status.setAttribute('role', 'status');
+      status.dataset.workflowPickStatus = '';
+      item.append(status);
+    }
+    if (!isOpen) return item;
+    const body = el('div', undefined, 'workflow-step-body');
+    if (requiresColumn(step.kind)) {
+      const select = columnSelect(step, index, locked, '表の列');
+      select.dataset.workflowColumn = '';
+      body.append(select);
+    }
+    if (step.kind === 'wait') body.append(waitFields(step, index, locked));
+    if (model.pickingStepId === step.id && !sequence)
+      body.append(el('p', 'やめるときは「対象選択を取り消す」か Esc。', 'workflow-note'));
+    if (step.kind === 'scroll')
+      body.append(el('p', '移動先：選んだ要素が画面の中央に来るまで移動します。' +
+        (step.targetLabel ? '' : '移動先にしたい要素を選んでください。'), 'workflow-note'));
+    if (step.kind !== 'wait' && step.targetLabel)
+      body.append(el('p', 'ページの印：' + (step.targetMark ?? '') + '。ページ上の同じ番号の印が、選んだ要素です。' +
+        (picking() ? '' : 'ページは、そのまま操作できます。'), 'workflow-note'));
+    // One row of four, also at 280px; the deletion apart, on the right.
+    const tools = el('div', undefined, 'workflow-tools');
     if (model.pickingStepId === step.id && !sequence) {
-      head.append(button('対象選択を取り消す', () => actions.onCancel?.()));
+      tools.append(button('対象選択を取り消す', () => actions.onCancel?.()));
     } else if (step.kind !== 'wait') {
       const choose = button(step.targetLabel ? '選び直す' : '選ぶ', () => { notice = ''; pick(step); },
         locked || requiresColumn(step.kind) && !columns().some(column => column.id === step.columnId));
       choose.dataset.workflowPick = '';
       choose.setAttribute('aria-label', (index + 1) + '：画面の対象を' + choose.textContent);
-      head.append(choose);
+      tools.append(choose);
     }
-    const drop = button('削除', () => remove(step.id), locked);
+    tools.append(button('↑上', () => move(index, -1), locked || index === 0),
+      button('↓下', () => move(index, 1), locked || index === steps.length - 1),
+      button('後に追加', () => { adding = index + 1; notice = ''; update('[data-workflow-kind]'); },
+        locked || steps.length >= maxSteps));
+    tools.children[tools.children.length - 3].setAttribute('aria-label', (index + 1) + '：1つ上へ');
+    tools.children[tools.children.length - 2].setAttribute('aria-label', (index + 1) + '：1つ下へ');
+    tools.children[tools.children.length - 1].setAttribute('aria-label', (index + 1) + '：この後に追加');
+    body.append(tools);
+    const drop = button('削除', () => remove(step.id), locked, 'workflow-delete');
     drop.dataset.workflowDelete = '';
     drop.setAttribute('aria-label', (index + 1) + '：この手順を削除');
-    head.append(drop);
-    item.append(head);
-    if (requiresColumn(step.kind)) {
-      const select = columnSelect(step, index, locked, 'CSVの列');
-      select.dataset.workflowColumn = '';
-      item.append(select);
-    }
-    if (step.kind === 'wait') item.append(waitFields(step, index, locked));
-    const feedback = !sequence && model.pickFeedback?.id === step.id ? model.pickFeedback.text : '';
-    if (feedback) {
-      const status = el('p', feedback, 'workflow-pick-status');
-      status.setAttribute('role', 'status');
-      status.dataset.workflowPickStatus = '';
-      item.append(status);
-    }
-    if (model.pickingStepId === step.id && !sequence)
-      item.append(el('p', 'やめるときは「対象選択を取り消す」か Esc。', 'workflow-note'));
-    if (step.kind === 'scroll')
-      item.append(el('p', '移動先：選んだ要素が画面の中央に来るまで移動します。' +
-        (step.targetLabel ? '' : '移動先にしたい要素を選んでください。'), 'workflow-note'));
-    if (open === step.id) {
-      const tools = el('div', undefined, 'workflow-buttons');
-      tools.append(button('↑ 上へ', () => move(index, -1), locked || index === 0),
-        button('↓ 下へ', () => move(index, 1), locked || index === steps.length - 1),
-        button('この後に追加', () => { adding = index + 1; notice = ''; update('[data-workflow-kind]'); },
-          locked || steps.length >= maxSteps));
-      item.append(tools);
-    }
+    const last = el('div', undefined, 'workflow-tools-last');
+    last.append(drop);
+    body.append(last);
+    item.append(body);
     return item;
   }
   function paintBar() {
     barHost.replaceChildren();
     barHost.className = 'workflow-ui workflow-actions';
     if (model.stage === 'ready') {
-      if (actions.onEdit) barHost.append(button('やめる', () => actions.onEdit()));
+      if (actions.onEdit) barHost.append(button('戻って直す', () => actions.onEdit()));
       return;
     }
     if (!idle()) return; // Selecting, checking or running: only stop.
@@ -383,8 +423,7 @@ export function mountWorkflowUI(root, actions = {}, bar = null) {
     why.dataset.workflowNextStatus = '';
     const make = el('div', undefined, 'workflow-buttons');
     make.append(button('＋追加', () => { adding = adding === steps.length ? null : steps.length; notice = ''; update('[data-workflow-kind]'); },
-      locked || steps.length >= maxSteps),
-    button('連続で選ぶ', startSequence, locked || !columns().length, steps.length ? undefined : 'primary'));
+      locked || steps.length >= maxSteps));
     const run = el('div', undefined, 'workflow-buttons');
     const runButton = (text, work, primary) => button(text, () => { notice = ''; work(published()); }, reason || sequence,
       primary && !reason ? 'primary' : undefined);
@@ -439,18 +478,23 @@ export function mountWorkflowUI(root, actions = {}, bar = null) {
     list.setAttribute('aria-label', '操作手順');
     for (const [index, step] of steps.entries()) list.append(row(step, index));
     body.append(list);
-    // Columns no step uses, by name. Only information: it never stops a run.
-    const unused = columns().filter(column => !steps.some(step => usesColumn(step) && step.columnId === column.id));
-    if (steps.length && unused.length) {
-      const rest = el('p', 'まだ割り当てていない列：' + unused.map(column => column.label).join('、'), 'workflow-note');
-      rest.dataset.workflowUnassigned = '';
-      body.append(rest);
-    }
-    if (idle() && steps.some(step => step.targetLabel))
-      body.append(el('p', 'ページ上の同じ番号の印が、選んだ要素です。' + (picking() ? '' : 'ページは、そのまま操作できます。'), 'workflow-note'));
     root.replaceChildren(body);
+    // Under the list: the columns no step uses, by name, and the way to give them targets one
+    // after another. Only information: it never stops a run.
+    const unused = columns().filter(column => !steps.some(step => usesColumn(step) && step.columnId === column.id));
+    const rest = el('div', undefined, 'workflow-rest');
+    if (steps.length && unused.length) {
+      const text = el('p', 'まだ割り当てていない列：' + unused.map(column => column.label).join('、'), 'workflow-note');
+      text.dataset.workflowUnassigned = '';
+      rest.append(text);
+    }
+    const locked = !idle() || picking() || Boolean(sequence);
+    rest.append(button('連続で選ぶ', startSequence, locked || !columns().length, steps.length ? undefined : 'primary'));
+    tailHost.className = 'workflow-ui workflow-tail';
+    tailHost.replaceChildren(rest);
     paintBar();
     if (!bar) root.append(barHost);
+    if (!tail) root.append(tailHost);
   }
   // Not at once: the click that ended the typing must still find its button.
   root.addEventListener?.('focusout', () => setTimeout(() => { if (stale && !typing()) paint(); }, 400));

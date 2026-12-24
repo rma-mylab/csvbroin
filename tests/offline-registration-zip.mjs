@@ -106,7 +106,7 @@ async function main() {
     console.log('COMBO_ZIP_PASS: unpacked kit, shared CSV, both modes, no outside requests or non-fixture submission');
     // Keep the very file that was unpacked and passed above, never a rebuilt one.
     if (process.env.CSVBROIN_KEEP_ZIP) {
-      const kept = join(process.env.CSVBROIN_KEEP_ZIP, 'csvbroin-combined-check-' + manifest.version + '.zip');
+      const kept = join(process.env.CSVBROIN_KEEP_ZIP, 'csvbroin-' + manifest.version + '.zip');
       await mkdir(process.env.CSVBROIN_KEEP_ZIP, { recursive: true });
       await copyFile(zip, kept, constants.COPYFILE_EXCL);
       const hash = sha256(await readFile(kept));

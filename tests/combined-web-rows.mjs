@@ -92,8 +92,8 @@ export async function verifyCombinedReopen(scope) {
   const again = await tools(scope).prepare('1行だけ試す');
   assert.match(again, /この行は実行済み（未確認）です。[^]*開始すると、先に最初のページへ戻ります/);
   assert.equal(path(page), '/entry-done', 'not before the start');
-  await act('click', 'webCancel');
-  await says('中止しました');
+  await act('leave');
+  await says('操作設定に戻りました');
   assert.equal(names().length, 3);
   console.log('COMBO_WEB_REOPEN_PASS: the first page is opened again between the rows; each sent once');
 }
@@ -224,7 +224,7 @@ export async function verifyCombinedUnansweredStop(scope) {
   await page.locator('#next').click();
   await choose(page, { index: 2, kind: 'click' }, '.send', 3);
   await page.evaluate(() => entry());
-  assert.match(await run('次の行から続ける'), /ボタン「登録」/);
+  assert.match(await run('次の行から続ける'), /「登録」を押す/);
   await says('最後の行まで終わりました。実行済み（未確認）2件。');
   await page.waitForTimeout(2500);
   assert.deepEqual(await sent(), ['LOST-1', 'LOST-3', 'LOST-4']);
@@ -263,16 +263,16 @@ export async function verifyCombinedSameButtons(scope) {
   await click(1, '.x');
   await refused('chosen');
   page = await open('/twins', true);
-  await says('保存した手順「手順1」を開きました');
+  await says('保存した手順セット「手順1」を開きました');
   await rename();
   await refused('saved');
   const file = (await savedAct(scope, 'export')).text;
   page = await open('/twins');
   await rename();
   await savedAct(scope, 'import', file);
-  await until(async () => (await savedAct(scope, 'state')).note.includes('1件の手順を読み込みました。'), 'the file was not read');
-  await savedAct(scope, 'press', 'この手順に切り替える');
-  await says('保存した手順「手順1」を開きました');
+  await until(async () => (await savedAct(scope, 'state')).note.includes('1件の手順セットを読み込みました。'), 'the file was not read');
+  await savedAct(scope, 'press', 'この手順セットに切り替える');
+  await says('保存した手順セット「手順1」を開きました');
   await refused('file');
 
   // The chosen button goes, and only the other one of its words is left (#115).
@@ -282,7 +282,7 @@ export async function verifyCombinedSameButtons(scope) {
   await gone();
   await refused('gone', '対象が見つかりません');
   page = await open('/twins', true);
-  await says('保存した手順「手順1」を開きました');
+  await says('保存した手順セット「手順1」を開きました');
   await gone();
   await refused('gone, saved', '対象が見つかりません');
 
@@ -359,16 +359,16 @@ export async function verifyCombinedSameFields(scope) {
     await fill(1, '.x');
     await refused(path + ' chosen');
     page = await open(path, seed, true);
-    await says('保存した手順「手順1」を開きました');
+    await says('保存した手順セット「手順1」を開きました');
     await rename();
     await refused(path + ' saved');
     const file = (await savedAct(scope, 'export')).text;
     page = await open(path, seed);
     await rename();
     await savedAct(scope, 'import', file);
-    await until(async () => (await savedAct(scope, 'state')).note.includes('1件の手順を読み込みました。'), 'the file was not read');
-    await savedAct(scope, 'press', 'この手順に切り替える');
-    await says('保存した手順「手順1」を開きました');
+    await until(async () => (await savedAct(scope, 'state')).note.includes('1件の手順セットを読み込みました。'), 'the file was not read');
+    await savedAct(scope, 'press', 'この手順セットに切り替える');
+    await says('保存した手順セット「手順1」を開きました');
     await refused(path + ' file');
     // Two fields, one step each; the first one has got another id since.
     await fill(1, '.y');
@@ -384,16 +384,16 @@ export async function verifyCombinedSameFields(scope) {
     await gone(rest);
     await refused(how, why);
     page = await open(path, 'a\n' + value + '\n', true);
-    await says('保存した手順「手順1」を開きました');
+    await says('保存した手順セット「手順1」を開きました');
     await gone(rest);
     await refused(how + ' saved', why);
     const file = (await savedAct(scope, 'export')).text;
     page = await open(path, 'a\n' + value + '\n');
     await gone(rest);
     await savedAct(scope, 'import', file);
-    await until(async () => (await savedAct(scope, 'state')).note.includes('1件の手順を読み込みました。'), 'the file was not read');
-    await savedAct(scope, 'press', 'この手順に切り替える');
-    await says('保存した手順「手順1」を開きました');
+    await until(async () => (await savedAct(scope, 'state')).note.includes('1件の手順セットを読み込みました。'), 'the file was not read');
+    await savedAct(scope, 'press', 'この手順セットに切り替える');
+    await says('保存した手順セット「手順1」を開きました');
     await refused(how + ' file', why);
   }
   console.log('COMBO_WEB_LAST_OF_SEVERAL_PASS: once the chosen field or group is gone, the other one is not written');
@@ -410,7 +410,7 @@ export async function verifyCombinedSameFields(scope) {
   await show('first');
   await press();
   await until(async () => (await act()).start, 'the steps of two screens did not pass the check');
-  assert.match((await act()).preview, /あとのページで探す対象：手順4、5/);
+  assert.match((await act()).preview, /あとのページの欄：手順4、5/);
   await act('click', 'webStart');
   await says('最後の行まで終わりました');
   assert.deepEqual(await page.evaluate(() => [window.left, window.held()]), [{ a: 'V1', ga: '乙' }, { c: 'V2', gc: '甲' }]);
@@ -464,9 +464,9 @@ export async function verifyCombinedSlowScreens(scope) {
   // The same steps from a file.
   await begin('submit', '備考\nF1\n');
   await savedAct(scope, 'import', file);
-  await until(async () => (await savedAct(scope, 'state')).note.includes('1件の手順を読み込みました。'), 'the file was not read');
-  await savedAct(scope, 'press', 'この手順に切り替える');
-  await says('保存した手順「手順1」を開きました');
+  await until(async () => (await savedAct(scope, 'state')).note.includes('1件の手順セットを読み込みました。'), 'the file was not read');
+  await savedAct(scope, 'press', 'この手順セットに切り替える');
+  await says('保存した手順セット「手順1」を開きました');
   await run('1行だけ試す');
   await until(async () => await log() === row('F1'), 'the steps of the file did not send both screens', 20000);
   await page.waitForTimeout(1000);
@@ -598,8 +598,9 @@ export async function verifyCombinedValueWait(scope) {
     return preview;
   };
   await begin('品番,品名\nP1,ノート A4\nP2,ノート\nP3,鉛筆\n', 'B');
-  assert.match((await act()).list[2], /^待機｜「B列：品名」の値が出るまで$/);
-  assert.match(await run('最後まで実行'), /待機\n?｜「ノート A4」が出るまで（最大5秒）/);
+  assert.match((await act()).list[2], /^待機｜B列 品名 の値が出るまで待つ$/);
+  assert.equal((await act()).shown[2], 'B列 品名 の値が出るまで待つ');
+  assert.match(await run('最後まで実行'), /待機｜\n「ノート A4」が出るまで待つ（最大5秒）/);
   await until(async () => (await act()).wait.startsWith('「ノート」が'), 'the value of the second row is not shown as waited for');
   await says('最後の行まで終わりました');
   assert.deepEqual(await sent(), ['P1:ノート A4', 'P2:ノート', 'P3:鉛筆']);
@@ -610,8 +611,8 @@ export async function verifyCombinedValueWait(scope) {
 
   // Opened again with another table: the column is found by its name.
   await begin('品名,品番\nノート,P2\nノート,P2\n', null, true);
-  await says('保存した手順「手順1」を開きました');
-  await until(async () => (await act()).list[2] === '待機｜「A列：品名」の値が出るまで', 'the column was not found by its name');
+  await says('保存した手順セット「手順1」を開きました');
+  await until(async () => (await act()).list[2] === '待機｜A列 品名 の値が出るまで待つ', 'the column was not found by its name');
   await page.evaluate(() => { sessionStorage.sent = ''; });
   await run('最後まで実行');
   await says('最後の行まで終わりました'); // The same thing twice: it is there already, and right.
@@ -686,7 +687,7 @@ export async function verifyCombinedManyRows(scope) {
   assert.match(await table('add'), /25行/);
   await act('back');
   const shown = await prepare('最後まで実行');
-  assert.match(shown, /実行する行：1件（25行目から）\n[^]* ← STAY-26\n[^]*実行した後に値を変えた行：1件（1行目）[^]*実行済み（未確認）の行：24件/);
+  assert.match(shown, /実行する行：1件（25行目から）\n[^]*実行した後に値を変えた行：1件（1行目）[^]*実行済み（未確認）の行：24件[^]*依頼番号：STAY-26/);
   await act('click', 'webStart');
   await says('最後の行まで終わりました。実行済み（未確認）1件。');
   await until(() => cases().length === 26, 'the added row was not sent');
@@ -733,7 +734,7 @@ export async function verifyCombinedMark(scope) {
 
   // The next row, and on after a row that needs a look.
   const shown = await prepare('次の行から続ける');
-  assert.match(shown, /実行する行：3件（4行目から）\n[^]* ← NG-4\n/);
+  assert.match(shown, /実行する行：3件（4行目から）\n[^]*NG-4　印/);
   assert.match(shown, /目印の文字は、今のページにも出ています/);
   await act('configure', { webOnward: true });
   await act('click', 'webStart');
@@ -780,7 +781,7 @@ export async function verifyCombinedMarkMoves(scope) {
 // ---- How the screen looks in its main states (#51, the screens after B) ----
 // The content of the real side panel, drawn at a narrow width with the same styles, checked and kept as a picture.
 export async function look({ view, panelUrl, context, origin, shots }, name) {
-  const html = await view.evaluate(url => {
+  const { html, screen } = await view.evaluate(url => {
     const side = chrome.extension.getViews().find(entry => entry !== window && entry.location.href === url);
     const body = side.document.body.cloneNode(true), live = side.document.body.querySelectorAll('input, option');
     body.querySelectorAll('input, option').forEach((el, i) => {
@@ -788,21 +789,38 @@ export async function look({ view, panelUrl, context, origin, shots }, name) {
       else if (el.tagName === 'OPTION') el.toggleAttribute('selected', live[i].selected);
       else if (el.type !== 'file') el.setAttribute('value', live[i].value);
     });
-    return body.innerHTML;
+    return { html: body.innerHTML, screen: side.document.body.dataset.screen ?? '' };
   }, panelUrl());
   const page = await context.newPage();
   try {
     for (const width of [280, 360]) {
       await page.setViewportSize({ width, height: 760 });
       await page.goto(origin + 'panel-tab.html');
-      await page.evaluate(html => {
+      await page.evaluate(({ html, screen }) => {
         document.body.innerHTML = html; // Scripts in it do not run.
+        // Which screen it is (the confirmation hides the list) is a mark on the body itself.
+        if (screen) document.body.dataset.screen = screen; else delete document.body.dataset.screen;
         document.documentElement.style.setProperty('--web-bar', document.getElementById('webBar').offsetHeight + 'px');
-      }, html);
+      }, { html, screen });
       await fits(page, name + ' at ' + width);
-      const numbers = await page.evaluate(() => [...document.querySelectorAll('.web-plan li')].filter(item => item.getClientRects().length).map(item =>
-        [getComputedStyle(item, '::before').content, item.getBoundingClientRect().left - item.parentElement.getBoundingClientRect().left]));
-      assert(numbers.every(([content, left]) => content.includes('plan') && left === 0), 'the numbers of the steps are out of line: ' + numbers);
+      // The kind of a step is told by the shape of its number, in the list and on the confirmation screen alike (#94).
+      const shapes = await page.evaluate(() => [...document.querySelectorAll('.workflow-step, .web-plan li')].filter(item => item.getClientRects().length).map(item => {
+        const style = getComputedStyle(item.querySelector('.workflow-number'));
+        return [item.closest('.web-plan') ? 'plan' : 'list', item.dataset.kind, style.borderRadius, style.clipPath];
+      }));
+      const wanted = { fill: ['50%', 'none'], click: ['5px', 'none'], wait: ['0px', 'polygon'], scroll: ['0px', 'polygon'] };
+      for (const [where, kind, radius, clip] of shapes) {
+        assert(wanted[kind], where + ': unknown kind ' + kind);
+        assert(radius.startsWith(wanted[kind][0]) && clip.startsWith(wanted[kind][1]), where + ' ' + kind + ' has the wrong shape: ' + [radius, clip]);
+      }
+      const clips = Object.fromEntries(shapes.filter(([, kind]) => kind === 'wait' || kind === 'scroll').map(([, kind, , clip]) => [kind, clip]));
+      if (clips.wait && clips.scroll) assert.notEqual(clips.wait, clips.scroll, 'waiting and scrolling look the same');
+      // The number of each step is a badge at the left edge of its line, counting up from 1.
+      const numbers = await page.evaluate(() => [...document.querySelectorAll('.web-plan li')].filter(item => item.getClientRects().length).map((item, i) => {
+        const badge = item.querySelector('.workflow-number');
+        return [badge?.textContent === String(i + 1), badge ? Math.round(badge.getBoundingClientRect().left - item.getBoundingClientRect().left) : -1];
+      }));
+      assert(numbers.every(([counted, left]) => counted && left === numbers[0][1]), 'the numbers of the steps are out of line: ' + numbers);
       // As high as its content, so that the bar is at the end and hides nothing in the picture.
       await page.setViewportSize({ width, height: await page.evaluate(() => document.documentElement.scrollHeight) });
       shots.push({ name: name + ' / ' + width + 'px', width, data: (await page.screenshot()).toString('base64') });
@@ -830,7 +848,10 @@ export async function verifyCombinedLook(scope) {
   await act('wait', { mode: 'seconds', seconds: 1 });
   await choose(page, { index: 3, kind: 'click' }, 'form button', 3);
   await act('configure', { webMark: '受付しました' });
-  assert.match(await prepare('1行だけ試す'), new RegExp('実行する行：1行目だけ\\n入力｜印1：入力欄「氏名」 ← LOOK-1\\n入力｜印2：選択肢「区分」 ← N\\n待機｜1秒待つ\\nクリック｜印3：ボタン「登録する」\\n'));
+  // The list says each step in the words the user reads: input, input, seconds to wait, click.
+  assert.deepEqual((await act()).shown, ['A列 name → 氏名', 'B列 kind → 区分', '1秒待つ', '「登録する」を押す']);
+  // Each step of the plan is a number, the kind said for the screen reader, then the line itself.
+  assert.match(await prepare('1行だけ試す'), new RegExp('実行する行：1行目だけ\\n1\\n入力｜\\nA列 name → 氏名：LOOK-1　印1\\n2\\n入力｜\\nB列 kind → 区分：N　印2\\n3\\n待機｜\\n1秒待つ\\n4\\nクリック｜\\n「登録する」を押す　印3\\n'));
   assert.deepEqual([(await act()).boxes, (await act()).focus], [[], 'webSheet']);
   await look(scope, '2-confirm-one-row');
   await act('click', 'webStart');
@@ -860,13 +881,13 @@ export async function verifyCombinedLook(scope) {
   await until(async () => (await act()).list.every(step => !step.includes('ありません')), 'the targets were not found again');
   // All four boxes, each off, and nothing that must be chosen.
   const shown = await prepare('最後まで実行'), state = await act();
-  assert.match(shown, /実行する行：1件（3行目から）[^]* ← （空欄：欄を空にします）[^]*飛ばす行\n値が欄に合わない行：1件（4行目）\n成功の行：1件（1行目）\n要確認の行：1件（2行目）/);
+  assert.match(shown, /実行する行：1件（3行目から）\n飛ばす行\n値が欄に合わない行：1件（4行目）。[^\n]*\n成功の行：1件（1行目）\n要確認の行：1件（2行目）\n[^]*A列 name → 氏名：（空欄：欄を空にします）/);
   assert.deepEqual([state.boxes, state.start], [['webPause', 'webBlank', 'webOnward', 'webAgain'], true]);
   await look(scope, '6-confirm-all-rows');
   await act('configure', { webBlank: true, webAgain: true });
   assert.match((await act()).preview, /実行する行：3件（1行目から）/);
-  await act('click', 'webCancel');
-  await says('中止しました');
+  await act('leave');
+  await says('操作設定に戻りました');
   assert.deepEqual(names(), sent(['LOOK-1']));
   console.log('COMBO_WEB_LOOK_PASS: steps with their values, the result, the boxes and the way back; nothing runs over at 280 and 360 px');
 }
@@ -919,7 +940,7 @@ export async function verifyCombinedBlankCells(scope) {
   await setup();
   assert.match(await prepare('最後まで実行'), /実行する行：1件（2行目から）\n[^]*値が欄に合わない行：1件（1行目）/);
   await act('configure', { webBlank: true });
-  assert.match((await act()).preview, /実行する行：2件（1行目から）\n[^]* ← （空欄：入力しません。元の値を残します）/);
+  assert.match((await act()).preview, /実行する行：2件（1行目から）\n[^]*：（空欄：入力しません。元の値を残します）/);
   await act('click', 'webStart');
   await says('最後の行まで終わりました。実行済み（未確認）2件。');
   await page.waitForTimeout(1000);
@@ -956,8 +977,8 @@ export async function verifyCombinedFields(scope) {
     'チェックボックス「連絡を受け取る」', 'ラジオボタン「配送」', 'ラジオボタン「地域」', '選択肢「部署」']) assert(list.includes(name), name + ' / ' + list);
   await act('configure', { webMark: '受付番号', webMarkSeconds: '20' });
   const shown = await prepare('最後まで実行');
-  for (const line of ['← 1000（「1,000」を欄の形に直します）', '← 2026-01-05（「2026/1/5」を欄の形に直します）', '「同意する」 ← オンにする', '「配送」 ← 急ぎ（表示文字で選びます）',
-    '「部署」 ← 営業（表示文字で選びます）', '最大20秒待ちます', '値が欄に合わない行：1件（3行目）']) assert(shown.includes(line), line + ' / ' + shown);
+  for (const line of ['数量：1000（「1,000」を欄の形に直します）', '希望日：2026-01-05（「2026/1/5」を欄の形に直します）', '同意する：オンにする', '配送：急ぎ（表示文字で選びます）',
+    '部署：営業（表示文字で選びます）', '最大20秒待ちます', '値が欄に合わない行：1件（3行目）']) assert(shown.includes(line), line + ' / ' + shown);
   await look(scope, '7-confirm-fields');
   await act('click', 'webStart');
   await until(async () => /^登録の結果を待っています。「受付番号」が出れば次へ進みます。あと最大\d+秒$/.test((await act()).wait), 'the wait was not shown');
@@ -990,7 +1011,7 @@ export async function verifyCombinedOldForm(scope) {
   assert.deepEqual(list.map((step, i) => step.includes('（位置で探します）') ? i + 1 : 0).filter(Boolean), [3, 4], 'only the two parts of the phone number');
   const shown = await prepare('1行だけ試す');
   assert.match(shown, /注意\n[^]*位置だけで探す対象：手順3、4。/);
-  assert.match(shown, /ラジオボタン ← 急ぎ（表示文字で選びます）/);
+  assert.match(shown, /ラジオボタン：急ぎ（表示文字で選びます）/);
   await look(scope, '9-confirm-by-place');
   await act('click', 'webStart');
   await says('次の行へ進みました');
@@ -1071,7 +1092,7 @@ const savedAct = ({ view, panelUrl }, work, value) => view.evaluate(async ({ url
     const { createObjectURL } = side.URL;
     let blob;
     side.URL.createObjectURL = made => { blob = made; return createObjectURL.call(side.URL, made); };
-    try { press('全手順をJSONに書き出す'); } finally { side.URL.createObjectURL = createObjectURL; }
+    try { press('全手順セットをJSONに書き出す'); } finally { side.URL.createObjectURL = createObjectURL; }
     text = await blob.text();
   }
   if (work === 'import') {
@@ -1104,8 +1125,8 @@ export async function verifyCombinedSharedColumns(scope) {
   };
   const importSaved = async file => {
     await savedAct(scope, 'import', file);
-    await until(async () => (await savedAct(scope, 'state')).note.includes('1件の手順を読み込みました。'), 'saved JSON was not read');
-    await savedAct(scope, 'press', 'この手順に切り替える');
+    await until(async () => (await savedAct(scope, 'state')).note.includes('1件の手順セットを読み込みました。'), 'saved JSON was not read');
+    await savedAct(scope, 'press', 'この手順セットに切り替える');
     await says('対象はすべて見つかりました');
   };
   const seedSaved = plan => view.evaluate(plan => {
@@ -1125,9 +1146,9 @@ export async function verifyCombinedSharedColumns(scope) {
   const ids = ['item', 'note', 'view-point', 'owner', 'copy'];
   await assertSaved(ids, [1, 4, undefined, 3, 4]);
   const checkSharedPreview = text => {
-    assert.match(text, /入力欄「メモ」 ← SAMPLE-D/);
-    assert.match(text, /入力欄「控え」 ← SAMPLE-D/);
-    assert(text.indexOf('「メモ」') < text.indexOf('スクロール') && text.indexOf('スクロール') < text.indexOf('「控え」'));
+    assert.match(text, /メモ：SAMPLE-D/);
+    assert.match(text, /控え：SAMPLE-D/);
+    assert(text.indexOf('メモ：') < text.indexOf('へ移動') && text.indexOf('へ移動') < text.indexOf('控え：'));
   };
   checkSharedPreview(await prepare('1行だけ試す'));
   await act('click', 'webStart');
@@ -1139,8 +1160,8 @@ export async function verifyCombinedSharedColumns(scope) {
 
   await reopenSaved();
   checkSharedPreview(await prepare('1行だけ試す'));
-  await act('click', 'webCancel');
-  await says('中止しました');
+  await act('leave');
+  await says('操作設定に戻りました');
   const file = (await savedAct(scope, 'export')).text;
   await act('column', { index: 4, column: 'B' });
   await assertSaved(ids, [1, 4, undefined, 3, 2]);
@@ -1151,16 +1172,16 @@ export async function verifyCombinedSharedColumns(scope) {
   await assertSaved([...ids.slice(0, 4), 'spare'], [1, 4, undefined, 3, 4]);
   await act('workflow', 'この手順を削除');
   await assertSaved(ids.slice(0, 4), [1, 4, undefined, 3]);
-  assert.match(await prepare('1行だけ試す'), /入力欄「メモ」 ← SAMPLE-D/);
-  await act('click', 'webCancel');
-  await says('中止しました');
+  assert.match(await prepare('1行だけ試す'), /メモ：SAMPLE-D/);
+  await act('leave');
+  await says('操作設定に戻りました');
 
   await savedAct(scope, 'press', '削除');
   await importSaved(file);
   await assertSaved(ids, [1, 4, undefined, 3, 4]);
   checkSharedPreview(await prepare('1行だけ試す'));
-  await act('click', 'webCancel');
-  await says('中止しました');
+  await act('leave');
+  await says('操作設定に戻りました');
 
   await page.locator('#copy').evaluate(el => el.after(el.cloneNode()));
   await act('workflow', '1行だけ試す');
@@ -1191,7 +1212,7 @@ export async function verifyCombinedSharedColumns(scope) {
   await importSaved(jsonOf(plan));
   await assertSaved(['note', 'item'], [2, 1]);
   const legacy = await prepare('1行だけ試す');
-  assert.match(legacy, /「メモ」 ← SAMPLE-B[\s\S]*「品名」 ← SAMPLE-A/);
+  assert.match(legacy, /メモ：SAMPLE-B[\s\S]*品名：SAMPLE-A/);
   await act('click', 'webStart');
   await says('指定した各行を転記');
   assert.deepEqual(await inputs(), ['note', 'item']);
@@ -1202,11 +1223,11 @@ export async function verifyCombinedSharedColumns(scope) {
   await act('column', { index: 1, column: 'B' });
   const checkFallback = async (column = 2) => {
     const shown = await prepare('1行だけ試す');
-    assert.match(shown, /「メモ」 ← SAMPLE-B[\s\S]*「品名」 ← SAMPLE-B/);
+    assert.match(shown, /メモ：SAMPLE-B[\s\S]*品名：SAMPLE-B/);
     assert.match(shown, /列の番号で合わせました：手順1、2。/);
     assert.deepEqual((await savedPlans(scope))[0].steps.map(step=>[step.column,step.header]), [[column, 'メモ'], [column, 'メモ']]);
-    await act('click', 'webCancel');
-    await says('中止しました');
+    await act('leave');
+    await says('操作設定に戻りました');
   };
   await checkFallback();
   const fallbackFile = (await savedAct(scope, 'export')).text;
@@ -1221,9 +1242,9 @@ export async function verifyCombinedSharedColumns(scope) {
   await reopenSaved(swapped);
   await checkFallback(1);
   await reopenSaved('品名,追加見出し,メモ\nSAMPLE-A,SAMPLE-B,SAMPLE-MEMO\n');
-  assert.match(await prepare('1行だけ試す'), /「メモ」 ← SAMPLE-MEMO[\s\S]*「品名」 ← SAMPLE-MEMO/);
-  await act('click', 'webCancel');
-  await says('中止しました');
+  assert.match(await prepare('1行だけ試す'), /メモ：SAMPLE-MEMO[\s\S]*品名：SAMPLE-MEMO/);
+  await act('leave');
+  await says('操作設定に戻りました');
   console.log('COMBO_WEB_SHARED_SAVED_FALLBACK_PASS: saved plan and JSON keep the shared source and show both fallback warnings until confirmed');
 
   const legacyUnassigned = { ...plan, name: '従来の未割り当て', steps: [
@@ -1233,7 +1254,7 @@ export async function verifyCombinedSharedColumns(scope) {
   const assertUnassigned = async () => {
     await assertSaved(['note', 'item', 'owner', 'copy'], [2, 4, null, null]);
     const state = await act();
-    assert.match(state.workflowReason, /CSVの列が未選択の手順：3、4。/);
+    assert.match(state.workflowReason, /表の列が未選択の手順：3、4。/);
     assert.equal(state.count, 4);
     assert.equal(state.start, false);
     assert.deepEqual(await inputs(), []);
@@ -1254,7 +1275,7 @@ export async function verifyCombinedSharedColumns(scope) {
     await keepOnTable(conflicting);
     const assertDistinct = async () => {
       await assertSaved(['note', 'item'], [null, 1]);
-      assert.match((await act()).workflowReason, /CSVの列が未選択の手順：1。/);
+      assert.match((await act()).workflowReason, /表の列が未選択の手順：1。/);
     };
     await assertDistinct();
     const distinctFile = (await savedAct(scope, 'export')).text;
@@ -1306,7 +1327,7 @@ export async function verifyCombinedRepeatedClicks(scope) {
   shots.push({ name: '12-mark-over-a-field', width: clip.width, data: (await page.screenshot({ clip })).toString('base64') });
   await page.locator('#item').fill('');
 
-  assert.match(await run('最後まで実行'), /クリック｜印1：ボタン「行を追加」\n入力｜印2：入力欄「品名」 ← REPEAT-1\nクリック｜印3：ボタン「行を追加」（手順1と同じ対象）\n待機｜1秒待つ\nクリック｜印4：ボタン「行を追加」（手順1と同じ対象）/);
+  assert.match(await run('最後まで実行'), /1\nクリック｜\n「行を追加」を押す　印1\n2\n入力｜\nA列 [^\n]*→ 品名：REPEAT-1　印2\n3\nクリック｜\n「行を追加」を押す（手順1と同じ対象）　印3\n4\n待機｜\n1秒待つ\n5\nクリック｜\n「行を追加」を押す（手順1と同じ対象）　印4/);
   await says('最後の行まで終わりました');
   // What the field held at each press shows the order.
   assert.deepEqual(await added(), ['', 'REPEAT-1', 'REPEAT-1', 'REPEAT-1', 'REPEAT-2', 'REPEAT-2']);
@@ -1314,7 +1335,7 @@ export async function verifyCombinedRepeatedClicks(scope) {
 
   // Another tab and panel: the saved steps open with the same order and number.
   page = await reopen();
-  await says('対象はすべて見つかりました。CSVを読み込むと、実行できます。');
+  await says('対象はすべて見つかりました。表を読み込むと、実行できます。');
   assert.deepEqual((await act()).list, list);
   await act('csv', csv);
   await until(async () => (await act()).data.includes('表を作成'), 'the table did not load');
@@ -1347,11 +1368,16 @@ export async function verifyCombinedRepeatedClicks(scope) {
     const $ = id => side.document.getElementById(id);
     $('about').querySelector('summary').click();
     return { title: $('about').querySelector('summary').textContent, shown: $('aboutVersion').getClientRects().length > 0,
-      version: $('aboutVersion').textContent, manifest: side.chrome.runtime.getManifest().version };
+      version: $('aboutVersion').textContent, manifest: side.chrome.runtime.getManifest().version,
+      // The icon is the one in the package, shown at 48px; the guide is plain text, and no word of a trial remains.
+      icon: [$('aboutIcon').getAttribute('src'), $('aboutIcon').getBoundingClientRect().width, $('aboutIcon').naturalWidth > 0],
+      guide: $('about').textContent.includes('使い方：同梱の README.txt') && $('about').textContent.includes('最新版：github.com/rma-mylab/csvbroin') && !$('about').querySelector('a'),
+      trial: /検証版|技術検証|正式版ではありません/.test(side.document.body.textContent) };
   }, panelUrl());
-  assert.deepEqual(about, { title: 'このアプリについて', shown: true, version: '0.9.9', manifest: '0.9.9' });
+  assert.deepEqual(about, { title: 'このアプリについて', shown: true, version: '0.10.0', manifest: '0.10.0',
+    icon: ['icons/icon-48.png', 48, true], guide: true, trial: false });
   await look(scope, '13-about-version');
-  console.log('COMBO_WEB_VERSION_PASS: このアプリについて shows 0.9.9 in the ordinary Web panel');
+  console.log('COMBO_WEB_VERSION_PASS: このアプリについて shows 0.10.0 in the ordinary Web panel');
 }
 
 export async function verifyCombinedSaved(scope) {
@@ -1366,7 +1392,7 @@ export async function verifyCombinedSaved(scope) {
 
   // Another tab, another panel, and no table yet.
   let page = await reopen('/old', null);
-  await says('対象はすべて見つかりました。CSVを読み込むと、実行できます。');
+  await says('対象はすべて見つかりました。表を読み込むと、実行できます。');
   assert.deepEqual((await act()).list, list, 'the same steps with the same names and marks');
   await page.waitForTimeout(1000);
   assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.main [class]')].map(el => ['checkbox', 'radio'].includes(el.type) ? el.checked : el.value)),
@@ -1379,7 +1405,7 @@ export async function verifyCombinedSaved(scope) {
     for (const [i, name] of ['架空の住所の変更', 'とても長い名前の架空の手順でも枠からはみ出さないことを確かめる'].entries())
       localStorage.setItem(key + i, JSON.stringify({ used: i + 1, plan: { ...plan, name, path: '/other' } }));
   });
-  await savedAct(saved, 'press', '全手順をJSONに書き出す');
+  await savedAct(saved, 'press', '全手順セットをJSONに書き出す');
   const shown2 = await savedAct(saved, 'state');
   assert.deepEqual([shown2.rows, shown2.used], [2, true]);
   await look(saved, '10-saved-steps');
@@ -1395,7 +1421,7 @@ export async function verifyCombinedSaved(scope) {
   await act('back');
   const shown = await prepare('最後まで実行');
   assert.match(shown, /列の番号で合わせました：手順6。/);
-  assert.match(shown, /入力欄「氏名※」 ← OLD-1/);
+  assert.match(shown, /氏名※：OLD-1/);
   await act('click', 'webStart');
   await says('最後の行まで終わりました。実行済み（未確認）4件。');
   await page.waitForTimeout(1000);
@@ -1414,16 +1440,16 @@ export async function verifyCombinedSaved(scope) {
   assert.equal((await act()).list.length, 0, 'nothing is left to open');
   await page.evaluate(() => document.querySelector('.main tr:nth-child(3)').insertAdjacentHTML('beforebegin', '<tr><td>携帯</td><td colspan="3"><input class="new"></td></tr>'));
   await savedAct({ ...scope, page }, 'import', file);
-  await until(async () => (await savedAct(scope, 'state')).note.includes('1件の手順を読み込みました。'), 'the file was not read');
+  await until(async () => (await savedAct(scope, 'state')).note.includes('1件の手順セットを読み込みました。'), 'the file was not read');
   assert.equal((await act()).list.length, 0, 'reading a file opens nothing');
-  await savedAct(scope, 'press', 'この手順に切り替える');
+  await savedAct(scope, 'press', 'この手順セットに切り替える');
   await says('手順3、4の対象は、このページにありません');
   assert.equal((await act()).start, false);
   for (const [index, name] of [[2, 'c'], [3, 'd']]) await choose(page, { index, kind: 'fill' }, '.main .' + name, 9);
   await until(async () => (await act()).list.every(step => !step.includes('ありません')), 'choosing the two again was not enough');
-  assert.match(await prepare('1行だけ試す'), /入力欄（?.*← 03/);
-  await act('click', 'webCancel');
-  await says('中止しました');
+  assert.match(await prepare('1行だけ試す'), /電話1 → 入力欄：03/);
+  await act('leave');
+  await says('操作設定に戻りました');
   assert.equal(sendFixture.posts().length, from + 4);
 
   // Another page with the panel open: only told after a change, and followed by steps that were just opened.
@@ -1434,13 +1460,13 @@ export async function verifyCombinedSaved(scope) {
   });
   const go = path => page.goto(new URL(path, page.url()).href);
   await go('/fields');
-  await says('このページには、保存した手順「別のページの手順」があります');
+  await says('このページには、保存した手順セット「別のページの手順」があります');
   page = await reopen('/old', null);
-  await says('保存した手順「手順1」を開きました');
+  await says('保存した手順セット「手順1」を開きました');
   await go('/fields');
-  await says('保存した手順「別のページの手順」を開きました');
+  await says('保存した手順セット「別のページの手順」を開きました');
   await go('/old');
-  await says('保存した手順「手順1」を開きました');
+  await says('保存した手順セット「手順1」を開きました');
   assert.equal(sendFixture.posts().length, from + 4, 'nothing is sent by it');
   console.log('COMBO_WEB_SAVED_FOLLOW_PASS: with the panel open, the steps of the page take over only where nothing was changed');
   console.log('COMBO_WEB_SAVED_FILE_PASS: out to a file, deleted, in again; only the steps that were not found are chosen again');

@@ -17,24 +17,32 @@ const descendants = node => [node, ...node.children.flatMap(descendants)];
 const find = (root, name) => descendants(root).find(x => x.textContent === name);
 const marked = (root, key) => descendants(root).filter(x => x.dataset[key] !== undefined);
 
-test('every row has its own controls; only an input row has a column', () => {
+test('every row is one line; the controls of a step are in it once it is open; only an input row has a column', () => {
   const root = document.createElement('div'), bar = document.createElement('div');
   const ui = mountWorkflowUI(root, {}, bar);
   const steps = Array.from({ length: 20 }, (_, i) => ({ id: i, kind: i === 0 ? 'scroll' : 'fill' }));
-  ui.render({ steps, columns: [] });
+  ui.render({ steps, columns: [], mappings: steps.map(({ id, kind }) => ({ id, kind, label: '印' + (id + 1) + '：入力欄「氏名」', name: '氏名', mark: id + 1 })) });
   assert.equal(marked(root, 'workflowSelected').length, 20);
-  assert.equal(marked(root, 'workflowPick').length, 20);
-  assert.equal(marked(root, 'workflowDelete').length, 20);
-  assert.equal(marked(root, 'workflowColumn').length, 19);
-  assert.equal(find(root, '↑ 上へ'), undefined);
+  assert.equal(marked(root, 'workflowPick').length, 0, 'closed rows carry no buttons');
+  assert.equal(find(root, '↑上'), undefined);
   marked(root, 'workflowSelected')[1].onclick();
-  assert(find(root, '↑ 上へ'));
+  assert(find(root, '↑上') && find(root, '↓下') && find(root, '後に追加') && find(root, '削除'));
+  assert.equal(marked(root, 'workflowPick').length, 1);
+  assert.equal(marked(root, 'workflowDelete').length, 1);
+  assert.equal(marked(root, 'workflowColumn').length, 1);
+  assert(find(root, 'ページの印：2。ページ上の同じ番号の印が、選んだ要素です。ページは、そのまま操作できます。'));
+  marked(root, 'workflowSelected')[0].onclick();
+  assert.equal(marked(root, 'workflowColumn').length, 0, 'a scroll row has no column');
   assert.equal(find(bar, '＋追加').disabled, true, 'twenty steps are the most');
-  assert.equal(find(bar, '連続で選ぶ').disabled, true, 'there is no column without a table');
+  assert.equal(find(root, '連続で選ぶ').disabled, true, 'there is no column without a table');
+  assert.equal(find(bar, '連続で選ぶ'), undefined, 'the way to choose one after another is under the list');
   assert.equal(descendants(root).some(x => x.textContent === '最後まで実行'), false, 'the run button is in the bar');
   assert.equal(requiresColumn('click'), false);
-  assert.equal(requiresColumn('click'), false);
-  assert.equal(stepSummary({ kind: 'click', targetLabel: '確認' }), 'クリック｜確認');
+  assert.equal(stepSummary({ kind: 'click', targetLabel: '印1：ボタン「確認」', targetName: '確認' }), '「確認」を押す');
+  const columns = [{ id: 'A', label: 'A列 氏名' }];
+  assert.equal(stepSummary({ kind: 'fill', columnId: 'A', targetName: '氏名' }, columns), 'A列 氏名 → 氏名');
+  assert.equal(stepSummary({ kind: 'wait', mode: 'value', columnId: 'A' }, columns), 'A列 氏名 の値が出るまで待つ');
+  assert.equal(stepSummary({ kind: 'wait', mode: 'seconds', seconds: 3 }), '3秒待つ');
 });
 
 test('click-only run works without CSV; an invalid row returns to its displayed cell', () => {
@@ -57,13 +65,13 @@ test('the bar offers only what can be done in each stage', () => {
   const ui = mountWorkflowUI(root, { onEdit() {} }, bar);
   const names = () => descendants(bar).filter(x => x.tagName === 'button').map(x => x.textContent);
   ui.render({ steps: [{ id: 'c', kind: 'click', targetLabel: '確認' }] });
-  assert.deepEqual(names(), ['＋追加', '連続で選ぶ', '実行']);
+  assert.deepEqual(names(), ['＋追加', '実行']);
   for (const stage of ['preflight', 'applying', 'next', 'resetting']) {
     ui.render({ stage });
     assert.deepEqual(names(), [], stage);
   }
   ui.render({ stage: 'ready' });
-  assert.deepEqual(names(), ['やめる']);
+  assert.deepEqual(names(), ['戻って直す']);
 });
 
 test('adapter keeps editable steps on picker notifications and does not start actions', () => {
@@ -71,7 +79,7 @@ test('adapter keeps editable steps on picker notifications and does not start ac
   const calls = [];
   let listener;
   const table = { header: true, columns: [17, 21], rows: [{ values: ['品名', '地区'] }] };
-  assert.deepEqual(workflowColumns(table), [{ id: 17, label: 'A列：品名' }, { id: 21, label: 'B列：地区' }]);
+  assert.deepEqual(workflowColumns(table), [{ id: 17, label: 'A列 品名' }, { id: 21, label: 'B列 地区' }]);
   assert.deepEqual(workflowColumns(table, { values: ['架空', ''] }).map(x => x.value), ['架空', '']);
   const bridge = {
     subscribe(fn) { listener = fn; fn({ steps: [] }); return () => calls.push('unsubscribe'); },
@@ -92,7 +100,7 @@ test('adapter keeps editable steps on picker notifications and does not start ac
     ['pick', 'input', 'workflow-1', 17], 'cancel',
     ['review', [{ id: 'workflow-1', kind: 'fill', columnId: 17 }]],
   ]);
-  find(root, 'やめる').onclick();
+  find(root, '戻って直す').onclick();
   assert(find(root, '1行だけ試す'));
   disconnect();
   assert.equal(calls.at(-1), 'unsubscribe');
@@ -142,22 +150,22 @@ test('pick feedback is inside the row it belongs to', () => {
 test('a wait for the value of the row has a column of its own and says what is missing (#121)', () => {
   const root = document.createElement('div'), bar = document.createElement('div');
   let steps;
-  const ui = mountWorkflowUI(root, { onChange: next => { steps = next; } }, bar), columns = [{ id: 17, label: 'A列：品番', value: 'P1' }, { id: 21, label: 'B列：品名', value: 'ノート' }];
+  const ui = mountWorkflowUI(root, { onChange: next => { steps = next; } }, bar), columns = [{ id: 17, label: 'A列 品番', value: 'P1' }, { id: 21, label: 'B列 品名', value: 'ノート' }];
   const wait = { id: 'w', kind: 'wait', mode: 'value', text: '', limit: 30, seconds: 3 }, click = { id: 'c', kind: 'click', targetLabel: '検索' };
   const reason = () => marked(bar, 'workflowNextStatus')[0].textContent, names = () => marked(root, 'workflowSelected').map(x => x.textContent);
   ui.render({ columns, steps: [click, wait] });
-  assert.equal(names()[1], '待機｜CSVの値が出るまで（列を選択）');
-  assert.equal(reason(), 'CSVの列が未選択の手順：2。');
+  assert.equal(names()[1], '表の値が出るまで待つ（列を選択）');
+  assert.equal(reason(), '表の列が未選択の手順：2。');
   const [select] = marked(root, 'workflowWaitColumn');
   assert.equal(select.attrs['aria-label'], '2：待つ列');
-  assert.deepEqual(select.children.map(x => x.textContent), ['列を選択', 'A列：品番（P1）', 'B列：品名（ノート）']);
+  assert.deepEqual(select.children.map(x => x.textContent), ['列を選択', 'A列 品番（P1）', 'B列 品名（ノート）']);
   select.value = '1';
   select.onchange();
   assert.deepEqual(steps[1], { id: 'w', kind: 'wait', mode: 'value', columnId: 21, seconds: 30 });
-  assert.equal(names()[1], '待機｜「B列：品名」の値が出るまで');
+  assert.equal(names()[1], 'B列 品名 の値が出るまで待つ');
   assert.equal(reason(), '');
   assert(find(bar, '最後まで実行'), 'it uses the table');
-  assert.equal(marked(root, 'workflowUnassigned')[0].textContent, 'まだ割り当てていない列：A列：品番');
+  assert.equal(marked(root, 'workflowUnassigned')[0].textContent, 'まだ割り当てていない列：A列 品番');
   ui.render({ columns, steps: [{ ...wait, columnId: 21 }, click], replaceSteps: true });
-  assert.equal(reason(), '「CSVの値が出るまで」の前に、検索などの入力かクリックの手順が必要です。手順：1。');
+  assert.equal(reason(), '「表の値が出るまで」の前に、検索などの入力かクリックの手順が必要です。手順：1。');
 });

@@ -8,6 +8,7 @@ if (root && bridge) {
   const ui = connectWorkflowUI(root, bridge, {
     readContext: () => ({ table: scenarioTableView(), record: webRowInfo() }),
     bar: document.querySelector('[data-workflow-bar]'),
+    tail: document.querySelector('[data-workflow-tail]'),
   });
   document.addEventListener('combo-web-show', () => ui.refresh());
   window.addEventListener('pagehide', () => ui.disconnect(), { once: true });

@@ -25,45 +25,49 @@ const web = '<section id="webPane" hidden aria-label="通常Web転記">' +
   '<p id="webTotal"></p>' +
   '<div class="web-row" id="webSaveRow" hidden><button id="webSave">結果をCSVで保存</button> <span id="webSaveNote" role="status"></span></div>' +
   '<p id="webCsvStatus" role="status"></p></div>' +
-  '<p class="note">入力欄の値は上書きします。</p>' +
   '<p><button id="webGrant">ChromeでHTTP(S)を許可</button></p>' +
   // What is about to be written, shown after the check.
-  '<section id="webSheet" tabindex="-1" aria-labelledby="webSheetTitle" hidden><h2 id="webSheetTitle">実行する内容</h2><div id="webPreview" hidden></div>' +
+  '<section id="webSheet" tabindex="-1" aria-labelledby="webSheetTitle" hidden><h2 id="webSheetTitle">実行する内容</h2><div id="webPreview" hidden></div><p id="webOverwriteNote" class="web-small">入力欄に元の値があっても、入れる値で上書きします。</p>' +
   '<div id="webOptions" role="group" aria-labelledby="webOptionsTitle" aria-describedby="webOptionsNote" hidden><h2 id="webOptionsTitle">実行のしかた</h2>' +
-  '<p id="webOptionsNote">選ばなくても、そのまま「開始」できます。</p>' +
-  '<div id="webSpeedRow" class="web-option" hidden><label for="webSpeed">実行速度</label>' +
-  '<select id="webSpeed"><option value="fast">早い</option><option value="normal">普通</option><option value="slow">遅い</option></select></div>' +
+  '<p id="webOptionsNote" class="web-small">選ばなくても、そのまま「開始」できます。</p>' +
+  '<div id="webSpeedRow" class="web-option web-options-line" hidden><label for="webSpeed">実行速度</label>' +
+  '<select id="webSpeed"><option value="fast">早い</option><option value="normal">普通</option><option value="slow">遅い</option></select>' +
+  '<button id="webMoreToggle" type="button" aria-expanded="false" aria-controls="webMore">ほかの設定</button></div>' +
+  '<p id="webSettingsNow" class="web-small"></p>' +
+  '<div id="webMore" hidden>' +
   [['webPause', '行ごとに止める', '1行終わるたびに止まり、「次の行へ」を押すと進みます。'],
     ['webBlank', '空のセルは入力しない（元の値を残す）', '空のセルの欄には触れません。選ばなければ、欄を空にします。'],
     ['webOnward', '要確認でも次の行へ進む', '途中で止まった行を「要確認」として残し、次の行へ進みます。3行続いたら止まります。'],
     ['webAgain', '<span id="webAgainText"></span>', 'もう一度実行すると、二重に入力・送信されることがあります。選ばなければ、飛ばします。'],
   ].map(([id, name, note]) => '<div id="' + id + 'Row" class="web-option" hidden><label><input id="' + id + '" type="checkbox" aria-describedby="' +
-    id + 'Note"><span>' + name + '</span></label><p id="' + id + 'Note">' + note + '</p></div>').join('') + '</div></section>' +
+    id + 'Note"><span>' + name + '</span></label><p id="' + id + 'Note">' + note + '</p></div>').join('') + '</div></div></section>' +
   // How to come back to the first page for the next row, asked only where it is needed.
   '<div id="webReturn" hidden><p id="webReturnText" role="status"></p><div class="web-row">' +
   '<button id="webReturnPress">ページ内のボタンやリンクで戻る（おすすめ）</button> <button id="webReturnOpen">最初のページを開き直す</button> ' +
   '<button id="webReturnChange">戻り方を選び直す</button> <button id="webReturnCancel" hidden>対象選択を取り消す</button></div></div>' +
   // The steps saved for this site (#51 C-2).
   '<p id="webGuideNote" class="note" hidden>練習ページの手順は保存しません。</p>' +
-  '<details id="webSaved"><summary id="webSavedTitle">保存した手順</summary>' +
+  '<details id="webSaved"><summary id="webSavedTitle">手順セット</summary>' +
   // In a frame of its own: the steps in use, with their name.
-  '<div id="webSavedNow" class="web-saved-card" role="group" aria-label="使用中の手順" hidden>' +
+  '<div id="webSavedNow" class="web-saved-card" role="group" aria-label="使用中の手順セット" hidden>' +
   '<p><strong class="web-saved-tag">使用中</strong> <span id="webSavedFacts" class="web-saved-facts"></span></p>' +
-  '<label>この手順の名前<input id="webSavedName" type="text" maxlength="60" autocomplete="off"></label>' +
+  '<label>手順セットの名前<input id="webSavedName" type="text" maxlength="60" autocomplete="off"></label>' +
   '<div class="web-row"><button id="webSavedAgain" hidden>開き直す</button> <button id="webSavedDrop" class="web-danger">削除</button></div></div>' +
   '<h3 id="webSavedOthers" hidden></h3><ul id="webSavedList" aria-labelledby="webSavedOthers"></ul>' +
   '<p id="webSavedRest" class="note"></p><p id="webSavedNote" role="status"></p>' +
   '<div class="web-row"><button id="webSavedUndo" hidden>削除を取り消す</button></div>' +
   // What concerns no single one of them, apart from the frames.
-  '<div class="web-saved-part"><div class="web-row"><button id="webSavedNew">新しい手順を作る</button></div></div>' +
-  '<div class="web-saved-part"><h3>控え・ほかのパソコンへの引っ越し</h3><div class="web-row"><button id="webSavedExport">全手順をJSONに書き出す</button> ' +
-  '<button id="webSavedImport">JSONを読み込む</button><input id="webSavedFile" type="file" accept=".json,application/json" aria-label="手順のJSON" hidden></div></div>' +
+  '<div class="web-saved-part"><div class="web-row"><button id="webSavedNew">新しい手順セットを作る</button></div></div>' +
+  '<div class="web-saved-part"><h3>控え・ほかのパソコンへの引っ越し</h3><div class="web-row"><button id="webSavedExport">全手順セットをJSONに書き出す</button> ' +
+  '<button id="webSavedImport">JSONを読み込む</button><input id="webSavedFile" type="file" accept=".json,application/json" aria-label="手順セットのJSON" hidden></div></div>' +
   '<div class="web-saved-part"><div class="web-row"><button id="webSavedClear" class="web-danger">すべて削除</button></div>' +
-  '<p class="note">「すべて削除」は、ほかのサイトの手順も消します。手順はこの拡張機能の中だけに保存します。CSVの値は保存しません。</p></div></details>' +
+  '<p class="note">「すべて削除」は、ほかのサイトの手順セットも消します。手順セットはこの拡張機能の中だけに保存します。CSVの値は保存しません。</p></div></details>' +
   '<section data-workflow-root aria-label="手順の編集"></section>' +
   // The text that tells a success. Optional; kept only in this field.
-  '<p id="webMarkRow" hidden><label>成功の目印（任意）：最後の手順の後に、ページに出る文字<input id="webMark" type="text" autocomplete="off"></label>' +
-  '<label>待つ秒数<input id="webMarkSeconds" type="number" min="1" max="300" value="30" autocomplete="off"></label></p>' +
+  '<details id="webMarkRow" class="web-mark" hidden><summary id="webMarkSummary">成功の目印：なし</summary>' +
+  '<label>最後の手順の後に、ページに出る文字（任意）<input id="webMark" type="text" autocomplete="off"></label>' +
+  '<label>待つ秒数<input id="webMarkSeconds" type="number" min="1" max="300" value="30" autocomplete="off"></label></details>' +
+  '<div data-workflow-tail></div>' +
   '<details><summary>許可と注意</summary><p>使用を許可された画面だけで使ってください。初めての画面では「1行だけ試す」で1件を登録し、業務システムの側で結果を確かめてから続けてください。クリックや入力でページが処理を行うことがあります。</p>' +
   '<p id="webPermission" role="status"></p><p><button id="webRevoke">HTTP(S)の許可を取り消す</button> ' +
   '<button id="webRelease" disabled>選んだ対象をすべて外す</button></p></details>' +
@@ -88,16 +92,16 @@ export async function buildCombinedCheck(root) {
   assert.deepEqual(fixed.optional_host_permissions, ['http://*/*', 'https://*/*']);
   manifest.permissions = fixed.permissions;
   manifest.optional_host_permissions = fixed.optional_host_permissions;
-  manifest.version = '0.9.9'; // Distinguishes this kit in exported diagnostics.
+  manifest.version = '0.10.0'; // Distinguishes this kit in exported diagnostics.
   // A fixed public key: the same extension, whatever folder it is loaded from, so that the saved
   // steps are still there with the next version. Nobody holds the private one; nothing is signed.
   manifest.key = 'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyEmq81MIBcmN4l2fI3lMaFQBg2lYVIN/SXR1Y5PfjrcbRx79RmhfJ4AHVPk9RTZSpYQ/gUYNwYucBVN/W1Lr3pX5JWxKyuJ5xToxEmNDYIrSjLOSbRPZ2/7bGI+otPkjE5WS7bcT7JEY2uwM2MklxXl0JNSZr/bWaNu24SYlfkecq305/D42Hnfsm01NOdBD8fWROWL4MmKX1q1Z2MUmqJGvvmrI3/BMDA+RjZk0Ku2hjqz95Im5ltsurof++6eTMtE7sEZ61uFILtK3j9LhjdWyFsuWGkwD+yg7PG5rObJhsbaIzCdhQRHlTnVRCs2PxbHtyp5BFwmnZdVkwD6KKwIDAQAB';
-  manifest.name = 'csvbroin（検証版）';
+  manifest.name = 'csvbroin';
   // No panel for tabs where none was opened. The default one was that of the former demo, which then
   // appeared on any other tab, the practice page included (#72). Only the tests still open it.
   assert.equal(manifest.side_panel.default_path, 'panel.html');
   delete manifest.side_panel;
-  manifest.description = '通常Webの転記・操作を試す検証版。練習ページ付き。正式版ではありません。';
+  manifest.description = '表のデータを、通常のWebページの欄へ入れる閉域向けの道具。練習ページ付き。';
   await write('manifest.json', JSON.stringify(manifest, null, 2) + '\n');
 
   for (const [input, output] of [['web-router.js', 'combo-web-router.js'], ['web-surface.js', 'combo-web-surface.js']]) {
@@ -144,6 +148,13 @@ export async function buildCombinedCheck(root) {
     '<button id="webTab" aria-controls="webPane" aria-pressed="false">通常Web転記</button>');
   html = swap(html, '</head>', '<link rel="stylesheet" href="workflow-ui.css"><script type="module" src="combo-workflow-entry.mjs"></script></head>');
   html = swap(html, '  <footer>', '  ' + guide + web + '  <footer>');
+  html = swap(html, '<h1>csvbroin <small>技術検証</small></h1>', '<h1>csvbroin</h1>');
+  // The name of the extension, its icon from the package (no request leaves it), and where to read more.
+  const about = '<p><strong>csvbroin</strong><br>バージョン <span id="aboutVersion">不明</span><br>\n        <span id="aboutCopyright">© 2026 R.Matsu (MIT License)</span></p>\n' +
+    '      <p>確認手順は同梱の README.txt をお読みください。この版に外部リンクはありません。</p>';
+  html = swap(html, about, '<img id="aboutIcon" src="icons/icon-48.png" width="48" height="48" alt="">\n      ' +
+    '<p><strong>csvbroin</strong><br>バージョン <span id="aboutVersion">不明</span><br>\n        <span id="aboutCopyright">© 2026 R.Matsu (MIT License)</span></p>\n' +
+    '      <p>使い方：同梱の README.txt<br>最新版：github.com/rma-mylab/csvbroin</p>');
   // Only the tutorial (bundled demo) pane shows these names, so they cannot be taken for Web controls.
   html = swap(html, 'aria-pressed="false">操作設定</button>', 'aria-pressed="false">デモの操作設定</button>');
   html = swap(html, '<section id="planPane" aria-label="操作設定" hidden>',
@@ -169,7 +180,7 @@ export async function buildCombinedCheck(root) {
   let webPage = swap(html, 'このパネル内でのみ保持します。閉じる前に保存してください。Web画面には送信しません。',
     '表はこのパネルの中だけに保持します。必要なら、閉じる前に保存してください。転記を実行するまで、Web画面には入力しません。');
   // Real data may be used here (#8, 2026-12-19). The tutorial pane keeps its own sentence.
-  webPage = swap(webPage, '架空データ専用です。実データは使わないでください。', '検証版です。正式版ではありません。');
+  webPage = swap(webPage, '<p class="note">架空データ専用です。実データは使わないでください。</p>\n', '');
   for (const id of ['opsTab', 'planTab', 'runTab']) webPage = swap(webPage, '<button id="' + id + '" ', '<button id="' + id + '" hidden ');
   webPage = swap(webPage, '  <footer>', '  <p id="tutorialEntry" class="note">' +
     '<a id="openTutorial" href="tutorial.html" target="_blank" rel="noopener">チュートリアル（練習ページ）を開く</a>' +

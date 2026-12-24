@@ -41,7 +41,7 @@ export async function verifyCombinedPages({ page, act, choose, until, sendFixtur
   };
   await press('1行だけ試す');
   await until(async () => (await act()).start, 'the first page did not pass the check');
-  assert.match((await act()).preview, /あとのページで探す対象：手順4、5、7/);
+  assert.match((await act()).preview, /あとのページの欄：手順4、5、7/);
   await act('click', 'webStart');
   await says('次の行へ進みました');
   assert.deepEqual(dialogs, ['送信しますか'], 'the send button must be pressed once');
