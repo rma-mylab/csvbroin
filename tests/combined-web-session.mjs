@@ -87,7 +87,7 @@ function world() {
     },
     async open(tab = 1, role = 'click', target = '1') {
       const { panel, ...kit } = w.connect(tab);
-      await panel.say({ action: 'bind', target, role, mark: 1 });
+      await panel.say({ action: 'bind', target, role, mark: 1, numbers: [[1, 1]] });
       assert.equal(panel.sent[0]?.kind, 'bound', JSON.stringify(panel.sent));
       return { panel, ...kit };
     },
@@ -407,11 +407,29 @@ test('a page that does not finish loading stops the row after a minute', async (
   assert.deepEqual(kit.codes(), []);
 });
 
+test('a target is checked and operated by its own mark, whatever number is written beside it (#94)', async () => {
+  const w = world(), kit = await mapping(w);
+  await kit.panel.say(second);
+  await kit.answer(chosen('b'));
+  const swapped = [[1, 2], [2, 1]]; // The second step was moved up: the marks stay, the numbers change.
+  await kit.panel.say({ action: 'numbers', numbers: swapped });
+  await w.move('https://a.invalid/other');
+  await w.pass(400);
+  assert.deepEqual([kit.page().sent[0].numbers, kit.page().sent[0].targets.map(x => [x.mark, x.id])], [swapped, [[1, 'a'], [2, 'b']]]);
+  await kit.panel.say({ action: 'workflow', steps: [{ kind: 'click', target: '2' }, { kind: 'click', target: '1' }], rows: [[]] });
+  await w.pass(100);
+  assert.deepEqual(kit.page().sent.findLast(x => x.action === 'check').steps.map(x => x.target.id), ['b', 'a']);
+  await kit.answer({ kind: 'checked' });
+  await kit.panel.say({ action: 'fill', position: 1 });
+  await w.pass(100);
+  assert.equal(kit.page().sent.findLast(x => x.action === 'ready').target.id, 'b');
+});
+
 test('while setting up, a page of the same site keeps every target; an open selection ends', async () => {
   const w = world(), kit = await mapping(w);
   await w.move('https://a.invalid/other');
   await w.pass(400);
-  assert.deepEqual(kit.page().sent[0], { action: 'begin', marks: true, targets: [{ ...clue('a'), mark: 1 }] });
+  assert.deepEqual(kit.page().sent[0], { action: 'begin', marks: true, numbers: [[1, 1]], targets: [{ ...clue('a'), mark: 1 }] });
   await kit.page().say({ kind: 'present', missing: [1, 7, 'x'] });
   assert.deepEqual(kit.last(), { kind: 'place', at: 'page', missing: [1] });
   await kit.panel.say(second);
@@ -1493,14 +1511,14 @@ test('a double is told as such, and which targets are looked for by place', asyn
 const savedTargets = () => [{ role: 'input', target: 1, mark: 1, clue: { ...clue('first', 'input'), heading: 99, buttons: 7 } }, { role: 'click', target: '1', mark: 2, clue: clue('go') }];
 async function reopen(w, change = {}) {
   const kit = w.connect();
-  await kit.panel.say({ action: 'restore', origin: 'https://a.invalid', path: '/first', targets: savedTargets(), ...change });
+  await kit.panel.say({ action: 'restore', origin: 'https://a.invalid', path: '/first', targets: savedTargets(), numbers: [[1, 1], [2, 2]], ...change });
   return kit;
 }
 test('the targets of saved steps are looked for again; nothing is chosen, written or run, and each is named once', async () => {
   const w = world(), kit = await reopen(w);
   assert.deepEqual(kit.panel.sent, [{ kind: 'bound', origin: 'https://a.invalid', path: '/p' }]);
   const targets = savedTargets().map(({ mark, clue }) => ({ ...clue, mark }));
-  assert.deepEqual(kit.page().sent, [{ action: 'begin', targets, marks: true, unnamed: [1, 2] }]);
+  assert.deepEqual(kit.page().sent, [{ action: 'begin', targets, numbers: [[1, 1], [2, 2]], marks: true, unnamed: [1, 2] }]);
   await kit.page().say({ kind: 'present', missing: [2], named: [{ mark: 1, shape: 'input', name: '氏名' }, { mark: 9, shape: 'input', name: 'x' }, null] });
   assert.deepEqual(kit.last(), { kind: 'place', at: 'page', missing: [2], named: [{ mark: 1, shape: 'input', name: '氏名' }] });
   await kit.page().say({ kind: 'present', missing: [2], named: [{ mark: 1, shape: 'input', name: 'ほか' }] });
@@ -1570,12 +1588,12 @@ test('no other page of the extension or of Chrome is taken for the practice page
   for (const shown of [[], [{ tabId: 2, documentUrl: practiceUrl, documentId: 'x' }], [{ tabId: 1, documentUrl: 'chrome-extension://ext/offline-demo.html', documentId: 'x' }],
     [{ tabId: 1, documentUrl: practiceUrl }], [1, 2].map(n => ({ tabId: 1, documentUrl: practiceUrl, documentId: 'x' + n }))]) {
     const w = practiceWorld(shown), kit = w.connect();
-    await kit.panel.say({ action: 'bind', target: '1', role: 'click', mark: 1 });
+    await kit.panel.say({ action: 'bind', target: '1', role: 'click', mark: 1, numbers: [[1, 1]] });
     assert.deepEqual([kit.codes(), w.linked, w.scripts], [['permission'], [], 0], JSON.stringify(shown));
   }
   // With an address that is known, the address decides.
   const w = practiceWorld(), kit = w.connect();
   w.tabs.get(1).url = 'https://a.invalid/p';
-  await kit.panel.say({ action: 'bind', target: '1', role: 'click', mark: 1 });
+  await kit.panel.say({ action: 'bind', target: '1', role: 'click', mark: 1, numbers: [[1, 1]] });
   assert.deepEqual([kit.codes(), w.linked], [['permission'], []]);
 });

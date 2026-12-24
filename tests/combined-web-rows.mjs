@@ -1,7 +1,7 @@
 // Several rows in one go, in the unpacked ZIP (#51 B-2a). Each row must be sent exactly once.
 import assert from 'node:assert/strict';
 import { fits } from './combined-entry.mjs';
-import { readPageMarks } from './combined-final-ui.mjs';
+import { expectPageMarks, readPageMarks } from './combined-final-ui.mjs';
 import { parts, savedAct, tableAct } from './combined-panel-driver.mjs';
 
 function tools({ page, act, choose, until, sendFixture }) {
@@ -74,11 +74,16 @@ export async function verifyCombinedRows(scope) {
   await back('a[href="/entry"]');
   await says('最初の対象が見つかりました');
   const rest = await run('all');
-  assert.match(rest, /実行する行：2件[^]*次の行への戻り方：印\d+：リンク「続けて登録」を押す/);
+  assert.match(rest, /実行する行：2件[^]*次の行への戻り方：リンク「続けて登録」を押す/);
   await says('最後の行まで終わりました。実行済み（未確認）2件。');
   await page.waitForTimeout(1500);
   assert.deepEqual(names(), sent(['ROW-1', 'ROW-2', 'ROW-4', 'ROW-5']), 'each row is sent exactly once, in order');
   assert.match((await act()).result, /全体：実行済み（未確認）4・飛ばした1$/);
+  // The way back is marked by a word, not by a number, and only while it is used.
+  const marks = async () => (await readPageMarks(page)).map(mark => mark.text).join();
+  await until(async () => await marks() === '戻り方', 'the way back is not marked');
+  await act('click', 'webReturnChange');
+  await until(async () => await marks() === '', 'the mark of a way back that is not used stayed');
   console.log('COMBO_WEB_ROWS_PASS: input, send, result page, back by the link, row after row; each sent once, a bad one passed over');
 }
 
@@ -713,7 +718,7 @@ export async function verifyCombinedMark(scope) {
 
   // The next row, and on after a row that needs a look.
   const shown = await prepare('next');
-  assert.match(shown, /実行する行：3件（4行目から）\n[^]*NG-4　印/);
+  assert.match(shown, /実行する行：3件（4行目から）\n[^]*NG-4\n/);
   assert.match(shown, /目印の文字は、今のページにも出ています/);
   await act('configure', { webOnward: true });
   await act('click', 'webStart');
@@ -810,8 +815,9 @@ export async function look({ view, panelUrl, context, origin, shots }, name) {
 export async function keepCombinedShots({ context, shots }, file) {
   const page = await context.newPage();
   try {
-    await page.setViewportSize({ width: shots.reduce((sum, { width }) => sum + width + 24, 24), height: 800 });
-    await page.setContent('<body style="margin:12px;background:#888;display:flex;align-items:flex-start;font:bold 14px sans-serif;color:#fff">' +
+    // In several lines: Chrome draws no picture wider than 16384 pixels.
+    await page.setViewportSize({ width: Math.min(6000, shots.reduce((sum, { width }) => sum + width + 24, 24)), height: 800 });
+    await page.setContent('<body style="margin:12px;background:#888;display:flex;flex-wrap:wrap;align-items:flex-start;font:bold 14px sans-serif;color:#fff">' +
       shots.map(({ name, width, data }) => '<div style="margin:12px;width:' + width + 'px">' + name + '<br><img src="data:image/png;base64,' + data + '"></div>').join('') + '</body>');
     await page.evaluate(() => Promise.all([...document.images].map(image => image.decode())));
     await page.screenshot({ path: file, fullPage: true });
@@ -831,7 +837,7 @@ export async function verifyCombinedLook(scope) {
   // The list says each step in the words the user reads: input, input, seconds to wait, click.
   assert.deepEqual((await act()).shown, ['A列 name → 氏名', 'B列 kind → 区分', '1秒待つ', '「登録する」を押す']);
   // Each step of the plan is a number, the kind said for the screen reader, then the line itself.
-  assert.match(await prepare('one'), new RegExp('実行する行：1行目だけ\\n1\\n入力｜\\nA列 name → 氏名：LOOK-1　印1\\n2\\n入力｜\\nB列 kind → 区分：N　印2\\n3\\n待機｜\\n1秒待つ\\n4\\nクリック｜\\n「登録する」を押す　印3\\n'));
+  assert.match(await prepare('one'), new RegExp('実行する行：1行目だけ\\n1\\n1：入力｜\\nA列 name → 氏名：LOOK-1\\n2\\n2：入力｜\\nB列 kind → 区分：N\\n3\\n3：待機｜\\n1秒待つ\\n4\\n4：クリック｜\\n「登録する」を押す\\n'));
   assert.deepEqual([(await act()).boxes, (await act()).focus], [[], 'webSheet']);
   await look(scope, '2-confirm-one-row');
   await act('click', 'webStart');
@@ -1244,6 +1250,61 @@ export async function verifyCombinedSharedColumns(scope) {
   console.log('COMBO_WEB_FALLBACK_COLLISION_PASS: carrying a guessed column cannot restore a displaced step to that position');
 }
 
+// The marks on the page have the numbers of the steps, whatever is moved, added or deleted (#94). What is done goes by
+// the steps: the right value into the right field, and the right button.
+export async function verifyCombinedNumbers(scope) {
+  const { choose, act, until, reopen } = scope, { run, prepare, says } = tools(scope);
+  let { page } = scope;
+  const log = () => page.evaluate(() => window.log), clear = () => page.evaluate(() => { window.log = []; document.querySelectorAll('input').forEach(el => { el.value = ''; }); });
+  const marks = (expected, what) => expectPageMarks(page, until, expected, what);
+  await choose(page, { index: 0, kind: 'fill', column: 'A' }, '#a', 1);
+  await choose(page, { index: 1, kind: 'fill', column: 'B' }, '#b', 2);
+  await choose(page, { index: 2, kind: 'click' }, '#p', 3);
+  await choose(page, { index: 3, kind: 'click' }, '#q', 4);
+  await choose(page, { index: 4, kind: 'click' }, '#p', 5);
+  await marks({ '#a': '1', '#b': '2', '#p': '3,5', '#q': '4' }, 'the numbers as chosen');
+  await act('up', 1);
+  await marks({ '#a': '2', '#b': '1', '#p': '3,5', '#q': '4' }, 'the numbers after moving a step up');
+  await act('down', 2);
+  await marks({ '#a': '2', '#b': '1', '#p': '4,5', '#q': '3' }, 'the numbers after moving a step down');
+  await act('wait', { after: 2, mode: 'seconds', seconds: 1 });
+  await marks({ '#a': '2', '#b': '1', '#p': '5,6', '#q': '4' }, 'the numbers after a wait was put in');
+  await act('select', 4);
+  assert.match((await act('open')).detail, /ページの「印5」が、選んだ要素です。/);
+  await look(scope, '15-numbers');
+  await page.reload();
+  await marks({ '#a': '2', '#b': '1', '#p': '5,6', '#q': '4' }, 'the numbers after the page was loaded again');
+  assert.doesNotMatch(await prepare('one'), /印/, 'the confirmation has the numbers of the steps only');
+  await look(scope, '16-numbers-check');
+  await act('click', 'webStart');
+  await says('次の行へ進みました');
+  assert.deepEqual(await log(), ['b=B-1', 'a=A-1', 'q', 'p', 'p']);
+  await marks({ '#a': '2', '#b': '1', '#p': '5,6', '#q': '4' }, 'the numbers after a run');
+
+  // Delete the first one, and choose another field for the one that is first now.
+  await clear();
+  await act('select', 0);
+  await act('delete');
+  await marks({ '#a': '1', '#p': '4,5', '#q': '3' }, 'the mark of a deleted step goes at once, the others move up');
+  await choose(page, { index: 0, kind: 'fill' }, '#c', 4);
+  await marks({ '#c': '1', '#p': '4,5', '#q': '3' }, 'the field chosen again has the number of its step');
+  await run('one');
+  await says('次の行へ進みました');
+  assert.deepEqual(await log(), ['c=A-2', 'q', 'p', 'p']);
+  console.log('COMBO_WEB_NUMBERS_PASS: moved, put in, deleted and chosen again: the marks have the numbers of the steps, each value and press goes where its step says');
+
+  page = await reopen();
+  await says('対象はすべて見つかりました。表を読み込むと、実行できます。');
+  await marks({ '#c': '1', '#p': '4,5', '#q': '3' }, 'the numbers of the saved steps');
+  await act('csv', 'a,b\nA-3,B-3\n');
+  await until(async () => (await act()).data.includes('表を作成'), 'the table did not load');
+  await act('back');
+  await run('one');
+  await says('最後の行まで終わりました');
+  assert.deepEqual(await log(), ['c=A-3', 'q', 'p', 'p']);
+  console.log('COMBO_WEB_NUMBERS_SAVED_PASS: saved steps are numbered by their order when they are opened again');
+}
+
 // One button in several click steps, with a field and a wait between them (#92).
 export async function verifyCombinedRepeatedClicks(scope) {
   const { choose, act, until, reopen, view, panelUrl, shots } = scope, { run, prepare, says } = tools(scope);
@@ -1256,7 +1317,7 @@ export async function verifyCombinedRepeatedClicks(scope) {
   await choose(page, { index: 2, kind: 'click' }, '#add', 3);
   await act('wait', { mode: 'seconds', seconds: 1 });
   await choose(page, { index: 4, kind: 'click' }, '#add', 4);
-  const both = ['1,3,4 印1・3・4', '2 印2'];
+  const both = ['1,3,5 印1・3・5', '2 印2'];
   await until(async () => (await marks()).join() === both.join(), 'one mark for the button with all its numbers');
   assert.deepEqual(await added(), [], 'choosing the same button again presses nothing');
   const list = (await act()).spoken;
@@ -1271,7 +1332,7 @@ export async function verifyCombinedRepeatedClicks(scope) {
   const over = await page.evaluate(() => {
     const field = document.getElementById('item'), f = field.getBoundingClientRect(), b = document.getElementById('add').getBoundingClientRect();
     const host = [...document.documentElement.children].find(node => node.hasAttribute('data-csvbroin-marks'));
-    const badge = [...host.shadowRoot.querySelectorAll('[data-mark]')].find(box => box.dataset.mark === '1,3,4').firstChild;
+    const badge = [...host.shadowRoot.querySelectorAll('[data-mark]')].find(box => box.dataset.mark === '1,3,5').firstChild;
     const r = badge.getBoundingClientRect();
     return { overlaps: r.bottom > f.top && r.top < f.bottom && r.right > f.left && r.left < f.right,
       rightHalf: r.left > f.left + f.width / 2, atEnd: Math.abs(r.right - b.right) <= 2,
@@ -1283,7 +1344,7 @@ export async function verifyCombinedRepeatedClicks(scope) {
   shots.push({ name: '12-mark-over-a-field', width: clip.width, data: (await page.screenshot({ clip })).toString('base64') });
   await page.locator('#item').fill('');
 
-  assert.match(await run('all'), /1\nクリック｜\n「行を追加」を押す　印1\n2\n入力｜\nA列 [^\n]*→ 品名：REPEAT-1　印2\n3\nクリック｜\n「行を追加」を押す（手順1と同じ対象）　印3\n4\n待機｜\n1秒待つ\n5\nクリック｜\n「行を追加」を押す（手順1と同じ対象）　印4/);
+  assert.match(await run('all'), /1\n1：クリック｜\n「行を追加」を押す\n2\n2：入力｜\nA列 [^\n]*→ 品名：REPEAT-1\n3\n3：クリック｜\n「行を追加」を押す（手順1と同じ対象）\n4\n4：待機｜\n1秒待つ\n5\n5：クリック｜\n「行を追加」を押す（手順1と同じ対象）/);
   await says('最後の行まで終わりました');
   // What the field held at each press shows the order.
   assert.deepEqual(await added(), ['', 'REPEAT-1', 'REPEAT-1', 'REPEAT-1', 'REPEAT-2', 'REPEAT-2']);
@@ -1330,10 +1391,10 @@ export async function verifyCombinedRepeatedClicks(scope) {
       guide: $('about').textContent.includes('使い方：同梱の README.txt') && $('about').textContent.includes('最新版：github.com/rma-mylab/csvbroin') && !$('about').querySelector('a'),
       trial: /検証版|技術検証|正式版ではありません/.test(side.document.body.textContent) };
   }, panelUrl());
-  assert.deepEqual(about, { title: 'このアプリについて', shown: true, version: '0.10.0', manifest: '0.10.0',
+  assert.deepEqual(about, { title: 'このアプリについて', shown: true, version: '0.10.1', manifest: '0.10.1',
     icon: ['icons/icon-48.png', 48, true], guide: true, trial: false });
   await look(scope, '13-about-version');
-  console.log('COMBO_WEB_VERSION_PASS: このアプリについて shows 0.10.0 in the ordinary Web panel');
+  console.log('COMBO_WEB_VERSION_PASS: このアプリについて shows 0.10.1 in the ordinary Web panel');
 }
 
 export async function verifyCombinedSaved(scope) {

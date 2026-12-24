@@ -21,7 +21,7 @@ test('every row is one line; the controls of a step are in it once it is open; o
   const root = document.createElement('div'), bar = document.createElement('div');
   const ui = mountWorkflowUI(root, {}, bar);
   const steps = Array.from({ length: 20 }, (_, i) => ({ id: i, kind: i === 0 ? 'scroll' : 'fill' }));
-  ui.render({ steps, columns: [], mappings: steps.map(({ id, kind }) => ({ id, kind, label: '印' + (id + 1) + '：入力欄「氏名」', name: '氏名', mark: id + 1 })) });
+  ui.render({ steps, columns: [], mappings: steps.map(({ id, kind }) => ({ id, kind, label: '入力欄「氏名」', name: '氏名', seen: id !== 2 })) });
   assert.equal(marked(root, 'workflowSelected').length, 20);
   assert.equal(marked(root, 'workflowPick').length, 0, 'closed rows carry no buttons');
   assert.equal(find(root, '↑上'), undefined);
@@ -30,7 +30,9 @@ test('every row is one line; the controls of a step are in it once it is open; o
   assert.equal(marked(root, 'workflowPick').length, 1);
   assert.equal(marked(root, 'workflowDelete').length, 1);
   assert.equal(marked(root, 'workflowColumn').length, 1);
-  assert(find(root, 'ページの印：2。ページ上の同じ番号の印が、選んだ要素です。ページは、そのまま操作できます。'));
+  assert(find(root, 'ページの「印2」が、選んだ要素です。ページは、そのまま操作できます。'));
+  marked(root, 'workflowSelected')[2].onclick();
+  assert(!descendants(root).some(x => /印/.test(x.textContent)), 'nothing is said of a mark that the page does not show');
   marked(root, 'workflowSelected')[0].onclick();
   assert.equal(marked(root, 'workflowColumn').length, 0, 'a scroll row has no column');
   assert.equal(find(bar, '＋追加').disabled, true, 'twenty steps are the most');
@@ -38,11 +40,22 @@ test('every row is one line; the controls of a step are in it once it is open; o
   assert.equal(find(bar, '連続で選ぶ'), undefined, 'the way to choose one after another is under the list');
   assert.equal(descendants(root).some(x => x.textContent === '最後まで実行'), false, 'the run button is in the bar');
   assert.equal(requiresColumn('click'), false);
-  assert.equal(stepSummary({ kind: 'click', targetLabel: '印1：ボタン「確認」', targetName: '確認' }), '「確認」を押す');
+  assert.equal(stepSummary({ kind: 'click', targetLabel: 'ボタン「確認」', targetName: '確認' }), '「確認」を押す');
   const columns = [{ id: 'A', label: 'A列 氏名' }];
   assert.equal(stepSummary({ kind: 'fill', columnId: 'A', targetName: '氏名' }, columns), 'A列 氏名 → 氏名');
   assert.equal(stepSummary({ kind: 'wait', mode: 'value', columnId: 'A' }, columns), 'A列 氏名 の値が出るまで待つ');
   assert.equal(stepSummary({ kind: 'wait', mode: 'seconds', seconds: 3 }), '3秒待つ');
+});
+
+test('whether a row is open is told as true or false only (#94)', () => {
+  const root = document.createElement('div'), ui = mountWorkflowUI(root, {}, document.createElement('div'));
+  const expanded = () => marked(root, 'workflowSelected').map(x => x.attrs['aria-expanded']);
+  const steps = [{ id: 1, kind: 'fill', columnId: 'A' }, { id: 2, kind: 'fill' }, { id: 3, kind: 'click' }];
+  const mappings = [{ id: 1, kind: 'fill', label: '入力欄' }];
+  for (const [columns, wanted] of [[[], ['false', 'false', 'true']], [[{ id: 'A', label: 'A列' }, { id: 'B', label: 'B列' }], ['false', 'true', 'true']]]) {
+    ui.render({ steps, columns, mappings });
+    assert.deepEqual(expanded(), wanted, columns.length + ' columns');
+  }
 });
 
 test('click-only run works without CSV; an invalid row returns to its displayed cell', () => {

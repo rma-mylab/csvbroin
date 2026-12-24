@@ -138,7 +138,6 @@ body.web-screen .web-plan li+li{border-top:0}
 .workflow-rest{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0}
 .workflow-rest p{flex:1 1 9em;margin:0}
 body.web-screen .web-plan-text{display:block;padding:4px;font-weight:bold;line-height:1.4}
-body.web-screen .web-plan-mark{margin-left:.4em;font-size:12px;font-weight:normal;color:var(--muted)}
 body.web-screen .web-plan-note{font-size:12px;font-weight:normal}
 body.web-screen .web-plan-value{font-weight:bold;color:var(--ink);background:#e2f1f3;padding:0 3px;border-radius:3px}
 body.web-screen .web-small{margin:4px 0;font-size:12px;color:var(--muted)}

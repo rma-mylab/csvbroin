@@ -7,7 +7,7 @@ import { verifyCombinedNewTab, verifyCombinedRows, verifyCombinedReopen, verifyC
   verifyCombinedSelfReload, verifyCombinedLook, verifyCombinedLongTable, verifyCombinedBlankCells,
   verifyCombinedFields, fieldsCsv, keepCombinedShots,
   verifyCombinedOldForm, oldCsv, verifyCombinedShiftingIds, shiftCsv, verifyCombinedSaved, verifyCombinedSharedColumns,
-  verifyCombinedRepeatedClicks, verifyCombinedSameWords, verifyCombinedSameButtons, verifyCombinedSameFields, verifyCombinedSlowScreens, verifyCombinedValueWait,
+  verifyCombinedNumbers, verifyCombinedRepeatedClicks, verifyCombinedSameWords, verifyCombinedSameButtons, verifyCombinedSameFields, verifyCombinedSlowScreens, verifyCombinedValueWait,
   verifyCombinedForgottenWayBack, verifyCombinedUnansweredStop } from './combined-web-rows.mjs';
 import { panelAct } from './combined-panel-driver.mjs';
 import assert from 'node:assert/strict';
@@ -402,6 +402,8 @@ async function verifyScreens(kit) {
     (c=await newScope(c,comboSites[0]+'/shared-fields',seed,keep))});
   c=await newScope(c,comboSites[0]+'/repeat','品名\nREPEAT-1\nREPEAT-2\n');
   await verifyCombinedRepeatedClicks({...pictures,page:c,reopen:async()=>(c=await newScope(c,comboSites[0]+'/repeat',null,true))});
+  c=await newScope(c,comboSites[0]+'/numbers','a,b\nA-1,B-1\nA-2,B-2\nA-3,B-3\n');
+  await verifyCombinedNumbers({...pictures,page:c,reopen:async()=>(c=await newScope(c,comboSites[0]+'/numbers',null,true))});
   if (process.env.CSVBROIN_SHOTS) await keepCombinedShots(pictures,process.env.CSVBROIN_SHOTS);
   c=await newScope(c,comboSites[0]+'/depend','name,kind\nLOAD-1,N\nLOAD-2,S\n');
   await verifyCombinedSelfReload({...rowTools,page:c});

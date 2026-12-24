@@ -12,7 +12,7 @@
 // The buttons of the steps, by the text the user sees.
 export const buttons = Object.freeze({
   add: '＋追加',
-  down: '↓下', insert: '後に追加', drop: '削除',
+  up: '↑上', down: '↓下', insert: '後に追加', drop: '削除',
   cancelPick: '対象選択を取り消す', toCell: '該当セルへ戻る',
   run: '実行', one: '1行だけ試す', all: '最後まで実行', next: '次の行から続ける', again: 'この行をやり直す',
   leave: '戻って直す',
@@ -94,6 +94,7 @@ export const panelAct = (viewer, url, op = 'state', value) => viewer.evaluate(({
         throw Error('unexpected column');
     },
     insert() { press('insert', [open(value.after - 1)]); kind(value.kind); },
+    up: () => press('up', [open(value)]),
     down: () => press('down', [open(value)]),
     delete: () => press('drop', [current()]),
     // A row that was just added is already waiting for its click.
@@ -102,8 +103,14 @@ export const panelAct = (viewer, url, op = 'state', value) => viewer.evaluate(({
       if (!has(row, 'cancelPick')) only([...row.querySelectorAll(parts.pick)], 'pick').click();
     },
     column: () => setColumn((value.index === undefined ? current() : open(value.index)).querySelector(parts.column), value.column),
+    // after: put in after this step, not at the end.
     wait() {
-      add('wait');
+      if (value.after === undefined) add('wait');
+      else {
+        press('insert', [open(value.after - 1)]);
+        kind('wait');
+        panel.csvbroinRow = value.after;
+      }
       const field = name => usable([...current().querySelectorAll('select, input')]
         .find(node => node.getAttribute('aria-label').endsWith('：' + name)), name);
       const select = field('待機の種類');
@@ -182,9 +189,10 @@ export const panelAct = (viewer, url, op = 'state', value) => viewer.evaluate(({
   return { data: el('dataStatus').textContent, status: el('webStatus').textContent,
     // The row in view, and the question asked when another kind of table is loaded.
     values: el('webRowValues').textContent, ask: el('webReplace')?.open ? el('webReplaceText').textContent : '',
-    // Each step as the user reads it, and as a screen reader says it (with the kind, the mark and the target besides).
+    // Each step as the user reads it, and as a screen reader says it (with the kind and the target besides).
     shown: names.map(node => node.textContent), spoken,
-    count: spoken.filter(said => /印[0-9]/.test(said)).length,
+    // Steps that have a target.
+    count: spoken.filter(said => !/（待機｜|選び直しが必要）|対象は未選択/.test(said)).length,
     // The step in hand, with its buttons only while it is open; the buttons at the bottom; all text of the steps.
     detail: chosen?.textContent ?? '', tools: words(chosen?.querySelector(parts.body)),
     bar: words(bar), text: root.textContent + bar.textContent,

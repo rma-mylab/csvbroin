@@ -100,7 +100,7 @@ async function open(data = [['SAMPLE-A', 'SAMPLE-B']], { storage = memory(), url
   const $ = id => document.getElementById(id);
   $('webMarkSeconds').value = '30'; // As the page has it.
   // The page keeps what it was told to keep, like web-surface.js.
-  const page = { inputs: new Map(), actions: new Map(), marks: new Map(), pending: null, sent: [], receive: null };
+  const page = { inputs: new Map(), actions: new Map(), marks: new Map(), numbers: new Map(), pending: null, sent: [], receive: null };
   const reply = message => { if (message.kind === 'end') page.pending = null; page.receive(message); };
   const slots = role => role === 'input' ? page.inputs : page.actions;
   Object.assign(globalThis, {
@@ -114,6 +114,7 @@ async function open(data = [['SAMPLE-A', 'SAMPLE-B']], { storage = memory(), url
         onDisconnect: event(), onMessage: { addListener(fn) { page.receive = fn; } }, disconnect() { page.closed = true; },
         postMessage(message) {
           page.sent.push(message);
+          if (message.numbers) page.numbers = new Map(message.numbers);
           if (['bind', 'select', 'keep'].includes(message.action)) {
             for (const [name, map] of [['inputs', page.inputs], ['actions', page.actions]])
               for (const key of [...map.keys()]) if (message.keep && !message.keep[name].includes(key)) {
@@ -228,7 +229,9 @@ async function open(data = [['SAMPLE-A', 'SAMPLE-B']], { storage = memory(), url
       page.marks.set((role === 'input' ? 'inputs' : 'actions') + ':' + target, { element, mark });
       reply({ kind: 'mapped', target, field: field ?? (role === 'input' ? 'text' : role), ...info });
     },
-    // Mark number shown on each simulated element, in the order they were chosen.
+    // What the page writes beside each simulated element: the place of its step, 0 for the way back. Without one it shows no mark.
+    labels: () => [...page.marks.values()].filter(x => page.numbers.has(x.mark)).map(x => x.element + '=' + page.numbers.get(x.mark)).sort(),
+    // The mark that tells each simulated element apart, in the order they were chosen.
     shown: () => [...page.marks.values()].map(x => x.element + '=' + x.mark).sort(),
     reject(why) {
       const { target } = page.pending;
@@ -275,13 +278,13 @@ test('an input step can be re-picked; two input steps can share a column and kee
   ui.add('fill', 0);
   ui.choose('old-field');
   ui.choose('new-field', 'textarea');
-  assert.deepEqual(ui.list(), ['入力｜印1：複数行入力欄 ← A列：品名']);
+  assert.deepEqual(ui.list(), ['入力｜複数行入力欄 ← A列：品名']);
   ui.add('fill');
   ui.choose('second-field');
-  assert.deepEqual(ui.list()[1], '入力｜印2：入力欄 ← B列：地区', 'the next step takes the next column');
+  assert.deepEqual(ui.list()[1], '入力｜入力欄 ← B列：地区', 'the next step takes the next column');
   ui.select(1);
   ui.column(0);
-  assert.deepEqual(ui.list(), ['入力｜印1：複数行入力欄 ← A列：品名', '入力｜印2：入力欄 ← A列：品名']);
+  assert.deepEqual(ui.list(), ['入力｜複数行入力欄 ← A列：品名', '入力｜入力欄 ← A列：品名']);
   review(ui);
   assert.deepEqual(ui.prepared().sort(), ['new-field=SAMPLE-A', 'second-field=SAMPLE-A']);
 });
@@ -340,7 +343,7 @@ test('changing the CSV column keeps the chosen field; a blank column blocks the 
   review(ui);
   ui.press('戻って直す');
   ui.column(1);
-  assert.deepEqual(ui.list(), ['入力｜印1：入力欄 ← B列：地区']);
+  assert.deepEqual(ui.list(), ['入力｜入力欄 ← B列：地区']);
   review(ui);
   assert.deepEqual(ui.prepared(), ['field=SAMPLE-B']);
   ui.press('戻って直す');
@@ -396,7 +399,7 @@ test('two presses run one row: the check shows target, row and values at once, t
   ui.press(ui.runName());
   assert.deepEqual([ui.active(), ui.$('webPreview').hidden, ui.$('webStart').disabled], ['実行前確認', true, true], 'not before the page was checked');
   ui.reply({ kind: 'checked', overwrite: 2 });
-  assert.match(sheet(ui), /^対象のサイト：https:.*\n実行する行：1行目だけ\n注意\nすでに値が入っている欄が2件あります。上書きします。\n入力｜A列 品名 → 品名：SAMPLE-A　印1$/);
+  assert.match(sheet(ui), /^対象のサイト：https:.*\n実行する行：1行目だけ\n注意\nすでに値が入っている欄が2件あります。上書きします。\n1：入力｜A列 品名 → 品名：SAMPLE-A$/);
   ui.$('webStart').onclick();
   assert.deepEqual(ui.page.sent.at(-1), { action: 'fill', position: 1 });
   ui.reply({ kind: 'filled', position: 1 });
@@ -472,7 +475,7 @@ test('nothing can be edited while the page is checked or operated, but it can be
   ui.reply({ kind: 'filled', position: 1 });
   assert.match(ui.$('webStatus').textContent, /ページで結果を確認してください。.*選んだ対象は残っています/);
   assert.equal(ui.page.sent.at(-1).action, 'reset');
-  assert.deepEqual(ui.list(), ['クリック｜印1：ボタン']);
+  assert.deepEqual(ui.list(), ['クリック｜ボタン']);
   assert.equal(ui.page.closed, undefined);
   review(ui); // And again, without choosing anything.
   assert.deepEqual(ui.prepared(), ['click:button']);
@@ -486,7 +489,7 @@ test('nothing can be edited while the page is checked or operated, but it can be
   stopped.$('webCancel').onclick(); // In the middle of the row: what happened is not known.
   assert.equal(stopped.page.sent.at(-1).action, 'halt');
   assert.match(stopped.$('webStatus').textContent, /手順1で中止しました。手順1の結果は確認できません。自動ではやり直しません/);
-  assert.deepEqual(stopped.list(), ['クリック｜印1：ボタン'], 'the settings stay');
+  assert.deepEqual(stopped.list(), ['クリック｜ボタン'], 'the settings stay');
   assert.equal(stopped.page.closed, undefined);
 });
 
@@ -500,7 +503,7 @@ test('stopping before anything is written keeps the targets', async () => {
     ui.$('webCancel').onclick();
     assert.match(ui.$('webStatus').textContent, /中止しました。何も入力していません/);
     assert.equal(ui.page.sent.at(-1).action, 'reset');
-    assert.deepEqual(ui.list(), ['入力｜印1：入力欄 ← A列：品名']);
+    assert.deepEqual(ui.list(), ['入力｜入力欄 ← A列：品名']);
     assert.equal(ui.$('webCancel').disabled, true);
     review(ui);
     assert.deepEqual(ui.prepared(), ['field=SAMPLE-A']);
@@ -547,7 +550,7 @@ test('all rows run after one start, one after another, each once; the place is s
   const ui = await inputAndSend(letters(25));
   ui.$('webRowNext').onclick(); // From the chosen row.
   checkAll(ui);
-  assert.match(sheet(ui), /実行する行：24件（2行目から）\n2行目の手順と、入力する値\n入力｜.+：v2　印1\nクリック｜/);
+  assert.match(sheet(ui), /実行する行：24件（2行目から）\n2行目の手順と、入力する値\n1：入力｜.+：v2\n2：クリック｜/);
   assert.deepEqual([ui.$('webPauseRow').hidden, ui.$('webAgainRow').hidden, fills(ui)], [false, true, []]);
   ui.$('webStart').onclick();
   for (let i = 1; i <= 24; i++) {
@@ -687,7 +690,7 @@ test('pausing after each row waits for a press; a stop there keeps what was done
   ui.$('webStart').onclick();
   done(ui);
   assert.deepEqual([fills(ui), ui.$('webNext').hidden], [[1], false]);
-  assert.match(sheet(ui), /実行する行：2行目（次の行）\n2行目の手順と、入力する値\n入力｜.+：v2/);
+  assert.match(sheet(ui), /実行する行：2行目（次の行）\n2行目の手順と、入力する値\n1：入力｜.+：v2/);
   ui.$('webNext').onclick();
   done(ui);
   ui.$('webCancel').onclick();
@@ -721,7 +724,7 @@ test('rows that were run are left out of the next run, unless they are taken in;
   ui.table().at = 0;
   changed();
   checkAll(ui);
-  assert.match(sheet(ui), /実行する行：2件（1行目から）\n注意\n実行した後に値を変えた行：1件（2行目）\n飛ばす行\n実行済み（未確認）の行：1件（2行目）\n要確認の行：1件（3行目）\n.*\n入力｜.*：new/);
+  assert.match(sheet(ui), /実行する行：2件（1行目から）\n注意\n実行した後に値を変えた行：1件（2行目）\n飛ばす行\n実行済み（未確認）の行：1件（2行目）\n要確認の行：1件（3行目）\n.*\n1：入力｜.*：new/);
   assert.match(ui.$('webAgainText').textContent, /^成功・実行済み・要確認の行（2件）も実行する$/);
   ui.$('webAgain').checked = true;
   ui.$('webAgain').onchange();
@@ -855,13 +858,13 @@ test('a way back is asked for only when the first target is missing after a row;
   ui.point('again-link', 'click', { shape: 'link', name: '続けて登録' });
   gone(ui);
   ui.reply({ kind: 'home', code: null });
-  assert.match($('webReturnText').textContent, /次の行への戻り方：印3：リンク「続けて登録」を押す/);
+  assert.match($('webReturnText').textContent, /次の行への戻り方：リンク「続けて登録」を押す/);
   assert.equal($('webReturnPress').hidden, true);
   assert.equal(ui.list().length, 2, 'it is no step');
   checkAll(ui);
   assert.deepEqual(ui.page.sent.findLast(x => x.action === 'workflow').home, { how: 'button', back: key });
   assert.equal([...ui.page.actions.values()].includes('again-link'), true);
-  assert.match(sheet(ui), /次の行への戻り方：印3：リンク「続けて登録」を押す/);
+  assert.match(sheet(ui), /次の行への戻り方：リンク「続けて登録」を押す/);
   ui.press('戻って直す');
   $('webReturnChange').onclick();
   assert.equal($('webReturn').hidden, true);
@@ -1012,7 +1015,7 @@ test('a run of all rows that needs a way back stops before the next row and asks
 // ---- Which element was chosen: mark number, kind and a short safe name ----
 const names = { name: '次へ', shape: 'button' };
 
-test('each chosen target shows a fixed mark number, its kind and a short name everywhere in the panel', async () => {
+test('each chosen target shows its number, its kind and a short name everywhere in the panel', async () => {
   const ui = await open();
   ui.add('click');
   ui.choose('next', undefined, names);
@@ -1020,31 +1023,34 @@ test('each chosen target shows a fixed mark number, its kind and a short name ev
   ui.choose('place', undefined, { shape: 'heading' });
   ui.add('fill', 0);
   ui.choose('field', 'text', { shape: 'input', name: '品名' });
-  assert.deepEqual(ui.list(), ['クリック｜印1：ボタン「次へ」', 'スクロール｜印2：見出し', '入力｜印3：入力欄「品名」 ← A列：品名']);
-  assert.deepEqual(ui.shown(), ['field=3', 'next=1', 'place=2']);
+  assert.deepEqual(ui.list(), ['クリック｜ボタン「次へ」', 'スクロール｜見出し', '入力｜入力欄「品名」 ← A列：品名']);
+  assert.deepEqual(ui.labels(), ['field=3', 'next=1', 'place=2']);
   ui.select(0);
   review(ui);
   assert.match(ui.text(), /「次へ」を押す/);
   assert.match(ui.text(), /見出しへ移動/);
   const preview = sheet(ui);
-  assert.match(preview, /クリック｜「次へ」を押す　印1\nスクロール｜見出しへ移動　印2\n入力｜A列 品名 → 品名：/);
+  assert.match(preview, /\n1：クリック｜「次へ」を押す\n2：スクロール｜見出しへ移動\n3：入力｜A列 品名 → 品名：/);
   assert.doesNotMatch(preview, /place|next|field/, 'element objects must not reach the screen');
 });
 
-test('numbers belong to their target: deleting or adding steps never moves a number to another element', async () => {
+test('a mark belongs to its target: deleting or adding steps never moves it to another element, and the page shows the places', async () => {
   const ui = await open();
   for (const name of ['first', 'second', 'third']) { ui.add('click'); ui.choose(name, undefined, { shape: 'button', name }); }
   ui.select(1);
   ui.remove();
-  // The page still shows the deleted target until the next selection or the review.
+  // The page keeps the deleted target until the next selection or the review, but shows no number for it.
   assert.deepEqual(ui.shown(), ['first=1', 'second=2', 'third=3']);
+  assert.deepEqual(ui.labels(), ['first=1', 'third=2']);
   ui.add('click');
   ui.choose('fourth', undefined, { shape: 'button', name: 'fourth' });
-  assert.deepEqual(ui.list(), ['クリック｜印1：ボタン「first」', 'クリック｜印3：ボタン「third」', 'クリック｜印4：ボタン「fourth」']);
+  assert.deepEqual(ui.list(), ['クリック｜ボタン「first」', 'クリック｜ボタン「third」', 'クリック｜ボタン「fourth」']);
   assert.deepEqual(ui.shown(), ['first=1', 'fourth=4', 'third=3'], 'the next selection released the deleted step and its mark');
+  assert.deepEqual(ui.labels(), ['first=1', 'fourth=3', 'third=2']);
   ui.select(0);
   ui.remove();
-  assert.deepEqual(ui.shown(), ['first=1', 'fourth=4', 'third=3'], 'a deletion alone is not reported to the page yet');
+  assert.deepEqual(ui.shown(), ['first=1', 'fourth=4', 'third=3'], 'a deletion alone releases nothing yet');
+  assert.deepEqual(ui.labels(), ['fourth=2', 'third=1']);
   review(ui);
   assert.deepEqual(ui.shown(), ['fourth=4', 'third=3'], 'the review synchronizes the page');
   assert.equal(ui.page.sent.at(-2).action, 'keep');
@@ -1055,20 +1061,20 @@ test('selecting again moves the same number to the new element; a refusal or a c
   ui.add('click');
   ui.choose('old', undefined, { shape: 'button', name: '旧' });
   ui.choose('new', undefined, { shape: 'button', name: '新' });
-  assert.deepEqual(ui.list(), ['クリック｜印1：ボタン「新」']);
+  assert.deepEqual(ui.list(), ['クリック｜ボタン「新」']);
   assert.deepEqual(ui.shown(), ['new=1']);
   ui.pickAgain();
   assert.equal(ui.page.pending.mark, 1, 'the same number is sent again');
   ui.reject();
-  assert.deepEqual(ui.list(), ['クリック｜印1：ボタン「新」']);
+  assert.deepEqual(ui.list(), ['クリック｜ボタン「新」']);
   assert.deepEqual(ui.shown(), ['new=1']);
   ui.pickAgain();
   ui.press('対象選択を取り消す');
-  assert.deepEqual(ui.list(), ['クリック｜印1：ボタン「新」']);
+  assert.deepEqual(ui.list(), ['クリック｜ボタン「新」']);
   assert.deepEqual(ui.shown(), ['new=1']);
 });
 
-test('a stopped session keeps the numbers: the step says so and gets the same mark when chosen again', async () => {
+test('after a session that ended the step says so, and its number on the page is its place again', async () => {
   const ui = await open();
   ui.add('click');
   ui.choose('a', undefined, { shape: 'button', name: 'A' });
@@ -1079,8 +1085,8 @@ test('a stopped session keeps the numbers: the step says so and gets the same ma
   ui.page.inputs.clear(); ui.page.actions.clear(); ui.page.marks.clear();
   ui.select(1);
   ui.choose('b', undefined, { shape: 'button', name: 'B' });
-  assert.deepEqual(ui.list(), ['クリック｜選び直しが必要', 'クリック｜印2：ボタン「B」']);
-  assert.deepEqual(ui.shown(), ['b=2']);
+  assert.deepEqual(ui.list(), ['クリック｜選び直しが必要', 'クリック｜ボタン「B」']);
+  assert.deepEqual(ui.labels(), ['b=2']);
 });
 
 test('numbers start again at 1 only when no step is left', async () => {
@@ -1090,7 +1096,116 @@ test('numbers start again at 1 only when no step is left', async () => {
   ui.remove();
   ui.add('click');
   ui.choose('b', undefined, { shape: 'button' });
-  assert.deepEqual(ui.list(), ['クリック｜印1：ボタン']);
+  assert.deepEqual(ui.list(), ['クリック｜ボタン']);
+});
+
+// ---- The number on the page is the place of the step (#94) ----
+const threeSteps = async () => {
+  const ui = await open();
+  ui.add('fill', 0); ui.choose('a', 'text', { clue: clueFor('input', 'a') });
+  ui.add('click'); ui.choose('b', undefined, { clue: { ...clueFor('click', 'b'), label: 6 } });
+  ui.add('fill', 1); ui.choose('c', 'text', { clue: clueFor('input', 'c') });
+  return ui;
+};
+test('moving, adding and deleting steps changes only the numbers on the page; each step keeps its element', async () => {
+  const ui = await threeSteps(), marks = ui.shown(), from = ui.page.sent.length;
+  assert.deepEqual([marks, ui.labels()], [['a=1', 'b=2', 'c=3'], ['a=1', 'b=2', 'c=3']]);
+  ui.press(ui.rows()[2].up);
+  assert.deepEqual(ui.labels(), ['a=1', 'b=3', 'c=2']);
+  ui.press(ui.rows()[0].down);
+  assert.deepEqual(ui.labels(), ['a=2', 'b=3', 'c=1']);
+  assert.deepEqual(ui.shown(), marks);
+  // A wait has no mark, so that its number is left out on the page.
+  ui.rows()[0].down;
+  ui.press('後に追加');
+  ui.press(ui.all().find(x => x.dataset.workflowKind === 'wait'));
+  assert.deepEqual(ui.labels(), ['a=3', 'b=4', 'c=1']);
+  assert.deepEqual([...new Set(ui.page.sent.slice(from).map(x => x.action))], ['numbers'], 'nothing else is told to the page');
+  ui.select(1); ui.remove();
+  review(ui);
+  assert.deepEqual(ui.prepared(), ['c=SAMPLE-B', 'a=SAMPLE-A', 'click:b']);
+  ui.press('戻って直す');
+  ui.select(0); ui.choose('c2', 'text');
+  assert.deepEqual([ui.shown(), ui.labels()], [['a=1', 'b=2', 'c2=3'], ['a=2', 'b=3', 'c2=1']], 'chosen again: the same step, another element');
+  ui.select(0); ui.remove();
+  assert.deepEqual(ui.labels(), ['a=1', 'b=2'], 'the mark of a deleted step goes at once');
+  const [{ plan }] = kept(ui.storage);
+  assert(!JSON.stringify(plan).includes('mark') && !JSON.stringify(plan).includes('numbers'), 'no number is saved');
+  const again = await open(undefined, { storage: memoryOf(ui.storage), url: 'https://combo-b.csvbroin.invalid/entry' });
+  assert.deepEqual(again.labels(), ['a=1', 'b=2'], 'opened again: numbered by the order');
+});
+
+test('the number of a step is known before its element can be chosen, and goes when that is given up', async () => {
+  const ui = await threeSteps();
+  ui.press(ui.rows()[0].down);
+  ui.add('click');
+  assert.deepEqual(ui.page.sent.slice(-2).map(x => [x.action, x.mark ?? x.numbers]), [['numbers', [[2, 1], [1, 2], [3, 3], [4, 4]]], ['select', 4]]);
+  ui.cancel();
+  assert.deepEqual(ui.page.sent.at(-1).numbers, [[2, 1], [1, 2], [3, 3]]);
+  assert.equal(ui.page.sent.filter(x => x.action === 'numbers').every((x, i, all) => !i || JSON.stringify(x) !== JSON.stringify(all[i - 1])), true, 'only when they changed');
+});
+
+test('while rows run, stop and go on nothing about the numbers changes; the way back has none, only while it is used', async () => {
+  const ui = await inputAndSend(letters(3)), told = () => ui.page.sent.filter(x => x.action === 'numbers').length;
+  const numbers = JSON.stringify([...ui.page.numbers]), before = told();
+  checkAll(ui);
+  ui.$('webStart').onclick();
+  done(ui);
+  ui.$('webPauseRun').onclick(); ui.reply({ kind: 'paused', position: 2 }); ui.$('webResumeRun').onclick();
+  ui.reply({ kind: 'stopped', code: 'missing', position: 2, step: 1, done: 0, touched: false, unsure: false });
+  assert.deepEqual([told(), JSON.stringify([...ui.page.numbers])], [before, numbers]);
+  const first = ui.page.sent.findLast(x => x.action === 'workflow').steps[0].target;
+  ui.reply({ kind: 'place', at: 'page', missing: [first] });
+  const back = () => ui.labels().filter(x => x.startsWith('home='));
+  ui.$('webReturnPress').onclick();
+  ui.point('home', 'click', { shape: 'link', name: '戻る' });
+  assert.deepEqual(back(), ['home=0'], 'while it is tried');
+  ui.reply({ kind: 'home', code: 'lost' });
+  assert.deepEqual(back(), [], 'it is not used');
+  ui.$('webReturnPress').onclick();
+  ui.point('home', 'click', { shape: 'link', name: '戻る' });
+  ui.reply({ kind: 'home', code: null });
+  assert.deepEqual(back(), ['home=0'], 'while it is used');
+  ui.$('webReturnChange').onclick();
+  assert.deepEqual(back(), [], 'taken back');
+});
+
+test('after 99 targets the connection has to end, by the button or by itself; then choosing goes on', async () => {
+  for (const how of ['button', 'itself']) {
+    const ui = await open();
+    ui.add('scroll'); ui.choose('stays');
+    for (let i = 0; i < 98; i++) { ui.add('fill'); ui.choose('deleted'); ui.select(1); ui.remove(); }
+    ui.add('fill');
+    assert.match(ui.status(), /これ以上設定できません。「選んだ対象をすべて外す」/);
+    assert.equal(ui.page.pending, null);
+    if (how === 'button') ui.$('webRelease').onclick(); else ui.reply({ kind: 'end', code: 'context' });
+    for (const map of [ui.page.inputs, ui.page.actions, ui.page.marks]) map.clear();
+    ui.select(1); ui.choose('field');
+    ui.select(0); ui.choose('place');
+    assert.deepEqual([ui.shown(), ui.labels()], [['field=1', 'place=2'], ['field=2', 'place=1']], how);
+  }
+});
+
+test('connected again after a stop without an answer, a step that is added gets a mark of its own', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const ui = await threeSteps();
+  ui.press(ui.rows()[0].down);
+  ui.load([['品名', '地区'], ['a', 'b'], ['c', 'd']]);
+  ui.press('最後まで実行');
+  ui.reply({ kind: 'checked', overwrite: 0, path: '/entry' });
+  ui.$('webStart').onclick();
+  ui.$('webCancel').onclick();
+  t.mock.timers.tick(5000);
+  assert.match(ui.status(), /中止の応答がありません/);
+  ui.press('次の行から続ける');
+  assert.deepEqual(ui.page.sent.findLast(x => x.action === 'restore').numbers, [[2, 1], [1, 2], [3, 3]]);
+  ui.reply({ kind: 'checked', overwrite: 0 });
+  ui.press('戻って直す');
+  ui.add('click');
+  assert.equal(ui.page.pending.mark, 4);
+  ui.point('d');
+  assert.equal(new Set([...ui.page.marks.values()].map(x => x.mark)).size, 4);
+  assert.deepEqual(ui.labels(), ['a=2', 'b=1', 'c=3', 'd=4']);
 });
 
 test('scroll explains that choosing the element is the setting, before and after choosing', async () => {
@@ -1101,7 +1216,7 @@ test('scroll explains that choosing the element is the setting, before and after
   assert.match(ui.text(), /移動先：選んだ要素が画面の中央に来るまで移動します。/);
   assert.match(ui.text(), /移動先にしたい要素を選んでください/);
   ui.choose('place', undefined, { shape: 'section', name: '本文の一部' });
-  assert.deepEqual(ui.list(), ['スクロール｜印1：区画'], 'the text of a section is never shown');
+  assert.deepEqual(ui.list(), ['スクロール｜区画'], 'the text of a section is never shown');
   ui.rows()[0].down; // Opens the row.
   assert.match(ui.text(), /移動先：選んだ要素が画面の中央に来るまで移動します。/);
   assert.doesNotMatch(ui.text(), /移動先にしたい要素を選んでください|本文の一部/);
@@ -1113,19 +1228,19 @@ test('a name from the page is checked again: only a short clean name of a contro
     const ui = await open();
     ui.add('click');
     ui.choose('b', undefined, { shape: 'button', name });
-    assert.deepEqual(ui.list(), ['クリック｜印1：ボタン'], 'rejected name: ' + JSON.stringify(name));
+    assert.deepEqual(ui.list(), ['クリック｜ボタン'], 'rejected name: ' + JSON.stringify(name));
   }
   const ui = await open();
   ui.add('click');
   ui.choose('b', undefined, { shape: 'button', name: 'あ'.repeat(29) + '…' });
-  assert.deepEqual(ui.list(), ['クリック｜印1：ボタン「' + 'あ'.repeat(29) + '…」']);
+  assert.deepEqual(ui.list(), ['クリック｜ボタン「' + 'あ'.repeat(29) + '…」']);
   // Page text is never shown for a heading, a section or a link, even if one is sent.
   for (const shape of ['heading', 'section', 'link', 'other', 'unknown', undefined]) {
     const again = await open();
     again.add('scroll');
     again.choose('p', undefined, { shape, name: '受付番号 R-1' });
     assert.doesNotMatch(again.text(), /R-1/, String(shape));
-    assert.match(again.list()[0], /^スクロール｜印1：(見出し|区画|リンク|要素)$/);
+    assert.match(again.list()[0], /^スクロール｜(見出し|区画|リンク|要素)$/);
   }
 });
 
@@ -1163,13 +1278,13 @@ test('a choice that was already cancelled in the panel never takes effect', asyn
   ui.page.receive = receive;
   assert.equal(held.length, 1, 'one cancel is sent once');
   ui.reply({ kind: 'mapped', target: '1', field: 'click', shape: 'button', name: '新' });
-  assert.deepEqual(ui.list(), ['クリック｜印1：ボタン「旧」']);
+  assert.deepEqual(ui.list(), ['クリック｜ボタン「旧」']);
   assert(ui.button('対象選択を取り消す'), 'still waiting for the confirmed cancel');
   ui.reply(held[0]);
-  assert.deepEqual(ui.list(), ['クリック｜印1：ボタン「旧」']);
+  assert.deepEqual(ui.list(), ['クリック｜ボタン「旧」']);
   assert.match(ui.text(), /以前に選んだ対象のまま/);
   ui.choose('next', undefined, { shape: 'button', name: '次' });
-  assert.deepEqual(ui.list(), ['クリック｜印1：ボタン「次」']);
+  assert.deepEqual(ui.list(), ['クリック｜ボタン「次」']);
 });
 
 test('the panel says that the page can be used after a choice, and how to give up choosing', async () => {
@@ -1179,7 +1294,16 @@ test('the panel says that the page can be used after a choice, and how to give u
   assert.doesNotMatch(ui.text(), /そのまま操作できます/);
   ui.choose('button');
   ui.rows()[0].down; // Opens the row.
-  assert.match(ui.text(), /ページは、そのまま操作できます/);
+  const said = 'ページの「印1」が、選んだ要素です。ページは、そのまま操作できます。';
+  assert(!ui.text().includes('印1'), 'not before the page has looked for it');
+  ui.reply({ kind: 'place', at: 'page', missing: [] });
+  assert(ui.text().includes(said));
+  for (const gone of [{ at: 'page', missing: [1] }, { at: 'elsewhere' }]) {
+    ui.reply({ kind: 'place', ...gone });
+    assert(!ui.text().includes('印1'), 'there is no mark on the page: ' + gone.at);
+    ui.reply({ kind: 'place', at: 'page', missing: [] });
+    assert(ui.text().includes(said));
+  }
   assert.doesNotMatch(ui.text(), /覆い|Esc/);
 });
 
@@ -1192,7 +1316,7 @@ test('a refused element keeps the choosing open until another one is taken; noth
   assert.match(ui.text(), /対象外または選択済みです。続けて/);
   ui.point('button');
   assert.equal(ui.page.pending, null);
-  assert.deepEqual(ui.list(), ['クリック｜印1：ボタン']);
+  assert.deepEqual(ui.list(), ['クリック｜ボタン']);
   ui.pickAgain();
   const sent = () => ui.page.sent.filter(x => x.action === 'select').length, before = sent();
   ui.reject();
@@ -1270,9 +1394,9 @@ test('after a click the page is what tells the result; a page that then moves on
   const fills = () => ui.page.sent.filter(x => x.action === 'fill').length;
   ui.reply({ kind: 'place', at: 'page', missing: [1, 2] });
   assert.match(status(), /ページで結果を確認してください/, 'the page that moved on hides nothing');
-  assert.deepEqual(ui.list(), ['入力｜印1：入力欄（このページにはありません） ← A列：品名', 'クリック｜印2：ボタン（このページにはありません）']);
+  assert.deepEqual(ui.list(), ['入力｜入力欄（このページにはありません） ← A列：品名', 'クリック｜ボタン（このページにはありません）']);
   ui.reply({ kind: 'place', at: 'page', missing: [] });
-  assert.deepEqual(ui.list(), ['入力｜印1：入力欄 ← A列：品名', 'クリック｜印2：ボタン']);
+  assert.deepEqual(ui.list(), ['入力｜入力欄 ← A列：品名', 'クリック｜ボタン']);
   assert.equal(fills(), 1);
 });
 
@@ -1332,7 +1456,7 @@ test('choosing fields in a row assigns the columns from the left and ends when n
   ui.point('second');
   assert.equal(ui.page.pending, null);
   assert.match(ui.text(), /表の列は、すべて割り当てました/);
-  assert.deepEqual(ui.list(), ['入力｜印1：入力欄 ← A列：品名', '入力｜印2：入力欄 ← B列：地区']);
+  assert.deepEqual(ui.list(), ['入力｜入力欄 ← A列：品名', '入力｜入力欄 ← B列：地区']);
   review(ui);
   assert.deepEqual(ui.prepared(), ['first=SAMPLE-A', 'second=SAMPLE-B']);
 });
@@ -1371,7 +1495,7 @@ test('a refused element asks again for the same column; Escape or a stop ends th
     else ui.$('webCancel').onclick();
     assert.equal(ui.page.pending, null);
     assert.equal(ui.button('選び終わる'), undefined);
-    assert.deepEqual(ui.list(), ['入力｜印1：入力欄 ← A列：品名']);
+    assert.deepEqual(ui.list(), ['入力｜入力欄 ← A列：品名']);
     assert.equal(ui.button(ui.runName()).disabled, false);
   }
 });
@@ -1391,7 +1515,7 @@ test('the order of the steps can be changed in their rows', async () => {
 test('a page without the target is told apart from a lost target; another site keeps everything', async () => {
   const ui = await inputAndSend();
   ui.reply({ kind: 'place', at: 'page', missing: [2] });
-  assert.equal(ui.list()[1], 'クリック｜印2：ボタン（このページにはありません）');
+  assert.equal(ui.list()[1], 'クリック｜ボタン（このページにはありません）');
   assert.equal(ui.button(ui.runName()).disabled, false, 'a target of a later page does not stop the run');
   ui.reply({ kind: 'place', at: 'elsewhere' });
   assert.match(ui.$('webStatus').textContent, /別のサイトへ移動しました。元のサイトへ戻ると続けて使えます。選んだ対象は残っています/);
@@ -1411,7 +1535,7 @@ test('a page that moved on ends only the selection that was open', async () => {
   ui.page.pending = null;
   ui.reply({ kind: 'pick-cancelled', why: 'moved' });
   assert.match(ui.text(), /ページが移動したため、対象の選択を取り消しました。選んだ対象は残っています/);
-  assert.deepEqual(ui.list(), ['クリック｜印1：ボタン']);
+  assert.deepEqual(ui.list(), ['クリック｜ボタン']);
 });
 
 test('while a row runs the step and what it waits for are shown; a row that wrote nothing can be run again at once', async () => {
@@ -1464,7 +1588,7 @@ test('a wait step needs no target, only its text or seconds', async () => {
   type('最大（秒）', '300');
   review(ui);
   assert.deepEqual(ui.page.sent.at(-1).steps, [{ kind: 'click', target: '1' }, { kind: 'wait', mode: 'appear', text: '登録 しました', seconds: 300 }]);
-  assert.match(sheet(ui), /クリック｜ボタンを押す　印1\n待機｜「登録 しました」が出るまで待つ（最大300秒）$/);
+  assert.match(sheet(ui), /\n1：クリック｜ボタンを押す\n2：待機｜「登録 しました」が出るまで待つ（最大300秒）$/);
   ui.$('webStart').onclick();
   ui.reply({ kind: 'progress', step: 2, waiting: 'text' });
   assert.match(ui.$('webStatus').textContent, /手順2／2（待機）：「登録 しました」が出るまで（最大300秒）、待っています/);
@@ -1579,7 +1703,7 @@ async function twoFields() {
   ui.choose('area-field');
   return ui;
 }
-const chosen = ['入力｜印1：入力欄 ← A列：品名', '入力｜印2：入力欄 ← B列：地区'];
+const chosen = ['入力｜入力欄 ← A列：品名', '入力｜入力欄 ← B列：地区'];
 
 test('a table with the same headers keeps the steps and fields without a question, and runs at once', async () => {
   const ui = await twoFields();
@@ -1600,7 +1724,7 @@ test('keeping the steps for another layout assigns columns by header name, also 
   ui.answer('Keep');
   assert.equal(ui.dialog(), '');
   assert.match(ui.$('webStatus').textContent, /列を2件割り当て直しました。$/);
-  assert.deepEqual(ui.list(), ['入力｜印1：入力欄 ← C列：品名', '入力｜印2：入力欄 ← A列：地区']);
+  assert.deepEqual(ui.list(), ['入力｜入力欄 ← C列：品名', '入力｜入力欄 ← A列：地区']);
   review(ui);
   assert.deepEqual(ui.prepared(), ['name-field=SAMPLE-N', 'area-field=SAMPLE-S']);
 });
@@ -1610,7 +1734,7 @@ test('a header that is missing or appears twice is never assigned by itself; the
   ui.load([['地区', '品名', '品名'], ['SAMPLE-S', 'SAMPLE-1', 'SAMPLE-2']]);
   ui.answer('Keep');
   assert.match(ui.$('webStatus').textContent, /列を1件割り当て直しました。列を選び直す手順：1。/);
-  assert.deepEqual(ui.list(), ['入力｜印1：入力欄 ← 列を選択', '入力｜印2：入力欄 ← A列：地区']);
+  assert.deepEqual(ui.list(), ['入力｜入力欄 ← 列を選択', '入力｜入力欄 ← A列：地区']);
   assert.equal(ui.button(ui.runName()).disabled, true);
   assert.match(ui.text(), /表の列が未選択の手順：1。/);
   ui.select(0);
@@ -1894,9 +2018,9 @@ test('choosing to leave empty cells alone changes the rows, the numbers and the 
   const set = on => { ui.$('webBlank').checked = on; ui.$('webBlank').onchange(); }, checks = () => ui.page.sent.filter(x => x.action === 'workflow').length;
   checkAll(ui, { overwrite: 1, holds: [2], bad: [{ position: 1, step: 2, filled: 0 }, { position: 2, step: 2 }] });
   assert.deepEqual([ui.$('webBlankRow').hidden, ui.$('webBlank').checked], [false, false]);
-  assert.match(sheet(ui), /実行する行：1件（3行目から）\n[^]*欄が1件あります[^]*値が欄に合わない行：2件（1、2行目）[^]*\n3行目の手順と、入力する値\n入力｜.*：（空欄：欄を空にします）　印1\n入力｜.*：w/);
+  assert.match(sheet(ui), /実行する行：1件（3行目から）\n[^]*欄が1件あります[^]*値が欄に合わない行：2件（1、2行目）[^]*\n3行目の手順と、入力する値\n1：入力｜.*：（空欄：欄を空にします）\n2：入力｜.*：w/);
   set(true);
-  assert.match(sheet(ui), /実行する行：2件（1行目から）\n[^]*欄が1件あります[^]*値が欄に合わない行：1件（2行目）[^]*\n入力｜.*：a　印1\n入力｜.*：（空欄：入力しません。元の値を残します）　印2/);
+  assert.match(sheet(ui), /実行する行：2件（1行目から）\n[^]*欄が1件あります[^]*値が欄に合わない行：1件（2行目）[^]*\n1：入力｜.*：a\n2：入力｜.*：（空欄：入力しません。元の値を残します）/);
   set(false);
   set(true);
   ui.$('webStart').onclick();
@@ -1935,15 +2059,15 @@ test('the confirmation says what each kind of field gets, in the form that goes 
   ui.choose('day', 'date', { shape: 'input', name: '希望日' });
   ui.add('fill');
   ui.choose('agree', 'checkbox', { shape: 'input', name: '同意' });
-  assert.deepEqual(ui.list(), ['入力｜印1：日付欄「希望日」 ← A列：品名', '入力｜印2：チェックボックス「同意」 ← B列：地区']);
+  assert.deepEqual(ui.list(), ['入力｜日付欄「希望日」 ← A列：品名', '入力｜チェックボックス「同意」 ← B列：地区']);
   review(ui);
-  assert.match(sheet(ui), /→ 希望日：2026-01-05（「2026\/1\/5」を欄の形に直します）　印1\n入力｜.* → 同意：オンにする/);
+  assert.match(sheet(ui), /→ 希望日：2026-01-05（「2026\/1\/5」を欄の形に直します）\n2：入力｜.* → 同意：オンにする/);
   ui.press('戻って直す');
   ui.$('webRowNext').onclick();
   ui.select(0);
   ui.choose('count', 'number');
   review(ui);
-  assert.match(sheet(ui), /→ 数値欄：1000（「1,000」を欄の形に直します）　印1\n[^\n]*：（空欄：オフにします）/);
+  assert.match(sheet(ui), /→ 数値欄：1000（「1,000」を欄の形に直します）\n[^\n]*：（空欄：オフにします）/);
   ui.$('webBlank').checked = true;
   ui.$('webBlank').onchange();
   assert.match(sheet(ui), /：（空欄：入力しません。元の値を残します）/);
@@ -1955,10 +2079,10 @@ test('the confirmation says what each kind of field gets, in the form that goes 
   ui.choose('plan', 'radio');
   ui.press(ui.runName());
   ui.reply({ kind: 'checked', overwrite: 0, worded: [{ step: 1, rows: [1] }] });
-  assert.match(sheet(ui), /：営業（表示文字で選びます）　印1\n入力｜.*：標準（表示文字で選びます）　印2/);
+  assert.match(sheet(ui), /：営業（表示文字で選びます）\n2：入力｜.*：標準（表示文字で選びます）/);
   ui.press('戻って直す');
   review(ui);
-  assert.match(sheet(ui), /：営業　印1\n/, 'found by the value inside');
+  assert.match(sheet(ui), /：営業\n/, 'found by the value inside');
 });
 
 const waiting = ui => ui.$('webWait').hidden ? '' : ui.$('webWaitText').textContent + '｜' + ui.$('webWaitLeft').textContent;
@@ -2115,11 +2239,11 @@ test('steps are saved with every change, without values or the names shown on sc
 });
 test('the steps used last open with the panel, before any table; nothing runs, and only what is missing needs a choice', async () => {
   const { storage } = await build(), ui = await open(undefined, { storage, url: site + '/entry?key=SECRET', table: false });
-  assert.deepEqual(ui.page.sent, [{ action: 'restore', origin: site, path: '/entry', targets: ui.page.sent[0].targets }]);
+  assert.deepEqual(ui.page.sent, [{ action: 'restore', origin: site, path: '/entry', targets: ui.page.sent[0].targets, numbers: [[1, 1], [2, 2], [3, 3]] }]);
   assert.deepEqual(ui.page.sent[0].targets.map(({ role, mark, clue }) => [role, mark, clue.id]), [['input', 1, 'a'], ['input', 2, 'b'], ['click', 3, 'go']]);
   ui.reply({ kind: 'place', at: 'page', missing: [2], named: [{ mark: 1, shape: 'input', name: '氏名' }, { mark: 3, shape: 'button', name: '登録する' }] });
   assert.match(ui.status(), /^保存した手順セット「手順1」を開きました。手順2の対象は、このページにありません。.*表を読み込むと、実行できます。$/);
-  assert.deepEqual(ui.list(), ['入力｜印1：入力欄「氏名」 ← 列を選択', '入力｜印2：入力欄（このページにはありません） ← 列を選択', 'クリック｜印3：ボタン「登録する」']);
+  assert.deepEqual(ui.list(), ['入力｜入力欄「氏名」 ← 列を選択', '入力｜入力欄（このページにはありません） ← 列を選択', 'クリック｜ボタン「登録する」']);
   assert.equal(ui.$('webMark').value, '受付');
   assert.match(ui.text(), /表を読み込むと、実行できます。/);
   // The columns are in another order. They are found by their names.
@@ -2375,9 +2499,9 @@ test('click steps on one element keep their order and number: in the check, save
   assert(ui.page.sent.every(x => !x.alone), 'a step may choose what another click step has');
   review(ui);
   assert.deepEqual(ui.prepared(), ['click:add', 'click:add', 'a=SAMPLE-A', 'click:add', 'click:other']);
-  const lines = sheet(ui).split('\n').filter(line => line.startsWith('クリック'));
-  assert.deepEqual(lines, ['クリック｜「追加」を押す　印1', 'クリック｜「追加」を押す（手順1と同じ対象）　印2',
-    'クリック｜「追加」を押す（手順1と同じ対象）　印4', 'クリック｜「追加」を押す　印5']);
+  const lines = sheet(ui).split('\n').filter(line => /^\d+：クリック/.test(line));
+  assert.deepEqual(lines, ['1：クリック｜「追加」を押す', '2：クリック｜「追加」を押す（手順1と同じ対象）',
+    '4：クリック｜「追加」を押す（手順1と同じ対象）', '5：クリック｜「追加」を押す']);
   const [{ plan }] = kept(ui.storage);
   assert.deepEqual(plan.steps.map(x => x.target.id), ['add', 'add', 'a', 'add', 'other']);
   assert.deepEqual(plan.steps.map(x => x.target.buttons), [undefined, 7, undefined, undefined, undefined]);
@@ -2674,6 +2798,6 @@ test('the steps of the practice page are not kept; on a site there is no guide',
   ui.page.origin = 'chrome-extension://fictional-id';
   ui.add('click');
   ui.reply({ kind: 'mapped', target: ui.page.pending.target, field: 'click', shape: 'button', clue: { role: 'click', type: 'BUTTON:submit', id: 'practice-send', name: '', label: 7 } });
-  assert.match(ui.list()[0], /印1/);
+  assert.deepEqual([ui.list(), [...ui.page.numbers]], [['クリック｜ボタン'], [[1, 1]]]);
   assert.equal(storage.length, 0);
 });
