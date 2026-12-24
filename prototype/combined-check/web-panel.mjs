@@ -120,7 +120,7 @@ const pickNotices = Object.freeze({
   loading: 'ページの読み込みが終わらないため、対象を選べません。選んだ対象は残っています。',
   timeout: 'ページからの応答がないため中止しました。ページの状態を確認し、対象を選び直してください。',
   column: '先に、転記元の表の列を選んでください。',
-  limit: '対象をこれ以上設定できません。「選んだ対象をすべて外す」を押して設定し直してください。',
+  limit: '対象をこれ以上設定できません。「許可と注意」の「すべて外す」を押して設定し直してください。',
   busy: '別の操作中は対象を選べません。現在の処理を終了してから選び直してください。',
 });
 // How a chosen element is named on screen: its kind, and a short name
@@ -154,6 +154,8 @@ let halted=null;
 // The result screen (#94): whether it is shown, and what happened in the run that ended last. The report is only for
 // the eye. It may hold values, so it stays in memory: not saved, not in a log, not in the file of the results.
 let showResult=false, report=null;
+// Whether the steps were asked for before there was a table: until then the panel shows how to begin (#94).
+let begun=false;
 const nextAfter = id => {
   const ids=webRowIds(), at=ids.indexOf(id);
   return at<0 ? null : ids.slice(at+1).find(next=>!results.settled(next)) ?? null;
@@ -317,11 +319,11 @@ function openPlan({ id, plan }) {
   listEdit={ replaceSteps:true, steps:listedSteps.map(step=>step.kind!=='wait' ? step :
     { text:'', ...step, limit:step.mode==='seconds' ? 30 : step.seconds, seconds:step.mode==='seconds' ? step.seconds : 3 }) };
   if (!targets.length) {
-    say('保存した手順セット「'+own.name+'」を開きました。対象を選んでください。');
+    say(openSaid='保存した手順セット「'+own.name+'」を開きました。対象を選んでください。');
     return state();
   }
   const s=live=connection({ entries, home:own.home, reopenPath:plan.path, opened:true });
-  say('保存した手順セット「'+own.name+'」を開きました。対象を探しています。');
+  say(openSaid='保存した手順セット「'+own.name+'」を開きました。対象を探しています。');
   state();
   connect(s,{ action:'restore', origin:own.origin, path:own.path, targets });
 }
@@ -349,12 +351,16 @@ function settleColumns() {
 }
 // Steps whose column only its number told, and that still have it.
 const guessedSteps=()=>listedSteps.flatMap((step,i)=>own.guessed.has(step.id) && own.guessed.get(step.id)===step.columnId ? [i+1] : []);
+// Steps whose target is not on the page now, by their numbers.
+const goneSteps=s=>listedSteps.flatMap((step,i)=>s.entries.some(x=>x.id===step.id && s.missing.includes(x.mark)) ? [i+1] : []);
+// The message about opening the steps. The screen before a table tells the same in its own words, as it is now.
+let openSaid=$('webStatus').textContent; // At first: how to begin.
 // What became of the targets that were looked for, said once.
 function opened(s) {
   if (!s.opened || !s.looked || s.stage!=='mapping' || s.elsewhere) return;
   s.opened=false;
-  const gone=listedSteps.flatMap((step,i)=>s.entries.some(x=>x.id===step.id && s.missing.includes(x.mark)) ? [i+1] : []);
-  say('保存した手順セット「'+own.name+'」を開きました。'+(gone.length ? '手順'+gone.join('、')+'の対象は、このページにありません。ほかのページの対象なら、そのままで使えます。そうでなければ、その手順だけ「選び直す」を押してください。' :
+  const gone=goneSteps(s);
+  say(openSaid='保存した手順セット「'+own.name+'」を開きました。'+(gone.length ? '手順'+gone.join('、')+'の対象は、このページにありません。ほかのページの対象なら、そのままで使えます。そうでなければ、その手順だけ「選び直す」を押してください。' :
     '対象はすべて見つかりました。')+(!scenarioTableView() && listedSteps.some(usesColumn) ? '表を読み込むと、実行できます。' : ''));
 }
 const shapeOf = plan => plan && JSON.stringify([plan.steps.map(({ column, header, ...step })=>step), plan.success, plan.home]);
@@ -372,7 +378,7 @@ function followPage() {
   const item=planStore.list().find(({ id, plan })=>id!==own.id && plan.origin===site.origin && plan.path===site.path);
   const untouched=!s.ran && own.shape!==null && own.shape===shapeOf(planNow());
   if (item && untouched) return openPlan(item);
-  if (item) say((s.result ? s.result+' ' : '')+'このページには、保存した手順セット「'+item.plan.name+'」があります。使うときは、手順セットの見出しを開き、「この手順セットに切り替える」を押してください。');
+  if (item) say((s.result ? s.result+' ' : '')+'このページには、保存した手順セット「'+item.plan.name+'」があります。使うときは、手順セットの見出しを開き、「切り替える」を押してください。');
   else if (untouched && !s.entries.some(here)) say('手順セット「'+own.name+'」の対象は、このページにありません。ほかのページの対象なら、そのままで使えます。このページの手順を作るときは、手順セットの見出しを開き、「新しい手順セットを作る」を押してください。');
 }
 // The site in the tab; its address can only be read where the user allowed it. If the list is empty,
@@ -391,6 +397,7 @@ async function lookAtSite() {
   tutorial.show(practice);
   if (found && site && found.origin!==site.origin) declined=false;
   site=found;
+  showBegin();
   if (live && !site?.ready) live.fresh=false; // What is missing was told of the former page.
   if (site?.ready && !live && !listedSteps.length && !declined && !$('webPane').hidden) {
     const here=planStore.list().filter(({ plan })=>plan.origin===found.origin);
@@ -424,7 +431,11 @@ const markProblem = () => bareText($('webMark').value) && waitProblem({mode:'sec
 const inFlight = s => ['applying', 'stopping'].includes(s?.stage);
 const say = message => { $('webStatus').textContent = message; tellOnce(); };
 // The result screen tells what the message of the end tells, so that one is only read aloud there. Any other is seen.
-const tellOnce = () => { $('webStatus').dataset.told = String(document.body.dataset.screen==='result' && Boolean(report?.said) && report.said===$('webStatus').textContent); };
+// The same for opening the steps, on the screen before a table.
+const tellOnce = () => {
+  const text=$('webStatus').textContent, screen=document.body.dataset.screen;
+  $('webStatus').dataset.told = String(screen==='result' ? Boolean(report?.said) && report.said===text : screen==='start' && openSaid===text);
+};
 // The data can be opened and corrected while the targets are being set up, but not
 // during a selection, a check or a run.
 let locked = false;
@@ -519,9 +530,12 @@ function showRow(busy) {
   // The note on a table that was just made is for that moment only (#94).
   const data=$('dataStatus').textContent;
   if (data!==lastData) { lastData=data; freshTable=/^表を作成しました/.test(data); }
-  $('webCsvStatus').textContent = /^表を作成しました/.test(data) && !freshTable ? '' : data;
+  // Before a table the buttons tell how to begin. A file that could not be read is always told.
+  $('webCsvStatus').textContent = (/^表を作成しました/.test(data) && !freshTable) || (screenNow()==='start' && data===firstData) ? '' : data;
+  $('webCsvStatus').dataset.error = String(Boolean($('dataStatus').classList.contains?.('error')));
 }
 let lastData='', freshTable=false;
+const firstData=$('dataStatus').textContent; // How to begin.
 const places = (text, steps) => steps?.length ? text+'手順'+steps.join('、') : '';
 const rowList = rows => rows.length+'件（'+rows.slice(0,5).map(row=>row.number).join('、')+'行目'+(rows.length>5 ? 'ほか' : '')+'）';
 // Empty cells write nothing, if the user chose so after the check.
@@ -761,8 +775,36 @@ $('webMoreToggle').onclick=()=>{
   $('webMoreToggle').setAttribute('aria-expanded',String(open));
 };
 // ---- Editing, confirming, running, the result (#94) ----
-const screenNow = () => screenOf(live?.stage ?? null, showResult);
-const headings = { edit:'webEditTitle', confirm:'webSheet', run:'webRunTitle', result:'webOutcomeTitle' };
+// Steps that take nothing from a table can be run at once: they are shown.
+const screenNow = () => screenOf(live?.stage ?? null, showResult, !begun && !scenarioTableView() && (!listedSteps.length || listedSteps.some(usesColumn)));
+// Before a table: the three parts of the work, or the steps that were opened, with what became of their targets.
+function showBegin() {
+  const on=screenNow()==='start', set=on && Boolean(listedSteps.length), s=live;
+  $('webBegin').hidden=!on;
+  $('webBeginFlow').hidden=set;
+  $('webBeginSet').hidden=!set;
+  $('webSkip').hidden=!on;
+  $('webSkip').disabled=Boolean(s && s.stage!=='mapping');
+  $('webSkip').textContent=set ? '手順を見る・直す' : 'CSVを使わずに手順を作る';
+  $('webTable').textContent=on ? '貼り付け・新しい表で始める' : '表を開く';
+  // One button is filled. Without the permission of Chrome nothing of a page can be chosen: that comes first.
+  // Allowed for this site alone, the page can be used: then it does not.
+  const grant=on && !$('webGrant').hidden && !site;
+  $('webGrant').classList.toggle('primary',grant);
+  $('webGrantNote').hidden=!grant;
+  $('webLoad').classList.toggle('primary',!scenarioTableView() && !grant);
+  const chosen=listedSteps.some(step=>own.clues.has(step.id)), lost=set && !s && chosen;
+  $('webBeginAgain').hidden=!lost || !planStore.get(own.id);
+  if (!set) return;
+  const gone=s ? goneSteps(s) : [], load='CSVを読み込むと、実行できます。';
+  $('webBeginName').textContent=own.name+'（'+listedSteps.length+'手順）';
+  $('webBeginText').textContent=lost ? 'ページにつながっていません。'+(grant ? '先に、上のボタンで許可してください。' : 'ページの読み込みが終わってから、「開き直す」を押してください。') :
+    !chosen ? '対象がまだありません。「手順を見る・直す」を押して、選んでください。' :
+    s.elsewhere ? reasons[s.elsewhere]+'。' : s.stage!=='mapping' || !s.looked ? '対象を探しています。' :
+    gone.length ? '手順'+gone.join('、')+'の対象は、このページにありません。ほかのページの対象なら、そのままで使えます。'+load+'そうでなければ、「手順を見る・直す」を押し、その手順だけ選び直してください。' :
+    '対象はすべて見つかりました。'+load;
+}
+const headings = { start:'webBeginTitle', edit:'webEditTitle', confirm:'webSheet', run:'webRunTitle', result:'webOutcomeTitle' };
 const rowNumber = id => webRowIds().indexOf(id)+1;
 // How a row is called: by the first value it enters.
 function rowName(s, row) {
@@ -969,7 +1011,7 @@ function state() {
   $('webMarkRow').hidden = !listedSteps.length;
   $('webMark').disabled = $('webMarkSeconds').disabled = Boolean(s && stage !== 'mapping');
   $('webMarkSummary').textContent = '成功の目印：'+(bareText($('webMark').value) ? '「'+shorten($('webMark').value.trim())+'」' : 'なし');
-  $('webLoad').classList.toggle('primary',!scenarioTableView());
+  showBegin();
   showWait(s);
   $('webAgainText').textContent = settled ? '成功・実行済み・要確認の行（'+settled+'件）も実行する' : '';
   $('webSpeedRow').hidden = stage !== 'ready';
@@ -1022,6 +1064,7 @@ function finish(code, message) {
     '対象のページに接続できませんでした。ページを確認し、もう一度「'+(showResult && halted ? rowNumber(halted.id)+'行目から続ける' : '次の行から続ける')+'」を押してください。' : null) ??
     pickText ?? idle ?? (Object.hasOwn(notices, code) ? notices[code] : notices.unknown);
   if (inFlight(s) || s.lost) said(text);
+  if (text===idle && s.opened) openSaid=text;
   say(text);
 }
 function lostStop(s) {
@@ -1584,6 +1627,7 @@ function syncSteps(steps) {
       own.guessed.set(id,columnId);
     } else own.guessed.delete(id);
   }
+  begun=true; // Nobody edits what is not shown.
   listedSteps=steps; preflightProblem=null; reviewNotice=''; pickFeedback=null; freshTable=false;
   if (live && ['binding','selecting','mapping'].includes(live.stage)) {
     const before=live.entries;
@@ -1749,6 +1793,8 @@ $('webSeeResult').onclick=()=>{ if (!live || live.stage==='mapping') { showResul
 $('webRelease').onclick=()=>{ if (live?.stage==='mapping') finish('cancel'); };
 $('webLoad').onclick=()=>$('sourceFile').click();
 $('webTable').onclick=()=>$('dataTab').onclick?.();
+$('webSkip').onclick=()=>{ if (!live || live.stage==='mapping') { begun=true; state(); } };
+$('webBeginAgain').onclick=()=>$('webSavedAgain').onclick();
 $('webRowPrev').onclick=()=>{ freshTable=false; if (!live || live.stage==='mapping') webMoveRow(-1); };
 $('webRowNext').onclick=()=>{ freshTable=false; if (!live || live.stage==='mapping') webMoveRow(1); };
 document.addEventListener('csv-changed', () => { settleColumns(); state(); });
@@ -1777,8 +1823,9 @@ async function permissionText() {
   try {
     const granted = await chrome.permissions.contains(scheme);
     $('webGrant').hidden = granted || practice;
-    $('webPermission').textContent = granted ? 'ChromeのHTTP(S)許可が有効です。' : '初回のみChromeのHTTP(S)許可が必要です。';
+    $('webPermission').textContent = granted ? '有効です。取り消すと、選んだ対象も外れます。次に使うときに、もう一度許可が要ります。' : 'まだ許可していません。初回だけ、Chromeの許可が要ります。';
   } catch { $('webPermission').textContent = 'Chromeのサイト設定を確認してください。'; }
+  showBegin();
 }
 $('webGrant').onclick = async () => {
   if (live) return;

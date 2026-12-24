@@ -945,7 +945,7 @@ export async function verifyCombinedAnswers(scope) {
     const { outcome, told } = await act();
     assert.deepEqual([outcome.title, outcome.ask, told], ['2行目「BAD-2」が登録されたか、ページで確かめてください', '「BAD-2」は、ページで登録されていましたか', true]);
     assert.match(outcome.text, /「架空登録」は、まだ押していません。/);
-    assert.deepEqual(outcome.answers, ['登録されていた／次の行から続ける', '登録されていない／2行目からやり直す', '登録しないまま、次の行へ進む', '手順を直す']);
+    assert.deepEqual(outcome.answers, ['登録されていた／次の行から続ける', '登録されていない／2行目からやり直す', '登録しないまま、次の行へ進む／この行は「要確認」のまま残る', '手順を直す']);
     if (name === 'pass') await look(scope, '14-result-asks');
     await at.page.evaluate(() => { window.refuse = false; });
     assert((await answer(name)).includes(preview));
@@ -1541,10 +1541,10 @@ export async function verifyCombinedRepeatedClicks(scope) {
       guide: $('about').textContent.includes('使い方：同梱の README.txt') && $('about').textContent.includes('最新版：github.com/rma-mylab/csvbroin') && !$('about').querySelector('a'),
       trial: /検証版|技術検証|正式版ではありません/.test(side.document.body.textContent) };
   }, panelUrl());
-  assert.deepEqual(about, { title: 'このアプリについて', shown: true, version: '0.11.0', manifest: '0.11.0',
+  assert.deepEqual(about, { title: 'このアプリについて', shown: true, version: '0.11.1', manifest: '0.11.1',
     icon: ['author-icon.webp', 48, 96], guide: true, trial: false });
   await look(scope, '13-about-version');
-  console.log('COMBO_WEB_VERSION_PASS: このアプリについて shows 0.11.0 in the ordinary Web panel');
+  console.log('COMBO_WEB_VERSION_PASS: このアプリについて shows 0.11.1 in the ordinary Web panel');
 }
 
 export async function verifyCombinedSaved(scope) {
@@ -1560,7 +1560,11 @@ export async function verifyCombinedSaved(scope) {
   // Another tab, another panel, and no table yet.
   let page = await reopen('/old', null);
   await says('対象はすべて見つかりました。表を読み込むと、実行できます。');
-  assert.deepEqual((await act()).spoken, withoutTable(list), 'the same steps with the same names and marks');
+  const begin = await act();
+  assert.deepEqual(begin.spoken, withoutTable(list), 'the same steps with the same names and marks');
+  assert.deepEqual([begin.screen, begin.told, begin.begin.filled, begin.begin.buttons.at(-1)], ['start', true, ['CSVを読み込む'], '手順を見る・直す']);
+  assert.match(begin.begin.text, /手順1（9手順）\s+対象はすべて見つかりました。CSVを読み込むと、実行できます。/);
+  await look({ ...scope, page }, '10a-begin-with-saved-steps');
   await page.waitForTimeout(1000);
   assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.main [class]')].map(el => ['checkbox', 'radio'].includes(el.type) ? el.checked : el.value)),
     ['', '', '', '', false, false, false, false, ''], 'opening writes nothing');
@@ -1575,8 +1579,13 @@ export async function verifyCombinedSaved(scope) {
   await savedAct(saved, 'press', 'savedExport');
   const shown2 = await savedAct(saved, 'state');
   assert.deepEqual([shown2.rows, shown2.used], [2, true]);
-  for (const name of ['削除', 'この手順セットに切り替える', '全手順セットをJSONに書き出す']) assert(shown2.buttons.includes(name), name + ' / ' + shown2.buttons);
+  for (const name of ['削除', '切り替える', 'JSONに書き出す']) assert(shown2.buttons.includes(name), name + ' / ' + shown2.buttons);
   await look(saved, '10-saved-steps');
+  const rules = open => scope.view.evaluate(({ url, open }) => { const side = chrome.extension.getViews().find(entry => entry !== window && entry.location.href === url), $ = id => side.document.getElementById(id);
+    $('webRules').open = open; $('webSaved').open = $('webSavedMore').open = !open; return $('webPermission').textContent; }, { url: scope.panelUrl(), open });
+  assert.match(await rules(true), /^(有効です。取り消すと、選んだ対象も外れます。|まだ許可していません。)/); // The browser of this test allows its two sites alone.
+  await look(saved, '10b-rules');
+  await rules(false);
   await scope.view.evaluate(() => { for (const key of Object.keys(localStorage)) if (/^csvbroin\.web-plan\..*/.test(key) && JSON.parse(localStorage.getItem(key)).plan.path === '/other') localStorage.removeItem(key); });
   // The columns come in another order, and one has another name.
   const rows = oldCsv.trim().split('\n').map(line => line.split(',').reverse());

@@ -6,7 +6,8 @@ import { choicesFor, screenOf } from '../prototype/combined-check/web-screen.mjs
 test('every stage has one screen; the result stays until it is left, and never covers a confirmation or a run', () => {
   const fixed = { ready: 'confirm', applying: 'run', stopping: 'run', next: 'run', 'paused-next': 'run' };
   for (const stage of [null, 'binding', 'selecting', 'mapping', 'preflight', 'resetting', 'returning', ...Object.keys(fixed)])
-    for (const shown of [false, true]) assert.equal(screenOf(stage, shown), fixed[stage] ?? (shown ? 'result' : 'edit'), stage + ' ' + shown);
+    for (const shown of [false, true]) for (const begin of [false, true])
+      assert.equal(screenOf(stage, shown, begin), fixed[stage] ?? (shown ? 'result' : begin ? 'start' : 'edit'), [stage, shown, begin].join(' '));
 });
 
 // Every combination of what happened, of the rows that are done, and of the row to go on with.

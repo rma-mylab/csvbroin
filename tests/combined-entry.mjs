@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { buttons, kindButton, parts as places } from './combined-panel-driver.mjs';
 
 const demoOnly = '#opsTab, #planTab, #runTab, #opsPane, #planPane, #runPane, #diagnostics, #runDiagnostics';
-// The ordinary Web panel is one screen: no tabs; these are the buttons it starts with.
+// The ordinary Web panel is one screen: no tabs; these are the buttons it starts with, and those at the steps.
+const firstButtons = ['CSVを読み込む', '貼り付け・新しい表で始める', 'CSVを使わずに手順を作る'];
 const mainButtons = ['CSVを読み込む', '表を開く', '連続で選ぶ', '＋追加', '1行だけ試す', '最後まで実行'];
 const narrow = { width: 280, height: 700 };
 const widths = [280, 360, 400];
@@ -55,6 +56,28 @@ export async function verifyCombinedEntry({ context, origin }) {
 
     await page.goto(origin + 'panel-tab.html');
     assert.equal(await page.locator('nav button:visible').count(), 0, 'the ordinary Web panel has no tabs to switch');
+    for (const name of firstButtons) assert(await button(name).isVisible(), name + ' is missing');
+    for (const name of [buttons.add, buttons.one, buttons.all]) assert.equal(await button(name).count(), 0, name + ' before there is a table');
+    // Without the permission of Chrome that comes first; then the file. One button is filled.
+    const filled = () => page.locator('#webPane button.primary:visible').allTextContents();
+    assert.deepEqual(await filled(), ['ChromeでHTTP(S)を許可']);
+    for (const width of widths) {
+      await page.setViewportSize({ width, height: 700 });
+      await fits(page, 'before a table at ' + width);
+    }
+    await page.setViewportSize(narrow);
+    const starts = await tabStops(page, demoOnly);
+    for (const id of ['webGrant', 'webLoad', 'webTable', 'webSkip', 'openTutorial']) assert(starts.has(id), 'keyboard must reach ' + id + ' before a table');
+    // A file that cannot be read is told there, at once and in view.
+    await page.locator('#sourceFile').setInputFiles({ name: 'bad.csv', mimeType: 'text/csv', buffer: Buffer.from([0x61, 0xff, 0xfe, 0x0a]) });
+    await until(() => page.evaluate(() => { const note = document.getElementById('webCsvStatus'), box = note.getBoundingClientRect(); return note.dataset.error === 'true' && note.textContent && box.top >= 0 && box.bottom <= innerHeight; }), 'the file that could not be read was not told');
+    // What the two folded parts hold, opened, at the narrowest panel.
+    await page.evaluate(() => { for (const id of ['webSaved', 'webSavedMore', 'webRules']) document.getElementById(id).open = true; });
+    for (const name of ['JSONに書き出す', 'JSONを読み込む', 'すべて削除', 'すべて外す', '許可を取り消す']) assert(await button(name).isVisible(), name);
+    await fits(page, 'the saved steps and the notes');
+    await page.evaluate(() => { for (const id of ['webSaved', 'webSavedMore', 'webRules']) document.getElementById(id).open = false; });
+    await button('CSVを使わずに手順を作る').click();
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'webEditTitle', 'the keyboard goes on from the heading');
     for (const name of mainButtons) assert(await button(name).isVisible(), name + ' is missing');
     assert(await button('CSVを読み込む').isEnabled() && await button('＋追加').isEnabled());
     assert(await button('最後まで実行').isDisabled() && await button('連続で選ぶ').isDisabled(), 'nothing to run or to assign yet');
@@ -207,6 +230,6 @@ export async function verifyCombinedToolbarEntry({ viewer, panelUrl }) {
       demo: [...d.querySelectorAll(demoOnly)].filter(el => el.getClientRects().length).map(el => el.id),
     };
   }, { url: panelUrl, demoOnly });
-  assert.deepEqual(seen, { buttons: mainButtons, demo: [] });
+  assert.deepEqual(seen, { buttons: firstButtons, demo: [] });
   console.log('COMBO_TOOLBAR_ENTRY_PASS: toolbar panel on an ordinary page offers only the one Web screen');
 }
