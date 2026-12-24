@@ -149,10 +149,10 @@ export async function buildCombinedCheck(root) {
   html = swap(html, '</head>', '<link rel="stylesheet" href="workflow-ui.css"><script type="module" src="combo-workflow-entry.mjs"></script></head>');
   html = swap(html, '  <footer>', '  ' + guide + web + '  <footer>');
   html = swap(html, '<h1>csvbroin <small>技術検証</small></h1>', '<h1>csvbroin</h1>');
-  // The name of the extension, its icon from the package (no request leaves it), and where to read more.
+  // The name of the extension, the mark of its author from the package (no request leaves it), and where to read more.
   const about = '<p><strong>csvbroin</strong><br>バージョン <span id="aboutVersion">不明</span><br>\n        <span id="aboutCopyright">© 2026 R.Matsu (MIT License)</span></p>\n' +
     '      <p>確認手順は同梱の README.txt をお読みください。この版に外部リンクはありません。</p>';
-  html = swap(html, about, '<img id="aboutIcon" src="icons/icon-48.png" width="48" height="48" alt="">\n      ' +
+  html = swap(html, about, '<img id="aboutIcon" src="author-icon.webp" width="48" height="48" alt="">\n      ' +
     '<p><strong>csvbroin</strong><br>バージョン <span id="aboutVersion">不明</span><br>\n        <span id="aboutCopyright">© 2026 R.Matsu (MIT License)</span></p>\n' +
     '      <p>使い方：同梱の README.txt<br>最新版：github.com/rma-mylab/csvbroin</p>');
   // Only the tutorial (bundled demo) pane shows these names, so they cannot be taken for Web controls.
@@ -280,6 +280,7 @@ export async function buildCombinedCheck(root) {
     'tutorial.html', 'tutorial.js', 'tutorial.css']) {
     await write(name, (await readFile(new URL(name, local), 'utf8')).replace(/\r\n/g, '\n'));
   }
+  await copyFile(new URL('author-icon.webp', local), join(extension, 'author-icon.webp')); // Not a text.
   await writeFile(join(root, 'tutorial-data.csv'), (await readFile(new URL('tutorial-data.csv', local), 'utf8')).replace(/\r\n/g, '\n'));
   await writeFile(join(root, 'README.txt'), (await readFile(new URL('README.txt', local), 'utf8')).replace(/\r\n/g, '\n'));
   return { root, extension };

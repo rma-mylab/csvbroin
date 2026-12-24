@@ -1397,13 +1397,13 @@ export async function verifyCombinedRepeatedClicks(scope) {
     $('about').querySelector('summary').click();
     return { title: $('about').querySelector('summary').textContent, shown: $('aboutVersion').getClientRects().length > 0,
       version: $('aboutVersion').textContent, manifest: side.chrome.runtime.getManifest().version,
-      // The icon is the one in the package, shown at 48px; the guide is plain text, and no word of a trial remains.
-      icon: [$('aboutIcon').getAttribute('src'), $('aboutIcon').getBoundingClientRect().width, $('aboutIcon').naturalWidth > 0],
+      // The mark of the author is a file of the package, shown at 48px; the guide is plain text, and no word of a trial remains.
+      icon: [$('aboutIcon').getAttribute('src'), $('aboutIcon').getBoundingClientRect().width, $('aboutIcon').naturalWidth],
       guide: $('about').textContent.includes('使い方：同梱の README.txt') && $('about').textContent.includes('最新版：github.com/rma-mylab/csvbroin') && !$('about').querySelector('a'),
       trial: /検証版|技術検証|正式版ではありません/.test(side.document.body.textContent) };
   }, panelUrl());
   assert.deepEqual(about, { title: 'このアプリについて', shown: true, version: '0.10.2', manifest: '0.10.2',
-    icon: ['icons/icon-48.png', 48, true], guide: true, trial: false });
+    icon: ['author-icon.webp', 48, 96], guide: true, trial: false });
   await look(scope, '13-about-version');
   console.log('COMBO_WEB_VERSION_PASS: このアプリについて shows 0.10.2 in the ordinary Web panel');
 }
