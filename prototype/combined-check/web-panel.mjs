@@ -122,7 +122,7 @@ const pickNotices = Object.freeze({
   limit: '対象をこれ以上設定できません。「選んだ対象をすべて外す」を押して設定し直してください。',
   busy: '別の操作中は対象を選べません。現在の処理を終了してから選び直してください。',
 });
-// How a chosen element is named on screen: mark number, kind, and a short name
+// How a chosen element is named on screen: its kind, and a short name
 // only for controls. The name came from the page and is shown as text only.
 const shapeWords = { button:'ボタン', heading:'見出し', section:'区画', link:'リンク', input:'入力欄', textarea:'複数行入力欄', select:'選択肢', other:'要素' };
 const kindWords = { input:'入力', click:'クリック', scroll:'スクロール', wait:'待機' };
@@ -134,9 +134,9 @@ const waitText = ({ mode, text, seconds }, value='', verb='') => mode==='seconds
 const usesColumn = step => step.kind==='fill' || (step.kind==='wait' && step.mode==='value');
 const cellOf = (op, row) => row?.cells.find(([column])=>column===op?.column)?.[1] ?? '';
 const targetKind = (field, shape) => field==='click' ? shape==='link' ? 'リンク' : 'ボタン' : field==='scroll' ? shapeWords[shape] ?? '要素' : labels[field];
-const targetText = ({ mark, field, shape, name }) => '印'+mark+'：'+targetKind(field, shape)+(name ? '「'+name+'」' : '');
-// A mark number belongs to one step's target for as long as
-// the list keeps it, and is never given to another target meanwhile.
+const targetText = ({ field, shape, name }) => targetKind(field, shape)+(name ? '「'+name+'」' : '');
+// A mark tells the target of one step apart for the panel, the worker and the page. It stays the same however the
+// steps are moved, and is never given to another target during a connection. The user sees another number: numbersNow.
 const marks = new Map();
 let nextMark = 1;
 const maxTargets = 30; // Same limit as the page script.
@@ -401,7 +401,7 @@ const listeners=new Set(), emitted=()=> {
       (preflightProblem.code==='value' && listedSteps[preflightProblem.stepNumber-1]?.kind==='wait' ? emptyWait : problems[preflightProblem.code]) } : null;
   const entries=s?.entries ?? halted?.recovery?.entries ?? [];
   const snapshot={mappings:entries.map(x=>({id:x.id,kind:x.kind==='input'?'fill':x.kind,
-    columnId:listedSteps.find(step=>step.id===x.id)?.columnId,label:targetText(x),mark:x.mark,name:x.name ?? '',
+    columnId:listedSteps.find(step=>step.id===x.id)?.columnId,label:targetText(x),name:x.name ?? '',seen:Boolean(s?.looked && !s.elsewhere && !s.missing.includes(x.mark)),
     absent:Boolean(s?.elsewhere || s?.missing.includes(x.mark)),placed:Boolean(s?.placed.includes(x.mark))})),
     settingProblem:markProblem(),
     halted:halted ? { next:halted.atNext || Boolean(nextAfter(halted.id)), again:!halted.atNext } : null,reviewNotice,
@@ -580,7 +580,7 @@ function planLine(s, op, row, step, at) {
   const badge=node('span',String(step),'workflow-number');
   badge.setAttribute('aria-hidden','true');
   const text=node('span',undefined,'web-plan-text');
-  text.append(node('span',kindWords[op.kind]+'｜','workflow-sr'));
+  text.append(node('span',step+'：'+kindWords[op.kind]+'｜','workflow-sr')); // The badge is not read aloud.
   const columns=workflowColumns(scenarioTableView(),webRowInfo());
   const column=columns.find(item=>item.id===op.column)?.label ?? '列';
   const named=entry?.name ? '「'+entry.name+'」' : '';
@@ -590,8 +590,6 @@ function planLine(s, op, row, step, at) {
     line.append(badge,text);
     return line;
   }
-  // The marks of the page are said once, with the target, so that two buttons called the same can be told apart.
-  const place=entry ? '　印'+entry.mark : '';
   const what=named || targetKind(entry?.field,entry?.shape);
   if (op.kind==='click') text.append(node('span',what+'を押す'));
   else if (op.kind==='scroll') text.append(node('span',what+'へ移動'));
@@ -605,7 +603,6 @@ function planLine(s, op, row, step, at) {
     if (value) text.append(node('span',value,'web-plan-value'));
     if (note) text.append(node('span',note,'web-plan-note'));
   }
-  text.append(node('span',place,'web-plan-mark'));
   line.append(badge,text);
   return line;
 }
@@ -783,11 +780,12 @@ function state() {
   saved.draw();
   emitted();
   tutorial.draw();
+  if (live) showNumbers(live);
 }
 function finish(code, message) {
   const s = live;
   clearTimeout(s?.stopTimer);
-  live = null; nextSlot = 1; reviewNotice = ''; preflightProblem = null;
+  live = null; nextSlot = nextMark = 1; marks.clear(); reviewNotice = ''; preflightProblem = null;
   if (inFlight(s)) {
     const before = Object.hasOwn(notices, code) && code !== 'unknown';
     ended(s, { state: before ? 'pending' : 'review', code: before ? 'context' : 'unknown' });
@@ -816,6 +814,19 @@ function lostStop(s) {
   toSettings(s);
   finish('context',(unknown ? '中止の応答がありません。実行中だった行は「要確認」です。' : '中止しました。')+
     (next ? next+'行目から続けられます。「次の行から続ける」を押してください。' : '接続を閉じました。'));
+}
+// What the page writes beside the targets (#94): [mark, place of its step in the list], 0 for the way back while it is
+// chosen, tried or used. Only shown, never used to find or operate anything: a late one is a wrong label at most.
+function numbersNow(s) {
+  const markOf=id=>s.pickingId===id ? s.mark : s.entries.find(x=>x.id===id)?.mark;
+  const back=s.pickingId===returnId || s.home==='button' || (s.stage==='returning' && s.trying==='button');
+  return [...listedSteps.map((step,i)=>[markOf(step.id),i+1]),...(back ? [[markOf(returnId),0]] : [])].filter(([mark])=>mark!==undefined);
+}
+function showNumbers(s) {
+  const numbers=numbersNow(s), text=JSON.stringify(numbers);
+  if (!s.port || s.numbered===text) return;
+  s.numbered=text;
+  post(s,{action:'numbers',numbers});
 }
 function post(s, command) {
   try { s.port.postMessage(command); }
@@ -1155,6 +1166,8 @@ function resume(steps, which) {
       return;
     }
     nextSlot=slot;
+    // The targets come back with the marks they had. A step that is added later must not get one of them.
+    for (const { id, mark } of entries) { marks.set(id,mark); nextMark=Math.max(nextMark,mark+1); }
     const reconnecting=live=connection({entries:entries.map(entry=>({...entry})),home,reopenPath:path,ran:true,resumeAfterBind:{steps,mode:stop.mode}});
     say('対象のページに接続し、'+(webRowIds().indexOf(id)+1)+'行目からの実行内容を確認しています。');
     state();
@@ -1216,7 +1229,9 @@ function connect(s, command) {
       finish(inFlight(s) ? 'unknown' : s.pickingId != null ? 'connection' : 'context');
     });
     s.port.onMessage.addListener(message => read(s, message));
-    post(s, command);
+    const numbers=numbersNow(s);
+    s.numbered=JSON.stringify(numbers);
+    post(s,{...command,numbers});
   } catch { if (live === s) finish('connection'); }
 }
 // The one check before a run: of the steps and settings here, then of every field and

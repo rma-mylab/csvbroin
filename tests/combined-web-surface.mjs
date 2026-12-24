@@ -155,7 +155,9 @@ vm.runInContext(code, sandbox);
 // sends one at a time.
 const told = ({ id, ...rest }) => rest;
 let latest = null;
-function connect({ marks = true } = {}) {
+// numbers: what is written beside each target. Here each has its mark, unless a test tells others.
+const sameNumbers = Array.from({ length: 24 }, (_, i) => [i + 1, i + 1]);
+function connect({ marks = true, numbers = sameNumbers } = {}) {
   latest?.disconnects.forEach(fn => fn()); // The page serves one session at a time.
   const port = { name: 'combo-web-top', sender: { id: 'ext' }, sent: [], handlers: [], disconnects: [], targets: new Map(), id: 0, disconnect() { this.closed = true; } };
   port.postMessage = message => {
@@ -212,7 +214,7 @@ function connect({ marks = true } = {}) {
     }
     return { kind: 'filled', changed };
   };
-  port.say({ action: 'begin', targets: [], marks });
+  port.say({ action: 'begin', targets: [], numbers, marks });
   return port;
 }
 const cover = () => html.children.find(node => ['crosshair', 'default'].includes(node.style.cursor));
@@ -789,6 +791,34 @@ test('two thousand rows with a long list are checked without holding up the page
   const port = fields(list), rows = Array.from({ length: 2000 }, (_, i) => [i === 5 ? 'none' : 'v' + i % 1000]);
   assert.deepEqual(port.check([1], rows).bad, [{ position: 6, step: 1 }]);
   assert.equal(looked, 1000, 'the list is read once, not once for every row');
+  close(port);
+});
+
+// ---- The number beside a target is the place of its step, not its mark (#94) ----
+test('the numbers can change at any time and change nothing but the words of the marks', async () => {
+  const add = new Button('追加', { id: 'add' }), name = new HTMLInputElement({ id: 'name' });
+  onPage = [add, name];
+  const port = connect({ numbers: [] }), texts = () => boxes().map(box => box.firstChild.textContent).sort();
+  port.choose(1, 'click', add); port.choose(2, 'input', name); port.choose(3, 'click', add);
+  assert.deepEqual(texts(), [], 'without a number there is no mark');
+  const say = numbers => port.say({ action: 'numbers', numbers });
+  say([[2, 1], [3, 2], [1, 4]]);
+  assert.deepEqual(texts(), ['印1', '印2・4']);
+  say([[2, 1], [3, 2]]); // The step of mark 1 was deleted.
+  assert.deepEqual(texts(), ['印1', '印2']);
+  say([[2, 1], [3, 0], [1, 2]]);
+  assert.deepEqual(texts(), ['印1', '印2・戻り方']);
+  say([[2, 1], [3, 0]]);
+  assert.deepEqual(texts(), ['印1', '戻り方']);
+  // The numbers are told the other way round right before and while the row runs: still by the marks.
+  say([[1, 2], [2, 1]]);
+  assert.deepEqual(await port.run([1], []), { kind: 'filled', changed: 0 });
+  say([[1, 1], [2, 2]]);
+  assert.equal(marksOnPage().length, 0, 'no mark comes back during a run');
+  assert.deepEqual(await port.ask('ready', { target: port.targets.get(2), value: 'A' }), { kind: 'ready' });
+  assert.deepEqual([add.clicks, name.current], [1, '']);
+  port.say({ action: 'reset' });
+  assert.deepEqual(texts(), ['印1', '印2']);
   close(port);
 });
 

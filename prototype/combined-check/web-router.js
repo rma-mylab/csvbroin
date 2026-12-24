@@ -39,6 +39,15 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
   }
   const keyOf = (target, role) => (role === 'input' ? 'input:' : 'action:') + target;
   const markValid = mark => Number.isSafeInteger(mark) && mark >= 1 && mark <= 99;
+  // What the page writes beside each target (#94): [mark, place of its step, or 0 for the way back]. At most 24 steps and
+  // the way back. Only shown: no target is found, checked or operated by it.
+  const numbersValid = list => Array.isArray(list) && list.length <= 25 && new Set(list.map(x => x?.[0])).size === list.length &&
+    list.every(x => Array.isArray(x) && x.length === 2 && markValid(x[0]) && Number.isSafeInteger(x[1]) && x[1] >= 0 && x[1] <= 24);
+  function takeNumbers(s, list) {
+    if (!numbersValid(list)) throw Error('context');
+    s.numbers = list;
+    post(s, { action: 'numbers', numbers: list });
+  }
   // Mappings the panel still uses. All others are released.
   function keepValid(keep) {
     return Array.isArray(keep?.inputs) && Array.isArray(keep.actions) && keep.inputs.length + keep.actions.length <= 30 &&
@@ -147,7 +156,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     const page = s.page = chrome.tabs.connect(s.tabId, { documentId, name: 'combo-web-top' });
     page.onDisconnect.addListener(() => { void chrome.runtime.lastError; left(s, page); });
     page.onMessage.addListener(m => { if (s.page === page) receive(s, m); });
-    post(s, { action: 'begin', targets: [...s.targets.values()], marks: s.stage !== 'running',
+    post(s, { action: 'begin', targets: [...s.targets.values()], numbers: s.numbers, marks: s.stage !== 'running',
       ...(confirmEvent ? { confirmEvent } : {}),
       ...(s.unnamed.size ? { unnamed: [...s.unnamed] } : {}) });
   }
@@ -958,7 +967,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     }
     const s = { port, stage: 'initial', origin: null, page: null, attaching: null, restoring: false,
       // One target slot per step: the clues to find it again. In memory only.
-      targets: new Map(), unnamed: new Set(), pick: null, undo: null, plan: null, run: null, position: 1, start: null,
+      targets: new Map(), numbers: [], unnamed: new Set(), pick: null, undo: null, plan: null, run: null, position: 1, start: null,
       turn: 0, serial: 0, asked: null, quiet: 0, noted: null, heard: null };
     live.add(s);
     keepAwake();
@@ -971,11 +980,15 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
       try {
         if (m?.action === 'bind' && s.stage === 'initial') {
           if (!markValid(m.mark)) throw Error('context');
+          takeNumbers(s, m.numbers);
           s.stage = 'binding';
           await bind(s, m);
         } else if (m?.action === 'restore' && s.stage === 'initial') {
+          takeNumbers(s, m.numbers);
           s.stage = 'binding';
           await bind(s, m);
+        } else if (m?.action === 'numbers' && s.stage !== 'initial') {
+          takeNumbers(s, m.numbers);
         } else if (m?.action === 'select' && s.stage === 'mapping' &&
             pickValid(m.target, role) && keepValid(m.keep) && markValid(m.mark) && (m.back === undefined || markValid(m.back))) {
           const key = keyOf(m.target, role);

@@ -409,14 +409,16 @@
     try { s.markHost?.remove(); } catch {}
     s.markHost = null;
   }
+  // What is written is the place of the step (s.numbers), not the mark that tells the targets apart. One without it is
+  // not shown: its step was deleted, or it is no longer the way back.
   function renderMarks(s, active) {
     clearMarks(s);
     if (s !== live || (s.marksOff && !active)) return;
     const groups = new Map();
-    for (const { el, mark, faces } of active ? [active] : s.drawn) {
+    for (const { el, mark, faces } of active ? [active] : s.drawn.filter(x => s.numbers.has(x.mark))) {
       const former = groups.get(faces[0]);
       groups.set(faces[0], { faces: former?.faces.length > faces.length ? former.faces : faces,
-        numbers: [...(former?.numbers ?? []), mark].sort((a, b) => a - b) });
+        numbers: [...(former?.numbers ?? []), s.numbers.get(mark)].sort((a, b) => a - b) });
     }
     if (!groups.size) return;
     const host = document.createElement('div');
@@ -436,7 +438,8 @@
       Object.assign(badge.style, { position: 'absolute', left: '-2px', top: '-18px', pointerEvents: 'none', font: 'bold 13px/16px sans-serif',
         color: '#053a43', background: 'rgba(203, 233, 238, 0.4)', border: '1px solid #0b6777', padding: '0 4px', borderRadius: '4px',
         textShadow: '0 0 2px white, 0 0 2px white', whiteSpace: 'nowrap' });
-      badge.textContent = '印' + numbers.join('・');
+      const steps = numbers.filter(Boolean);
+      badge.textContent = [...(steps.length ? ['印' + steps.join('・')] : []), ...(steps.length < numbers.length ? ['戻り方'] : [])].join('・');
       box.dataset.mark = numbers.join(',');
       if (!active) box.append(badge);
       root.append(box);
@@ -1274,7 +1277,7 @@
     }
     // The worker keeps one session per tab. A newer connection replaces one it gave up.
     if (live) dispose(live);
-    const s = { port, life: new AbortController(), targets: [], unnamed: new Set(), drawn: [], told: null, choice: null, hold: 0,
+    const s = { port, life: new AbortController(), targets: [], numbers: new Map(), unnamed: new Set(), drawn: [], told: null, choice: null, hold: 0,
       marksOff: false, job: null, row: null, written: new Map(), reshaped: new Set(), mark: null, pacedClick: null, dialogReady: null, timer: 0,
       // Fields written before a click, by their mark; buttons beside a pressed one, by their words.
       behind: new Map(), beside: new Map() };
@@ -1291,10 +1294,14 @@
             s.marksOff = m.marks === false;
             s.confirmEvent = m.confirmEvent;
             s.targets = m.targets;
+            s.numbers = new Map(m.numbers);
             s.unnamed = new Set(m.unnamed ?? []);
             if (!s.timer) s.timer = setInterval(() => refresh(s), 500);
             return refresh(s);
           case 'targets': s.targets = m.targets; return refresh(s);
+          case 'numbers':
+            s.numbers = new Map(m.numbers);
+            return s.marksOff ? undefined : renderMarks(s); // During a run only the frame of a slow step may be there.
           case 'select': return pointing(s, m);
           case 'cancel-pick': s.choice = null; return releasePick(s);
           case 'check': return check(s, m);

@@ -20,7 +20,7 @@ export const readPageMarks = page => page.evaluate(() => [...document.documentEl
     return { mark: box.dataset.mark, text: box.textContent, shown: getComputedStyle(box).display !== 'none',
       rect: [r.left, r.top, r.width, r.height].map(Math.round) };
   })));
-// expected: { selector: 'mark number' }. An element on screen must carry exactly that
+// expected: { selector: the numbers of its steps, as '1' or '1,3' }. An element on screen must carry exactly that
 // mark on top of its own box; an element off screen shows none; nothing else is marked.
 export async function expectPageMarks(page, until, expected, message) {
   const sample = async () => ({ found: await readPageMarks(page), real: await page.evaluate(selectors => selectors.map(selector => {
@@ -34,7 +34,7 @@ export async function expectPageMarks(page, until, expected, message) {
       const { found, real } = await sample();
       return found.length === Object.keys(expected).length && Object.values(expected).every((number, index) => {
         const mark = found.find(item => item.mark === number);
-        return mark && mark.text === '印' + number && (real[index].visible ? mark.shown && near(mark.rect, real[index].rect) : !mark.shown);
+        return mark && mark.text === '印' + number.replaceAll(',', '・') && (real[index].visible ? mark.shown && near(mark.rect, real[index].rect) : !mark.shown);
       });
     }, message);
   } catch (error) {
@@ -86,7 +86,7 @@ export async function verifyCombinedWorkflowUi({ viewer, panelUrl, page, until, 
   assert.equal((await get()).shown[0], '「詳細を表示」を押す');
   const first = (await get()).spoken[0];
   // Number, kind and the button's own caption, in the list and on the page.
-  assert.equal(first, '1：「詳細を表示」を押す（クリック｜印1：ボタン「詳細を表示」）');
+  assert.equal(first, '1：「詳細を表示」を押す（クリック｜ボタン「詳細を表示」）');
   await expectPageMarks(page, until, { [buttonSelector]: '1' }, 'the chosen button does not carry mark 1 on the page');
   assert.equal(await page.locator(buttonSelector).evaluate(el => el.outerHTML), targetBefore, 'marking changed the target element itself');
 
@@ -125,7 +125,7 @@ export async function verifyCombinedWorkflowUi({ viewer, panelUrl, page, until, 
   // Choosing the element is the whole scroll setting, and no page text is shown for it.
   state = await panelAct(viewer, panelUrl, 'open');
   assert.equal(state.shown[1], '区画へ移動');
-  assert.equal(state.spoken[1], '2：区画へ移動（スクロール｜印2：区画）');
+  assert.equal(state.spoken[1], '2：区画へ移動（スクロール｜区画）');
   // The buttons of an open step and those at the bottom, as the user reads them.
   assert.deepEqual(state.tools, ['選び直す', '↑上', '↓下', '後に追加', '削除']);
   assert.deepEqual(state.bar, ['＋追加', '実行']);
@@ -139,13 +139,13 @@ export async function verifyCombinedWorkflowUi({ viewer, panelUrl, page, until, 
   await select(1);
   await selectTarget(scope, '#case');
   state = await panelAct(viewer, panelUrl, 'open');
-  assert.equal(state.spoken[1], '2：「依頼番号」へ移動（スクロール｜印2：入力欄「依頼番号」）');
+  assert.equal(state.spoken[1], '2：「依頼番号」へ移動（スクロール｜入力欄「依頼番号」）');
   assert(!state.text.includes('LEAK-VALUE-1'), 'a typed value reached the panel');
   await expectPageMarks(page, until, { [buttonSelector]: '1', '#case': '2' }, 'selecting again did not move mark 2');
   await page.locator('#case').fill('');
   await select(1);
   await selectTarget(scope, scrollSelector);
-  assert.equal((await get()).spoken[1], '2：区画へ移動（スクロール｜印2：区画）');
+  assert.equal((await get()).spoken[1], '2：区画へ移動（スクロール｜区画）');
   await expectPageMarks(page, until, { [buttonSelector]: '1', [scrollSelector]: '2' }, 'selecting again did not move mark 2 back');
 
   // A refused selection keeps the former target, its mark and its name.
@@ -209,12 +209,12 @@ export async function verifyCombinedReselection({ act, ...scope }) {
 
   await add('fill', 'A');
   await selectTarget(scope, '#case');
-  assert.equal((await get()).spoken[0], '1：A列 依頼番号 → 依頼番号（入力｜印1：入力欄「依頼番号」）');
+  assert.equal((await get()).spoken[0], '1：A列 依頼番号 → 依頼番号（入力｜入力欄「依頼番号」）');
   assert.equal((await get()).shown[0], 'A列 依頼番号 → 依頼番号');
   await expectPageMarks(page, until, { '#case': '1' }, 'the first target did not get mark 1');
   await add('click');
   await selectTarget(scope, '#next');
-  assert.equal((await get()).spoken[1], '2：「詳細を表示」を押す（クリック｜印2：ボタン「詳細を表示」）');
+  assert.equal((await get()).spoken[1], '2：「詳細を表示」を押す（クリック｜ボタン「詳細を表示」）');
   assert.equal((await get()).shown[1], '「詳細を表示」を押す');
   await expectPageMarks(page, until, { '#case': '1', '#next': '2' }, 'the second target did not get mark 2');
   assert((await get()).canReview);
@@ -231,12 +231,12 @@ export async function verifyCombinedReselection({ act, ...scope }) {
   await page.locator('#attempt').fill('LEAK-ATTEMPT'); // A typed value must never reach the panel.
   await selectTarget(scope, '#attempt');
   state = await panelAct(viewer, panelUrl, 'open');
-  assert.equal(state.spoken[0], '1：A列 依頼番号 → 試行キー（入力｜印1：入力欄「試行キー」）');
+  assert.equal(state.spoken[0], '1：A列 依頼番号 → 試行キー（入力｜入力欄「試行キー」）');
   assert(!state.text.includes('LEAK-ATTEMPT'), 'a typed value reached the panel');
   await expectPageMarks(page, until, { '#attempt': '1' }, 'mark 1 did not show on the re-selected field');
   await page.locator('#attempt').fill('');
   await selectTarget(scope, '#case'); // Same step and column, new field.
-  assert.equal((await get()).spoken[0], '1：A列 依頼番号 → 依頼番号（入力｜印1：入力欄「依頼番号」）', 'the same step keeps its number');
+  assert.equal((await get()).spoken[0], '1：A列 依頼番号 → 依頼番号（入力｜入力欄「依頼番号」）', 'the same step keeps its number');
   await expectPageMarks(page, until, { '#case': '1' }, 'mark 1 did not move to the new field');
   assert.match((await get()).workflowReason, /選び直しが必要な手順：2。/);
   await select(1);
@@ -262,14 +262,12 @@ export async function verifyCombinedReselection({ act, ...scope }) {
   // The page must have released the deleted step's element.
   await add('click');
   await selectTarget(scope, '#removed');
-  // The deleted step's number 3 is not given to the new target.
-  assert.equal((await get()).spoken[2], '3：「removed」を押す（クリック｜印4：ボタン「removed」）');
-  await expectPageMarks(page, until, { '#case': '1', '#other': '2', '#removed': '4' }, 'a new target must not take a deleted target\'s number');
+  assert.equal((await get()).spoken[2], '3：「removed」を押す（クリック｜ボタン「removed」）');
+  await expectPageMarks(page, until, { '#case': '1', '#other': '2', '#removed': '3' }, 'the new target has the number of its step');
   await panelAct(viewer, panelUrl, 'delete');
   assert.equal((await get()).shown.length, 2);
-  // The page still shows the deleted step's mark until the review reports the list.
+  await expectPageMarks(page, until, { '#case': '1', '#other': '2' }, 'the mark of the deleted step did not go at once');
   await click('one');
-  await expectPageMarks(page, until, { '#case': '1', '#other': '2' }, 'the review did not remove the deleted step\'s mark');
   await until(async () => (await act())?.start, 'reviewed steps were not ready');
   assert.deepEqual(await effects(), untouched, 'nothing may run before the explicit start');
   // Marks are gone before the first operation. Note what is on screen at each operation.
@@ -332,7 +330,7 @@ export async function verifyCombinedEscape(scope) {
   assert.deepEqual(await clicks(), [], 'the click that chose, or the rest of it, reached the page');
   assert.equal(await page.locator('#details').textContent(), '');
   const chosen = (await get()).spoken[0];
-  assert.equal(chosen, '1：「詳細を表示」を押す（クリック｜印1：ボタン「詳細を表示」）');
+  assert.equal(chosen, '1：「詳細を表示」を押す（クリック｜ボタン「詳細を表示」）');
   assert.match((await panelAct(viewer, panelUrl, 'open')).text, /ページは、そのまま操作できます/);
   await page.mouse.click(...await centre('#next'));
   await page.mouse.click(...await centre('#case'));
@@ -489,7 +487,7 @@ export async function prepareCombinedInvalidCell({ viewer, panelUrl, page, until
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
   await until(async () => (await panelAct(viewer, panelUrl))?.spoken.some(step => /選択肢/.test(step)), 'column C did not map');
   const shown = await panelAct(viewer, panelUrl, 'open');
-  assert(shown.spoken.includes('1：C列 地区 → 地区（入力｜印1：選択肢「地区」）'), 'the select was not named by its label: ' + shown.spoken);
+  assert(shown.spoken.includes('1：C列 地区 → 地区（入力｜選択肢「地区」）'), 'the select was not named by its label: ' + shown.spoken);
   // "（空欄）" alone also describes an empty CSV cell, so only the page's own captions are looked for.
   assert.doesNotMatch(shown.text, /北|南/, 'a choice of the select reached the panel');
   await selectTarget({ viewer, panelUrl, page, until }, '#note');

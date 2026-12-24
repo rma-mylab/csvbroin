@@ -51,9 +51,9 @@ const clue = (role, id = 'x') => ({ role, type: role === 'input' ? 'text' : role
 // A connected page that is waiting for a selection.
 async function selecting(role = 'click', target = '1', url) {
   const kit = open(url);
-  await kit.panel.say({ action: 'bind', target, role, mark: 1 });
+  await kit.panel.say({ action: 'bind', target, role, mark: 1, numbers: [[1, 1]] });
   assert.equal(kit.panel.sent[0]?.kind, 'bound', JSON.stringify(kit.panel.sent));
-  assert.deepEqual(kit.page.sent, [{ action: 'begin', targets: [], marks: true }, { action: 'select', id: 1, role, mark: 1 }]);
+  assert.deepEqual(kit.page.sent, [{ action: 'begin', targets: [], numbers: [[1, 1]], marks: true }, { action: 'select', id: 1, role, mark: 1 }]);
   // Answers the last command, as the page does: with its number.
   kit.answer = (message, extra = {}) => kit.page.say({ id: kit.page.sent.findLast(x => x.id)?.id, ...message, ...extra });
   kit.map = (field = role, rest = {}) => kit.answer({ kind: 'mapped', field, shape: role === 'click' ? 'button' : 'input', clue: clue(role), ...rest });
@@ -64,7 +64,7 @@ const check = (steps = [{ kind: 'input', target: 1, column: 1 }], rows = [[[1, '
 test('a selection without a valid mark number is refused', async () => {
   for (const mark of [undefined, 0, 100, 1.5, '1', null]) {
     const kit = open();
-    await kit.panel.say({ action: 'bind', target: '1', role: 'click', mark });
+    await kit.panel.say({ action: 'bind', target: '1', role: 'click', mark, numbers: [] });
     assert.deepEqual(kit.panel.sent.map(x => x.kind), ['end'], String(mark));
     assert.equal(kit.page.sent.length, 0);
   }
@@ -131,6 +131,28 @@ test('a new selection and a review sync need a valid mark and keep list; a mark 
   await kit.answer({ kind: 'mapped', field: 'scroll', shape: 'section', clue: clue('scroll', 'y') });
   await kit.panel.say({ action: 'keep', keep: { inputs: [], actions: ['2'] } });
   assert.deepEqual(kit.page.sent.at(-1).targets.map(x => x.mark), [7], 'a deleted step is forgotten');
+});
+
+test('the numbers for the marks are taken at any time, go to each page that follows, and must be right', async () => {
+  const kit = await selecting('click');
+  await kit.panel.say({ action: 'numbers', numbers: [[1, 3], [4, 0]] }); // While choosing.
+  assert.deepEqual(kit.page.sent.at(-1), { action: 'numbers', numbers: [[1, 3], [4, 0]] });
+  await kit.map();
+  assert.equal(kit.panel.sent.at(-1).kind, 'mapped', 'the selection goes on');
+  const most = Array.from({ length: 25 }, (_, i) => [i + 1, i]);
+  await kit.panel.say({ action: 'numbers', numbers: most });
+  assert.deepEqual(kit.page.sent.at(-1).numbers, most);
+  assert.notEqual(kit.panel.sent.at(-1).kind, 'end');
+  for (const numbers of [undefined, {}, [[1]], [[1, 1, 1]], [[0, 1]], [[100, 1]], [[1, -1]], [[1, 25]], [[1, '1']], [[1, 1], [1, 2]], [null],
+    Array.from({ length: 26 }, (_, i) => [i + 1, 1])]) {
+    const other = await selecting('click'), sent = other.page.sent.length;
+    await other.panel.say({ action: 'numbers', numbers });
+    assert.equal(other.panel.sent.at(-1).kind, 'end', JSON.stringify(numbers));
+    assert.equal(other.page.sent.length, sent);
+    const early = open();
+    await early.panel.say({ action: 'bind', target: '1', role: 'click', mark: 1, numbers });
+    assert.deepEqual(early.panel.sent.map(x => x.kind), ['end']);
+  }
 });
 
 test('a sync is refused while a selection is in progress', async () => {

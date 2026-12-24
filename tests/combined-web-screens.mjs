@@ -110,7 +110,7 @@ async function run({ screens, steps, order = steps.flatMap((step, i) => step.mod
   };
   load(start);
   const slot = i => kindOf(i) === 'input' ? i + 1 : String(i + 1);
-  assert.equal((await say({ action: 'restore', origin, path: '/', targets: clues.flatMap((clue, i) => ({ role: kindOf(i), target: slot(i), mark: i + 1, clue })) }, 'bound')).kind, 'bound');
+  assert.equal((await say({ action: 'restore', origin, path: '/', numbers: [], targets: clues.flatMap((clue, i) => ({ role: kindOf(i), target: slot(i), mark: i + 1, clue })) }, 'bound')).kind, 'bound');
   const result = {}, gaps = []; // How long each row took to do something, by that clock.
   const ends = [];
   for (const [first, last] of parts) {

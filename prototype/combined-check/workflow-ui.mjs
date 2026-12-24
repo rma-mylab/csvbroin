@@ -14,7 +14,7 @@ export const requiresColumn = kind => kind === 'fill';
 // Input steps write a column, and a wait may look for one (#121).
 const usesColumn = step => requiresColumn(step.kind) || (step.kind === 'wait' && step.mode === 'value');
 // What a step does, on one line, without the value of any row: "A列 氏名 → 氏名".
-const targetName = step => step.targetName || (step.targetLabel ? step.targetLabel.replace(/^印\d+：/, '') : '');
+const targetName = step => step.targetName || (step.targetLabel ?? '');
 export function stepSummary(step, columns = []) {
   const column = columns.find(item => item.id === step.columnId)?.label;
   if (step.kind === 'wait') {
@@ -74,7 +74,7 @@ export function mountWorkflowUI(root, actions = {}, bar = null, tail = null) {
       else if (step.targetLabel) step.lost = true;
       step.targetLabel = found?.label ?? '';
       step.targetName = found?.name ?? '';
-      step.targetMark = found?.mark;
+      step.seen = Boolean(found?.seen);
       step.absent = Boolean(found?.absent);
       step.placed = Boolean(found?.placed);
     }
@@ -335,7 +335,7 @@ export function mountWorkflowUI(root, actions = {}, bar = null, tail = null) {
     item.dataset.kind = step.kind;
     const locked = !idle() || picking() || Boolean(sequence);
     const attention = needsAction(step) && !sequence;
-    const isOpen = open === step.id || (attention && idle() && (columns().length || step.kind !== 'fill')) ||
+    const isOpen = open === step.id || (attention && idle() && (columns().length > 0 || step.kind !== 'fill')) ||
       (model.pickingStepId === step.id && !sequence);
     item.dataset.attention = String(attention);
     const head = el('div', undefined, 'workflow-step-head');
@@ -377,8 +377,8 @@ export function mountWorkflowUI(root, actions = {}, bar = null, tail = null) {
     if (step.kind === 'scroll')
       body.append(el('p', '移動先：選んだ要素が画面の中央に来るまで移動します。' +
         (step.targetLabel ? '' : '移動先にしたい要素を選んでください。'), 'workflow-note'));
-    if (step.kind !== 'wait' && step.targetLabel)
-      body.append(el('p', 'ページの印：' + (step.targetMark ?? '') + '。ページ上の同じ番号の印が、選んだ要素です。' +
+    if (step.kind !== 'wait' && step.targetLabel && step.seen)
+      body.append(el('p', 'ページの「印' + (index + 1) + '」が、選んだ要素です。' +
         (picking() ? '' : 'ページは、そのまま操作できます。'), 'workflow-note'));
     // One row of four, also at 280px; the deletion apart, on the right.
     const tools = el('div', undefined, 'workflow-tools');
