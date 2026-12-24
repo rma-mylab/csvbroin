@@ -418,11 +418,11 @@ export function mountWorkflowUI(root, actions = {}, bar = null, tail = null) {
     why.setAttribute('role', 'status');
     barHost.append(why);
     // With one line only below it, a button that does a row again would lie where 「開始」 is on the next screen.
-    const low = offered.some(item => item.name === 'again') && offered.filter(item => item.small).length === 1;
+    const low = offered.some(item => item.name === 'again') && offered.filter(item => item.small || item.wide).length === 1;
     const rows = [], place = item => {
-      const last = rows.at(-1);
-      if (item.primary || item.small || !last || last.single) {
-        rows.push({ node: el('div', undefined, 'workflow-buttons' + (item.small ? ' workflow-more' : '') + (item.small && low ? ' workflow-apart' : '')), single: Boolean(item.primary || item.small) });
+      const last = rows.at(-1), single = Boolean(item.primary || item.small || item.wide);
+      if (single || !last || last.single) {
+        rows.push({ node: el('div', undefined, 'workflow-buttons' + (item.small ? ' workflow-more' : '') + (item.small && low ? ' workflow-apart' : '')), single });
       }
       return rows.at(-1).node;
     };
@@ -443,6 +443,7 @@ export function mountWorkflowUI(root, actions = {}, bar = null, tail = null) {
       return;
     }
     if (!idle()) return; // Selecting, checking or running: only stop.
+    if (model.screen === 'start') return; // Nothing to run yet: what comes first is above.
     if (model.screen === 'result') return paintAnswers(model.outcome);
     const locked = !idle() || picking() || Boolean(sequence);
     const reason = blocked();

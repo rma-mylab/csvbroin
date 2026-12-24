@@ -5,7 +5,7 @@ import { verifyCombinedPages } from './combined-web-pages.mjs';
 import { verifyCombinedCompletionDialog } from './combined-web-dialog.mjs';
 import { verifyCombinedNewTab, verifyCombinedRows, verifyCombinedReopen, verifyCombinedManyRows, verifyCombinedMark, verifyCombinedMarkMoves,
   verifyCombinedSelfReload, verifyCombinedAnswers, verifyCombinedLook, verifyCombinedLongTable, verifyCombinedBlankCells,
-  verifyCombinedFields, fieldsCsv, keepCombinedShots,
+  verifyCombinedFields, fieldsCsv, keepCombinedShots, look,
   verifyCombinedOldForm, oldCsv, verifyCombinedShiftingIds, shiftCsv, verifyCombinedSaved, verifyCombinedSharedColumns,
   verifyCombinedNumbers, verifyCombinedRepeatedClicks, verifyCombinedSameWords, verifyCombinedSameButtons, verifyCombinedSameFields, verifyCombinedSlowScreens, verifyCombinedValueWait,
   verifyCombinedForgottenWayBack, verifyCombinedUnansweredStop } from './combined-web-rows.mjs';
@@ -110,6 +110,10 @@ async function verifyStart(kit) {
   await a.bringToFront();
   await until(async () => Boolean(await ungranted()), 'ungranted tab panel unavailable');
   await verifyCombinedToolbarEntry({ viewer: ungrantedViewer, panelUrl: locked.url });
+  // Without the permission that button comes first, alone filled, at the top.
+  assert.deepEqual((await until(async()=>{ const now=await ungranted(); return now?.begin?.filled.length && now; },'how to begin was not shown')).begin.filled,['ChromeでHTTP(S)を許可']);
+  await look({ ...kit, origin:kit.grantedOrigin, view:ungrantedViewer, panelUrl:()=>locked.url },'0-begin-not-allowed');
+  if (process.env.CSVBROIN_SHOTS) await keepCombinedShots(kit,process.env.CSVBROIN_SHOTS.replace(/(\.png)?$/,'-start.png'));
   await ungranted('add', 'scroll');
   await until(async () => (await ungranted())?.pickStatus.includes('サイト許可'),
     'original ZIP did not explain missing site permission in its tab-scoped picker');
@@ -627,7 +631,7 @@ async function verifyStops(kit) {
       assert.match((await act()).result, /要確認1/);
       assert.deepEqual(await c.evaluate(() => window.pauseWrites), [first]);
       assert.deepEqual(received(), [first]);
-      assert.deepEqual((await act()).outcome.answers, ['登録されていた／次の行から続ける', '登録されていない／1行目からやり直す', '登録しないまま、次の行へ進む', '手順を直す']);
+      assert.deepEqual((await act()).outcome.answers, ['登録されていた／次の行から続ける', '登録されていない／1行目からやり直す', '登録しないまま、次の行へ進む／この行は「要確認」のまま残る', '手順を直す']);
       await startPacedRun({ name: 'registered' }, 'fast'); // It arrived above.
     } else {
       if (condition === 'ambiguous') await c.evaluate(() => {

@@ -42,9 +42,11 @@ test('on the result screen each state points at what is there', () => {
   assert.deepEqual(at({ results: count(4, 1), seen: true, offered: ['continue', 'edit'] }), [5, 'continue', 'received', false], 'stopped between two rows');
   assert.deepEqual(at({ results: count(4, 1), seen: true, offered: ['edit'] }), [5, 'edit', null, false], 'nothing points at a button that is not there');
   // The third row, which the page refuses, is left out: it was not registered, and that is what the button says.
-  const planned = { results: count(2, 2), halted: { next: true, code: 'reverted' } };
+  const planned = { results: count(2, 2), halted: { next: true, code: 'reverted' }, offered: ['next', 'again', 'pass', 'edit'] };
   assert.deepEqual(at(planned), [5, 'pass', 'received', false]);
-  assert.match(text(planned), /この行がないことを確かめてから、「登録しないまま、次の行へ進む」を押します/);
+  assert.match(text(planned), /この行がないことを確かめます。やり直しても同じ所で止まるので、ここでは「登録しないまま、次の行へ進む」を押します/);
+  // Done again and stopped before anything was entered: only the way to go on with that row is there.
+  assert.deepEqual(at({ ...planned, offered: ['continue', 'edit'] }), [5, 'continue', 'received', false]);
   // Any other stop: the user answers what is asked.
   assert.deepEqual(at({ results: count(2, 2), halted: { next: true, code: 'cancel' } }), [5, null, 'received', false]);
   assert.deepEqual(at({ results: count(2, 2), halted: { next: true, code: null }, offered: ['continue', 'edit'] }), [5, 'continue', 'received', false]);

@@ -57,8 +57,8 @@ export function guideFor(f) {
   if (f.halted && onResult) {
     const { next, code } = f.halted, look = '「届いた登録」で、この行が届いたかを確かめてから、';
     // The row that the practice stops at on purpose: it was not registered, and is left out.
-    if (code === 'reverted' && next) return say(5, otherRows, '「要確認」で止まりました。この練習ページは、数量が100を超えると欄を空にするためです。「届いた登録」にこの行がないことを確かめてから、' +
-      '「登録しないまま、次の行へ進む」を押します。', { page: 'received', mark: 'pass' });
+    if (code === 'reverted' && next && offers('pass')) return say(5, otherRows, '「要確認」で止まりました。この練習ページは、数量が100を超えると欄を空にします。「届いた登録」に、この行がないことを確かめます。' +
+      'やり直しても同じ所で止まるので、ここでは「登録しないまま、次の行へ進む」を押します。', { page: 'received', mark: 'pass' });
     if (goOn) return goOn;
     if (next) return say(5, otherRows, '途中で止まりました。' + look + '下の、あてはまるボタンを押します。', { page: 'received' });
     if (f.results.unsaved) return say(6, saving, '途中で止まりました。' + look + '「結果をCSVで保存」を押します。', { page: 'received', mark: 'webSave' });

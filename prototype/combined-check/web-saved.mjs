@@ -17,7 +17,7 @@ export function mountSavedPlans(document, store, panel) {
   let removed = [], note = '', drawn = null;
   const say = text => { note = text; draw(); };
   const factsOf = item => item.plan.steps.length + '手順・' + dateText(item.used);
-  const use = 'この手順セットに切り替える';
+  const use = '切り替える';
   function button(text, label, work, disabled) {
     const made = document.createElement('button');
     made.type = 'button';
@@ -27,9 +27,9 @@ export function mountSavedPlans(document, store, panel) {
     made.onclick = work;
     return made;
   }
-  // One that is not in use: its name, what it is, and its own two buttons in one frame.
+  // One that is not in use: its name, what it is, and its own two buttons beside them.
   function card(item, now) {
-    const made = document.createElement('li'), name = document.createElement('p'), facts = document.createElement('p'), row = document.createElement('div');
+    const made = document.createElement('li'), about = document.createElement('div'), name = document.createElement('p'), facts = document.createElement('p'), row = document.createElement('div');
     made.className = 'web-saved-card';
     name.className = 'web-saved-name';
     name.textContent = item.plan.name;
@@ -39,7 +39,8 @@ export function mountSavedPlans(document, store, panel) {
     const drops = button('削除', '「' + item.plan.name + '」を削除', () => drop([item]), now.busy);
     drops.className = 'web-danger';
     row.append(button(use, '手順セット「' + item.plan.name + '」に切り替える', () => open(item), now.busy), drops);
-    made.append(name, facts, row);
+    about.append(name, facts);
+    made.append(about, row);
     return made;
   }
   function open(item) {
@@ -55,10 +56,10 @@ export function mountSavedPlans(document, store, panel) {
     const key = JSON.stringify([now, own && factsOf(own), others.map(item => [item.id, item.plan.name, factsOf(item)]), rest, note, removed.length]);
     if (key === drawn) return;
     drawn = key;
-    $('webSavedTitle').textContent = now.id ? '手順セット「' + now.name + '」' + (now.failed ? '（保存できませんでした）' : '（自動で保存しています）') :
+    $('webSavedTitle').textContent = now.id ? '手順セット「' + now.name + '」' + (now.failed ? '（保存できませんでした）' : '') :
       '保存した手順セット' + (others.length ? '（このサイトに' + others.length + '件）' : '');
     $('webSavedNow').hidden = !now.id;
-    $('webSavedFacts').textContent = own ? factsOf(own) : '';
+    $('webSavedFacts').textContent = own ? factsOf(own) + (now.failed ? '' : '・自動で保存しています') : '';
     if ($('webSavedName') !== document.activeElement) $('webSavedName').value = now.name;
     $('webSavedName').disabled = now.busy;
     // Only where the page was lost: the same steps look for their targets again.

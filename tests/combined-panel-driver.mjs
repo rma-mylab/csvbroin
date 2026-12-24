@@ -8,7 +8,8 @@
 //
 // The table row, the steps and their buttons are on the edit screen. After a run the panel shows the result (#94): what
 // is used of the edit screen is reached as the user reaches it, by the one button that leads there. The buttons of the
-// result itself are pressed with 'answer' only.
+// result itself are pressed with 'answer' only. Before there is a table the panel shows how to begin: from there, too, one
+// button leads to the steps, and the buttons to load a table are pressed where they are.
 //
 // The functions given to evaluate() run in the browser and can use nothing from outside, so each is complete in
 // itself and gets the texts and selectors as arguments. Nothing here is part of the package.
@@ -24,7 +25,7 @@ export const buttons = Object.freeze({
   registered: '登録されていた', unregistered: '登録されていない', pass: '登録しないまま、次の行へ進む',
   goOn: '○行目から続ける', rest: '最後まで実行（○行目から）', another: '次の1行を試す', correct: '手順を直す', back: '手順の画面に戻る',
   // Below the steps, in 「手順セット」.
-  savedExport: '全手順セットをJSONに書き出す', savedUse: 'この手順セットに切り替える', savedDrop: '削除',
+  savedExport: 'JSONに書き出す', savedUse: '切り替える', savedDrop: '削除',
 });
 export const parts = Object.freeze({
   bar: '[data-workflow-bar]', root: '[data-workflow-root]',
@@ -33,6 +34,7 @@ export const parts = Object.freeze({
   pickStatus: '[data-workflow-pick-status]', problem: '.workflow-problem', reason: '[data-workflow-next-status]',
   plan: '#webPreview .web-plan li', running: '#webRunSteps li', // A step on the confirmation screen, and on that of the run.
   leads: '[data-action="edit"]', // From the result to the steps.
+  skip: 'webSkip', // The same before there is a table.
 });
 export const kindButton = kind => '[data-workflow-kind="' + kind + '"]';
 
@@ -56,11 +58,12 @@ export const panelAct = (viewer, url, op = 'state', value) => viewer.evaluate(({
   };
   // From the result to the steps. Under way there is no such button, and what is asked for then fails as it should.
   const toSteps = () => {
+    if (panel.document.body.dataset.screen === 'start') return usable(el(parts.skip), 'the way to the steps').click();
     const lead = bar.querySelector(parts.leads);
     if (panel.document.body.dataset.screen === 'result' && visible(lead)) usable(lead, 'the way to the steps').click();
   };
   const onEdit = node => node?.closest('#webTop, #webPane > details, ' + parts.root);
-  const click = id => { if (onEdit(el(id))) toSteps(); usable(el(id), id).click(); };
+  const click = id => { if (onEdit(el(id)) && !visible(el(id))) toSteps(); usable(el(id), id).click(); };
   const find = (name, areas) => {
     if (!Object.hasOwn(buttons, name)) throw Error('no such button name: ' + name);
     return only(areas.flatMap(area => [...area.querySelectorAll('button')]).filter(node => node.textContent === buttons[name]), buttons[name]);
@@ -161,12 +164,12 @@ export const panelAct = (viewer, url, op = 'state', value) => viewer.evaluate(({
       }
     },
     back() { if (pane.hidden) click('webBack'); },
-    release() { toSteps(); el('webRelease').closest('details').open = true; click('webRelease'); },
+    release() { if (panel.document.body.dataset.screen !== 'start') toSteps(); el('webRelease').closest('details').open = true; click('webRelease'); },
     escape() { panel.document.body.dispatchEvent(new panel.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); },
     // Returns null while the table cannot be opened.
     csv() {
       if (!pane.hidden) {
-        toSteps();
+        if (!visible(el('webTable'))) toSteps();
         if (el('webTable').disabled || !visible(el('webTable'))) return null;
         click('webTable');
       }
@@ -225,6 +228,8 @@ export const panelAct = (viewer, url, op = 'state', value) => viewer.evaluate(({
     screen: panel.document.body.dataset.screen, told: el('webStatus').dataset.told === 'true',
     outcome: el('webOutcome').hidden ? null : { title: el('webOutcomeTitle').textContent, text: el('webOutcomeText').innerText, ask: text('.workflow-ask'), more: el('webOutcomeMore').innerText,
       answers: [...bar.querySelectorAll('button')].filter(visible).map(node => node.children.length ? [...node.children].map(part => part.textContent).join('／') : node.textContent) },
+    // Before there is a table: what is shown, and the buttons to begin with, as they are named there.
+    begin: el('webBegin').hidden ? null : { text: el('webBegin').innerText, buttons: words(pane.querySelector('#webSource')), filled: [...pane.querySelectorAll('button.primary')].filter(visible).map(node => node.textContent) },
     run: el('webRun').hidden ? null : { title: el('webRunTitle').textContent, count: el('webRunCount').textContent,
       steps: [...el('webRunSteps').children].map(line => line.dataset.run + (line.querySelector('small').textContent && '：' + line.querySelector('small').textContent)) },
     text: root.textContent + bar.textContent,
@@ -263,7 +268,7 @@ export const savedAct = ({ view, panelUrl }, work, value) => view.evaluate(async
     if (!lead || lead.disabled || !lead.getClientRects().length) throw Error('unavailable: the way to the steps');
     lead.click();
   }
-  $('webSaved').open = true;
+  $('webSaved').open = $('webSavedMore').open = true;
   const press = name => {
     const button = [...$('webSaved').querySelectorAll('button')].find(x => x.textContent === buttons[name]);
     if (!button || button.disabled || !button.getClientRects().length) throw Error('unavailable: ' + name);
@@ -346,7 +351,7 @@ export const guideAct = (viewer, url, op, value) => viewer.evaluate(({ url, op, 
   }
   const box = marked[0]?.getBoundingClientRect(), bar = $('webBar').getBoundingClientRect().top, guide = $('webGuide').getBoundingClientRect();
   return { shown: !$('webGuide').hidden && !$('webGuideBody').hidden, at: $('webGuideAt').textContent, title: $('webGuideTitle').textContent, text: $('webGuideText').textContent,
-    marked: marked.map(el => el.textContent), badge: marked[0] ? side.getComputedStyle(marked[0], '::after').content : '',
+    marked: marked.map(el => (el.querySelector('b') ?? el).textContent), badge: marked[0] ? side.getComputedStyle(marked[0], '::after').content : '',
     // On screen: in the guide or the bar, or between them.
     seen: !box || Boolean(marked[0].closest('#webGuide, #webBar')) || (box.top >= guide.bottom - 1 && box.bottom <= bar + 1),
     room: Math.round(bar - guide.bottom), // Between the guide and the bar.

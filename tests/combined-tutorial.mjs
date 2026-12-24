@@ -112,7 +112,7 @@ export async function verifyCombinedTutorial({ context, viewer, origin, csv, unt
       }
       if (now.marked[0] === '連続で選ぶ' || now.marked[0] === '開始' && way.length < 12) await drawn('T' + way.length + '-tutorial');
       if (now.marked[0] === '登録しないまま、次の行へ進む') {
-        assert.match(now.text, /数量が100を超える/);
+        assert.match(now.text, /数量が100を超える[\s\S]*やり直しても同じ所で止まる/);
         assert(now.height === low && now.room > 0, 'the guide and the answers cover each other: ' + [now.height, now.room]);
         console.log('COMBO_TUTORIAL_INFO: panel ' + now.height + 'px, ' + now.room + 'px between the guide and the answers');
         assert.deepEqual(await received(page), ['1|架空一郎|3|新規', '2|架空二郎|10|継続']);

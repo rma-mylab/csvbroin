@@ -20,14 +20,20 @@ const web = '<section id="webPane" hidden aria-label="通常Web転記">' +
   // Where the user is (#94). Only told, not pressed.
   '<ol id="webStages" aria-label="段階">' + ['edit 編集', 'confirm 確認', 'run 実行', 'result 結果'].map(x => x.split(' ')).map(([id, name]) =>
     '<li id="webStage-' + id + '">' + name + '</li>').join('') + '</ol>' +
-  '<div id="webTop"><h2 id="webEditTitle" class="workflow-sr" tabindex="-1">データと手順</h2><div class="web-row"><button id="webLoad">CSVを読み込む</button> <button id="webTable">表を開く</button></div>' +
+  '<div id="webGrantRow"><p id="webGrantNote" hidden>はじめに、Webページで使う許可が要ります（初回だけ）。</p><button id="webGrant">ChromeでHTTP(S)を許可</button></div>' +
+  // Before there is a table (#94): what the work is, or the steps that were opened. The buttons to begin with are those of the edit screen.
+  '<section id="webBegin" aria-labelledby="webBeginTitle" hidden><h2 id="webBeginTitle" class="workflow-sr" tabindex="-1">はじめに</h2><ol id="webBeginFlow">' +
+  [['CSVを読み込む', '表の1行が、1件の登録になります。'], ['入れる欄を選ぶ', 'ページの欄を順にクリックします。'], ['1行だけ試す', '確かめてから、残りの行を実行します。']].map(([what, how]) =>
+    '<li><strong>' + what + '</strong><span>' + how + '</span></li>').join('') + '</ol>' +
+  '<div id="webBeginSet" hidden><p>手順セットを開きました</p><p><strong id="webBeginName"></strong></p><p id="webBeginText"></p><button id="webBeginAgain" hidden>開き直す</button></div></section>' +
+  '<div id="webTop"><h2 id="webEditTitle" class="workflow-sr" tabindex="-1">データと手順</h2><div class="web-row" id="webSource"><button id="webLoad">CSVを読み込む</button> <button id="webTable">表を開く</button> ' +
+  '<button id="webSkip" hidden>CSVを使わずに手順を作る</button></div>' +
   '<div class="web-row" id="webRowNav" hidden><button id="webRowPrev" aria-label="前の行">◀</button> <strong id="webRowLabel"></strong> ' +
   '<button id="webRowNext" aria-label="次の行">▶</button></div><p id="webRowValues"></p>' +
   // What came of the row in view, and apart from it the numbers of all rows.
   '<div id="webRowResult" hidden><p><strong id="webRowState"></strong> <span id="webRowTime"></span></p><p id="webRowReason"></p></div>' +
   '<div id="webTotalRow" hidden><p><strong id="webTotal"></strong> <span id="webTotalNote"></span></p><button id="webSeeResult">結果を見る</button></div>' +
   '<p id="webCsvStatus" role="status"></p></div>' +
-  '<p><button id="webGrant">ChromeでHTTP(S)を許可</button></p>' +
   // What is about to be written, shown after the check.
   '<section id="webSheet" tabindex="-1" aria-labelledby="webSheetTitle" hidden><h2 id="webSheetTitle">実行する内容</h2><div id="webPreview" hidden></div><p id="webOverwriteNote" class="web-small">入力欄に元の値があっても、入れる値で上書きします。</p>' +
   '<div id="webOptions" role="group" aria-labelledby="webOptionsTitle" aria-describedby="webOptionsNote" hidden><h2 id="webOptionsTitle">実行のしかた</h2>' +
@@ -67,19 +73,20 @@ const web = '<section id="webPane" hidden aria-label="通常Web転記">' +
   '<div class="web-row"><button id="webSavedUndo" hidden>削除を取り消す</button></div>' +
   // What concerns no single one of them, apart from the frames.
   '<div class="web-saved-part"><div class="web-row"><button id="webSavedNew">新しい手順セットを作る</button></div></div>' +
-  '<div class="web-saved-part"><h3>控え・ほかのパソコンへの引っ越し</h3><div class="web-row"><button id="webSavedExport">全手順セットをJSONに書き出す</button> ' +
-  '<button id="webSavedImport">JSONを読み込む</button><input id="webSavedFile" type="file" accept=".json,application/json" aria-label="手順セットのJSON" hidden></div></div>' +
-  '<div class="web-saved-part"><div class="web-row"><button id="webSavedClear" class="web-danger">すべて削除</button></div>' +
-  '<p class="note">「すべて削除」は、ほかのサイトの手順セットも消します。手順セットはこの拡張機能の中だけに保存します。CSVの値は保存しません。</p></div></details>' +
+  '<details id="webSavedMore"><summary>その他（控え・すべて削除）</summary><p class="web-small">ほかのパソコンへ移すとき、控えを残すとき（すべての手順セット）</p><div class="web-row"><button id="webSavedExport">JSONに書き出す</button> ' +
+  '<button id="webSavedImport">JSONを読み込む</button><input id="webSavedFile" type="file" accept=".json,application/json" aria-label="手順セットのJSON" hidden></div>' +
+  '<div class="web-saved-part"><p class="web-small">ほかのサイトの手順セットも、すべて消します</p><div class="web-row"><button id="webSavedClear" class="web-danger">すべて削除</button></div></div></details>' +
+  '<p class="web-small">手順セットは、この拡張機能の中だけに保存します。CSVの値は保存しません。</p></details>' +
   '<section data-workflow-root aria-label="手順の編集"></section>' +
   // The text that tells a success. Optional; kept only in this field.
   '<details id="webMarkRow" class="web-mark" hidden><summary id="webMarkSummary">成功の目印：なし</summary>' +
   '<label>最後の手順の後に、ページに出る文字（任意）<input id="webMark" type="text" autocomplete="off"></label>' +
   '<label>待つ秒数<input id="webMarkSeconds" type="number" min="1" max="300" value="30" autocomplete="off"></label></details>' +
   '<div data-workflow-tail></div>' +
-  '<details><summary>許可と注意</summary><p>使用を許可された画面だけで使ってください。初めての画面では「1行だけ試す」で1件を登録し、業務システムの側で結果を確かめてから続けてください。クリックや入力でページが処理を行うことがあります。</p>' +
-  '<p id="webPermission" role="status"></p><p><button id="webRevoke">HTTP(S)の許可を取り消す</button> ' +
-  '<button id="webRelease" disabled>選んだ対象をすべて外す</button></p></details>' +
+  '<details id="webRules"><summary>許可と注意</summary><ul><li>使用を許可された画面だけで使います。</li><li>初めての画面では「1行だけ試す」で1件だけ登録し、業務システムで確かめます。</li>' +
+  '<li>クリックや入力で、ページが処理を始めることがあります。</li></ul>' +
+  '<div class="web-rule"><h3>選んだ対象をすべて外す</h3><p>手順は残ります。ページの欄を選び直すときに使います。</p><button id="webRelease" disabled>すべて外す</button></div>' +
+  '<div class="web-rule"><h3>サイトの許可</h3><p id="webPermission" role="status"></p><button id="webRevoke">許可を取り消す</button></div></details>' +
   '<div id="webBar">' +
   // What is being waited for and for how long. Not a live region: read aloud, it would speak every second.
   '<div id="webWait" hidden><p id="webWaitText"></p><p id="webWaitLeft"></p></div>' +
@@ -102,7 +109,7 @@ export async function buildCombinedCheck(root) {
   assert.deepEqual(fixed.optional_host_permissions, ['http://*/*', 'https://*/*']);
   manifest.permissions = fixed.permissions;
   manifest.optional_host_permissions = fixed.optional_host_permissions;
-  manifest.version = '0.11.0'; // Distinguishes this kit in exported diagnostics.
+  manifest.version = '0.11.1'; // Distinguishes this kit in exported diagnostics.
   // A fixed public key: the same extension, whatever folder it is loaded from, so that the saved
   // steps are still there with the next version. Nobody holds the private one; nothing is signed.
   manifest.key = 'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyEmq81MIBcmN4l2fI3lMaFQBg2lYVIN/SXR1Y5PfjrcbRx79RmhfJ4AHVPk9RTZSpYQ/gUYNwYucBVN/W1Lr3pX5JWxKyuJ5xToxEmNDYIrSjLOSbRPZ2/7bGI+otPkjE5WS7bcT7JEY2uwM2MklxXl0JNSZr/bWaNu24SYlfkecq305/D42Hnfsm01NOdBD8fWROWL4MmKX1q1Z2MUmqJGvvmrI3/BMDA+RjZk0Ku2hjqz95Im5ltsurof++6eTMtE7sEZ61uFILtK3j9LhjdWyFsuWGkwD+yg7PG5rObJhsbaIzCdhQRHlTnVRCs2PxbHtyp5BFwmnZdVkwD6KKwIDAQAB';

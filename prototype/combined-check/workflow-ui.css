@@ -69,12 +69,15 @@ body.web-screen #webSaved [hidden]{display:none}
 body.web-screen #webSavedName{box-sizing:border-box}
 body.web-screen #webSavedList{margin:8px 0;padding:0;list-style:none}
 body.web-screen #webSaved h3{margin:12px 0 4px;font-size:14px}
-/* One frame for each list of steps; the one in use also says so in words. */
-body.web-screen .web-saved-card{margin:8px 0;padding:8px 10px;border:1px solid #9fb0b9;border-radius:8px;background:#fff}
-body.web-screen #webSavedNow{border:2px solid var(--accent)}
+/* One line for each list of steps, with its buttons beside the name where there is room. */
+body.web-screen .web-saved-card{margin:8px 0}
+body.web-screen #webSavedList .web-saved-card{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;justify-content:space-between;padding-top:8px;border-top:1px solid var(--line)}
+body.web-screen #webSavedList .web-saved-card>div:first-child{flex:1 1 7em;min-width:0}
+body.web-screen #webSavedList .web-row{flex:none;flex-wrap:nowrap}
+body.web-screen #webSavedMore{margin:8px 0}
 body.web-screen .web-saved-card p{margin:0 0 4px}
 body.web-screen .web-saved-tag{display:inline-block;padding:0 8px;border-radius:6px;font-size:12px;color:#fff;background:var(--accent)}
-body.web-screen .web-saved-name{font-size:16px;font-weight:bold}
+body.web-screen .web-saved-card .web-saved-name{margin:0;font-weight:bold}
 body.web-screen .web-saved-facts{font-size:12px;color:var(--muted)}
 body.web-screen .web-saved-card .web-row{margin-bottom:0}
 body.web-screen #webSaved .web-danger{margin-left:auto}
@@ -172,12 +175,40 @@ body.web-screen #webMore[hidden],body.web-screen #webMoreToggle[hidden]{display:
 body.web-screen .web-mark{margin:6px 0;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:#fff}
 body.web-screen .web-mark[hidden]{display:none}
 body.web-screen .web-mark label{display:block;margin-top:6px;font-size:12px}
-body.web-screen #webSavedNow{border:0;padding:0;background:none}
 body.web-screen #webSavedNow .web-saved-tag{display:none}
 body.web-screen #aboutIcon,#aboutIcon{display:block;width:48px;height:48px;border-radius:10px;margin:6px 0}
 /* The data and the steps are shown only while they are edited. */
-body:is([data-screen=confirm],[data-screen=run],[data-screen=result]) :is(#webTop,#webPane>details,[data-workflow-root],[data-workflow-tail],#tutorialEntry,#webGuideNote,#webGrant),
+body:is([data-screen=confirm],[data-screen=run],[data-screen=result]) :is(#webTop,#webPane>details,[data-workflow-root],[data-workflow-tail],#tutorialEntry,#webGuideNote,#webGrantRow),
+body.web-screen[data-screen=start] :is(#webStages,#webMarkRow,[data-workflow-root],[data-workflow-tail]),
 body:is([data-screen=confirm],[data-screen=run]) #webReturn{display:none}
+/* Before there is a table: how it goes, and one button to begin with. */
+body.web-screen :is(#webBegin,#webBeginFlow,#webBeginSet,#webBeginAgain,#webSkip,#webGrantNote)[hidden],body.web-screen #webGrantRow:has(#webGrant[hidden]){display:none}
+body.web-screen #webGrantRow{margin:0 0 12px}
+body.web-screen #webGrantNote{margin:0 0 6px}
+body.web-screen #webBeginFlow{list-style:none;counter-reset:part;margin:6px 0 0;padding:0}
+body.web-screen #webBeginFlow li{position:relative;counter-increment:part;padding:0 0 12px 38px}
+body.web-screen #webBeginFlow li::before{content:counter(part) / '';position:absolute;left:0;top:0;width:26px;height:26px;border-radius:50%;background:#51626d;color:#fff;font-size:12px;font-weight:bold;line-height:26px;text-align:center}
+body.web-screen #webBeginFlow li:not(:last-child)::after{content:'';position:absolute;left:12px;top:26px;bottom:0;width:2px;background:#b8c5cc}
+body.web-screen #webBeginFlow :is(strong,span){display:block}
+body.web-screen #webBeginFlow span{font-size:12px;color:var(--muted)}
+body.web-screen #webBeginSet{margin:0 0 10px;padding:8px 10px;border:1px solid var(--accent);border-radius:8px;background:var(--accent-weak)}
+body.web-screen #webBeginSet p{margin:0 0 4px;font-size:12px}
+body.web-screen #webBeginName{font-size:16px}
+body.web-screen[data-screen=start] #webSource{flex-direction:column;align-items:stretch}
+body.web-screen[data-screen=start] #webSource button:is(#webTable,#webSkip){align-self:center;min-height:32px;padding:3px 8px;border-color:transparent;background:none;color:#0b6777;text-decoration:underline}
+body.web-screen[data-screen=start] #webSource #webSkip:disabled{color:#51626d}
+body.web-screen[data-screen=start] #webGrant.primary:not([hidden]){display:block;width:100%}
+/* A file that could not be read is told where it was chosen. */
+body.web-screen #webCsvStatus[data-error=true]{font-size:14px;color:var(--warn)}
+/* The bar stays away while it has nothing to show. */
+body.web-screen[data-screen=start] #webBar:has(#webStatus[data-told=true]):has(#webCancel[hidden]){border:0;padding:0}
+/* What to mind, and two things that take something back, each with what it does. */
+body.web-screen #webRules{margin:8px 0;padding:6px 8px;background:#fff}
+body.web-screen #webRules ul{margin:6px 0;padding-left:1.2em}
+body.web-screen .web-rule{margin-top:8px;padding:8px 0 4px;border-top:1px solid var(--line)}
+body.web-screen .web-rule h3{margin:0;font-size:14px}
+body.web-screen .web-rule p{margin:4px 0;font-size:12px;color:var(--muted)}
+body.web-screen .web-rule button{font-size:12px;padding:3px 8px}
 /* Where the user is: editing, confirming, running, the result. */
 body.web-screen #webStages{display:flex;gap:2px;list-style:none;margin:0 0 10px;padding:0;font-size:12px;color:var(--muted)}
 body.web-screen #webStages li{flex:1 1 0;padding:3px 0;text-align:center;border-bottom:3px solid #7fa9b1}

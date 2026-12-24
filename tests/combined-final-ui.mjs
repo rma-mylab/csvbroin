@@ -67,6 +67,11 @@ export async function verifyCombinedWorkflowUi({ viewer, panelUrl, page, until, 
     await page.mouse.click(target.x + target.width / 2, target.y + target.height / 2);
     await until(async () => (await get())?.pickStatus.includes('対象を選びました'), 'workflow did not display the chosen target');
   };
+  // Allowed, and no table yet: the file is what comes first, and one button leads to the steps.
+  const begin = (await until(async () => { const now = await get(); return now?.begin?.filled.join() === 'CSVを読み込む' && now; }, 'final ZIP did not show how to begin'));
+  assert.deepEqual([begin.screen, begin.begin.buttons, begin.bar], ['start', ['CSVを読み込む', '貼り付け・新しい表で始める', 'CSVを使わずに手順を作る'], []]);
+  assert.match(begin.begin.text, /CSVを読み込む[\s\S]*入れる欄を選ぶ[\s\S]*1行だけ試す/);
+  await panelAct(viewer, panelUrl, 'steps');
   await until(async () => (await get())?.setup, 'final ZIP did not mount native workflow setup');
   assert.deepEqual((await get()).shown, []);
   assert.deepEqual((await get()).bar, ['＋追加', '1行だけ試す', '最後まで実行']);
