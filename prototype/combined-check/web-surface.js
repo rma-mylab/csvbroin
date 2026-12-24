@@ -300,7 +300,7 @@
   // last: the step that was clicked last, if its page had this target too. Its same: see sameScreen in the worker.
   function due(target, { after, last } = {}, view = pageView()) {
     const found = leftOver(target, view), sure = () => target.beside ? resolve(target, view) : found;
-    if (found.why || target.role === 'scroll') return found;
+    if (found.why || target.role === 'scroll') return found.el ? sure() : found; // Blocked: it may be the other one too.
     if (target.role === 'click' ? formerButton(target, found, after, view) : formerField(target, found, view)) return { why: 'former-' + target.role };
     // The same thing twice (#121): all that was shown when this step was done for the row before is there again, and
     // nothing that only the screen of the click has. A next screen may be a part of the former one.

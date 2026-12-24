@@ -697,6 +697,15 @@ test('what looks after values and former screens still sees what is left over (#
   assert.deepEqual([await search.step(1, 'A2'), await search.step(2)], ['done', 'done']);
   search.show(form('<label>品名 <input class=x id=i2 readonly value=A2></label>') + go);
   assert.equal((await search.ask('watch', 1, { target: undefined, mode: 'value', value: 'A2', known: [], limit: 300 })).kind, 'stuck');
+  // Every way to the target tells it from what is left over: a field that is left alone because the cell is empty, though nobody
+  // can type into the other one, and the same thing as in the row before (#121).
+  for (const [left, extra] of [[box('y', 'y1').replace('<input', '<input readonly'), { value: '', blank: true }], [box('y', 'y1'), { value: 'V1', same: true }]]) {
+    const page = chosen([both, 'x']), { screen } = page.targets.get(1), { same, ...rest } = extra;
+    const ready = () => page.ask('ready', 1, { ...rest, ...(same ? { last: { same: screen, was: screen } } : {}) });
+    assert.equal((await ready()).kind, 'ready', left);
+    page.show(form(left));
+    assert.equal((await ready()).why, 'missing', left);
+  }
   // The former screen was built again: what is meant for the next one is not written there.
   const next = '<h1>確認</h1>' + form(box('c', 'w1')) + go, entry = inner => '<h1>入力</h1>' + form(inner) + go;
   const page = chosen([next, 'c'], [entry(box('x', 'i1') + box('y', 'y1')), 'x']);
