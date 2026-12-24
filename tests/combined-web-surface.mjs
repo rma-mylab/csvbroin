@@ -8,12 +8,15 @@ import { join } from 'node:path';
 import vm from 'node:vm';
 import { after, test } from 'node:test';
 import { buildCombinedCheck } from './combined-check-kit.mjs';
+import { virtualClock } from './virtual-clock.mjs';
 import { numberOf, wordsNumber } from '../prototype/combined-check/web-values.mjs';
 
 const root = await mkdtemp(join(tmpdir(), 'csvbroin-web-surface-'));
 after(() => rm(root, { recursive: true, force: true }));
 const { extension } = await buildCombinedCheck(root);
 const code = await readFile(join(extension, 'combo-web-surface.js'), 'utf8');
+// From here on nobody waits for the clock: neither the page script nor the tests.
+const { setTimeout, clearTimeout, performance, Date, MessageChannel } = virtualClock();
 
 class Node {
   constructor(tagName, attrs = {}) {

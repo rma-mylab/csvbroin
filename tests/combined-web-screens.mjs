@@ -1,5 +1,5 @@
 // A next screen that is slow to come (#108): the real worker and the real page script, over pages made from
-// HTML. The panel is played by the test, and the clock runs ten times as fast. Every scene tells what was
+// HTML. The panel is played by the test, and nobody waits for the clock (virtual-clock.mjs). Every scene tells what was
 // pressed and written, in order: a button of the former screen must not be pressed a second time.
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -9,14 +9,16 @@ import vm from 'node:vm';
 import { after, test } from 'node:test';
 import { buildCombinedCheck } from './combined-check-kit.mjs';
 import { openPage } from './mini-page.mjs';
+import { virtualClock } from './virtual-clock.mjs';
 import { acceptPlansFile, clueOf, makePlan, plansFile } from '../prototype/combined-check/web-plans.mjs';
 
 const root = await mkdtemp(join(tmpdir(), 'csvbroin-web-screens-'));
 after(() => rm(root, { recursive: true, force: true }));
 const { extension } = await buildCombinedCheck(root);
 const [router, surface] = await Promise.all(['router', 'surface'].map(name => readFile(join(extension, 'combo-web-' + name + '.js'), 'utf8')));
-const origin = 'https://sample.invalid', fast = 10;
-const clock = { setTimeout: (fn, ms = 0) => setTimeout(fn, ms / fast), clearTimeout, performance: { now: () => performance.now() * fast } };
+const origin = 'https://sample.invalid';
+// Date.now() goes at a tenth of the timers, as when these scenes were made: a second that the worker counts by it is ten here.
+const clock = virtualClock({ dateRate: 0.1 });
 
 // screens: name -> HTML, or [HTML, title]. Every step is [screen, class, value]: the class names the element, on
 // the screen where it is chosen, and a list of values has one for each row; or { wait, mode, seconds }: waits for that text, or with
@@ -120,10 +122,10 @@ async function run({ screens, steps, order = steps.flatMap((step, i) => step.mod
   assert.equal(checked.kind, 'checked', JSON.stringify(checked));
   for (let position = 1; position <= last - first; position++) {
     if (checked.bad?.some(x => x.position === position)) { ends.push('skipped'); continue; }
-    const from = performance.now(), count = log.length, begun = clock.setTimeout(function look() { if (log.length > count) gaps.push((performance.now() - from) * fast); else if (gaps.length < position) clock.setTimeout(look, 20); });
+    const from = clock.performance.now(), count = log.length, begun = clock.setTimeout(function look() { if (log.length > count) gaps.push(clock.performance.now() - from); else if (gaps.length < position) clock.setTimeout(look, 20); });
     const { kind, code, step } = await say({ action: 'fill', position, ...(onward ? { onward } : {}) }, 'filled', 'stopped', 'review');
-    clearTimeout(begun);
-    if (gaps.length < position) gaps.push(log.length > count ? (performance.now() - from) * fast : Infinity);
+    clock.clearTimeout(begun);
+    if (gaps.length < position) gaps.push(log.length > count ? clock.performance.now() - from : Infinity);
     ends.push(code ?? kind);
     if (kind === 'stopped') { Object.assign(result, { code, step }); break; }
   }
@@ -135,7 +137,7 @@ const all = scenes => Promise.all(scenes.map(async ([name, scene, log, stop]) =>
   const { waits, gaps, between, ends, told, ...found } = await run(scene);
   assert.deepEqual(found, { log, ...(stop ? { code: stop[0], step: stop[1] } : {}) }, name);
 }));
-// One after the other: many scenes at once make each other late.
+// One after the other.
 const each = async scenes => { for (const scene of scenes) await all([scene]); };
 
 const button = (cls, { id = '', type = 'submit', words = '登録' } = {}) => '<button class=' + cls + (id && ' id=' + id) + ' type=' + type + '>' + words + '</button>';
@@ -569,7 +571,7 @@ test('the same person in two rows of a site of one screen: it stops where only t
 
 test('a slow search on one screen may still be sent for the former person: what remains, and what the README tells to do there (#118)', async () => {
   const find = (words = '検索') => press('s', words), A = form(memo, find(), button('b')), result = who => h2('検索結果') + calls(who) + A, name = who => calls(who) + A;
-  // The clock of the worker's seconds is not ten times as fast: one of them is ten here, and the slow search takes 1.5.
+  // The worker counts its seconds by Date.now(): one of them is ten here, and the slow search takes 1.5.
   const pause = { mode: 'seconds', seconds: 1 }, text = wait => [until(wait)];
   const rows = (show, { first = 'l', wait = [], now, count = 2, ms = 1500 } = {}) => {
     const people = ['佐藤', '鈴木', '田中'].slice(0, count), screens = { l: A, t: show('山田'), a: A }, on = { 'a.s': then('r0') };
@@ -725,7 +727,7 @@ test('chosen on the last screen, and that one does not come: the run stops befor
 });
 
 test('nothing is waited for once a text told it, and the time that rows take has a limit (#116)', async () => {
-  // How long the second row took to do something. One second of the page is a tenth of a second here.
+  // How long the second row took to do something, by the clock of the page.
   const gap = async (name, scene, least, most) => {
     const { gaps, code } = await run(scene);
     assert.equal(code, undefined, name);
