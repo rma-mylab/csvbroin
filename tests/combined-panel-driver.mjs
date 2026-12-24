@@ -1,0 +1,311 @@
+// How the browser tests operate and read the real panel (#127). How a step's row is built and how its buttons
+// are found is written here only. What the user must see is asserted in the tests, never here.
+//
+// Three rules for what is added:
+// - A control that is hidden, disabled, missing or there twice is an error, never passed over or replaced.
+// - One name stands for one button with one exact text. No name accepts two texts.
+// - Reading operates nothing, and gives texts as they are in the panel.
+//
+// The functions given to evaluate() run in the browser and can use nothing from outside, so each is complete in
+// itself and gets the texts and selectors as arguments. Nothing here is part of the package.
+
+// The buttons of the steps, by the text the user sees.
+export const buttons = Object.freeze({
+  add: '＋追加',
+  down: '↓下', insert: '後に追加', drop: '削除',
+  cancelPick: '対象選択を取り消す', toCell: '該当セルへ戻る',
+  run: '実行', one: '1行だけ試す', all: '最後まで実行', next: '次の行から続ける', again: 'この行をやり直す',
+  leave: '戻って直す',
+  // Below the steps, in 「手順セット」.
+  savedExport: '全手順セットをJSONに書き出す', savedUse: 'この手順セットに切り替える', savedDrop: '削除',
+});
+export const parts = Object.freeze({
+  bar: '[data-workflow-bar]', root: '[data-workflow-root]',
+  row: '.workflow-step', name: '[data-workflow-selected]', number: '.workflow-number', body: '.workflow-step-body',
+  pick: '[data-workflow-pick]', kind: '[data-workflow-kind]', column: '[data-workflow-column]',
+  pickStatus: '[data-workflow-pick-status]', problem: '.workflow-problem', reason: '[data-workflow-next-status]',
+  plan: '.web-plan li', // A step on the confirmation screen.
+});
+export const kindButton = kind => '[data-workflow-kind="' + kind + '"]';
+
+// Does one thing in the panel at this address and returns what the panel shows then. null: the panel is not there
+// yet. op 'state' only reads. The operations on one step use the step of the last 'select', 'step' or 'add'.
+export const panelAct = (viewer, url, op = 'state', value) => viewer.evaluate(({ url, op, value, buttons, parts }) => {
+  const list = chrome.extension.getViews().filter(v => v !== window && v.location.href === url);
+  if (list.length !== 1 || list[0].document.readyState !== 'complete') return null;
+  const panel = list[0], el = id => panel.document.getElementById(id);
+  const pane = el('webPane'), root = pane.querySelector(parts.root), bar = pane.querySelector(parts.bar);
+  const visible = node => Boolean(node?.getClientRects().length);
+  const words = area => [...area?.querySelectorAll('button') ?? []].filter(visible).map(node => node.textContent);
+  const usable = (node, what) => {
+    if (!node || node.disabled || !visible(node)) throw Error('workflow control unavailable: ' + what);
+    return node;
+  };
+  const only = (nodes, what) => {
+    const shown = nodes.filter(visible);
+    if (shown.length > 1) throw Error('more than one workflow control: ' + what);
+    return usable(shown[0], what);
+  };
+  const click = id => usable(el(id), id).click();
+  const find = (name, areas) => {
+    if (!Object.hasOwn(buttons, name)) throw Error('no such button name: ' + name);
+    return only(areas.flatMap(area => [...area.querySelectorAll('button')]).filter(node => node.textContent === buttons[name]), buttons[name]);
+  };
+  const press = (name, areas = [root, bar]) => find(name, areas).click();
+
+  // ---- The rows of the steps ----
+  const rows = () => [...root.querySelectorAll(parts.row)];
+  // A step shows its controls only while it is open. Opening builds the list anew, so it is looked up again.
+  const open = index => {
+    if (!rows()[index]) throw Error('no step at ' + index);
+    if (!rows()[index].querySelector(parts.body)) usable(rows()[index].querySelector(parts.name), 'the name of step ' + index).click();
+    if (!rows()[index].querySelector(parts.body)) throw Error('the step did not open: ' + index);
+    return rows()[index];
+  };
+  const current = () => open(panel.csvbroinRow);
+  const has = (area, name) => [...area.querySelectorAll('button')].some(node => visible(node) && node.textContent === buttons[name]);
+  const kind = value => only([...root.querySelectorAll(parts.kind)].filter(node => node.dataset.workflowKind === value), 'kind ' + value).click();
+  const add = value => {
+    panel.csvbroinRow = rows().length;
+    press('add');
+    kind(value);
+  };
+  const setColumn = (select, letter) => {
+    const options = [...usable(select, 'column').options].filter(option => option.textContent.startsWith(letter + '列'));
+    if (options.length !== 1) throw Error('not one column: ' + letter);
+    select.value = options[0].value;
+    select.dispatchEvent(new panel.Event('change'));
+  };
+
+  const operations = {
+    state() {},
+    click: () => click(value),
+    press: () => press(value),
+    select() { panel.csvbroinRow = value; },
+    open: () => { current(); },
+    add: () => add(value),
+    // Takes the step at this place in the list, or adds it there.
+    step() {
+      if (rows()[value.index]) { panel.csvbroinRow = value.index; return; }
+      if (value.index !== rows().length) throw Error('a step can only be added at the end');
+      add(value.kind);
+      // Columns are assigned from the left, in the order these tests add them.
+      if (value.column && !current().querySelector(parts.column).selectedOptions[0]?.textContent.startsWith(value.column + '列'))
+        throw Error('unexpected column');
+    },
+    insert() { press('insert', [open(value.after - 1)]); kind(value.kind); },
+    down: () => press('down', [open(value)]),
+    delete: () => press('drop', [current()]),
+    // A row that was just added is already waiting for its click.
+    pick() {
+      const row = current();
+      if (!has(row, 'cancelPick')) only([...row.querySelectorAll(parts.pick)], 'pick').click();
+    },
+    column: () => setColumn((value.index === undefined ? current() : open(value.index)).querySelector(parts.column), value.column),
+    wait() {
+      add('wait');
+      const field = name => usable([...current().querySelectorAll('select, input')]
+        .find(node => node.getAttribute('aria-label').endsWith('：' + name)), name);
+      const select = field('待機の種類');
+      select.value = value.mode;
+      select.dispatchEvent(new panel.Event('change'));
+      if (value.column) setColumn(field('待つ列'), value.column);
+      const secondsLabel = value.mode === 'seconds' ? '待つ秒数' : '最大（秒）';
+      for (const [name, text] of [['待つ文字', value.text], [secondsLabel, value.seconds]]) if (text !== undefined) {
+        const input = field(name);
+        input.value = String(text);
+        input.dispatchEvent(new panel.Event('input', { bubbles: true }));
+      }
+    },
+
+    // ---- The rest of the screen ----
+    // The settings besides the speed are behind 「ほかの設定」.
+    configure() {
+      if (Object.keys(value).some(id => el(id).closest('#webMore')) && el('webMore').hidden) click('webMoreToggle');
+      for (const [id, v] of Object.entries(value)) {
+        const setting = usable(el(id), id);
+        if (typeof v === 'boolean') setting.checked = v;
+        else setting.value = v;
+        setting.dispatchEvent(new panel.Event('change'));
+      }
+    },
+    back() { if (pane.hidden) click('webBack'); },
+    release() { el('webRelease').closest('details').open = true; click('webRelease'); },
+    escape() { panel.document.body.dispatchEvent(new panel.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); },
+    // Returns null while the table cannot be opened.
+    csv() {
+      if (!pane.hidden) {
+        if (el('webTable').disabled || !visible(el('webTable'))) return null;
+        click('webTable');
+      }
+      el('importBox').open = true;
+      const files = new panel.DataTransfer();
+      files.items.add(new panel.File([value], 'combo-fixture.csv', { type: 'text/csv' }));
+      el('sourceFile').files = files.files;
+      el('sourceFile').dispatchEvent(new panel.Event('change', { bubbles: true }));
+    },
+
+    // ---- Faults, in the test panel only ----
+    // A button that is there now is pressed later, when the panel has replaced it.
+    'keep-button'() { const node = find(value, [root, bar]); panel.csvbroinKept = () => node.click(); },
+    'press-kept'() { panel.csvbroinKept(); },
+    'forget-kept'() { delete panel.csvbroinKept; },
+    // Deliver halt to the real worker and suppress its reply on the original port, not on the recovery port.
+    'drop-halt-reply'() {
+      const runtime = panel.chrome.runtime, connect = runtime.connect.bind(runtime);
+      runtime.connect = options => {
+        const port = connect(options);
+        if (options.name !== 'combo-web-panel') return port;
+        runtime.connect = connect;
+        let halting = false;
+        return {
+          onDisconnect: port.onDisconnect,
+          disconnect: () => port.disconnect(),
+          onMessage: { addListener: listener => port.onMessage.addListener(message => {
+            if (!halting || message.kind !== 'stopped') listener(message);
+          }) },
+          postMessage: message => {
+            if (message.action === 'halt') halting = true;
+            port.postMessage(message);
+          },
+        };
+      };
+    },
+  };
+  if (!Object.hasOwn(operations, op)) throw Error('no such operation: ' + op);
+  if (operations[op]() === null) return null;
+
+  const text = selector => pane.querySelector(selector)?.textContent ?? '';
+  const names = rows().map(row => row.querySelector(parts.name)), spoken = names.map(node => node.getAttribute('aria-label'));
+  const run = [...bar.querySelectorAll('button')].find(node => [buttons.run, buttons.one, buttons.again].includes(node.textContent));
+  const chosen = rows()[panel.csvbroinRow], cell = panel.document.querySelector('#grid td.current');
+  return { data: el('dataStatus').textContent, status: el('webStatus').textContent,
+    // The row in view, and the question asked when another kind of table is loaded.
+    values: el('webRowValues').textContent, ask: el('webReplace')?.open ? el('webReplaceText').textContent : '',
+    // Each step as the user reads it, and as a screen reader says it (with the kind, the mark and the target besides).
+    shown: names.map(node => node.textContent), spoken,
+    count: spoken.filter(said => /印[0-9]/.test(said)).length,
+    // The step in hand, with its buttons only while it is open; the buttons at the bottom; all text of the steps.
+    detail: chosen?.textContent ?? '', tools: words(chosen?.querySelector(parts.body)),
+    bar: words(bar), text: root.textContent + bar.textContent,
+    waiting: has(root, 'cancelPick'),
+    pickStatus: text(parts.pickStatus), problem: text(parts.problem), workflowReason: text(parts.reason),
+    columnSelectors: root.querySelectorAll(parts.column).length,
+    // The steps are being set up, and they can be run.
+    setup: visible(run), canReview: visible(run) && !run.disabled,
+    // Steps can be chosen: a visible pick button, or the way to add a step while nothing is under way.
+    pick: [...root.querySelectorAll(parts.pick), ...[...bar.querySelectorAll('button')].filter(node => node.textContent === buttons.add)]
+      .some(node => !node.disabled && visible(node)),
+    // The question how to come back to the first page, with the buttons that are shown.
+    back: words(el('webReturn')), returnText: el('webReturn').hidden ? '' : el('webReturnText').textContent,
+    result: (el('webRowResult').hidden ? '' : el('webRowResult').innerText + '\n') + el('webTotal').textContent,
+    preview: el('webPreview').hidden ? '' : el('webPreview').innerText.replace(/\n+/g, '\n'),
+    // The settings that are offered, whether 「ほかの設定」 is open or not.
+    boxes: ['webPause', 'webBlank', 'webOnward', 'webAgain'].filter(id => !el(id + 'Row').hidden),
+    focus: panel.document.activeElement?.id ?? '',
+    // Which parts are on screen, above the bar.
+    seen: ['webRowResult', 'webReturn'].filter(id => { const r = el(id).getBoundingClientRect();
+      return r.height > 0 && r.top >= 0 && r.bottom <= el('webBar').getBoundingClientRect().top + 1; }),
+    size: panel.innerWidth + 'x' + panel.innerHeight,
+    wait: el('webWait').hidden ? '' : el('webWaitText').textContent + el('webWaitLeft').textContent,
+    start: !el('webStart').disabled, next: !el('webNext').disabled,
+    // The table screen.
+    dataAbsent: el('workspace')?.hidden === true, table: !el('dataPane').hidden, grid: el('grid').textContent,
+    cell: cell && { row: cell.dataset.row, column: cell.dataset.column, name: cell.querySelector('button')?.getAttribute('aria-label') ?? '',
+      focused: cell.querySelector('button') === panel.document.activeElement } };
+}, { url, op, value, buttons, parts });
+
+// 「手順セット」, the saved steps. work: state, press (a name of buttons), export, import (the text of a file).
+export const savedAct = ({ view, panelUrl }, work, value) => view.evaluate(async ({ url, work, value, buttons }) => {
+  const side = chrome.extension.getViews().find(entry => entry !== window && entry.location.href === url), $ = id => side.document.getElementById(id);
+  $('webSaved').open = true;
+  const press = name => {
+    const button = [...$('webSaved').querySelectorAll('button')].find(x => x.textContent === buttons[name]);
+    if (!button || button.disabled || !button.getClientRects().length) throw Error('unavailable: ' + name);
+    button.click();
+  };
+  let text = '';
+  if (work === 'press') press(value);
+  if (work === 'export') {
+    const { createObjectURL } = side.URL;
+    let blob;
+    side.URL.createObjectURL = made => { blob = made; return createObjectURL.call(side.URL, made); };
+    try { press('savedExport'); } finally { side.URL.createObjectURL = createObjectURL; }
+    text = await blob.text();
+  }
+  if (work === 'import') {
+    const files = new side.DataTransfer();
+    files.items.add(new side.File([value], 'steps.json', { type: 'application/json' }));
+    $('webSavedFile').files = files.files;
+    $('webSavedFile').dispatchEvent(new side.Event('change'));
+  }
+  return { text, title: $('webSavedTitle').textContent, rows: $('webSavedList').children.length, used: !$('webSavedNow').hidden, note: $('webSavedNote').textContent,
+    buttons: [...$('webSaved').querySelectorAll('button')].filter(node => node.getClientRects().length).map(node => node.textContent) };
+}, { url: panelUrl(), work, value, buttons });
+
+// The table screen with the results in it: edits of rows, the file of the results, and paging.
+export const tableAct = ({ view, panelUrl }, work, value) => view.evaluate(async ({ url, work, value }) => {
+  const side = chrome.extension.getViews().find(entry => entry !== window && entry.location.href === url);
+  const $ = id => side.document.getElementById(id);
+  const press = node => {
+    if (!node || node.disabled || !node.getClientRects().length) throw Error('unavailable on the table screen: ' + (node?.id ?? work));
+    node.click();
+  };
+  if (work === 'save') {
+    const { createObjectURL } = side.URL;
+    let blob;
+    side.URL.createObjectURL = made => { blob = made; return createObjectURL.call(side.URL, made); };
+    try { press($('webSave')); } finally { side.URL.createObjectURL = createObjectURL; }
+    return { bytes: Array.from(new Uint8Array(await blob.arrayBuffer())), note: $('webSaveNote').textContent };
+  }
+  const cell = row => press($('grid').querySelectorAll('tr')[row].querySelector('td button'));
+  const first = () => { while (!$('previous').disabled) press($('previous')); };
+  if (work === 'delete') { first(); cell(2); press($('delRow')); press($('accept')); }
+  if (work === 'edit') { cell(2); press($('edit')); $('cell').value = 'EDITED'; press($('commitCell')); }
+  if (work === 'add') {
+    press($('addRow')); press($('edit')); $('cell').value = 'STAY-26'; press($('commitCell'));
+    first(); cell(2);
+  }
+  if (['delete', 'edit', 'add'].includes(work)) return $('summary').textContent;
+  const states = () => [...$('grid').querySelectorAll('th[data-row]')].map(cell => cell.querySelector('.web-state')?.textContent ?? '');
+  if (work === 'states') return { states: states(), sum: $('webTableResult').textContent, unsaved: $('webSaveNote').textContent,
+    question: $('confirm').open ? $('question').textContent : '' };
+  if (work === 'pages') {
+    const from = side.performance.now();
+    for (let i = 0; i < value; i++) { press($('previous')); $('grid').getBoundingClientRect(); }
+    return { ms: side.performance.now() - from, states: states() };
+  }
+}, { url: panelUrl(), work, value });
+
+// The guide of the tutorial. op: click what is marked, or load a table.
+export const guideAct = (viewer, url, op, value) => viewer.evaluate(({ url, op, value }) => {
+  const [side, more] = chrome.extension.getViews().filter(view => view !== window && view.location.href === url);
+  if (!side || more || side.document.readyState !== 'complete') return null;
+  const d = side.document, $ = id => d.getElementById(id), marked = [...d.querySelectorAll('.web-guide-here')].filter(el => el.getClientRects().length);
+  if (!side.csvbroinErrors) {
+    side.csvbroinErrors = [];
+    side.addEventListener('error', event => side.csvbroinErrors.push(event.message));
+  }
+  const press = node => {
+    if (!node || node.disabled || !node.getClientRects().length) throw Error('unavailable in the practice: ' + (value ?? 'what is marked'));
+    node.click();
+  };
+  if (op === 'press') press(marked[0]);
+  if (op === 'click') press($(value));
+  if (op === 'speed') $('webSpeed').value = value;
+  if (op === 'csv') {
+    const files = new side.DataTransfer();
+    files.items.add(new side.File([value], 'tutorial-data.csv', { type: 'text/csv' }));
+    $('sourceFile').files = files.files;
+    $('sourceFile').dispatchEvent(new side.Event('change', { bubbles: true }));
+  }
+  const box = marked[0]?.getBoundingClientRect(), bar = $('webBar').getBoundingClientRect().top, guide = $('webGuide').getBoundingClientRect();
+  return { shown: !$('webGuide').hidden && !$('webGuideBody').hidden, at: $('webGuideAt').textContent, title: $('webGuideTitle').textContent, text: $('webGuideText').textContent,
+    marked: marked.map(el => el.textContent), badge: marked[0] ? side.getComputedStyle(marked[0], '::after').content : '',
+    // On screen: in the guide or the bar, or between them.
+    seen: !box || Boolean(marked[0].closest('#webGuide, #webBar')) || (box.top >= guide.bottom - 1 && box.bottom <= bar + 1),
+    grant: $('webGrant').getClientRects().length, saved: $('webSaved').getClientRects().length, note: $('webGuideNote').getClientRects().length,
+    height: side.innerHeight, status: $('webStatus').textContent, total: $('webTotal').textContent, speed: $('webSpeed').value,
+    speeds: [...$('webSpeed').options].map(option => option.text), errors: side.csvbroinErrors,
+    kept: Object.keys(side.localStorage).filter(key => key.startsWith('csvbroin.web-plan.')).length };
+}, { url, op, value });

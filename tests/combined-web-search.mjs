@@ -54,7 +54,7 @@ export async function verifyCombinedSearch({ page, act, choose, until, reopen })
     const transfer = checks(page);
     assert.equal(await transfer.query.inputValue(), guide);
     assert.deepEqual(await transfer.searches(), []);
-    await act('workflow', '1行だけ試す');
+    await act('press', 'one');
     await until(async () => (await act()).start, 'search preflight not ready');
     assert.equal(await transfer.query.inputValue(), guide, 'confirmation must leave the guide intact');
     await act('click', 'webStart');
@@ -79,7 +79,7 @@ export async function verifyCombinedSearch({ page, act, choose, until, reopen })
       if (ambiguous) query.after(query.cloneNode());
       else query.parentElement.remove();
     }, ambiguous);
-    await act('workflow', '1行だけ試す');
+    await act('press', 'one');
     await until(async () => (await act()).problem.includes(reason), 'search preflight did not report: ' + reason);
     assert.equal((await act()).start, false);
     assert.equal(await page.locator('#memo').inputValue(), '元の備考');
@@ -123,7 +123,7 @@ export async function verifyCombinedSearch({ page, act, choose, until, reopen })
     await choose(page, { index: 0, kind: 'fill', column: 'A' }, '#memo', 1);
     await choose(page, { index: 1, kind: 'fill', column: 'B' }, '#query', 2);
     await choose(page, { index: 2, kind: 'click' }, '#find', 3);
-    await act('workflow', '1行だけ試す');
+    await act('press', 'one');
     await until(async () => (await act()).start, 'focus effects preflight not ready');
     await act('click', 'webStart');
     const formatted = change === 'format' || change === 'decimal-format';

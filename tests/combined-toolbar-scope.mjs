@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { panelAct } from './combined-panel-driver.mjs';
 
 // Chrome dispatches its own toolbar event for this CDP command. Used only
 // by disposable browser CI against the two intercepted fictional hosts:
@@ -13,18 +14,8 @@ export async function verifyCombinedToolbarScope({context,viewer,until,sites}) {
   const b=await until(()=>context.pages().find(page=>page.url()===urlB),'fictional secondary window did not open'); pages.push(b);
   const realTab = page => toolbarTab(viewer,page);
   const open = page => openCombinedToolbar({context,viewer,page,until});
-  const side = (url,command) => viewer.evaluate(({url,command})=>{
-    const views=chrome.extension.getViews().filter(v=>v!==window&&v.location.href===url);
-    if(views.length!==1 || views[0].document.readyState!=='complete') return null;
-    const d=views[0].document;
-    const root=d.querySelector('[data-workflow-root]');
-    const click = el=>{if(!el||el.disabled)throw Error('scoped UI unavailable');el.click();};
-    if(command==='start') {
-      click([...d.querySelectorAll('[data-workflow-bar] button')].find(el=>el.textContent==='＋追加'));
-      click(root.querySelector('[data-workflow-kind="scroll"]'));
-    } else if(command==='stop') click(d.getElementById(d.getElementById('webCancel').disabled?'webRelease':'webCancel'));
-    return root.querySelector('[data-workflow-pick-status]')?.textContent??d.getElementById('webStatus').textContent;
-  },{url,command});
+  const side = (url,op,value) => panelAct(viewer,url,op,value);
+  const says = async url => { const now=await side(url); return now && (now.pickStatus || now.status); };
   const overlay = page=>page.evaluate(()=>[...document.documentElement.children].some(node=>node.style?.cursor==='crosshair'));
   const effects = page=>page.evaluate(()=>window.comboEvents);
   try {
@@ -34,21 +25,21 @@ export async function verifyCombinedToolbarScope({context,viewer,until,sites}) {
     assert.notEqual(entryA.tab.windowId,entryB.tab.windowId);
     assert.notEqual(entryA.url,entryB.url);
     assert((await infos()).includes(entryA.url),'both native panels must coexist');
-    await until(async()=>await side(entryB.url,'read')!==null,'scoped pane B not ready');
-    await side(entryB.url,'start');
+    await until(async()=>await says(entryB.url)!==null,'scoped pane B not ready');
+    await side(entryB.url,'add','scroll');
     try {
-      await until(async()=>Boolean((await side(entryB.url,'read'))?.includes('青い枠'))&&await overlay(b),'toolbar scope B did not bind');
+      await until(async()=>Boolean((await says(entryB.url))?.includes('青い枠'))&&await overlay(b),'toolbar scope B did not bind');
     } catch (err) {
-      throw Error(err.message+': '+(await side(entryB.url,'read')));
+      throw Error(err.message+': '+(await says(entryB.url)));
     }
     assert.equal(await overlay(a),false,'selection must not be armed in the other window');
     const bounds=await b.locator('#item').boundingBox();
     assert(bounds);
     await b.mouse.click(bounds.x+bounds.width/2,bounds.y+bounds.height/2);
-    await until(async()=>Boolean((await side(entryB.url,'read'))?.includes('対象を選びました')),'native selection did not finish');
+    await until(async()=>Boolean((await says(entryB.url))?.includes('対象を選びました')),'native selection did not finish');
     assert.deepEqual(await effects(b),[]);
     assert.deepEqual(await effects(a),[]);
-    await side(entryB.url,'stop');
+    await side(entryB.url,'release');
 
     // A regular extension tab can copy the exact scoped URL but is not the
     // recorded native document. Verify rejection without browser effects.
@@ -71,8 +62,8 @@ export async function verifyCombinedToolbarScope({context,viewer,until,sites}) {
     // After changing tabs in a window with an armed pane, the selection stays with
     // the old tab and never moves into the new one, which needs its own toolbar action.
     await a.bringToFront();
-    await until(async()=>await side(entryA.url,'read')!==null,'scoped pane A not ready');
-    await side(entryA.url,'start');
+    await until(async()=>await says(entryA.url)!==null,'scoped pane A not ready');
+    await side(entryA.url,'add','scroll');
     await until(()=>overlay(a),'toolbar scope A did not bind');
     await viewer.evaluate(({windowId,url})=>chrome.tabs.create({windowId,url,active:true}),{windowId:entryA.tab.windowId,url:urlC});
     const c=await until(()=>context.pages().find(page=>page.url()===urlC),'fictional same-window sibling did not open');
@@ -82,12 +73,12 @@ export async function verifyCombinedToolbarScope({context,viewer,until,sites}) {
     assert.equal(await overlay(c),false);
     const other=await c.locator('#item').boundingBox();
     await c.mouse.click(other.x+other.width/2,other.y+other.height/2);
-    assert.match(await side(entryA.url,'read'),/青い枠/,'a click in another tab chose a target');
+    assert.match(await says(entryA.url),/青い枠/,'a click in another tab chose a target');
     assert((await effects(c)).every(([type])=>type==='click'),'the other tab was operated');
     const entryC=await open(c);
     assert.notEqual(entryC.url,entryA.url);
     assert.equal(await overlay(a),true);
-    await side(entryA.url,'stop');
+    await side(entryA.url,'click','webCancel');
     await until(async()=>!await overlay(a),'the stop button did not release the page');
     console.log('COMBO_TOOLBAR_SCOPE_PASS: real toolbar event, separate windows and tabs, native document proof, no cross-tab operation');
   } finally {

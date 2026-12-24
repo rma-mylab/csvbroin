@@ -2,6 +2,7 @@
 // the ordinary panel and the guide. The test presses only what the guide points at.
 import assert from 'node:assert/strict';
 import { fits } from './combined-entry.mjs';
+import { guideAct } from './combined-panel-driver.mjs';
 import { look } from './combined-web-rows.mjs';
 
 // The places on the practice page that are chosen by a click there. "received" is only looked at.
@@ -35,33 +36,7 @@ export async function verifyCombinedTutorial({ context, viewer, origin, csv, unt
     await page.locator('#openPanel').click();
     const panelUrl = await until(own, 'the button on the practice page did not open its panel');
     // op: click what is marked, or load a table.
-    const panel = (op, value) => viewer.evaluate(({ url, op, value }) => {
-      const [side, more] = chrome.extension.getViews().filter(view => view !== window && view.location.href === url);
-      if (!side || more || side.document.readyState !== 'complete') return null;
-      const d = side.document, $ = id => d.getElementById(id), marked = [...d.querySelectorAll('.web-guide-here')].filter(el => el.getClientRects().length);
-      if (!side.csvbroinErrors) {
-        side.csvbroinErrors = [];
-        side.addEventListener('error', event => side.csvbroinErrors.push(event.message));
-      }
-      if (op === 'press') marked[0].click();
-      if (op === 'click') $(value).click();
-      if (op === 'speed') $('webSpeed').value = value;
-      if (op === 'csv') {
-        const files = new side.DataTransfer();
-        files.items.add(new side.File([value], 'tutorial-data.csv', { type: 'text/csv' }));
-        $('sourceFile').files = files.files;
-        $('sourceFile').dispatchEvent(new side.Event('change', { bubbles: true }));
-      }
-      const box = marked[0]?.getBoundingClientRect(), bar = $('webBar').getBoundingClientRect().top, guide = $('webGuide').getBoundingClientRect();
-      return { shown: !$('webGuide').hidden && !$('webGuideBody').hidden, at: $('webGuideAt').textContent, title: $('webGuideTitle').textContent, text: $('webGuideText').textContent,
-        marked: marked.map(el => el.textContent), badge: marked[0] ? side.getComputedStyle(marked[0], '::after').content : '',
-        // On screen: in the guide or the bar, or between them.
-        seen: !box || Boolean(marked[0].closest('#webGuide, #webBar')) || (box.top >= guide.bottom - 1 && box.bottom <= bar + 1),
-        grant: $('webGrant').getClientRects().length, saved: $('webSaved').getClientRects().length, note: $('webGuideNote').getClientRects().length,
-        height: side.innerHeight, status: $('webStatus').textContent, total: $('webTotal').textContent, speed: $('webSpeed').value,
-        speeds: [...$('webSpeed').options].map(option => option.text), errors: side.csvbroinErrors,
-        kept: Object.keys(side.localStorage).filter(key => key.startsWith('csvbroin.web-plan.')).length };
-    }, { url: panelUrl, op, value });
+    const panel = (op, value) => guideAct(viewer, panelUrl, op, value);
     const first = await until(async () => { const now = await panel(); return now?.shown && now.marked.length && now; }, 'the guide did not appear');
     assert.deepEqual([first.at, first.marked, first.grant, first.saved, first.note], ['練習 1／6', ['CSVを読み込む'], 0, 0, 1]);
     assert.match(first.badge, /ここ/);
