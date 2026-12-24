@@ -2,6 +2,8 @@
 body.web-screen{--canvas:#f3f6f7;--ink:#17232b;--muted:#51626d;--line:#d3dde2;--control-border:#9fb0b9;--accent:#0b6777;--accent-weak:#e2f1f3;--warn:#8a3b12;--warn-weak:#fdeee4;--danger:#b3261e;--guide:#3b3fa8;--guide-weak:#eef0fd;font-size:14px;line-height:1.5;padding-bottom:calc(var(--web-bar,14rem) + 1rem);overflow-wrap:anywhere}
 html:has(body.web-screen){scroll-padding-bottom:calc(var(--web-bar,14rem) + 8px);scroll-padding-top:calc(var(--web-guide,0px) + 8px)}
 body.web-screen nav[hidden]{display:none}
+/* Chrome shows the name above the panel. Here it is only read aloud. */
+body.web-screen>h1{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 body.web-screen #webPane{min-width:0}
 body.web-screen .web-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:6px}
 body.web-screen .web-row[hidden]{display:none}
@@ -122,10 +124,10 @@ body.web-screen .web-plan li+li{border-top:0}
 [data-kind=scroll] .workflow-number{border-radius:0;clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%);left:-2px;width:32px;height:32px;top:-2px}
 .workflow-step[data-attention=true]>.workflow-step-head+.workflow-step-warn{display:block}
 .workflow-ui button.workflow-step-name{display:block;width:100%;text-align:start;border-color:transparent;background:none;padding:4px;font-size:14px;font-weight:bold;min-height:28px;line-height:1.4}
-.workflow-ui button.workflow-step-name[aria-expanded=true]{background:#e9eff2}
+.workflow-ui button.workflow-step-name[aria-expanded=true]{background:#c9e1e6;box-shadow:inset 4px 0 var(--accent);padding-left:10px}
 .workflow-step-warn{margin:0 0 0 4px;font-size:12px;font-weight:bold;color:var(--warn)}
 .workflow-step-warn::first-line{letter-spacing:0}
-.workflow-step-body{margin:4px 0 0;padding:6px;border:1px solid var(--line);border-radius:8px;background:#fff}
+.workflow-step-body{margin:4px 0 0;padding:6px;border:1px solid var(--accent);border-radius:8px;background:#fff}
 .workflow-step-body select{display:block;width:100%;margin:0 0 6px;font-size:12px}
 .workflow-step-body p{margin:4px 0 0;font-size:12px}
 .workflow-tools{display:flex;flex-wrap:nowrap;gap:4px}

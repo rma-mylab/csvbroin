@@ -47,6 +47,15 @@ test('the part of a run is told by what is run: no "5／6" flashes up while the 
   // Once the run is over, what the results say decides again.
   assert.equal(guideFor(facts({ mode: 'one', results: count(4, 1) })).at, 4);
 });
+test('each part has one title, also right after a run of the other kind', () => {
+  const titles = { 3: '1行だけ試す', 5: '残りの行を実行する' }, seen = [];
+  for (const mode of [null, 'one', 'all']) for (const stage of [null, 'mapping', 'ready', 'applying', 'next'])
+    for (const results of [null, count(4, 1), count(2, 2)]) for (const halted of [null, { next: true, code: 'reverted' }, { next: false, code: 'cancel' }]) {
+      const { at, title } = guideFor(facts({ mode, stage, results, halted: results && halted, seen: true }));
+      if (titles[at]) { seen.push(at); assert.equal(title, titles[at], JSON.stringify({ mode, stage, results, halted })); }
+    }
+  assert.deepEqual([...new Set(seen)].sort(), [3, 5]);
+});
 test('off the path it says how to come back', () => {
   assert.deepEqual(points({ away: true }), [2, 'webBack', null, false]);
   // A wrong field, a lost target, a step without its column.
