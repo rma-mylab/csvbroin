@@ -136,7 +136,8 @@ const cellOf = (op, row) => row?.cells.find(([column])=>column===op?.column)?.[1
 const targetKind = (field, shape) => field==='click' ? shape==='link' ? 'リンク' : 'ボタン' : field==='scroll' ? shapeWords[shape] ?? '要素' : labels[field];
 const targetText = ({ field, shape, name }) => targetKind(field, shape)+(name ? '「'+name+'」' : '');
 // A mark tells the target of one step apart for the panel, the worker and the page. It stays the same however the
-// steps are moved, and is never given to another target during a connection. The user sees another number: numbersNow.
+// steps are moved, and is not given to another target during a connection, except after every step was deleted: the
+// worker forgets the former targets before the next choice. The user sees another number: numbersNow.
 const marks = new Map();
 let nextMark = 1;
 const maxTargets = 30; // Same limit as the page script.
