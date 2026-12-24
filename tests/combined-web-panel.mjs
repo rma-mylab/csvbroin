@@ -3233,6 +3233,15 @@ test('another row chosen, added or deleted meanwhile: the question goes, and not
   deleted.table().list.splice(1, 1);
   changed();
   assert.deepEqual([result(deleted).title, result(deleted).buttons], ['実行が終わりました。記録を確かめてください', [BACK]]);
+  // The row to go on with is deleted, where none was noted.
+  const next = await inputAndSend(letters(4));
+  runAll(next, { webPause: true });
+  done(next);
+  next.$('webCancel').onclick();
+  assert.deepEqual(result(next).buttons, ['＊2行目から続ける', FIX]);
+  next.table().list.splice(1, 1);
+  changed();
+  assert.deepEqual([result(next).title, result(next).buttons], ['1行目まで済みました', [BACK]]);
 });
 
 test('a connection that ends tells of this run only, and offers nothing without the targets', async () => {
@@ -3280,6 +3289,17 @@ test('steps without a table: no numbers, no question; what was not finished is t
   assert.deepEqual([result(well).title, result(well).look, result(well).buttons], ['実行しました', 'calm', [BACK]]);
   push(well, 'edit');
   assert.equal(well.$('webTotalRow').hidden, false, 'the result can be seen again');
+  // The results of rows that ran before can still be saved.
+  const both = await inputAndSend(letters(3));
+  tryOne(both);
+  done(both);
+  push(both, 'edit');
+  both.select(0);
+  both.remove();
+  both.press('実行');
+  start(both);
+  done(both);
+  assert.deepEqual([result(both).title, both.$('webSaveRow').hidden, both.$('webTotalNote').textContent], ['実行しました', false, 'まだ保存していません']);
 });
 
 test('what the end tells is kept: fields the page showed differently, three rows in a row, the text of a success', async () => {

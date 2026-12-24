@@ -50,5 +50,6 @@ export function choicesFor(report, halted, about) {
     return { ask, note: '', actions: [{ name: 'next', text: report.words + 'されていた', detail: one ? '次の1行だけ試す' : '次の行から続ける', resume: 'next' }, no,
       { name: 'pass', text: report.words + 'しないまま、次の行へ進む', small: true, resume: 'next' }, correct] };
   }
-  return report.nextId == null || settled(report.nextId) ? only : goOn(report.nextId, { id: report.nextId, mode: report.mode });
+  // The row may be gone from the table by now.
+  return report.nextId == null || !number(report.nextId) || settled(report.nextId) ? only : goOn(report.nextId, { id: report.nextId, mode: report.mode });
 }

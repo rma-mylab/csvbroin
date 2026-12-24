@@ -116,6 +116,7 @@ body.web-screen #webBarSave #webSaveNote{flex:none}
 .workflow-ask{margin:0 0 4px;font-size:14px;font-weight:bold}
 /* Less than a button, but as easy to hit. */
 .workflow-actions .workflow-more{margin-bottom:0;justify-content:center}
+.workflow-actions .workflow-apart{margin-top:44px}
 .workflow-ui .workflow-more button{flex:0 1 auto;min-height:32px;padding:3px 8px;border-color:transparent;background:none;color:#0b6777;text-decoration:underline}
 .workflow-ui .workflow-more button:disabled{color:#51626d}
 body.web-screen #webStart,body.web-screen #webNext,body.web-screen button.primary:enabled{color:#fff;background:var(--accent);border-color:var(--accent);font-weight:bold}

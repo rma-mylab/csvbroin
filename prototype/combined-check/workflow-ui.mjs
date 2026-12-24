@@ -417,10 +417,12 @@ export function mountWorkflowUI(root, actions = {}, bar = null, tail = null) {
     const why = el('p', reason || model.reviewNotice || note, 'workflow-reason');
     why.setAttribute('role', 'status');
     barHost.append(why);
+    // With one line only below it, a button that does a row again would lie where 「開始」 is on the next screen.
+    const low = offered.some(item => item.name === 'again') && offered.filter(item => item.small).length === 1;
     const rows = [], place = item => {
       const last = rows.at(-1);
       if (item.primary || item.small || !last || last.single) {
-        rows.push({ node: el('div', undefined, 'workflow-buttons' + (item.small ? ' workflow-more' : '')), single: Boolean(item.primary || item.small) });
+        rows.push({ node: el('div', undefined, 'workflow-buttons' + (item.small ? ' workflow-more' : '') + (item.small && low ? ' workflow-apart' : '')), single: Boolean(item.primary || item.small) });
       }
       return rows.at(-1).node;
     };

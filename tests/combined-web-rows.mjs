@@ -845,6 +845,14 @@ export async function keepCombinedShots({ context, shots }, file) {
     await page.screenshot({ path: file, fullPage: true });
   } finally { await page.close(); }
 }
+// A second press at the same place, once the confirmation is there, must not land on 「開始」. Both as look() returns them.
+function apart(starts, before, text) {
+  for (const [width, places] of Object.entries(before)) {
+    const start = starts[width].find(x => x.text === '開始'), again = places.find(x => x.text === text);
+    assert(again.right <= start.left || start.right <= again.left || again.bottom <= start.top || start.bottom <= again.top,
+      '「開始」 lies where 「' + again.text + '」 was at ' + width + ': ' + JSON.stringify([start, again]));
+  }
+}
 export async function verifyCombinedLook(scope) {
   const { page, act, choose, until } = scope, { says, names, run, prepare } = tools(scope);
   await choose(page, { index: 0, kind: 'fill', column: 'A' }, '#name', 1);
@@ -887,12 +895,8 @@ export async function verifyCombinedLook(scope) {
   assert((await act()).seen.includes('webRowResult'), 'the row is not on screen: ' + (await act()).size);
   const answers = await look(scope, '5b-edit-with-a-result');
   await act('click', 'webSeeResult');
-  // A second press at the same place, once the confirmation is there, must not land on 「開始」.
-  for (const [width, places] of Object.entries(await look(scope, '5-needs-a-look'))) for (const again of [places.find(x => x.text === '登録されていない'), answers[width].find(x => x.text === 'この行をやり直す')]) {
-    const start = starts[width].find(x => x.text === '開始');
-    assert(again.right <= start.left || start.right <= again.left || again.bottom <= start.top || start.bottom <= again.top,
-      '「開始」 lies where 「' + again.text + '」 was at ' + width + ': ' + JSON.stringify([start, again]));
-  }
+  apart(starts, answers, 'この行をやり直す');
+  apart(starts, await look(scope, '5-needs-a-look'), '登録されていない');
   await act('click', 'webRowPrev');
   await page.reload();
   await until(async () => allHere(await act()), 'the targets were not found again');
@@ -1008,9 +1012,11 @@ export async function verifyCombinedAnswers(scope) {
   await look(scope, '18-result-nothing-entered');
   await last.page.evaluate(() => { document.getElementById('case').disabled = false; });
   assert((await answer('goOn', 2)).includes('実行する行：1件（2行目から）'));
+  const starts = await look(scope, '20-confirm-last-row');
   await act('click', 'webStart');
   await last.says('2行目の手順1で止まりました');
   assert.deepEqual((await act()).outcome.answers, ['登録されていた／終わる', '登録されていない／この行をやり直す', '手順を直す']);
+  apart(starts, await look(scope, '21-result-last-row'), '登録されていない');
   await act('answer', { name: 'registered' });
   assert.equal((await act()).screen, 'edit');
   await rests(last, ['A-1']);

@@ -38,14 +38,16 @@ test('from the table to the saved results, each state points at exactly what com
 test('on the result screen each state points at what is there', () => {
   const at = change => points({ screen: 'result', ...change }), text = change => guideFor(facts({ screen: 'result', ...change })).text;
   assert.deepEqual(at({ results: count(4, 1) }), [4, null, 'received', true]);
-  assert.deepEqual(at({ results: count(4, 1), seen: true }), [5, 'all', null, false]);
+  assert.deepEqual(at({ results: count(4, 1), seen: true, offered: ['all', 'one', 'edit'] }), [5, 'all', null, false]);
+  assert.deepEqual(at({ results: count(4, 1), seen: true, offered: ['continue', 'edit'] }), [5, 'continue', 'received', false], 'stopped between two rows');
+  assert.deepEqual(at({ results: count(4, 1), seen: true, offered: ['edit'] }), [5, 'edit', null, false], 'nothing points at a button that is not there');
   // The third row, which the page refuses, is left out: it was not registered, and that is what the button says.
   const planned = { results: count(2, 2), halted: { next: true, code: 'reverted' } };
   assert.deepEqual(at(planned), [5, 'pass', 'received', false]);
   assert.match(text(planned), /この行がないことを確かめてから、「登録しないまま、次の行へ進む」を押します/);
   // Any other stop: the user answers what is asked.
   assert.deepEqual(at({ results: count(2, 2), halted: { next: true, code: 'cancel' } }), [5, null, 'received', false]);
-  assert.deepEqual(at({ results: count(2, 2), halted: { next: true, atNext: true, code: null } }), [5, 'continue', 'received', false]);
+  assert.deepEqual(at({ results: count(2, 2), halted: { next: true, code: null }, offered: ['continue', 'edit'] }), [5, 'continue', 'received', false]);
   assert.deepEqual(at({ results: count(0, 4), halted: { next: false, code: 'cancel' } }), [6, 'webSave', 'received', false]);
   assert.deepEqual(at({ results: count(0, 4) }), [6, 'webSave', null, false]);
   assert.deepEqual(at({ results: count(0, 4, false) }), [6, null, null, false]);

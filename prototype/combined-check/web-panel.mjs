@@ -216,6 +216,7 @@ function tutorialFacts() {
     steps:listedSteps.map(step=>({ ...about(step), target:s?.entries.some(x=>x.id===step.id) ? own.clues.get(step.id)?.id ?? '' : null })),
     picking:about(listedSteps.find(step=>step.id===s?.pickingId)) ?? null,
     results:sum && { pending:sum.pending, done:sum.success+sum.done, unsaved },
+    offered:showResult ? choices().actions.map(x=>x.name) : [],
     halted:halted && { next:halted.atNext || Boolean(nextAfter(halted.id)), code:results.get(halted.id)?.code ?? null } };
 }
 const tutorial=mountTutorial(document,Number(ownTab),{ facts:tutorialFacts, restart:()=>globalThis.location.reload() });
@@ -468,7 +469,7 @@ function paintRows(ids) {
 // Whether the results would be lost. It cannot be asked when the panel is closed.
 const lossNote = () => unsaved && results.size() ? '保存していない実行結果は消えます。\n' : '';
 function showSave(busy) {
-  $('webSaveRow').hidden=busy || !results.size() || report?.id===null;
+  $('webSaveRow').hidden=busy || !results.size();
   // Once the last row is reached, saving is what comes next: then it is in the bar.
   const last=report?.kind==='finished', host=$(last ? 'webBarSave' : 'webOutcomeSave');
   if ($('webSaveRow').parentNode!==host) host.append($('webSaveRow'));

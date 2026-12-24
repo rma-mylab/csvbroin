@@ -5,7 +5,8 @@ export const practiceFields = Object.freeze({ 氏名: 'practice-name', 数量: '
 const send = 'practice-send', stages = 6;
 
 // facts: { table: headers or null, away: the table is open, screen: which one is shown, stage, adding, sequence, steps: [{ kind, header, target }],
-// picking: { kind, header } or null, results: { pending, done, unsaved } or null, halted: { atNext, next, code } or null, seen }.
+// picking: { kind, header } or null, results: { pending, done, unsaved } or null, halted: { next, code } or null, seen,
+// offered: the buttons of the result by their marks }.
 // steps: target is the id of what was chosen, '' for one without an id, null for none.
 // Returns { at, title, text, mark: a place in the panel, page: a place on the practice page, next }.
 export function guideFor(f) {
@@ -50,12 +51,15 @@ export function guideFor(f) {
   if (!f.seen && f.results.done === 1 && !f.halted) return say(4, '届いたかを確かめる',
     '練習ページの「届いた登録」に、1行目が1件あることを確かめます。実際の業務でも、最初の1件は業務システムの側で確かめてください。', { page: 'received', next: true });
   const saving = '結果を保存する';
+  // Stopped with a row to go on with, whether one was noted or not.
+  const offers = name => onResult && Boolean(f.offered?.includes(name));
+  const goOn = offers('continue') ? say(5, otherRows, '途中で止まりました。「届いた登録」を確かめてから、「…行目から続ける」を押します。', { page: 'received', mark: 'continue' }) : null;
   if (f.halted && onResult) {
-    const { atNext, next, code } = f.halted, look = '「届いた登録」で、この行が届いたかを確かめてから、';
+    const { next, code } = f.halted, look = '「届いた登録」で、この行が届いたかを確かめてから、';
     // The row that the practice stops at on purpose: it was not registered, and is left out.
     if (code === 'reverted' && next) return say(5, otherRows, '「要確認」で止まりました。この練習ページは、数量が100を超えると欄を空にするためです。「届いた登録」にこの行がないことを確かめてから、' +
       '「登録しないまま、次の行へ進む」を押します。', { page: 'received', mark: 'pass' });
-    if (atNext) return say(5, otherRows, '途中で止まりました。「届いた登録」を確かめてから、「…行目から続ける」を押します。', { page: 'received', mark: 'continue' });
+    if (goOn) return goOn;
     if (next) return say(5, otherRows, '途中で止まりました。' + look + '下の、あてはまるボタンを押します。', { page: 'received' });
     if (f.results.unsaved) return say(6, saving, '途中で止まりました。' + look + '「結果をCSVで保存」を押します。', { page: 'received', mark: 'webSave' });
   } else if (f.halted) {
@@ -65,6 +69,8 @@ export function guideFor(f) {
     return say(5, otherRows, why + (f.halted.next ? '「次の行から続ける」を押します。' : '結果へ進みます。「◀」を押すと、前の行を見られます。'),
       { page: 'received', mark: f.halted.next ? 'next' : 'webRowPrev' });
   }
+  if (goOn) return goOn;
+  if (f.results.pending && onResult && !offers('all')) return say(5, otherRows, 'まだ済んでいない行があります。「手順の画面に戻る」か「手順を直す」を押します。', { mark: 'edit' });
   if (f.results.pending) return say(5, otherRows, '残りの行をまとめて登録します。「最後まで実行」を押します。', { mark: 'all' });
   if (f.results.unsaved) return onResult ? say(6, saving, '最後の行まで終わりました。「結果をCSVで保存」を押します。', { mark: 'webSave' }) :
     say(6, saving, '最後の行まで終わりました。「結果を見る」を押し、「結果をCSVで保存」を押します。', { mark: 'webSeeResult' });
