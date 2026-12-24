@@ -796,22 +796,25 @@ test('the next row does not begin on the last screen of the former one while tha
 });
 
 test('what is known to remain between two rows (#116)', async () => {
+  // Much later than the time to wait. The second row sends about 7 seconds after the first one did: the last screen of the first
+  // row must not come just then, or whether that button is still there depends on the load of the computer.
+  const late = 15000;
   const news2 = news + over;
   const find = form(field('k', { name: 'kw', words: '番号' }), press('s', '検索')), found = 'a.k=V a.s r.q=5 r.g';
   const everywhere = (own, how, ...wait) => ({ screens: { a: find + own, r: find + h2('検索結果') + form(field('q', { name: 'qty', words: '数量' }), button('g')), busy: find + h2('処理中'), d: find + h2('完了') }, start: 'a',
     steps: [['a', 'k', 'V'], ['a', 's'], ['r', 'q', '5'], ['r', 'g'], ...wait], rows: 2, on: { ...Object.fromEntries(['a', 'r', 'busy', 'd'].map(name => [name + '.s', then('r')])), 'r.g': then('d', 3000, how) } });
   const working = (how, ...wait) => reg(0, how === 'open' ? how : ['res', 'w'], { wait, screens: { e: entered, k: sent, busy: how === 'open' ? sent.replace('確認', '処理中') : sent.replace('登録</button>', '登録中…</button>'), res: over }, on: { 'k.c': then('res', 3000, { now: shows('busy') }) } });
   await each([
-    ['E3 later than the time to wait, chosen on the confirm screen', reg(7000, ['k', 'w']), once + ' k.w e.m=V e.n k.c'],
+    ['E3 later than the time to wait, chosen on the confirm screen', reg(late, ['k', 'w']), once + ' k.w e.m=V e.n k.c'],
     ['E3 a wait helps', reg(7000, ['k', 'w'], { wait: [until('登録完了', 20)] }), once + ' res.w ' + once],
-    ['E10 later than the time to wait, opened again', reg(7000, 'open'), once + ' open ' + once],
+    ['E10 later than the time to wait, opened again', reg(late, 'open'), once + ' open ' + once],
     // The button gets other words, or the heading is another one while it works: the screen did change.
     ['other words on the button', working('back'), once + ' busy.w ' + once],
     ['another heading, opened again', working('open'), once + ' open ' + once],
     ['other words on the button, a wait helps', working('back', until('登録完了')), once + ' res.w ' + once],
     // Approved: only where all of the confirm screen stays is it a reason to stop, so that this one is left after that time.
-    ['the button goes, and the last screen comes later than the time to wait', reg(0, ['res', 'w'], { screens: { e: entered, k: sent, less: title + back, res: over }, on: { 'k.c': then('res', 7000, { now: shows('less') }), 'less.w': then('e', 100) } }), once + ' less.w e.m=V e.n k.c'],
-    ['an id of its own, later than the time to wait', withId(reg(7000, ['res', 'w'])), once + ' k.w e.m=V e.n k.c'],
+    ['the button goes, and the last screen comes later than the time to wait', reg(0, ['res', 'w'], { screens: { e: entered, k: sent, less: title + back, res: over }, on: { 'k.c': then('res', late, { now: shows('less') }), 'less.w': then('e', 100) } }), once + ' less.w e.m=V e.n k.c'],
+    ['an id of its own, later than the time to wait', withId(reg(late, ['res', 'w'])), once + ' k.w e.m=V e.n k.c'],
     ['an id of its own, a wait helps', withId(reg(7000, ['res', 'w'], { wait: [until('登録完了', 20)] })), once + ' res.w ' + once],
     // The search is on every page. The first one has nothing of its own, or all of the details go while it works.
     ...[[], [until('完了')]].flatMap(wait => [
