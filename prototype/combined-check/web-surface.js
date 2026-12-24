@@ -280,8 +280,9 @@
     const found = resolve(target, view);
     if (found.why || target.role === 'scroll') return found;
     if (target.role === 'click' ? formerButton(target, found, after, view) : formerField(target, found, view)) return { why: 'former-' + target.role };
-    // The same thing twice (#121): all that was shown when this step was done for the row before is there again.
-    if (last?.same?.length && last.same.every(view.shows)) return found;
+    // The same thing twice (#121): all that was shown when this step was done for the row before is there again, and
+    // nothing that only the screen of the click has. A next screen may be a part of the former one.
+    if (last?.same?.length && last.same.every(view.shows) && !(last.screen && target.screen && only(last.screen, target.screen).some(view.shows))) return found;
     return last && onLast(target, found, last, view) ? { why: 'former-last-' + target.role } : found;
   }
   // Right before a click: all that the page shows, and which other targets are found on it already (#118).

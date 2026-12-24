@@ -95,8 +95,10 @@ export function holdsValue(line, value) {
     gap = false;
   }
   const chars = Array.from(value), look = RegExp(source, 'gu');
+  // "1001 佐藤" is a number and a name, but "ノート A4 方眼" is another thing than "ノート A4".
+  const worded = chars.some(c => /\p{L}/u.test(c) && !latinLike.test(c));
   for (let found; (found = look.exec(line)); look.lastIndex = found.index + 1) {
-    if (beginsThere(line.slice(0, found.index), chars[0]) && endsThere(line.slice(found.index + found[0].length), chars.at(-1))) return true;
+    if (beginsThere(line.slice(0, found.index), chars[0]) && endsThere(line.slice(found.index + found[0].length), chars.at(-1), worded)) return true;
   }
   return false;
 }
@@ -106,8 +108,8 @@ function beginsThere(before, first) {
     !/(?:[\p{Script=Latin}\p{N}] ?|[\p{Script=Latin}\p{N}] ?[-_'@~・]|\d[.,:/])$/u.test(before);
   return doneBefore.test(before) || !/(?:(?![\p{Script=Latin}\p{N}])[\p{L}\p{M}] ?|[\p{L}\p{N}][-・=]|[\p{Script=Latin}\p{N}])$/u.test(before);
 }
-function endsThere(after, last) {
-  if (latinLike.test(last)) return !/^(?: ?[\p{Script=Latin}\p{N}]|[-_'@~・] ?[\p{Script=Latin}\p{N}]|[.,:/][\p{Script=Latin}\p{N}]|[+#%])/u.test(after) &&
+function endsThere(after, last, worded) {
+  if (latinLike.test(last)) return !(worded && /^ \p{L}/u.test(after) && !politeAfter.test(after)) && !/^(?: ?[\p{Script=Latin}\p{N}]|[-_'@~・] ?[\p{Script=Latin}\p{N}]|[.,:/][\p{Script=Latin}\p{N}]|[+#%])/u.test(after) &&
     // A number with a unit is an amount, not a number that names something.
     !(/\p{N}/u.test(last) && /^(?:(?![番号円\p{Script=Latin}\p{N}])\p{L}| (?:年|月|日|時|分|秒|件|個|人|名|歳|才|回|点|行|頁|ページ|週|か月|円)(?!\p{L}))/u.test(after));
   if (politeAfter.test(after)) return true;

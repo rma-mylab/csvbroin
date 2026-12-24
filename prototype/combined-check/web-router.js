@@ -235,7 +235,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     const whole = list => Array.isArray(list) ? list.filter(Number.isSafeInteger) : [];
     if (!plan || !run) return;
     if (Array.isArray(before)) run.before = { page, lines: before.map(whole) };
-    if (Array.isArray(sure)) plan.sureNow = whole(sure);
+    if (Array.isArray(sure) && run.still) plan.sureNow.set(run.still.at, whole(sure));
     if (Array.isArray(screen) && run.sure) plan.doneOn.set(asked.mark, { row: run.position, thing: plan.thing, screen: whole(screen) });
   }
   const count = (n, most) => Number.isSafeInteger(n) && n > 0 && n <= most ? n : 0;
@@ -468,8 +468,8 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     s.position = 1;
     s.plan = { steps: plan.steps, rows, home, away, mark, markSeconds, choices, page, url, begun: false, clicked: new Map(), told: new Set(), last: null,
       // Of the values that were waited for (#121): the thing of the last row that was sure of its own, the lines that
-      // showed it, in the row before and in this one, and on which screens the steps after it were done.
-      thing: null, sureThen: null, sureNow: null, doneOn: new Map() };
+      // showed the value of each wait, in the row before and in this one, and on which screens the steps after it were done.
+      thing: null, sureThen: new Map(), sureNow: new Map(), doneOn: new Map() };
     const path = url === practicePage.href ? practicePage.pathname : new URL(url).pathname;
     tell(s, { kind: 'checked', ...(away ? {} : { path, ...(pageAddress(s.origin, path) === url ? {} : { canReopen: false }) }),
       overwrite: count(found.overwrite, 30), ...(found.holds ? { holds: places(found.holds) } : {}), later: places(found.later), blocked: places(found.blocked),
@@ -634,11 +634,25 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
   async function valueStep(s, turn, op) {
     const { plan, run } = s, value = valueNow(s, op), row = plan.rows[run.position - 1];
     if (!run.sure && !run.before) return 'same'; // Nothing of this row was done.
-    // The same thing as in the row before: all that is typed until here, and the value. Then the lines that showed it
-    // there are right. Other lines are not: the page may have gone on to something else since.
-    const thing = JSON.stringify([...plan.steps.slice(0, plan.steps.indexOf(op)).filter(x => x.kind === 'input'), op].map(x => row.get(x.column)));
-    const right = plan.thing === thing && plan.sureThen || [], first = !run.sure;
-    const known = () => first && run.before.page === s.page ? run.before.lines[valueSteps(plan).indexOf(op)].filter(line => !right.includes(line)) : undefined;
+    const at = valueSteps(plan).indexOf(op), first = !run.sure;
+    // The same thing as in the row before: all that is typed until here, and the value. Where nothing is typed, nothing
+    // tells it from another one of the same name.
+    const typed = plan.steps.slice(0, plan.steps.indexOf(op)).filter(x => x.kind === 'input');
+    const thing = typed.length ? JSON.stringify([...typed, op].map(x => row.get(x.column))) : null;
+    const known = () => {
+      if (!first || run.before.page !== s.page) return undefined;
+      const there = run.before.lines[at].slice();
+      if (thing === null || plan.thing !== thing) return there;
+      // Then the lines that showed it there are right, but only if all of them are there yet, each as often as it was. A
+      // list may still have the value where the page has gone on to something else.
+      const others = there.slice();
+      for (const line of plan.sureThen.get(at) ?? []) {
+        const i = others.indexOf(line);
+        if (i < 0) return there;
+        others.splice(i, 1);
+      }
+      return others;
+    };
     let left;
     const code = await watch(s, turn, op.seconds, 'text', () => ({ action: 'watch', mode: 'value', value, first, known: known() }),
       found => { left = found.known; });
@@ -648,7 +662,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
       plan.thing = thing;
       run.sure = true;
     }
-    run.still = { value, page: s.page, known: Array.isArray(left) ? left.filter(Number.isSafeInteger) : undefined };
+    run.still = { at, value, page: s.page, known: Array.isArray(left) ? left.filter(Number.isSafeInteger) : undefined };
     return null;
   }
   // Waits for a text, also on the pages that follow, or for some seconds.
@@ -814,7 +828,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     const run = s.run = { position, progress, reshaped: 0, home: false, typed: new Map(), page: null, lines: null, resuming: resumed };
     if (!begun) s.plan.delay = speed === 'slow' ? 1500 : speed === 'normal' ? 500 : 0;
     const delay = s.plan.delay;
-    Object.assign(s.plan, { begun: true, sureThen: s.plan.sureNow, sureNow: null });
+    Object.assign(s.plan, { begun: true, sureThen: s.plan.sureNow, sureNow: new Map() });
     const over = () => !live.has(s) || s.turn !== turn;
     // Nothing of this row was done: it is passed over, and the next one may come.
     const pass = step => {
