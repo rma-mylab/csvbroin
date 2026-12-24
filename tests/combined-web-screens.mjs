@@ -1045,6 +1045,13 @@ test('what is known to remain with a wait for the value: the README tells which 
     ['a column that only the result has', found({ brings: both, keys: ['1', '2'], busy: html => says(html, '2') }), ...ok(2)],
     ['two of one name, and words with it come late', found({ brings: twice, keys: ['1', '2'], busy: html => html + p('登録しました：佐藤 様') }), 'r0.b w1.b', 'filled filled'],
     ['nothing is found, and that says the value beside the former result', found({ brings: ['佐藤', '×'], values: both, show: (who, i) => who === '×' ? p('「鈴木」に一致するものはありません') + headed('佐藤') : headed(who) }), 'r0.b r1.b', 'filled filled'],
+    // Sending shows the next thing, and one more line of what was sent, written like the result.
+    ...[[], [{ mode: 'seconds', seconds: 1 }]].map(pause => ['the same thing, and the history grows, ' + pause.length, () => {
+      const show = (who, ...sent) => h2('検索結果') + p(who) + seek + sent.map(x => p(x)).join(''), things = ['ノート', 'ノート'];
+      const scene = found({ brings: things, show: who => show(who), more: { n: show('鉛筆', 'ノート') }, waits: [...pause, valueOf(things)] })();
+      scene.on['r0.b'] = { now: (page, el, draw) => draw(page, 'n') };
+      return scene;
+    }, pause.length ? 'r0.b r1.b' : 'r0.b n.b', 'filled filled']),
     ['a column that is the same for all', found({ brings: both, values: ['一般', '一般'], show: who => headed(who) + p('一般') }), 'r0.b', 'filled same'],
     ['number and name, the number first', found({ brings: twice, keys: numbers, show: numbered, waits: [valueOf(numbers), valueOf(twice)] }), ...ok(2)],
     ['the name first', found({ brings: twice, keys: numbers, show: numbered, waits: [valueOf(twice), valueOf(numbers)] }), 'r0.b', 'filled same'],

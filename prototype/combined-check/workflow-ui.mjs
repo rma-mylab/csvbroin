@@ -309,7 +309,7 @@ export function mountWorkflowUI(root, actions = {}, bar = null) {
       label.append(choice);
       box.append(label);
       field('number', 'limit', '最大（秒）');
-      box.append(el('p', '検索の結果にだけ出る列を選びます。番号など、1件ごとに違う列が確実です。「登録」のすぐ前に置きます。検索と「登録」の間に「編集」などを押すときは、検索のすぐ後にも置きます。', 'workflow-note'));
+      box.append(el('p', '検索の結果にだけ出る列を選びます。番号など、1件ごとに違う列が確実です。検索の後、欄への入力か「登録」のすぐ前に置きます。間に「編集」などを押すときは、検索のすぐ後と「編集」などのすぐ後の2か所に置きます。', 'workflow-note'));
     } else {
       field('text', 'text', '待つ文字').dataset.workflowWait = step.id;
       field('number', 'limit', '最大（秒）');
