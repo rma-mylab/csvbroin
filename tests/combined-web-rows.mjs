@@ -88,13 +88,17 @@ export async function verifyCombinedRows(scope) {
 }
 
 export async function verifyCombinedReopen(scope) {
-  const { page, act } = scope, { says, names, run, setup } = tools(scope);
+  const { page, act, until } = scope, { says, names, run, setup } = tools(scope);
   await setup();
   await run('all');
   await says('2行目の前で止まりました');
+  // The question stands on the result, and the answer to it leads on from there.
+  assert.equal((await act()).screen, 'result');
   await act('click', 'webReturnOpen');
   await says('最初の対象が見つかりました');
-  await run('all');
+  await act('answer', { name: 'goOn', row: 2 });
+  await until(async () => (await act()).start, 'the rest did not pass the check');
+  await act('click', 'webStart');
   await says('最後の行まで終わりました。実行済み（未確認）2件。');
   await page.waitForTimeout(1500);
   assert.deepEqual(names(), sent(['OPEN-1', 'OPEN-2', 'OPEN-3']));
@@ -765,6 +769,7 @@ export async function verifyCombinedMarkMoves(scope) {
 // ---- How the screen looks in its main states (#51, the screens after B) ----
 // The content of the real side panel, drawn at a narrow width with the same styles, checked and kept as a picture.
 export async function look({ view, panelUrl, context, origin, shots }, name) {
+  const bars = {};
   const { html, screen } = await view.evaluate(url => {
     const side = chrome.extension.getViews().find(entry => entry !== window && entry.location.href === url);
     const body = side.document.body.cloneNode(true), live = side.document.body.querySelectorAll('input, option');
@@ -787,6 +792,11 @@ export async function look({ view, panelUrl, context, origin, shots }, name) {
         document.documentElement.style.setProperty('--web-bar', document.getElementById('webBar').offsetHeight + 'px');
       }, { html, screen });
       await fits(page, name + ' at ' + width);
+      // Where the buttons at the bottom are, from the lower edge up, which is where the panel holds them.
+      bars[width] = await page.evaluate(() => [...document.querySelectorAll('#webBar button')].filter(node => node.getClientRects().length).map(node => {
+        const { left, right, top, bottom } = node.getBoundingClientRect();
+        return { text: (node.querySelector('b') ?? node).textContent, left, right, top: innerHeight - bottom, bottom: innerHeight - top };
+      }));
       // The name is above the panel already, so that the heading is only read aloud. An open step stands out from the rest.
       const { heading, opened } = await page.evaluate(parts => {
         const light = color => color.match(/[\d.]+/g).slice(0, 3).map(x => x / 255).map(x => x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)
@@ -799,9 +809,9 @@ export async function look({ view, panelUrl, context, origin, shots }, name) {
       assert.deepEqual(heading, ['csvbroin', true, true]);
       assert(opened.every(ratio => ratio >= 1.25), 'an open step is hard to see: ' + opened);
       // The kind of a step is told by the shape of its number, in the list and on the confirmation screen alike (#94).
-      const shapes = await page.evaluate(parts => [...document.querySelectorAll(parts.row + ', ' + parts.plan)].filter(item => item.getClientRects().length).map(item => {
+      const shapes = await page.evaluate(parts => [...document.querySelectorAll([parts.row, parts.plan, parts.running].join())].filter(item => item.getClientRects().length).map(item => {
         const style = getComputedStyle(item.querySelector(parts.number));
-        return [item.matches(parts.plan) ? 'plan' : 'list', item.dataset.kind, style.borderRadius, style.clipPath];
+        return [item.matches(parts.row) ? 'list' : 'plan', item.dataset.kind, style.borderRadius, style.clipPath];
       }), parts);
       const wanted = { fill: ['50%', 'none'], click: ['5px', 'none'], wait: ['0px', 'polygon'], scroll: ['0px', 'polygon'] };
       for (const [where, kind, radius, clip] of shapes) {
@@ -821,6 +831,7 @@ export async function look({ view, panelUrl, context, origin, shots }, name) {
       shots.push({ name: name + ' / ' + width + 'px', width, data: (await page.screenshot()).toString('base64') });
     }
   } finally { await page.close(); }
+  return bars;
 }
 // All pictures side by side in one file, so that it can be opened as it is.
 export async function keepCombinedShots({ context, shots }, file) {
@@ -833,6 +844,14 @@ export async function keepCombinedShots({ context, shots }, file) {
     await page.evaluate(() => Promise.all([...document.images].map(image => image.decode())));
     await page.screenshot({ path: file, fullPage: true });
   } finally { await page.close(); }
+}
+// A second press at the same place, once the confirmation is there, must not land on 「開始」. Both as look() returns them.
+function apart(starts, before, text) {
+  for (const [width, places] of Object.entries(before)) {
+    const start = starts[width].find(x => x.text === '開始'), again = places.find(x => x.text === text);
+    assert(again.right <= start.left || start.right <= again.left || again.bottom <= start.top || start.bottom <= again.top,
+      '「開始」 lies where 「' + again.text + '」 was at ' + width + ': ' + JSON.stringify([start, again]));
+  }
 }
 export async function verifyCombinedLook(scope) {
   const { page, act, choose, until } = scope, { says, names, run, prepare } = tools(scope);
@@ -850,7 +869,7 @@ export async function verifyCombinedLook(scope) {
   // Each step of the plan is a number, the kind said for the screen reader, then the line itself.
   assert.match(await prepare('one'), new RegExp('実行する行：1行目だけ\\n1\\n1：入力｜\\nA列 name → 氏名：LOOK-1\\n2\\n2：入力｜\\nB列 kind → 区分：N\\n3\\n3：待機｜\\n1秒待つ\\n4\\n4：クリック｜\\n「登録する」を押す\\n'));
   assert.deepEqual([(await act()).boxes, (await act()).focus], [[], 'webSheet']);
-  await look(scope, '2-confirm-one-row');
+  const starts = await look(scope, '2-confirm-one-row');
   await act('click', 'webStart');
   await says('目印の文字を確認しました');
   await until(async () => (await act()).back.join() === offered.join(), 'the way back was not asked for');
@@ -870,9 +889,14 @@ export async function verifyCombinedLook(scope) {
   await page.evaluate(() => document.querySelector('form button').remove());
   await run('one');
   await says('2行目の手順4で止まりました：対象が見つかりません');
+  assert((await act()).seen.includes('webOutcome'), 'the result is not on screen: ' + (await act()).size);
+  await act('steps');
   assert.match((await act()).result, /^この行：要確認 \d+:\d+\n+手順4：対象が見つかりません。\n+全体：成功1・要確認1・未実行2$/);
-  assert((await act()).seen.includes('webRowResult'), 'the result is not on screen: ' + (await act()).size);
-  await look(scope, '5-needs-a-look');
+  assert((await act()).seen.includes('webRowResult'), 'the row is not on screen: ' + (await act()).size);
+  const answers = await look(scope, '5b-edit-with-a-result');
+  await act('click', 'webSeeResult');
+  apart(starts, answers, 'この行をやり直す');
+  apart(starts, await look(scope, '5-needs-a-look'), '登録されていない');
   await act('click', 'webRowPrev');
   await page.reload();
   await until(async () => allHere(await act()), 'the targets were not found again');
@@ -887,6 +911,116 @@ export async function verifyCombinedLook(scope) {
   await says('操作設定に戻りました');
   assert.deepEqual(names(), sent(['LOOK-1']));
   console.log('COMBO_WEB_LOOK_PASS: steps with their values, the result, the boxes and the way back; nothing runs over at 280 and 360 px');
+}
+
+// What the result of a run asks and offers (#94): every way on runs the right row, and each row is sent once.
+export async function verifyCombinedAnswers(scope) {
+  const { act, choose, until, open, view, panelUrl, sendFixture } = scope;
+  // Rows named BAD- are refused by the page while it is told to: it empties the field, and nothing is sent.
+  const begin = async rows => {
+    const from = sendFixture.accepted().length, page = await open('依頼番号\n' + rows.join('\n') + '\n');
+    await page.evaluate(() => {
+      window.refuse = true;
+      document.getElementById('case').addEventListener('input', event => { if (window.refuse && event.target.value.startsWith('BAD-')) event.target.value = ''; });
+    });
+    await choose(page, { index: 0, kind: 'fill', column: 'A' }, '#case', 1);
+    await choose(page, { index: 1, kind: 'click' }, '#submit', 2);
+    return { page, received: () => sendFixture.accepted().slice(from), ...tools({ ...scope, page }) };
+  };
+  const answer = async (name, row) => {
+    await act('answer', { name, row });
+    await until(async () => (await act()).start, 'the row did not pass the check: ' + name);
+    return (await act()).preview;
+  };
+  const rests = async ({ page, received }, rows) => {
+    await page.waitForTimeout(800);
+    assert.deepEqual(received(), rows);
+  };
+
+  // Stopped before the button: not registered. Done again, or left out.
+  for (const [name, preview, rows] of [['unregistered', '実行する行：3件（2行目から）', ['A-1', 'BAD-2', 'A-3', 'A-4']], ['pass', '実行する行：2件（3行目から）', ['A-1', 'A-3', 'A-4']]]) {
+    const at = await begin(['A-1', 'BAD-2', 'A-3', 'A-4']);
+    await at.run('all');
+    await at.says('2行目の手順1で止まりました');
+    const { outcome, told } = await act();
+    assert.deepEqual([outcome.title, outcome.ask, told], ['2行目「BAD-2」が登録されたか、ページで確かめてください', '「BAD-2」は、ページで登録されていましたか', true]);
+    assert.match(outcome.text, /「架空登録」は、まだ押していません。/);
+    assert.deepEqual(outcome.answers, ['登録されていた／次の行から続ける', '登録されていない／2行目からやり直す', '登録しないまま、次の行へ進む', '手順を直す']);
+    if (name === 'pass') await look(scope, '14-result-asks');
+    await at.page.evaluate(() => { window.refuse = false; });
+    assert((await answer(name)).includes(preview));
+    await rests(at, ['A-1']); // The confirmation sends nothing.
+    // The second press of a double click does not start it.
+    const press = detail => view.evaluate(({ url, detail }) => {
+      const side = chrome.extension.getViews().find(entry => entry !== window && entry.location.href === url);
+      side.document.getElementById('webStart').dispatchEvent(new side.MouseEvent('click', { bubbles: true, detail }));
+    }, { url: panelUrl(), detail });
+    await press(2);
+    await rests(at, ['A-1']);
+    assert.equal((await act()).screen, 'confirm');
+    await press(1);
+    await at.says('最後の行まで終わりました');
+    await rests(at, rows);
+  }
+
+  // The button was pressed and the text of a success did not come: it was registered.
+  const sentOnce = await begin(['A-1', 'NG-2', 'A-3']);
+  await act('configure', { webMark: '受付', webMarkSeconds: '3' });
+  await sentOnce.run('all');
+  await until(async () => (await act()).run?.steps[1] === 'now：登録の結果を待っています', 'the wait is not told at the step');
+  assert.deepEqual([(await act()).run.steps[0], (await act()).run.title], ['done', '2行目「NG-2」を実行中']);
+  await look(scope, '15-run-waiting');
+  await sentOnce.says('2行目の手順2で止まりました：目印の文字が出ませんでした');
+  assert.match((await act()).outcome.text, /「架空登録」は、押しました。/);
+  await answer('registered');
+  await act('click', 'webStart');
+  await sentOnce.says('最後の行まで終わりました');
+  await rests(sentOnce, ['A-1', 'NG-2', 'A-3']);
+  assert.equal((await act()).outcome.title, '2行目が登録されたか、ページで確かめてください', 'the answer is not kept as a result');
+
+  // One row after another, the second first. The next one is never the row in view that is done.
+  const one = await begin(['A-1', 'A-2', 'A-3', 'A-4']);
+  await act('click', 'webRowNext');
+  await one.run('one');
+  await one.says('次の行へ進みました');
+  await until(async () => (await act()).outcome.answers.length, 'nothing is offered');
+  await act('click', 'webRowPrev');
+  await act('click', 'webRowPrev');
+  await one.run('one');
+  await one.says('次の行へ進みました');
+  await until(async () => (await act()).outcome.answers.length, 'nothing is offered');
+  const tried = (await act()).outcome;
+  assert.deepEqual([tried.title, tried.answers], ['1行目「A-1」を実行しました', ['最後まで実行（3行目から）', '次の1行を試す', '手順を直す']]);
+  await look(scope, '16-result-one-row');
+  assert((await answer('another')).includes('実行する行：3行目だけ'));
+  await act('click', 'webStart');
+  await one.says('次の行へ進みました');
+  await until(async () => (await act()).outcome.answers.length, 'nothing is offered');
+  assert((await answer('rest', 4)).includes('実行する行：1件（4行目から）'));
+  await act('click', 'webStart');
+  await one.says('最後の行まで終わりました');
+  await rests(one, ['A-2', 'A-1', 'A-3', 'A-4']);
+  await look(scope, '17-result-end');
+
+  // Nothing was entered: the row is not left out by going on. Then the last row, with nothing after it.
+  const last = await begin(['A-1', 'BAD-2']);
+  await last.page.evaluate(() => document.getElementById('practice').addEventListener('submit', () => { document.getElementById('case').disabled = true; }, { once: true }));
+  await last.run('all');
+  await last.says('2行目の'); // 10 seconds without the field.
+  assert.match((await act()).outcome.text, /何も入力していません。/);
+  assert.deepEqual((await act()).outcome.answers, ['2行目から続ける', '手順を直す']);
+  await look(scope, '18-result-nothing-entered');
+  await last.page.evaluate(() => { document.getElementById('case').disabled = false; });
+  assert((await answer('goOn', 2)).includes('実行する行：1件（2行目から）'));
+  const starts = await look(scope, '20-confirm-last-row');
+  await act('click', 'webStart');
+  await last.says('2行目の手順1で止まりました');
+  assert.deepEqual((await act()).outcome.answers, ['登録されていた／終わる', '登録されていない／この行をやり直す', '手順を直す']);
+  apart(starts, await look(scope, '21-result-last-row'), '登録されていない');
+  await act('answer', { name: 'registered' });
+  assert.equal((await act()).screen, 'edit');
+  await rests(last, ['A-1']);
+  console.log('COMBO_WEB_ANSWERS_PASS: each answer and each way on runs its own row after the check; no row is sent twice, none is left out silently');
 }
 
 // Choosing in the list sends the form to the same page at once.
@@ -933,12 +1067,14 @@ export async function verifyCombinedLongTable(scope) {
 
 // Empty cells keep what the fields hold, also in the first step.
 export async function verifyCombinedBlankCells(scope) {
-  const { page, act, sendFixture } = scope, { says, prepare, setup } = tools(scope), from = sendFixture.posts().length;
+  const { page, act, until, sendFixture } = scope, { says, prepare, setup } = tools(scope), from = sendFixture.posts().length;
   await setup();
   assert.match(await prepare('all'), /実行する行：1件（2行目から）\n[^]*値が欄に合わない行：1件（1行目）/);
   await act('configure', { webBlank: true });
   assert.match((await act()).preview, /実行する行：2件（1行目から）\n[^]*：（空欄：入力しません。元の値を残します）/);
+  await act('configure', { webSpeed: 'normal' }); // Slow enough to be seen.
   await act('click', 'webStart');
+  await until(async () => { const { run } = await act(); return run?.title.startsWith('2行目') && run.steps[0] === 'done：入力なし' && run.steps[1].startsWith('now'); }, 'an empty cell that is left alone is not told at its step');
   await says('最後の行まで終わりました。実行済み（未確認）2件。');
   await page.waitForTimeout(1000);
   assert.deepEqual(sendFixture.posts().slice(from), [['/edit', 'name=EDIT-1&kind=S'], ['/edit', 'name=FORMER&kind=N']]);
@@ -981,6 +1117,9 @@ export async function verifyCombinedFields(scope) {
   await until(async () => /^登録の結果を待っています。「受付番号」が出れば次へ進みます。あと最大\d+秒$/.test((await act()).wait), 'the wait was not shown');
   await look(scope, '8-waiting-for-the-text');
   await says('最後の行まで終わりました。成功3件・飛ばした1件。');
+  await until(async () => (await act()).outcome?.answers.length, 'the result did not follow the run');
+  assert.match((await act()).outcome.more, /！ 飛ばした行（1件）\n+3行目　飛ばした：手順4の値が欄に合いません\n+[^]*表を開く\n+成功した行（3件）/);
+  await look(scope, '19-result-end-skipped');
   assert.equal((await act()).wait, '');
   await page.waitForTimeout(1000);
   const posts = sendFixture.posts().slice(from);
@@ -1402,10 +1541,10 @@ export async function verifyCombinedRepeatedClicks(scope) {
       guide: $('about').textContent.includes('使い方：同梱の README.txt') && $('about').textContent.includes('最新版：github.com/rma-mylab/csvbroin') && !$('about').querySelector('a'),
       trial: /検証版|技術検証|正式版ではありません/.test(side.document.body.textContent) };
   }, panelUrl());
-  assert.deepEqual(about, { title: 'このアプリについて', shown: true, version: '0.10.2', manifest: '0.10.2',
+  assert.deepEqual(about, { title: 'このアプリについて', shown: true, version: '0.11.0', manifest: '0.11.0',
     icon: ['author-icon.webp', 48, 96], guide: true, trial: false });
   await look(scope, '13-about-version');
-  console.log('COMBO_WEB_VERSION_PASS: このアプリについて shows 0.10.2 in the ordinary Web panel');
+  console.log('COMBO_WEB_VERSION_PASS: このアプリについて shows 0.11.0 in the ordinary Web panel');
 }
 
 export async function verifyCombinedSaved(scope) {

@@ -408,6 +408,33 @@ export function mountWorkflowUI(root, actions = {}, bar = null, tail = null) {
     item.append(body);
     return item;
   }
+  // The guide of the practice finds a button by this, not by its words.
+  const called = (node, name) => { node.dataset.action = name; return node; };
+  // What the result of a run offers next. The steps must be fit to run as on the edit screen.
+  function paintAnswers({ ask, note, actions: offered }) {
+    const runs = offered.some(item => !['edit', 'end', 'table'].includes(item.name)), reason = runs ? blocked() : '';
+    if (ask) barHost.append(el('p', ask, 'workflow-ask'));
+    const why = el('p', reason || model.reviewNotice || note, 'workflow-reason');
+    why.setAttribute('role', 'status');
+    barHost.append(why);
+    // With one line only below it, a button that does a row again would lie where 「開始」 is on the next screen.
+    const low = offered.some(item => item.name === 'again') && offered.filter(item => item.small).length === 1;
+    const rows = [], place = item => {
+      const last = rows.at(-1);
+      if (item.primary || item.small || !last || last.single) {
+        rows.push({ node: el('div', undefined, 'workflow-buttons' + (item.small ? ' workflow-more' : '') + (item.small && low ? ' workflow-apart' : '')), single: Boolean(item.primary || item.small) });
+      }
+      return rows.at(-1).node;
+    };
+    for (const item of offered) {
+      const run = !['edit', 'end', 'table'].includes(item.name);
+      const node = button(item.detail ? undefined : item.text, () => { notice = ''; actions.onAnswer?.(published(), item.name); }, run && reason,
+        item.primary && !reason ? 'primary' : undefined);
+      if (item.detail) node.append(el('b', item.text), el('small', item.detail));
+      place(item).append(called(node, item.name));
+    }
+    barHost.append(...rows.map(row => row.node));
+  }
   function paintBar() {
     barHost.replaceChildren();
     barHost.className = 'workflow-ui workflow-actions';
@@ -416,25 +443,27 @@ export function mountWorkflowUI(root, actions = {}, bar = null, tail = null) {
       return;
     }
     if (!idle()) return; // Selecting, checking or running: only stop.
+    if (model.screen === 'result') return paintAnswers(model.outcome);
     const locked = !idle() || picking() || Boolean(sequence);
     const reason = blocked();
     const why = el('p', reason || model.reviewNotice || '', 'workflow-reason');
     why.setAttribute('role', 'status');
     why.dataset.workflowNextStatus = '';
     const make = el('div', undefined, 'workflow-buttons');
-    make.append(button('＋追加', () => { adding = adding === steps.length ? null : steps.length; notice = ''; update('[data-workflow-kind]'); },
-      locked || steps.length >= maxSteps));
+    make.append(called(button('＋追加', () => { adding = adding === steps.length ? null : steps.length; notice = ''; update('[data-workflow-kind]'); },
+      locked || steps.length >= maxSteps), 'add'));
     const run = el('div', undefined, 'workflow-buttons');
-    const runButton = (text, work, primary) => button(text, () => { notice = ''; work(published()); }, reason || sequence,
-      primary && !reason ? 'primary' : undefined);
+    const runButton = (name, text, work, primary) => called(button(text, () => { notice = ''; work(published()); }, reason || sequence,
+      primary && !reason ? 'primary' : undefined), name);
     // Until another row is chosen, a row that ended on the way decides what is offered.
     if (model.halted) {
-      if (model.halted.next) run.append(runButton('次の行から続ける', steps => actions.onResume?.(steps, 'next'), true));
-      if (model.halted.again !== false) run.append(runButton('この行をやり直す', steps => actions.onResume?.(steps, 'again')));
+      // Neither is the one to press before the page was looked at.
+      if (model.halted.next) run.append(runButton('next', '次の行から続ける', steps => actions.onResume?.(steps, 'next'), model.halted.fill));
+      if (model.halted.again !== false) run.append(runButton('again', 'この行をやり直す', steps => actions.onResume?.(steps, 'again')));
     } else if (steps.length && !steps.some(usesColumn))
-      run.append(runButton('実行', steps => actions.onConfirm?.(steps, 'one'), true)); // No table is used.
-    else run.append(runButton('1行だけ試す', steps => actions.onConfirm?.(steps, 'one')),
-      runButton('最後まで実行', steps => actions.onConfirm?.(steps, 'all'), true));
+      run.append(runButton('run', '実行', steps => actions.onConfirm?.(steps, 'one'), true)); // No table is used.
+    else run.append(runButton('one', '1行だけ試す', steps => actions.onConfirm?.(steps, 'one')),
+      runButton('all', '最後まで実行', steps => actions.onConfirm?.(steps, 'all'), true));
     barHost.append(why, make, run);
   }
   let stale = false;
@@ -489,7 +518,7 @@ export function mountWorkflowUI(root, actions = {}, bar = null, tail = null) {
       rest.append(text);
     }
     const locked = !idle() || picking() || Boolean(sequence);
-    rest.append(button('連続で選ぶ', startSequence, locked || !columns().length, steps.length ? undefined : 'primary'));
+    rest.append(called(button('連続で選ぶ', startSequence, locked || !columns().length, steps.length ? undefined : 'primary'), 'sequence'));
     tailHost.className = 'workflow-ui workflow-tail';
     tailHost.replaceChildren(rest);
     paintBar();

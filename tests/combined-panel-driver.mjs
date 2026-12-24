@@ -6,6 +6,10 @@
 // - One name stands for one button with one exact text. No name accepts two texts.
 // - Reading operates nothing, and gives texts as they are in the panel.
 //
+// The table row, the steps and their buttons are on the edit screen. After a run the panel shows the result (#94): what
+// is used of the edit screen is reached as the user reaches it, by the one button that leads there. The buttons of the
+// result itself are pressed with 'answer' only.
+//
 // The functions given to evaluate() run in the browser and can use nothing from outside, so each is complete in
 // itself and gets the texts and selectors as arguments. Nothing here is part of the package.
 
@@ -16,6 +20,9 @@ export const buttons = Object.freeze({
   cancelPick: '対象選択を取り消す', toCell: '該当セルへ戻る',
   run: '実行', one: '1行だけ試す', all: '最後まで実行', next: '次の行から続ける', again: 'この行をやり直す',
   leave: '戻って直す',
+  // On the result. The number of a row in 「○行目から続ける」 and 「最後まで実行（○行目から）」 is given by the test.
+  registered: '登録されていた', unregistered: '登録されていない', pass: '登録しないまま、次の行へ進む',
+  goOn: '○行目から続ける', rest: '最後まで実行（○行目から）', another: '次の1行を試す', correct: '手順を直す', back: '手順の画面に戻る',
   // Below the steps, in 「手順セット」.
   savedExport: '全手順セットをJSONに書き出す', savedUse: 'この手順セットに切り替える', savedDrop: '削除',
 });
@@ -24,7 +31,8 @@ export const parts = Object.freeze({
   row: '.workflow-step', name: '[data-workflow-selected]', number: '.workflow-number', body: '.workflow-step-body',
   pick: '[data-workflow-pick]', kind: '[data-workflow-kind]', column: '[data-workflow-column]',
   pickStatus: '[data-workflow-pick-status]', problem: '.workflow-problem', reason: '[data-workflow-next-status]',
-  plan: '.web-plan li', // A step on the confirmation screen.
+  plan: '#webPreview .web-plan li', running: '#webRunSteps li', // A step on the confirmation screen, and on that of the run.
+  leads: '[data-action="edit"]', // From the result to the steps.
 });
 export const kindButton = kind => '[data-workflow-kind="' + kind + '"]';
 
@@ -46,17 +54,30 @@ export const panelAct = (viewer, url, op = 'state', value) => viewer.evaluate(({
     if (shown.length > 1) throw Error('more than one workflow control: ' + what);
     return usable(shown[0], what);
   };
-  const click = id => usable(el(id), id).click();
+  // From the result to the steps. Under way there is no such button, and what is asked for then fails as it should.
+  const toSteps = () => {
+    const lead = bar.querySelector(parts.leads);
+    if (panel.document.body.dataset.screen === 'result' && visible(lead)) usable(lead, 'the way to the steps').click();
+  };
+  const onEdit = node => node?.closest('#webTop, #webPane > details, ' + parts.root);
+  const click = id => { if (onEdit(el(id))) toSteps(); usable(el(id), id).click(); };
   const find = (name, areas) => {
     if (!Object.hasOwn(buttons, name)) throw Error('no such button name: ' + name);
     return only(areas.flatMap(area => [...area.querySelectorAll('button')]).filter(node => node.textContent === buttons[name]), buttons[name]);
   };
-  const press = (name, areas = [root, bar]) => find(name, areas).click();
+  const press = (name, areas = [root, bar]) => { toSteps(); find(name, areas).click(); };
+  // A button of the result by its own words: what it does may stand below them.
+  const answer = ({ name, row }) => {
+    if (panel.document.body.dataset.screen !== 'result') throw Error('the result is not shown');
+    const text = buttons[name].replace('○', () => row);
+    only([...bar.querySelectorAll('button')].filter(node => (node.querySelector('b') ?? node).textContent === text), text).click();
+  };
 
   // ---- The rows of the steps ----
   const rows = () => [...root.querySelectorAll(parts.row)];
   // A step shows its controls only while it is open. Opening builds the list anew, so it is looked up again.
   const open = index => {
+    toSteps();
     if (!rows()[index]) throw Error('no step at ' + index);
     if (!rows()[index].querySelector(parts.body)) usable(rows()[index].querySelector(parts.name), 'the name of step ' + index).click();
     if (!rows()[index].querySelector(parts.body)) throw Error('the step did not open: ' + index);
@@ -81,6 +102,8 @@ export const panelAct = (viewer, url, op = 'state', value) => viewer.evaluate(({
     state() {},
     click: () => click(value),
     press: () => press(value),
+    answer: () => answer(value),
+    steps() { toSteps(); if (panel.document.body.dataset.screen !== 'edit') throw Error('the steps are not shown'); },
     select() { panel.csvbroinRow = value; },
     open: () => { current(); },
     add: () => add(value),
@@ -128,6 +151,7 @@ export const panelAct = (viewer, url, op = 'state', value) => viewer.evaluate(({
     // ---- The rest of the screen ----
     // The settings besides the speed are behind 「ほかの設定」.
     configure() {
+      if (Object.keys(value).some(id => onEdit(el(id)))) toSteps();
       if (Object.keys(value).some(id => el(id).closest('#webMore')) && el('webMore').hidden) click('webMoreToggle');
       for (const [id, v] of Object.entries(value)) {
         const setting = usable(el(id), id);
@@ -137,11 +161,12 @@ export const panelAct = (viewer, url, op = 'state', value) => viewer.evaluate(({
       }
     },
     back() { if (pane.hidden) click('webBack'); },
-    release() { el('webRelease').closest('details').open = true; click('webRelease'); },
+    release() { toSteps(); el('webRelease').closest('details').open = true; click('webRelease'); },
     escape() { panel.document.body.dispatchEvent(new panel.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); },
     // Returns null while the table cannot be opened.
     csv() {
       if (!pane.hidden) {
+        toSteps();
         if (el('webTable').disabled || !visible(el('webTable'))) return null;
         click('webTable');
       }
@@ -195,7 +220,14 @@ export const panelAct = (viewer, url, op = 'state', value) => viewer.evaluate(({
     count: spoken.filter(said => !/（待機｜|選び直しが必要）|対象は未選択/.test(said)).length,
     // The step in hand, with its buttons only while it is open; the buttons at the bottom; all text of the steps.
     detail: chosen?.textContent ?? '', tools: words(chosen?.querySelector(parts.body)),
-    bar: words(bar), text: root.textContent + bar.textContent,
+    bar: words(bar),
+    // Which screen is shown; the result with its answers (what a button does after 「／」); the line of each step of the run.
+    screen: panel.document.body.dataset.screen, told: el('webStatus').dataset.told === 'true',
+    outcome: el('webOutcome').hidden ? null : { title: el('webOutcomeTitle').textContent, text: el('webOutcomeText').innerText, ask: text('.workflow-ask'), more: el('webOutcomeMore').innerText,
+      answers: [...bar.querySelectorAll('button')].filter(visible).map(node => node.children.length ? [...node.children].map(part => part.textContent).join('／') : node.textContent) },
+    run: el('webRun').hidden ? null : { title: el('webRunTitle').textContent, count: el('webRunCount').textContent,
+      steps: [...el('webRunSteps').children].map(line => line.dataset.run + (line.querySelector('small').textContent && '：' + line.querySelector('small').textContent)) },
+    text: root.textContent + bar.textContent,
     waiting: has(root, 'cancelPick'),
     pickStatus: text(parts.pickStatus), problem: text(parts.problem), workflowReason: text(parts.reason),
     columnSelectors: root.querySelectorAll(parts.column).length,
@@ -212,7 +244,7 @@ export const panelAct = (viewer, url, op = 'state', value) => viewer.evaluate(({
     boxes: ['webPause', 'webBlank', 'webOnward', 'webAgain'].filter(id => !el(id + 'Row').hidden),
     focus: panel.document.activeElement?.id ?? '',
     // Which parts are on screen, above the bar.
-    seen: ['webRowResult', 'webReturn'].filter(id => { const r = el(id).getBoundingClientRect();
+    seen: ['webRowResult', 'webOutcome', 'webReturn'].filter(id => { const r = el(id).getBoundingClientRect();
       return r.height > 0 && r.top >= 0 && r.bottom <= el('webBar').getBoundingClientRect().top + 1; }),
     size: panel.innerWidth + 'x' + panel.innerHeight,
     wait: el('webWait').hidden ? '' : el('webWaitText').textContent + el('webWaitLeft').textContent,
@@ -226,6 +258,11 @@ export const panelAct = (viewer, url, op = 'state', value) => viewer.evaluate(({
 // 「手順セット」, the saved steps. work: state, press (a name of buttons), export, import (the text of a file).
 export const savedAct = ({ view, panelUrl }, work, value) => view.evaluate(async ({ url, work, value, buttons }) => {
   const side = chrome.extension.getViews().find(entry => entry !== window && entry.location.href === url), $ = id => side.document.getElementById(id);
+  if (work !== 'state' && side.document.body.dataset.screen === 'result') { // They are on the edit screen, as the steps are.
+    const lead = side.document.querySelector('[data-action="edit"]');
+    if (!lead || lead.disabled || !lead.getClientRects().length) throw Error('unavailable: the way to the steps');
+    lead.click();
+  }
   $('webSaved').open = true;
   const press = name => {
     const button = [...$('webSaved').querySelectorAll('button')].find(x => x.textContent === buttons[name]);
@@ -312,6 +349,7 @@ export const guideAct = (viewer, url, op, value) => viewer.evaluate(({ url, op, 
     marked: marked.map(el => el.textContent), badge: marked[0] ? side.getComputedStyle(marked[0], '::after').content : '',
     // On screen: in the guide or the bar, or between them.
     seen: !box || Boolean(marked[0].closest('#webGuide, #webBar')) || (box.top >= guide.bottom - 1 && box.bottom <= bar + 1),
+    room: Math.round(bar - guide.bottom), // Between the guide and the bar.
     grant: $('webGrant').getClientRects().length, saved: $('webSaved').getClientRects().length, note: $('webGuideNote').getClientRects().length,
     height: side.innerHeight, status: $('webStatus').textContent, total: $('webTotal').textContent, speed: $('webSpeed').value,
     speeds: [...$('webSpeed').options].map(option => option.text), errors: side.csvbroinErrors,

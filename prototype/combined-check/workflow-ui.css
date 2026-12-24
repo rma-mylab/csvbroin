@@ -9,7 +9,7 @@ body.web-screen .web-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;
 body.web-screen .web-row[hidden]{display:none}
 body.web-screen #webRowValues,body.web-screen #webCsvStatus{margin:2px 0;color:var(--muted);font-size:12px}
 body.web-screen #webRowValues{max-height:3.2em;overflow:hidden}
-body.web-screen #webCsvStatus:empty,body.web-screen #webTotal:empty,body.web-screen #webRowReason:empty,body.web-screen #webRowValues:empty{display:none}
+body.web-screen #webCsvStatus:empty,body.web-screen #webTotal:empty,body.web-screen #webTotalNote:empty,body.web-screen #webRowReason:empty,body.web-screen #webRowValues:empty{display:none}
 /* The result of the row in view. The word and the sign tell it; the colour only helps. */
 body.web-screen #webRowResult{margin:8px 0;padding:8px 10px;border:2px solid;border-left-width:8px;border-radius:8px;background:#fff}
 body.web-screen #webRowResult[hidden]{display:none}
@@ -29,7 +29,12 @@ body.web-screen #webRowResult[data-state=skipped] #webRowState::before{content:'
 body.web-screen #webRowResult[data-state=review] #webRowState::before{content:'！' / ''}
 body.web-screen #webRowResult[data-state=pending] #webRowState::before{content:'○' / ''}
 /* The numbers of all rows: as easy to read as the result of the row above it. */
-body.web-screen #webTotal{margin:8px 0;padding:8px 10px;border:2px solid var(--accent);border-left-width:8px;border-radius:8px;background:#fff;font-size:16px;font-weight:bold}
+body.web-screen #webTotalRow{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:8px 0;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:#fff}
+body.web-screen #webTotalRow[hidden]{display:none}
+body.web-screen #webTotalRow p{margin:0;min-width:0}
+body.web-screen #webTotalRow button{flex:none}
+body.web-screen #webTotal{font-size:14px}
+body.web-screen #webTotalNote{display:block;font-size:12px;color:var(--muted)}
 body.web-screen #webSheet{border:2px solid var(--accent);background:#fff;border-radius:8px;padding:8px 10px;margin-block:8px}
 body.web-screen #webSheet h2{margin:0;font-size:16px}
 body.web-screen #webSheet h3{margin:0;font-size:14px}
@@ -99,6 +104,21 @@ body.web-screen #webStatus{margin:0 0 6px;font-size:14px;line-height:1.5;max-hei
 body.web-screen .web-run{display:flex;gap:6px}
 body.web-screen .web-run button{flex:1 1 0;min-width:0}
 body.web-screen .web-run button[hidden]{display:none}
+/* What the result screen tells already is there for the screen reader only. */
+body.web-screen #webStatus[data-told=true]{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+body.web-screen #webBarSave[hidden],body.web-screen #webOutcomeSave[hidden]{display:none}
+body.web-screen #webBarSave #webSave{flex:1 1 100%}
+body.web-screen #webBarSave .web-row{flex-direction:column-reverse;align-items:stretch}
+body.web-screen #webBarSave #webSaveNote{flex:none}
+.workflow-actions .workflow-buttons button small,.workflow-actions .workflow-buttons button b{display:block}
+.workflow-actions .workflow-buttons button small{font-size:12px;color:#51626d}
+.workflow-actions .workflow-buttons button:disabled small{color:inherit}
+.workflow-ask{margin:0 0 4px;font-size:14px;font-weight:bold}
+/* Less than a button, but as easy to hit. */
+.workflow-actions .workflow-more{margin-bottom:0;justify-content:center}
+.workflow-actions .workflow-apart{margin-top:44px}
+.workflow-ui .workflow-more button{flex:0 1 auto;min-height:32px;padding:3px 8px;border-color:transparent;background:none;color:#0b6777;text-decoration:underline}
+.workflow-ui .workflow-more button:disabled{color:#51626d}
 body.web-screen #webStart,body.web-screen #webNext,body.web-screen button.primary:enabled{color:#fff;background:var(--accent);border-color:var(--accent);font-weight:bold}
 body.web-screen #webCancel{color:var(--danger);border-color:var(--danger);font-weight:bold}
 .workflow-ui{min-width:0;overflow-wrap:anywhere}
@@ -106,7 +126,8 @@ body.web-screen #webCancel{color:var(--danger);border-color:var(--danger);font-w
 .workflow-ui :focus-visible{outline:3px solid #0b6777;outline-offset:2px}
 .workflow-actions{display:block}
 .workflow-actions .workflow-buttons,.workflow-actions>button{margin-bottom:6px}
-.workflow-actions .workflow-buttons button{flex:1 1 0}
+/* Eight characters fit on one line at 280px, whatever the font: a second line would reach up to where 「開始」 is. */
+.workflow-actions .workflow-buttons button{flex:1 1 0;padding-inline:4px}
 .workflow-reason{margin:0 0 6px;font-size:14px;line-height:1.5;color:#51626d;max-height:4.5em;overflow-y:auto}
 .workflow-reason:empty{display:none}
 .workflow-buttons{display:flex;flex-wrap:wrap;gap:6px}
@@ -154,10 +175,53 @@ body.web-screen .web-mark label{display:block;margin-top:6px;font-size:12px}
 body.web-screen #webSavedNow{border:0;padding:0;background:none}
 body.web-screen #webSavedNow .web-saved-tag{display:none}
 body.web-screen #aboutIcon,#aboutIcon{display:block;width:48px;height:48px;border-radius:10px;margin:6px 0}
-/* While it is asked whether to run, the data and the steps are not shown: they are one step back. */
-body[data-screen=confirm] #webTop,body[data-screen=confirm] #webPane>details,body[data-screen=confirm] [data-workflow-root],
-body[data-screen=confirm] [data-workflow-tail],body[data-screen=confirm] #tutorialEntry,body[data-screen=confirm] #webGuideNote,
-body[data-screen=confirm] #webGrant,body[data-screen=confirm] #webReturn{display:none}
+/* The data and the steps are shown only while they are edited. */
+body:is([data-screen=confirm],[data-screen=run],[data-screen=result]) :is(#webTop,#webPane>details,[data-workflow-root],[data-workflow-tail],#tutorialEntry,#webGuideNote,#webGrant),
+body:is([data-screen=confirm],[data-screen=run]) #webReturn{display:none}
+/* Where the user is: editing, confirming, running, the result. */
+body.web-screen #webStages{display:flex;gap:2px;list-style:none;margin:0 0 10px;padding:0;font-size:12px;color:var(--muted)}
+body.web-screen #webStages li{flex:1 1 0;padding:3px 0;text-align:center;border-bottom:3px solid #7fa9b1}
+body.web-screen #webStages li[aria-current=step]{color:var(--ink);font-weight:bold;border-color:var(--accent)}
+body.web-screen #webStages li[aria-current=step]~li{border-color:var(--line)}
+/* The row that runs: a sign for each step that is done, a ground for the one that is on. */
+body.web-screen #webRun[hidden],body.web-screen #webRunBar[hidden]{display:none}
+body.web-screen #webRunTitle{margin:0 0 4px;font-size:16px}
+body.web-screen #webRunBar{display:block;width:100%;height:10px;accent-color:var(--accent)}
+body.web-screen #webRunCount:empty{display:none}
+body.web-screen #webRunSteps small{display:block;font-size:12px;font-weight:normal;padding:0 4px}
+body.web-screen #webRunSteps small:empty{display:none}
+body.web-screen #webRunSteps [data-run] .web-plan-text{font-weight:normal}
+body.web-screen #webRunSteps [data-run=done] .workflow-number{background:#dcf3e1;color:#14532d}
+body.web-screen #webRunSteps [data-run=done] .web-plan-text{color:var(--muted)}
+body.web-screen #webRunSteps [data-run=now] .workflow-number{background:var(--accent)}
+body.web-screen #webRunSteps [data-run=now] .web-plan-text{font-weight:bold}
+body.web-screen #webRunSteps li[data-run=now] :is(.web-plan-text,small){background:#c9e1e6;box-shadow:inset 4px 0 var(--accent);padding-left:10px}
+/* What came of the run. */
+body.web-screen #webOutcome{margin:0 0 10px;padding:8px 10px;border:2px solid var(--accent);border-left-width:8px;border-radius:8px;background:#fff}
+body.web-screen #webOutcome[hidden],body.web-screen #webOutcomeMore[hidden],body.web-screen #webOutcomeSign:empty{display:none}
+body.web-screen #webOutcome p{margin:4px 0 0}
+body.web-screen #webOutcomeSign{margin:0;font-weight:bold;color:var(--warn)}
+body.web-screen #webOutcomeTitle{margin:0;font-size:16px;line-height:1.45}
+body.web-screen #webOutcome[data-look=check]{border-color:var(--warn);background:var(--warn-weak)}
+body.web-screen #webOutcome[data-look=good]{border-color:#14532d;background:#dcf3e1}
+body.web-screen #webOutcome[data-look=good] #webOutcomeTitle{color:#14532d}
+body.web-screen .web-counts{display:flex;flex-wrap:wrap;gap:6px;list-style:none;margin:0 0 10px;padding:0;font-size:12px}
+body.web-screen .web-counts li{flex:1 1 0;min-width:52px;padding:4px 2px;text-align:center;border:1px solid transparent;border-radius:8px}
+body.web-screen .web-counts b,body.web-screen .web-counts span{display:block}
+body.web-screen .web-counts b{font-size:16px}
+body.web-screen .web-counts [data-state=success]{color:#14532d;background:#dcf3e1}
+body.web-screen .web-counts [data-state=done]{color:#0b4f5c;background:#e2f1f3}
+body.web-screen .web-counts [data-state=skipped]{color:#48535f;background:#e8ecef}
+body.web-screen .web-counts [data-state=review]{color:#8a3b12;background:#fdeee4}
+body.web-screen .web-counts [data-state=pending]{border-color:var(--line);background:#fff}
+body.web-screen .web-also,body.web-screen .web-done{margin:0 0 10px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:#fff}
+body.web-screen .web-also[data-strong=true]{border-color:var(--warn);border-left-width:6px}
+body.web-screen .web-also[data-strong=true] h3{color:var(--warn)}
+body.web-screen .web-also h3{margin:0;font-size:14px}
+body.web-screen .web-also p,body.web-screen .web-done p{margin:4px 0 0}
+body.web-screen .web-also button{margin-top:6px}
+body.web-screen .web-done summary{font-weight:bold;cursor:pointer}
+body.web-screen :is(#webRunTitle,#webOutcomeTitle,#webEditTitle):focus{outline:none}
 .workflow-note{font-size:14px;color:#51626d}
 .workflow-guide,.workflow-pick-status{background:#e2f1f3;border-radius:6px;padding:4px 6px}
 .workflow-guide{border:2px solid #0b6777;border-radius:8px;margin-block:8px}
