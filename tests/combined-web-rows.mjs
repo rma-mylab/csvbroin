@@ -247,10 +247,10 @@ export async function verifyCombinedSameButtons(scope) {
     await act('workflow', '実行');
   };
   // The check stops at the first step: nothing can be started, and nothing is pressed.
-  const refused = async how => {
+  const refused = async (how, why = '対象が複数あり、1つに決められません') => {
     await run();
     await says('実行前の確認で不備が見つかりました');
-    assert.match((await act()).problem, /手順1：対象が複数あり、1つに決められません。/, how);
+    assert((await act()).problem.includes('手順1：' + why + '。'), how + ' / ' + (await act()).problem);
     assert.equal((await act()).start, false, how);
     await page.waitForTimeout(1000);
     assert.deepEqual(await pressed(), [], how);
@@ -274,6 +274,17 @@ export async function verifyCombinedSameButtons(scope) {
   await savedAct(scope, 'press', 'この手順に切り替える');
   await says('保存した手順「手順1」を開きました');
   await refused('file');
+
+  // The chosen button goes, and only the other one of its words is left (#115).
+  const gone = () => page.evaluate(() => document.querySelector('.x').remove());
+  page = await open('/twins');
+  await click(0, '.x');
+  await gone();
+  await refused('gone', '対象が見つかりません');
+  page = await open('/twins', true);
+  await says('保存した手順「手順1」を開きました');
+  await gone();
+  await refused('gone, saved', '対象が見つかりません');
 
   // Two buttons, one step each, then the first one gets another id.
   page = await open('/twins');
@@ -325,15 +336,21 @@ export async function verifyCombinedSameFields(scope) {
     if (!error.message.includes('workflow control unavailable')) throw error;
   }), 'the row cannot be tried');
   // The check stops at the first step: nothing can be started, and nothing is written.
-  const refused = async how => {
+  const refused = async (how, why = '対象が複数あり、1つに決められません') => {
     assert.equal((await act()).problem, '', 'an answer from before: ' + how);
     await press();
     await until(async () => { const { start, problem } = await act(); return start || problem; }, 'no answer of the check: ' + how);
     const { start, problem } = await act();
     assert.equal(start, false, how);
-    assert.match(problem, /手順1：対象が複数あり、1つに決められません。/, how);
+    assert(problem.includes('手順1：' + why + '。'), how + ' / ' + problem);
     assert.deepEqual(await held(), [], how);
   };
+  // What was chosen goes. rest: another id for what is left, or none.
+  const gone = rest => page.evaluate(rest => {
+    const x = document.querySelector('.x'), y = document.querySelector('.y'), radio = x.type === 'radio';
+    (radio ? x.form : x.closest('label')).remove();
+    if (rest) (radio ? y.form : y).id = rest;
+  }, rest);
   for (const [path, seed] of [['/twin-names', 'a,b\nV1,V2\n'], ['/twin-headings', 'a,b\nV1,V2\n'], ['/twin-radios', 'a,b\n乙,甲\n']]) {
     // One field, chosen for a step before and after its id changed.
     page = await open(path, seed);
@@ -358,6 +375,28 @@ export async function verifyCombinedSameFields(scope) {
     await refused(path + ' one step each');
   }
   console.log('COMBO_WEB_SAME_FIELDS_PASS: chosen, saved or from a file, the other field or group that is called the same is not written');
+
+  // The chosen one goes, and only the other one is left, with its id or another one (#115).
+  for (const [path, value] of [['/twin-names', 'V1'], ['/twin-headings', 'V1'], ['/twin-radios', '乙']]) for (const [rest, why] of [[null, '対象が見つかりません'], ['o2', undefined]]) {
+    const how = path + ' gone ' + rest;
+    page = await open(path, 'a\n' + value + '\n');
+    await fill(0, '.x');
+    await gone(rest);
+    await refused(how, why);
+    page = await open(path, 'a\n' + value + '\n', true);
+    await says('保存した手順「手順1」を開きました');
+    await gone(rest);
+    await refused(how + ' saved', why);
+    const file = (await savedAct(scope, 'export')).text;
+    page = await open(path, 'a\n' + value + '\n');
+    await gone(rest);
+    await savedAct(scope, 'import', file);
+    await until(async () => (await savedAct(scope, 'state')).note.includes('1件の手順を読み込みました。'), 'the file was not read');
+    await savedAct(scope, 'press', 'この手順に切り替える');
+    await says('保存した手順「手順1」を開きました');
+    await refused(how + ' file', why);
+  }
+  console.log('COMBO_WEB_LAST_OF_SEVERAL_PASS: once the chosen field or group is gone, the other one is not written');
 
   // The next screen is slow: its steps wait for it, and nothing goes into the other field or group of this one.
   page = await open('/slow-fields', 'a,b,c,d\nV1,乙,V2,甲\n');
@@ -1310,9 +1349,9 @@ export async function verifyCombinedRepeatedClicks(scope) {
     return { title: $('about').querySelector('summary').textContent, shown: $('aboutVersion').getClientRects().length > 0,
       version: $('aboutVersion').textContent, manifest: side.chrome.runtime.getManifest().version };
   }, panelUrl());
-  assert.deepEqual(about, { title: 'このアプリについて', shown: true, version: '0.9.8', manifest: '0.9.8' });
+  assert.deepEqual(about, { title: 'このアプリについて', shown: true, version: '0.9.9', manifest: '0.9.9' });
   await look(scope, '13-about-version');
-  console.log('COMBO_WEB_VERSION_PASS: このアプリについて shows 0.9.8 in the ordinary Web panel');
+  console.log('COMBO_WEB_VERSION_PASS: このアプリについて shows 0.9.9 in the ordinary Web panel');
 }
 
 export async function verifyCombinedSaved(scope) {
