@@ -1,5 +1,6 @@
 // Issue #51: the ordinary Web panel and the tutorial (bundled demo) panel must not be mistaken for each other.
 import assert from 'node:assert/strict';
+import { buttons, kindButton, parts as places } from './combined-panel-driver.mjs';
 
 const demoOnly = '#opsTab, #planTab, #runTab, #opsPane, #planPane, #runPane, #diagnostics, #runDiagnostics';
 // The ordinary Web panel is one screen: no tabs; these are the buttons it starts with.
@@ -72,16 +73,16 @@ export async function verifyCombinedEntry({ context, origin }) {
       buffer: Buffer.from('依頼番号という長い見出しの列,備考\n' + 'SAMPLE-'.repeat(12) + ',架空\n') });
     await until(async () => (await page.locator('#webRowLabel').textContent()).includes('1行目'), 'the row did not show');
     for (const kind of ['fill', 'fill', 'click', 'scroll', 'wait']) {
-      await button('＋追加').click();
+      await button(buttons.add).click();
       await fits(page, 'the choice of what to add');
       if (kind === 'click') { // Taking it back is apart from the kinds.
         await button('追加を取り消す').click();
-        assert.equal(await page.locator('[data-workflow-kind]').count(), 0);
-        await button('＋追加').click();
+        assert.equal(await page.locator(places.kind).count(), 0);
+        await button(buttons.add).click();
       }
-      await page.locator('[data-workflow-kind="' + kind + '"]').click();
+      await page.locator(kindButton(kind)).click();
       // This page is not a panel Chrome opened, so no selection can start.
-      await until(async () => button('＋追加').isEnabled(), 'the refused selection did not end');
+      await until(async () => button(buttons.add).isEnabled(), 'the refused selection did not end');
     }
     // Typing the text to wait for: the field stays while the panel updates around it.
     const text = page.getByLabel('5：待つ文字');
@@ -90,7 +91,7 @@ export async function verifyCombinedEntry({ context, origin }) {
     assert.equal((await text.inputValue()).length, 30);
     await page.evaluate(() => document.dispatchEvent(new Event('csv-changed')));
     assert(await text.evaluate(el => el === document.activeElement), 'an update took the field away');
-    await page.locator('[data-workflow-selected]').first().click();
+    await page.locator(places.name).first().click();
     for (const width of widths) {
       await page.setViewportSize({ width, height: 700 });
       await fits(page, 'ordinary Web panel at ' + width);

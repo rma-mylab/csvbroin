@@ -8,15 +8,17 @@ export async function verifyCombinedPages({ page, act, choose, until, sendFixtur
   const says = text => until(async () => (await status()).includes(text), 'the panel did not say: ' + text, 30000)
     .catch(async error => { throw Error(error.message + ' / ' + await status()); });
   const posts = () => sendFixture.posts();
-  const press = name => act('workflow', name);
+  const press = name => act('press', name);
 
   // Setting up while walking through the pages. Nothing chosen earlier is lost.
   await choose(page, { index: 0, kind: 'fill', column: 'A' }, '#name', 1);
   await choose(page, { index: 1, kind: 'click' }, '#go', 2);
   await page.goto(site + '/wizard-2');
   await expectPageMarks(page, until, {}, 'targets of the first page were marked on the second');
-  await until(async () => (await act()).list.slice(0, 2).every(step => step.includes('このページにはありません')), 'the missing targets are not told');
-  assert((await act()).list.every(step => !step.includes('選び直し')));
+  await until(async () => (await act()).shown.slice(0, 2).every(step => step.includes('このページにはありません')), 'the missing targets are not told');
+  const { shown, spoken } = await act();
+  assert(spoken.slice(0, 2).every(step => /｜.*このページにはありません/.test(step)), 'nor said: ' + spoken);
+  assert([...shown, ...spoken].every(step => !step.includes('選び直し')));
   await act('wait', { mode: 'vanish', text: '読 込中' });
   await choose(page, { index: 3, kind: 'fill', column: 'B' }, '#memo', 3);
   await choose(page, { index: 4, kind: 'fill', column: 'C' }, '#code', 4);
@@ -35,11 +37,11 @@ export async function verifyCombinedPages({ page, act, choose, until, sendFixtur
     await dialog.accept();
   });
   const start = async () => {
-    await press('1行だけ試す');
+    await press('one');
     await until(async () => (await act()).start, 'the first page did not pass the check');
     await act('click', 'webStart');
   };
-  await press('1行だけ試す');
+  await press('one');
   await until(async () => (await act()).start, 'the first page did not pass the check');
   assert.match((await act()).preview, /あとのページの欄：手順4、5、7/);
   await act('click', 'webStart');
