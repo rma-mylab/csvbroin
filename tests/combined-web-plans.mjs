@@ -26,6 +26,16 @@ test('saved steps come back as they were, and nothing else with them', () => {
   bare.steps[0].target = { role: 'input', type: 'text', id: '', name: 'n', label: 0 };
   assert.deepEqual(Object.keys(acceptPlan(bare).plan.steps[0].target), ['role', 'type', 'id', 'name', 'label']);
 });
+test('what was beside a target is numbers in their order, is not needed, and makes no other steps (#115)', () => {
+  const most = Array.from({ length: 256 }, (_, i) => i), of = beside => {
+    const plan = whole();
+    for (const { target } of [plan.steps[0], plan.steps[2], plan.home]) if (beside !== undefined) target.beside = beside;
+    return plan;
+  };
+  for (const good of [[0], [0, 0, 7, 7], most]) assert.deepEqual(acceptPlan(JSON.parse(JSON.stringify(of(good)))).plan, of(good));
+  for (const bad of [null, 'SECRET', {}, [], ['1'], [1.5], [-1], [2, 1], [...most, 999]]) assert.equal(acceptPlan(of(bad)).why, 'format', JSON.stringify(bad));
+  for (const [a, b, equal] of [[of(), of([1]), true], [of([1]), of(), true], [of([1]), of([1]), true], [of([1]), of([2]), false]]) assert.equal(samePlan(a, b), equal);
+});
 test('the screen of a step is numbers in their order, is not needed, and makes no other steps (#108)', () => {
   const screen = Array.from({ length: 256 }, (_, i) => i * 2), of = (...screens) => {
     const plan = whole();

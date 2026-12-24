@@ -555,6 +555,99 @@ test('between two rows and inside a row, a field whose id changed is not told by
   assert.deepEqual([own(page, 'x').value, own(page, 'y').value], ['V', 'W']);
 });
 
+// ---- What was beside the chosen one, and the chosen one is gone (#115) ----
+const plain = (cls, id) => '<p><input class=' + cls + (id && ' id=' + id) + '></p>';
+const press = (cls, id) => '<button type=button class=' + cls + (id && ' id=' + id) + '>選択</button>';
+// Chooses X on the first page and does the step on the second one, as chosen and from saved steps.
+// Returns what was written or pressed, or why it stopped, once if both are the same.
+async function after115(before, after, { value = 'V', role = 'input' } = {}) {
+  const page = openPage(code), ends = [];
+  page.show(before);
+  assert.equal(page.choose(1, own(page, 'x'), role).kind, 'mapped', before);
+  for (const at of [reopen(page, [1]), page]) {
+    at.show(after);
+    const end = await at.step(1, role === 'click' ? undefined : value), did = [...new Set(at.find('input,select,button').filter(el => el.events.length || el.clicks).map(el => el.getAttribute('class')))].join();
+    if (end !== 'done') assert.equal(did, '', 'nothing may be done where it stops: ' + after);
+    ends.push(end === 'done' ? did : end);
+  }
+  assert.equal(ends[0], ends[1], after);
+  return ends[0];
+}
+const clicks = { role: 'click' }, same = { ...named, kind: 'checkbox' };
+
+test('once the chosen one is gone, the other one that was called the same is not taken for it (#115)', async () => {
+  const x = box('x', 'i1'), y = box('y', 'y1'), must = box('x', 'i2', { words: '品名（必須）' });
+  for (const [before, after, end, more] of [
+    // Another id and another heading at once.
+    [form(x + y), form(must + y), 'missing'],
+    [form(x + y), form(must + box('y', 'y2')), 'many'],
+    // Gone: the other one has its id still, or another one.
+    [form(x + y), form(y), 'missing'],
+    [form(x + y), form(box('y', 'y2')), 'many'],
+    [form(box('x', 'i1', named) + box('y', 'y1', named)), form(box('y', 'y1', named)), 'missing'],
+    [form(box('x', 'i1', same) + box('y', 'y1', same)), form(box('y', 'y1', same)), 'missing', { value: '1' }],
+    [choices('x', 'f1') + choices('y', 'g1'), choices('y', 'g1'), 'missing', { value: '乙' }],
+    [choices('x', 'f1') + choices('y', 'g1'), choices('y', 'g2'), 'many', { value: '乙' }],
+    // By the place only, and the two have changed places.
+    [form(plain('x', 'i1') + plain('y', 'y1')), form(plain('y', 'y1') + plain('x', 'i2')), 'missing'],
+    [form(plain('x', '') + plain('y', 'y1')), form(plain('y', 'y1') + plain('x', '')), 'missing'],
+    // Buttons and links.
+    [form(press('x', 'b1') + press('y', 'c1')), form(press('y', 'c1')), 'missing', clicks],
+    [form(press('x', 'b1') + press('y', '')), form(press('y', '')), 'missing', clicks],
+  ]) assert.equal(await after115(before, after, more), end, before + ' > ' + after);
+});
+
+test('of more buttons than are kept, none is pressed once the id of the chosen one is gone (#115)', async () => {
+  const ids = Array.from({ length: 257 }, (_, i) => 'p' + i).sort((a, b) => wordsNumber(a) - wordsNumber(b));
+  assert.equal(await after115(form(press('x', 'b1') + ids.map(id => press('y', id)).join('')), form(press('y', ids.at(-1))), clicks), 'missing');
+});
+
+test('an id that is another one at every load still finds the only one, and a list may have another length (#115)', async () => {
+  const other = (id, words = '数量') => box('z', id, { words });
+  for (const [before, after, more] of [
+    [form(box('x', 'i1') + other('z1')), form(box('x', 'i2') + other('z2'))],
+    [form(box('x', 'i1', named) + box('z', 'z1', { name: 'm' })), form(box('x', 'i2', named) + box('z', 'z2', { name: 'm' }))],
+    // The new id is the one that another heading had.
+    [form(box('x', 'i1') + other('i2')), form(box('x', 'i2') + other('i3'))],
+    [form(box('x', 'i1', { ...same, words: '東' }) + box('y', 'y1', { ...same, words: '西' })), form(box('x', 'i2', { ...same, words: '東' })), { value: '1' }],
+    [form(plain('x', 'i1') + plain('z', 'z1')), form(plain('x', 'i2') + plain('z', 'z2'))],
+    [choices('x', 'f1'), choices('x', 'f2'), { value: '乙' }],
+    // The chosen one is there, whatever is not beside it any more.
+    [form(box('x', 'i1') + box('y', 'y1')), form(box('x', 'i1'))],
+    [form(press('x', 'b1')), form(press('x', 'b2')), clicks],
+    [form(press('x', 'r1') + press('y', 'r2') + press('y', 'r3')), form(press('x', 'r9')), clicks],
+  ]) assert.equal(await after115(before, after, more), 'x', before + ' > ' + after);
+});
+
+test('what stops since then, and what is known to remain, where nothing tells the two apart (#115)', async () => {
+  const x = form(box('x', 'i1') + box('y', 'y1'));
+  for (const [before, after, end, more] of [
+    // The chosen one is right, and stops.
+    [x, form(box('x', 'i2')), 'many'],
+    [form(box('x', 'i1', named) + box('y', 'y1', { ...named, words: '数量' })), form(box('x', 'i2', named)), 'many'],
+    [form(box('x', 'q1') + box('y', 'q2') + box('y', 'q3')), form(box('x', 'q9')), 'many'],
+    [form(plain('x', 'a1') + plain('z', 'a2')), form(plain('x', 'a2') + plain('z', 'a3')), 'missing'],
+    // Another one is written or pressed.
+    [x, form(box('y', 'i1')), 'y'],
+    [form(box('x', 'i1')), form(box('y', 'y1')), 'y'],
+    [form(box('x', 'i1') + box('y', 'y1', { words: '備考' })), form(box('y', 'y1')), 'y'],
+    [form(plain('x', 'i1') + plain('y', 'y1')), form(plain('y', 'y2') + plain('x', 'i2')), 'y'],
+    [form(plain('x', '') + plain('y', '')), form(plain('y', '') + plain('x', '')), 'y'],
+    [form(press('x', 'b1') + press('y', 'c1')), form(press('y', 'c2')), 'y', clicks],
+  ]) assert.equal(await after115(before, after, more), end, before + ' > ' + after);
+  // Steps of an older version do not know what was beside: as before, until they are chosen again.
+  const page = openPage(code);
+  page.show(x);
+  page.choose(1, own(page, 'x'));
+  const { beside, ...old } = page.targets.get(1);
+  assert.deepEqual(beside, [wordsNumber('y1')]);
+  page.targets.set(1, old);
+  page.port.say({ action: 'targets', targets: [old] });
+  page.show(form(box('y', 'y1')));
+  assert.equal(await page.step(1, 'V'), 'done');
+  assert.equal(written(page), 'y');
+});
+
 // ---- Checkboxes of one name ----
 test('checkboxes of one name are told apart by their words', async () => {
   const list = (...names) => form(names.map(x => '<label><input type=checkbox name=opt' + (x === '西' ? ' me' : '') + '> ' + x + '</label>').join(''));

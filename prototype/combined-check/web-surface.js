@@ -3,7 +3,7 @@
   globalThis.csvbroinComboWebSurface = true;
   /* COMBO_PURE_MODULES */
   // ---- Finding a target by its clues ----
-  // The worker keeps the clues { role, type, id, name, label, form, heading, buttons, place, dialog, screen } and
+  // The worker keeps the clues { role, type, id, name, label, form, heading, buttons, place, dialog, screen, beside } and
   // sends them with every command, so an element that was built again, or is on the next page, is
   // found again. label and heading are numbers made from the words (wordsNumber), 0 for none.
   // DESIGN.md tells what each one means, in which order they count, and what stops.
@@ -44,15 +44,26 @@
     if (isPressed(el.type)) return !el.matches(':disabled') && !el.closest('[inert]') && Boolean(faceOf(el));
     return !el.matches(':disabled, [readonly]') && visible(el);
   }
+  // ---- What was beside the chosen one (#115) ----
+  // The others that were called the same when a target was chosen, as numbers of their ids (0: none), are kept in
+  // "beside". They count only where the id of the target is gone and one is left: that one may be another of them.
+  const besideMost = 256; // As web-plans.mjs takes them in.
+  const besideOf = keys => keys.map(wordsNumber).sort((a, b) => a - b).slice(0, besideMost);
+  const wasBeside = (beside, key) => Boolean(key && beside?.includes(wordsNumber(key)));
+  // Fewer than then: the chosen one may be what is gone.
+  const fewer = (beside, count) => Boolean(beside && count <= beside.length);
   // ---- Radio buttons ----
   // A group is one target: the buttons with the same name in the same form. Each has an id of
   // its own, so ids are not used. Its first button stands for the group.
   const formKey = form => !form ? '' : form.getAttribute('id') ? '#' + form.getAttribute('id') :
     form.getAttribute('name') ? '@' + form.getAttribute('name') : '?';
-  function groupOf({ name, form, buttons }, view, others) {
+  function groupsOf(name) {
     const groups = new Map();
     for (const el of document.getElementsByName(name)) if (typeOf(el, 'input') === 'radio') groups.set(el.form, [...(groups.get(el.form) ?? []), el]);
-    const all = [...groups.values()], keyOf = options => formKey(options[0].form);
+    return [...groups.values()];
+  }
+  function groupOf({ name, form, buttons, beside }, view, others) {
+    const all = groupsOf(name), keyOf = options => formKey(options[0].form);
     let own = all.filter(options => keyOf(options) === form), moved = false;
     if (!own.length && form.startsWith('#')) {
       // The form may have got another id. Then no other group of this name may be on the page,
@@ -60,6 +71,8 @@
       const rest = all.filter(options => !others.some(other => other.type === 'radio' && other.name === name && other.form === keyOf(options)));
       if (rest.some(options => keyOf(options).startsWith('#') && view.buttonsOf(options[0]) === buttons)) own = rest;
       if (own.length === 1 && all.length > 1) return { why: 'many', loose: true };
+      if (own.length === 1 && wasBeside(beside, keyOf(own[0]))) return { why: 'missing' };
+      if (own.length === 1 && fewer(beside, all.length)) return { why: 'many', loose: true };
       moved = true;
     }
     if (own.length !== 1) return { why: own.length ? 'many' : 'missing' };
@@ -172,29 +185,35 @@
     const good = all.filter(fits);
     return good.length ? all.length > 1 ? { why: 'many' } : { el: good[0] } : { why: 'missing' };
   };
+  // The fields that are called the same: by their name, or else their heading; checkboxes by both.
+  const sameFields = ({ type, name, heading }, view) => view.alike(type).filter(el => (!name || el.getAttribute('name') === name) &&
+    (!heading || (name && type !== 'checkbox') || wordsNumber(view.reader().headingOf(el)) === heading));
   // A field that is not found by its id: by the same name if it has one, and by its heading, or
   // else its place. Another page may have a field that is called the same, so that the buttons
   // of its form must be the same too. A field of another target is never taken, but it counts, so
-  // that none is taken only because the others are spoken for (#107).
-  function fieldAway({ type, id, name, heading, buttons, place }, view, others) {
+  // that none is taken only because the others are spoken for (#107). Nor is one that was beside it, or
+  // the last one of several (#115).
+  function fieldAway({ type, id, name, heading, buttons, place, beside }, view, others) {
     const theirs = el => Boolean(id) && others.some(other => other.id && other.id === el.id);
     const called = el => wordsNumber(view.reader().headingOf(el)) === heading;
-    const every = view.alike(type).filter(el => (!name || el.getAttribute('name') === name) &&
-      (!heading || (name && type !== 'checkbox') || called(el)));
+    const every = sameFields({ type, name, heading }, view);
     const all = every.filter(el => !theirs(el));
-    const alone = found => found.el && every.length > 1 ? { why: 'many', loose: true } : found; // Loose as for a button.
+    const alone = found => !found.el ? found : every.length > 1 ? { why: 'many', loose: true } : // Loose as for a button.
+      wasBeside(beside, found.el.id) ? { why: 'missing' } : fewer(beside, every.length) ? { why: 'many', loose: true } : found;
     if (heading) return alone(among(all, el => called(el) && view.buttonsOf(el) === buttons));
     const el = place && view.at(place, type);
     if (!el || !all.includes(el)) return { why: 'missing' };
-    if (!name) return { el, placed: true };
+    if (!name) return wasBeside(beside, el.id) ? { why: 'missing' } : { el, placed: true };
     return all.length > 1 ? { why: 'many' } : alone({ el });
   }
   // A button or link with an id that is not there: the same kind and words, beside the same buttons.
   // Every one of those words counts, also one of another target, so that none is taken only because
-  // the others are spoken for. Another target's own is never taken (#97).
-  function buttonAway({ type, label, buttons }, view, others) {
+  // the others are spoken for. Another target's own is never taken (#97), nor one that was beside it. That there are
+  // fewer now tells nothing: a list of results has as many as were found (#115).
+  function buttonAway({ type, label, buttons, beside }, view, others) {
     const theirs = el => others.some(other => other.id && other.id === el.id);
     const found = among(worded(type, label), el => !theirs(el) && view.buttonsOf(el) === buttons);
+    if (found.el && beside && (beside.length >= besideMost || (found.el.id ? wasBeside(beside, found.el.id) : beside.includes(0)))) return { why: 'missing' };
     return found.why === 'many' ? { ...found, loose: true } : found; // They may be on another page than the target.
   }
   // One element, or why there is none. Never a guess by likeness. For a group of radio buttons
@@ -309,6 +328,13 @@
   }
   // Whether a target is looked for by its place only, here or wherever it is.
   const byPlace = (clue, found) => Boolean(found.placed || (clue?.place && !clue.id && !clue.name));
+  // The ids, or keys of forms, of the others that are called the same as this one.
+  function besides(el, clue, view) {
+    if (clue.type === 'radio') return groupsOf(clue.name).filter(options => !options.includes(el)).map(options => formKey(options[0].form));
+    const all = clue.role === 'click' ? clue.id && clue.dialog === undefined ? worded(clue.type, clue.label) : [] :
+      clue.role === 'input' && clue.heading !== undefined ? sameFields(clue, view) : [];
+    return all.filter(other => other !== el).map(other => other.id);
+  }
   // The clues of an element the user points at, null if it cannot be a target, or only why if
   // there are several that cannot be told apart.
   function cluesOf(node, role, view = pageView()) {
@@ -332,6 +358,8 @@
       if (!heading && twice) return { why: 'many' };
       Object.assign(clue, { heading, buttons: view.buttonsOf(el) }, heading ? {} : { place: view.placeOf(el, type) });
     }
+    const others = besides(el, clue, view);
+    if (others.length) clue.beside = besideOf(others);
     const now = resolve(clue, view);
     if (now.why === 'many') return { why: 'many' };
     if (now.why || (radio ? !now.options.includes(el) || !now.options.some(now.words) : now.el !== el)) return null;
