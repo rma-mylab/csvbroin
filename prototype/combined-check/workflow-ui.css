@@ -125,7 +125,8 @@ body.web-screen #webCancel{color:var(--danger);border-color:var(--danger);font-w
 .workflow-ui :focus-visible{outline:3px solid #0b6777;outline-offset:2px}
 .workflow-actions{display:block}
 .workflow-actions .workflow-buttons,.workflow-actions>button{margin-bottom:6px}
-.workflow-actions .workflow-buttons button{flex:1 1 0}
+/* Eight characters fit on one line at 280px, whatever the font: a second line would reach up to where 「開始」 is. */
+.workflow-actions .workflow-buttons button{flex:1 1 0;padding-inline:4px}
 .workflow-reason{margin:0 0 6px;font-size:14px;line-height:1.5;color:#51626d;max-height:4.5em;overflow-y:auto}
 .workflow-reason:empty{display:none}
 .workflow-buttons{display:flex;flex-wrap:wrap;gap:6px}
