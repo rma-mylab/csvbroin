@@ -787,6 +787,17 @@ export async function look({ view, panelUrl, context, origin, shots }, name) {
         document.documentElement.style.setProperty('--web-bar', document.getElementById('webBar').offsetHeight + 'px');
       }, { html, screen });
       await fits(page, name + ' at ' + width);
+      // The name is above the panel already, so that the heading is only read aloud. An open step stands out from the rest.
+      const { heading, opened } = await page.evaluate(parts => {
+        const light = color => color.match(/[\d.]+/g).slice(0, 3).map(x => x / 255).map(x => x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)
+          .reduce((sum, x, i) => sum + x * [0.2126, 0.7152, 0.0722][i], 0.05);
+        const h1 = document.querySelector('h1'), { width, height } = h1.getBoundingClientRect(), under = light(getComputedStyle(document.body).backgroundColor);
+        return { heading: [h1.textContent, width <= 1 && height <= 1, getComputedStyle(h1).display !== 'none'],
+          opened: [...document.querySelectorAll(parts.row + ' ' + parts.name + '[aria-expanded=true]')].filter(name => name.getClientRects().length)
+            .map(name => under / light(getComputedStyle(name).backgroundColor)) };
+      }, parts);
+      assert.deepEqual(heading, ['csvbroin', true, true]);
+      assert(opened.every(ratio => ratio >= 1.25), 'an open step is hard to see: ' + opened);
       // The kind of a step is told by the shape of its number, in the list and on the confirmation screen alike (#94).
       const shapes = await page.evaluate(parts => [...document.querySelectorAll(parts.row + ', ' + parts.plan)].filter(item => item.getClientRects().length).map(item => {
         const style = getComputedStyle(item.querySelector(parts.number));
@@ -1386,15 +1397,15 @@ export async function verifyCombinedRepeatedClicks(scope) {
     $('about').querySelector('summary').click();
     return { title: $('about').querySelector('summary').textContent, shown: $('aboutVersion').getClientRects().length > 0,
       version: $('aboutVersion').textContent, manifest: side.chrome.runtime.getManifest().version,
-      // The icon is the one in the package, shown at 48px; the guide is plain text, and no word of a trial remains.
-      icon: [$('aboutIcon').getAttribute('src'), $('aboutIcon').getBoundingClientRect().width, $('aboutIcon').naturalWidth > 0],
+      // The mark of the author is a file of the package, shown at 48px; the guide is plain text, and no word of a trial remains.
+      icon: [$('aboutIcon').getAttribute('src'), $('aboutIcon').getBoundingClientRect().width, $('aboutIcon').naturalWidth],
       guide: $('about').textContent.includes('使い方：同梱の README.txt') && $('about').textContent.includes('最新版：github.com/rma-mylab/csvbroin') && !$('about').querySelector('a'),
       trial: /検証版|技術検証|正式版ではありません/.test(side.document.body.textContent) };
   }, panelUrl());
-  assert.deepEqual(about, { title: 'このアプリについて', shown: true, version: '0.10.1', manifest: '0.10.1',
-    icon: ['icons/icon-48.png', 48, true], guide: true, trial: false });
+  assert.deepEqual(about, { title: 'このアプリについて', shown: true, version: '0.10.2', manifest: '0.10.2',
+    icon: ['author-icon.webp', 48, 96], guide: true, trial: false });
   await look(scope, '13-about-version');
-  console.log('COMBO_WEB_VERSION_PASS: このアプリについて shows 0.10.1 in the ordinary Web panel');
+  console.log('COMBO_WEB_VERSION_PASS: このアプリについて shows 0.10.2 in the ordinary Web panel');
 }
 
 export async function verifyCombinedSaved(scope) {

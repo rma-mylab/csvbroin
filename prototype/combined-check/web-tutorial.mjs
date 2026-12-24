@@ -20,7 +20,7 @@ export function guideFor(f) {
   // Which part a run belongs to is told by what is run, not by the results so far: the first row
   // is entered before its stage ends, and "5／6" must not flash up for it (#94).
   const part = !f.results || f.mode === 'one' ? 3 : f.mode === 'all' ? 5 : f.results.pending || f.halted ? 5 : 6;
-  const trying = part === 3 ? '1行だけ試す' : '残りの行を実行する';
+  const oneRow = '1行だけ試す', otherRows = '残りの行を実行する', trying = part === 3 ? oneRow : otherRows;
   if (f.stage === 'ready') return say(part, trying, '入れる欄と値を確かめます。操作を目で追うには、実行速度を「普通」か「遅い」にして「開始」を押します。', { mark: 'webStart' });
   if (f.stage === 'next') return say(part, trying, '1行終わりました。続けるときは「次の行へ」を押します。', { mark: 'webNext' });
   if (['preflight', 'applying', 'stopping', 'resetting', 'returning'].includes(f.stage))
@@ -44,17 +44,17 @@ export function guideFor(f) {
     say(2, choosing, '「クリック」を押します。', { mark: 'click' }) :
     say(2, choosing, '3つの欄を選びました。次は登録のボタンです。「＋追加」を押します。', { mark: 'add' });
 
-  if (!f.results) return say(3, trying, '手順ができました。まず1行で確かめます。「1行だけ試す」を押します。内容が出るだけで、まだ登録しません。', { mark: 'one' });
+  if (!f.results) return say(3, oneRow, '手順ができました。まず1行で確かめます。「1行だけ試す」を押します。内容が出るだけで、まだ登録しません。', { mark: 'one' });
   if (!f.seen && f.results.done === 1 && !f.halted) return say(4, '届いたかを確かめる',
     '練習ページの「届いた登録」に、1行目が1件あることを確かめます。実際の業務でも、最初の1件は業務システムの側で確かめてください。', { page: 'received', next: true });
   if (f.halted) {
     const planned = f.halted.code === 'reverted';
     const why = planned ? '「要確認」で止まりました。この練習ページは、数量が100を超えると欄を空にするためです。「届いた登録」にこの行がないことを確かめてから、' :
       '途中で止まりました。「届いた登録」で、この行が届いたかを確かめてから、';
-    return say(5, trying, why + (f.halted.next ? '「次の行から続ける」を押します。' : '結果へ進みます。「◀」を押すと、前の行を見られます。'),
+    return say(5, otherRows, why + (f.halted.next ? '「次の行から続ける」を押します。' : '結果へ進みます。「◀」を押すと、前の行を見られます。'),
       { page: 'received', mark: f.halted.next ? 'resume' : 'webRowPrev' });
   }
-  if (f.results.pending) return say(5, trying, '残りの行をまとめて登録します。「最後まで実行」を押します。', { mark: 'all' });
+  if (f.results.pending) return say(5, otherRows, '残りの行をまとめて登録します。「最後まで実行」を押します。', { mark: 'all' });
   if (f.results.unsaved) return say(6, '結果を保存する', '最後の行まで終わりました。行ごとの結果は「表を開く」でも見られます。「結果をCSVで保存」を押します。', { mark: 'webSave' });
   return say(6, '練習はおわりです', '実際のWebページを表示し、Chromeのツールバーのcsvbroinアイコンを押すと、同じ画面で使えます。そこで作った手順は自動で保存され、次にそのページでパネルを開くと出てきます。');
 }
