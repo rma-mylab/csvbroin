@@ -9,7 +9,7 @@
 export const rowStates = Object.freeze(['success', 'done', 'skipped', 'review', 'pending']);
 const codes = new Set(['missing', 'many', 'changed', 'pace-changed', 'page-changed', 'choice-changed', 'blocked', 'value', 'text', 'reverted',
   'elsewhere', 'loading', 'unknown', 'cancel', 'context', 'mark', 'stale', 'reload', 'confirm-dismissed', 'former-click', 'former-input',
-  'former-last-click', 'former-last-input']);
+  'former-last-click', 'former-last-input', 'same', 'gone', 'empty']);
 const whole = (n, least) => Number.isSafeInteger(n) && n >= least;
 
 const two = n => String(n).padStart(2, '0');

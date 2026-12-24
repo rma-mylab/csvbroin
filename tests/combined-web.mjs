@@ -7,7 +7,7 @@ import { verifyCombinedNewTab, verifyCombinedRows, verifyCombinedReopen, verifyC
   verifyCombinedSelfReload, verifyCombinedLook, verifyCombinedLongTable, verifyCombinedBlankCells,
   verifyCombinedFields, fieldsCsv, keepCombinedShots,
   verifyCombinedOldForm, oldCsv, verifyCombinedShiftingIds, shiftCsv, verifyCombinedSaved, verifyCombinedSharedColumns,
-  verifyCombinedRepeatedClicks, verifyCombinedSameWords, verifyCombinedSameButtons, verifyCombinedSameFields, verifyCombinedSlowScreens,
+  verifyCombinedRepeatedClicks, verifyCombinedSameWords, verifyCombinedSameButtons, verifyCombinedSameFields, verifyCombinedSlowScreens, verifyCombinedValueWait,
   verifyCombinedForgottenWayBack, verifyCombinedUnansweredStop } from './combined-web-rows.mjs';
 import assert from 'node:assert/strict';
 import { verifyCombinedWorkflowUi, verifyCombinedReselection, verifyCombinedEscape, verifyCombinedStay, verifyCombinedLongForm, prepareCombinedInvalidCell, verifyCombinedStaleCellReturn,
@@ -127,6 +127,11 @@ export async function verifyComboWeb({ part, context, ungrantedViewer, grantedOr
         .find(x=>x.getAttribute('aria-label').endsWith('：'+name));
       field('待機の種類').value=value.mode;
       field('待機の種類').dispatchEvent(new panel.Event('change'));
+      if (value.column) {
+        const select=field('待つ列');
+        select.value=[...select.options].find(x=>x.textContent.startsWith(value.column+'列')).value;
+        select.dispatchEvent(new panel.Event('change'));
+      }
       const secondsLabel=value.mode==='seconds' ? '待つ秒数' : '最大（秒）';
       for (const [name,text] of [['待つ文字',value.text],[secondsLabel,value.seconds]]) if (text!==undefined) {
         field(name).value=String(text);
@@ -511,6 +516,7 @@ async function verifyRows(kit) {
   await verifyCombinedSameWords({...rowTools,page:c});
   await verifyCombinedSameButtons({...panelTools,open:async(path,keep)=>(c=await newScope(c,comboSites[0]+path,null,keep))});
   await verifyCombinedSameFields({...panelTools,open:async(path,seed,keep)=>(c=await newScope(c,comboSites[0]+path,seed,keep))});
+  await verifyCombinedValueWait({...panelTools,open:async (seed,keep,path='/find-items')=>(c=await newScope(c,comboSites[0]+path,seed,keep))});
   await verifyCombinedSlowScreens({...panelTools,open:async seed=>(c=await newScope(c,comboSites[0]+'/slow-screens',seed))});
   c=await newScope(c,comboSites[0]+'/confirm','品名\nKEPT-1\nKEPT-2\n');
   await verifyCombinedForgottenWayBack({...rowTools,page:c,reopen:async()=>(c=await newScope(c,comboSites[0]+'/confirm',null,true))});

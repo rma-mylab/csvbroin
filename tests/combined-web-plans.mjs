@@ -144,3 +144,20 @@ test('the storage keeps each list for itself, the last used first, and survives 
   const none = createPlanStore(null);
   assert.deepEqual([none.save('a', plan), none.list(), none.size()], [false, [], 0]);
 });
+
+test('a wait for the value of a column has a version of its own, so that an older one refuses it (#121)', () => {
+  const raw = whole(), wait = { kind: 'wait', mode: 'value', column: 3, header: '品名', seconds: 20 };
+  raw.steps.splice(1, 1, { ...wait, text: 'SECRET', value: 'SECRET' });
+  assert.deepEqual(acceptPlan(raw), { why: 'version' });
+  const plan = makePlan(raw);
+  assert.equal(plan.version, 3);
+  assert.deepEqual(plan.steps[1], wait);
+  assert(!JSON.stringify(plan).includes('SECRET'));
+  assert.deepEqual(acceptPlansFile(JSON.parse(JSON.stringify(plansFile([whole(), plan])))).plans, [whole(), plan]);
+  assert.deepEqual(acceptPlan({ ...whole(), version: 3 }), { why: 'version' }, 'the others keep theirs');
+  // With a dialog too. What is not known yet stays so.
+  const dialog = { kind: 'click', target: { role: 'click', type: 'BUTTON:button', id: '', name: '', label: 1, dialog: 2 } };
+  assert.equal(makePlan({ ...raw, steps: [...raw.steps, dialog] }).version, 3);
+  assert.deepEqual(makePlan({ ...raw, steps: [{ kind: 'wait', mode: 'value', column: 'x', header: 5, seconds: 0 }] }).steps, [{ kind: 'wait', mode: 'value', column: null, header: null, seconds: 30 }]);
+  assert(!samePlan(plan, makePlan({ ...raw, steps: raw.steps.map(step => step.mode ? { ...step, column: 4 } : step) })));
+});

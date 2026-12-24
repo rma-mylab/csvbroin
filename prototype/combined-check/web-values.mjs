@@ -63,6 +63,59 @@ export function choiceFinder(list) {
     return item ? { item, worded } : null;
   };
 }
+// ---- The value of a row on the page (#121) ----
+// One way of writing: width, dashes, whole dates and grouped digits. White space is one space.
+export function plainForm(text) {
+  return text.normalize('NFKC').replace(/[\u2010-\u2015\u2212]/g, '-')
+    .replace(/(?<!\d)(\d{4})(?:([-/.])(\d{1,2})\2(\d{1,2})(?!\d)|\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日)/g,
+      (_, year, sign, m, d, month = m, day = d) => [year, month.padStart(2, '0'), day.padStart(2, '0')].join('-'))
+    .replace(/(?<![\d,.])\d{1,3}(?:,\d{3})+(?![\d,])/g, all => all.replaceAll(',', ''))
+    .replace(/\s+/g, ' ').trim();
+}
+// What a cell says when it is looked for. '' if it has no letter or digit: nothing can be told by it.
+export function valueForm(value) {
+  const plain = typeof value === 'string' ? plainForm(value) : '';
+  return /[\p{L}\p{N}]/u.test(plain) ? plain : '';
+}
+const letterLike = /[\p{L}\p{M}\p{N}]/u, latinLike = /[\p{Script=Latin}\p{N}]/u;
+const politeAfter = /^ ?(?:様|さま|さん|殿|氏|御中)(?=$|[^\p{L}\p{N}]|[のをはがにと])/u;
+const amountAfter = /^ \d+(?:\.\d+)?(?:個|冊|枚|本|台|点|件|箱|袋|円|歳|才)(?!\p{L})/u;
+const doneBefore = /(?:^|[^\p{L}\p{N}])(?:新規|更新|変更|追加|削除|修正) $/u;
+// Whether a line has the value as a whole, both in the form above: not as a part of another name,
+// word or number ("12" in "123", "ノート" in "ノート A4"). What cannot be told for certain is no.
+export function holdsValue(line, value) {
+  if (!value) return false;
+  // The spaces between Japanese letters mean nothing. Those between Latin letters and digits do.
+  let source = '', former = '', gap = false;
+  for (const c of value) {
+    if (c === ' ') { gap = true; continue; }
+    if (former) source += latinLike.test(former) && latinLike.test(c) ? gap ? ' ' : '' : ' ?';
+    source += letterLike.test(c) ? c : '\\u{' + c.codePointAt(0).toString(16) + '}';
+    former = c;
+    gap = false;
+  }
+  const chars = Array.from(value), look = RegExp(source, 'gu');
+  // "1001 佐藤" is a number and a name, but "ノート A4 方眼" is another thing than "ノート A4".
+  const worded = chars.some(c => /\p{L}/u.test(c) && !latinLike.test(c));
+  for (let found; (found = look.exec(line)); look.lastIndex = found.index + 1) {
+    if (beginsThere(line.slice(0, found.index), chars[0]) && endsThere(line.slice(found.index + found[0].length), chars.at(-1), worded)) return true;
+  }
+  return false;
+}
+function beginsThere(before, first) {
+  if (!letterLike.test(first)) return !/(?:[\p{L}\p{N}]|(?!\p{Script=Latin})\p{L}\p{M}* )$/u.test(before);
+  if (latinLike.test(first)) return /(?:^|[^\p{L}\p{N}])(?:ID|No)[ .:#]+$/iu.test(before) ||
+    !/(?:[\p{Script=Latin}\p{N}] ?|[\p{Script=Latin}\p{N}] ?[-_'@~・]|\d[.,:/])$/u.test(before);
+  return doneBefore.test(before) || !/(?:(?![\p{Script=Latin}\p{N}])[\p{L}\p{M}] ?|[\p{L}\p{N}][-・=]|[\p{Script=Latin}\p{N}])$/u.test(before);
+}
+function endsThere(after, last, worded) {
+  if (latinLike.test(last)) return !(worded && /^ \p{L}/u.test(after) && !politeAfter.test(after)) && !/^(?: ?[\p{Script=Latin}\p{N}]|[-_'@~・] ?[\p{Script=Latin}\p{N}]|[.,:/][\p{Script=Latin}\p{N}]|[+#%])/u.test(after) &&
+    // A number with a unit is an amount, not a number that names something.
+    !(/\p{N}/u.test(last) && /^(?:(?![番号円\p{Script=Latin}\p{N}])\p{L}| (?:年|月|日|時|分|秒|件|個|人|名|歳|才|回|点|行|頁|ページ|週|か月|円)(?!\p{L}))/u.test(after));
+  if (politeAfter.test(after)) return true;
+  if (!letterLike.test(last)) return !/^(?:[\p{L}\p{N}]| (?![\p{Script=Latin}\p{N}])[\p{L}\p{M}])/u.test(after);
+  return amountAfter.test(after) || !/^(?: ?[\p{L}\p{M}\p{N}]|[-・=] ?[\p{L}\p{N}])/u.test(after);
+}
 // A number made from a text, to compare two texts without keeping either. Saved steps hold such
 // numbers: another way to make them needs another version in web-plans.mjs.
 export function numberOf(line) {

@@ -9,6 +9,8 @@ const planFormat = 'csvbroin-web-plan';
 const planVersion = 1;
 // Older versions would drop the dialog scope and could click a button outside it.
 const dialogPlanVersion = 2;
+// Nor do they know a wait for a column (#121). They must refuse it, not wait for nothing.
+const valuePlanVersion = 3;
 const planSteps = 20;
 // The most numbers that tell the screen of a step. The page script (web-surface.js) keeps as many.
 const planScreen = 256;
@@ -59,17 +61,26 @@ export function freePlanName(name, taken) {
 const planSeconds = (value, other) => Number.isSafeInteger(value) && value >= 1 && value <= 300 ? value : other;
 const hasDialog = (steps, home) => steps.some(step => step?.target?.dialog !== undefined) ||
   (home?.how === 'button' && home.target?.dialog !== undefined);
+const versionOf = (steps, home) => steps.some(step => step?.kind === 'wait' && step.mode === 'value') ? valuePlanVersion :
+  hasDialog(steps, home) ? dialogPlanVersion : planVersion;
+// The column of a step: its number and the name of its header, as far as they are known.
+const columnOf = ({ column, header }) => ({ column: Number.isSafeInteger(column) && column > 0 ? column : null,
+  header: typeof header === 'string' && header.length <= 5000 ? header : null });
 // { plan } built anew, or { why }: 'version' for one of another version, 'format' for anything else.
 export function acceptPlan(raw) {
   const bad = { why: 'format' };
   if (raw?.format !== planFormat) return bad;
-  if (![planVersion, dialogPlanVersion].includes(raw.version)) return { why: 'version' };
+  if (![planVersion, dialogPlanVersion, valuePlanVersion].includes(raw.version)) return { why: 'version' };
   const name = cleanPlanName(raw.name);
   if (!name || typeof raw.origin !== 'string' || typeof raw.path !== 'string' || !pageAddress(raw.origin, raw.path) ||
       !Array.isArray(raw.steps) || !raw.steps.length || raw.steps.length > planSteps) return bad;
   const steps = [];
   for (const step of raw.steps) {
     if (step?.kind === 'wait') {
+      if (step.mode === 'value') {
+        steps.push({ kind: 'wait', mode: 'value', ...columnOf(step), seconds: planSeconds(step.seconds, 30) });
+        continue;
+      }
       if (!['appear', 'vanish', 'seconds'].includes(step.mode)) return bad;
       // What is not filled in yet stays so; the list tells it before a run.
       steps.push({ kind: 'wait', mode: step.mode, ...(step.mode === 'seconds' ? {} : { text: typeof step.text === 'string' ? step.text.slice(0, 1000) : '' }),
@@ -80,12 +91,11 @@ export function acceptPlan(raw) {
     if (!role || (step.target != null && !clueValid(step.target, role))) return bad;
     const target = step.target == null ? null : clueOf(step.target);
     if (role !== 'input') { steps.push({ kind: step.kind, target }); continue; }
-    const column = Number.isSafeInteger(step.column) && step.column > 0 ? step.column : null;
-    steps.push({ kind: 'fill', column, header: typeof step.header === 'string' && step.header.length <= 5000 ? step.header : null, target });
+    steps.push({ kind: 'fill', ...columnOf(step), target });
   }
   const { home, success } = raw;
   if (home != null && !(home.how === 'open' || (home.how === 'button' && clueValid(home.target, 'click')))) return bad;
-  const version = hasDialog(steps, home) ? dialogPlanVersion : planVersion;
+  const version = versionOf(steps, home);
   if (raw.version !== version) return { why: 'version' };
   const text = typeof success?.text === 'string' ? success.text.trim().slice(0, 1000) : '';
   return { plan: { format: planFormat, version, name, origin: raw.origin, path: raw.path, steps,
@@ -93,7 +103,7 @@ export function acceptPlan(raw) {
     home: home == null ? null : home.how === 'open' ? { how: 'open' } : { how: 'button', target: clueOf(home.target) } } };
 }
 export function makePlan(parts) {
-  const version = Array.isArray(parts?.steps) && hasDialog(parts.steps, parts.home) ? dialogPlanVersion : planVersion;
+  const version = Array.isArray(parts?.steps) ? versionOf(parts.steps, parts.home) : planVersion;
   return acceptPlan({ ...parts, format: planFormat, version }).plan ?? null;
 }
 // The file with all saved steps: every one of them in its own make, the last used first.

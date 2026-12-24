@@ -1,7 +1,7 @@
 import { focusWebDataCell, scenarioTableView, setWebNote, setWebReplace, webMoveRow, webRowIds, webRowInfo, webRunRows, webShowRow } from './data.mjs';
 import { compareTables } from './web-reload.mjs';
 import { locateWebPreflightIssue, webCellReturnPosition } from './web-preflight.mjs';
-import { bareText, waitProblem } from './web-workflow.mjs';
+import { bareText, waitProblem, waitsTooSoon } from './web-workflow.mjs';
 import { createRowResults, resultsFile } from './web-results.mjs';
 import { fitValue, foldText, switchValue } from './web-values.mjs';
 import { clueValid, freePlanName, makePlan, matchColumns } from './web-plans.mjs';
@@ -48,6 +48,9 @@ const reasons = Object.freeze({
   'former-input': '前の画面のまま変わらないため、入力していません。ページを確かめてください。画面が変わっているのに止まるときは、画面を移るクリックの後に「待機」（次の画面だけに出る文字）を足してください。0.9.4以前に選んだ手順は待機では直らないので、両方の欄を選び直してください',
   'former-last-click': '直前のクリックをした画面のまま変わらないと判断したため、押していません。登録などが済んでいないか、ページを確かめてください。前の行と同じ人などで、検索しても画面が変わらない行なら、選び直さず、その行だけ手で処理してください。ほかの場合は、直前のクリックとこの手順を、どちらも実行の時と同じ状態の画面（「お知らせ」、検索の結果、明細の行などの出方が同じ画面）で選び直してください',
   'former-last-input': '直前のクリックをした画面のまま変わらないと判断したため、入力していません。登録などが済んでいないか、ページを確かめてください。前の行と同じ人などで、検索しても画面が変わらない行なら、選び直さず、その行だけ手で処理してください。ほかの場合は、直前のクリックとこの手順を、どちらも実行の時と同じ状態の画面（「お知らせ」、検索の結果、明細の行などの出方が同じ画面）で選び直してください',
+  same: '待つ列の値は検索の前から出ていて、この行の検索結果か見分けられません。次の手順はしていません。前の結果を消すか、ページを開き直して、この行をやり直してください。同じ名前の別のものが続くときは、番号など1件ごとに違う列を待ってください',
+  gone: '待っていた列の値が画面から消えたか、別の表示に変わったため、この手順はしていません。ページを確かめてください',
+  empty: '待つ列が空のため、実行していません',
   unknown: '入力の途中で応答が途切れました',
   context: 'タブ・パネル・接続が変わりました',
   cancel: '中止しました',
@@ -63,6 +66,7 @@ const waits = Object.freeze({
   'former-last-click': '画面が変わるのを待っています。',
   'former-last-input': '画面が変わるのを待っています。',
   'former-back': '画面が変わるのを待っています。',
+  gone: '待っていた列の値が、もう一度出るのを待っています。',
   mark: '目印の文字が出るのを待っています。',
   stale: '目印の文字が新しく出るのを待っています。',
   reload: 'ページが読み込み直されたため、入力した値が残っているか確かめています。',
@@ -75,6 +79,7 @@ const problems = Object.freeze({
   target: '対象が見つからないか、複数あります。この手順の「選び直す」を押すか、対象のあるページを開いてください。',
   value: '文字数・改行・選択肢・日付や数値の形などが対象の欄に合いません。値を直すか、対象を選び直してください。',
 });
+const emptyWait = '待つ列の値が空です。値を入れるか、待つ列を選び直してください。';
 // Why the next row could not begin. Nothing of it was done.
 const homeProblems = Object.freeze({
   lost: '次の行の最初の対象が見つかりません',
@@ -120,9 +125,13 @@ const pickNotices = Object.freeze({
 // only for controls. The name came from the page and is shown as text only.
 const shapeWords = { button:'ボタン', heading:'見出し', section:'区画', link:'リンク', input:'入力欄', textarea:'複数行入力欄', select:'選択肢', other:'要素' };
 const kindWords = { input:'入力', click:'クリック', scroll:'スクロール', wait:'待機' };
-// text is what the user typed into the step, shown as text only.
-const waitText = ({ mode, text, seconds }) => mode==='seconds' ? seconds+'秒待つ' :
-  '「'+text+'」が'+(mode==='appear' ? '出る' : '消える')+'まで（最大'+seconds+'秒）';
+// text is what the user typed into the step, value what the row has in the column of the step. Both are shown as text only.
+const waitText = ({ mode, text, seconds }, value='') => mode==='seconds' ? seconds+'秒待つ' :
+  mode==='value' && !value ? 'CSVの値が出るまで（最大'+seconds+'秒）' :
+  '「'+(mode==='value' ? value : text)+'」が'+(mode==='vanish' ? '消える' : '出る')+'まで（最大'+seconds+'秒）';
+// Input steps write a column, and a wait may look for one (#121).
+const usesColumn = step => step.kind==='fill' || (step.kind==='wait' && step.mode==='value');
+const cellOf = (op, row) => row?.cells.find(([column])=>column===op?.column)?.[1] ?? '';
 const targetKind = (field, shape) => field==='click' ? shape==='link' ? 'リンク' : 'ボタン' : field==='scroll' ? shapeWords[shape] ?? '要素' : labels[field];
 const targetText = ({ mark, field, shape, name }) => '印'+mark+'：'+targetKind(field, shape)+(name ? '「'+name+'」' : '');
 // A mark number belongs to one step's target for as long as
@@ -213,8 +222,8 @@ function planNow() {
   const target=id=>own.clues.get(id) ?? null;
   const assigned=new Set(), unassigned=[];
   const steps=listedSteps.map(step=>{
-    if (step.kind==='wait') return { kind:'wait', mode:step.mode, text:step.text, seconds:step.seconds };
-    if (step.kind!=='fill') return { kind:step.kind, target:target(step.id) };
+    if (step.kind==='wait' && !usesColumn(step)) return { kind:'wait', mode:step.mode, text:step.text, seconds:step.seconds };
+    if (!usesColumn(step)) return { kind:step.kind, target:target(step.id) };
     const at=table ? table.columns.indexOf(step.columnId) : -1;
     const former=own.columns.get(step.id);
     if (at>=0) {
@@ -223,7 +232,8 @@ function planNow() {
       own.columns.set(step.id,{ column:at+1, header });
       assigned.add(at+1);
     } else if (step.columnId===undefined) own.columns.delete(step.id);
-    const saved={ kind:'fill', column:null, header:null, ...own.columns.get(step.id), target:target(step.id) };
+    const saved={ column:null, header:null, ...own.columns.get(step.id),
+      ...(step.kind==='fill' ? { kind:'fill', target:target(step.id) } : { kind:'wait', mode:step.mode, seconds:step.seconds }) };
     if (table && at<0 && step.columnId!==undefined && former) unassigned.push({ id:step.id, pending:step.columnId>pendingFrom, saved });
     return saved;
   });
@@ -284,9 +294,9 @@ function openPlan({ id, plan }) {
   };
   listedSteps=plan.steps.map((step,i)=>{
     const stepId='saved-'+(i+1);
-    if (step.kind==='wait') return { id:stepId, kind:'wait', mode:step.mode, ...(step.mode==='seconds' ? {} : { text:step.text }), seconds:step.seconds };
-    const columnId=step.kind==='fill' ? ++nextPending : undefined;
+    const columnId=usesColumn(step) ? ++nextPending : undefined;
     if (columnId) own.columns.set(stepId,{ column:step.column, header:step.header });
+    if (step.kind==='wait') return { id:stepId, kind:'wait', mode:step.mode, ...(columnId ? { columnId } : step.mode==='seconds' ? {} : { text:step.text }), seconds:step.seconds };
     if (step.target) take(stepId,step.kind==='fill' ? 'input' : step.kind,step.target);
     return { id:stepId, kind:step.kind, ...(columnId ? { columnId } : {}) };
   });
@@ -311,10 +321,14 @@ function openPlan({ id, plan }) {
 // Gives the steps that wait for a table the columns of the one that is there now. Returns
 // the pairs of the former and the new column.
 function fitColumns() {
-  const table=scenarioTableView(), waiting=table ? listedSteps.filter(step=>step.kind==='fill' && step.columnId>pendingFrom) : [];
+  const table=scenarioTableView(), pending=kind=>table ? listedSteps.filter(step=>step.kind===kind && usesColumn(step) && step.columnId>pendingFrom) : [];
+  const fills=pending('fill'), reads=pending('wait'), waiting=[...fills,...reads];
   if (!waiting.length) return [];
-  const taken=listedSteps.map(step=>table.columns.indexOf(step.columnId)).filter(at=>at>=0);
-  const found=matchColumns(waiting.map(step=>own.columns.get(step.id) ?? { column:null, header:null }),tableShape(table),taken);
+  const taken=listedSteps.filter(step=>step.kind==='fill').map(step=>table.columns.indexOf(step.columnId)).filter(at=>at>=0);
+  const match=(steps,used)=>matchColumns(steps.map(step=>own.columns.get(step.id) ?? { column:null, header:null }),tableShape(table),used);
+  // A wait only reads, so that no column is taken from a field by it. Its number alone tells too little: to wait for
+  // the value of another column would let the wrong row pass (#121). Then the user chooses the column.
+  const found=[...match(fills,taken),...match(reads,[]).map(x=>x?.sure ? x : null)];
   const moved=waiting.flatMap((step,i)=>found[i] ? [[step.columnId,table.columns[found[i].at]]] : []), to=new Map(moved);
   waiting.forEach((step,i)=>{ if (found[i] && !found[i].sure) own.guessed.set(step.id,to.get(step.columnId)); });
   listedSteps=listedSteps.map(step=>to.has(step.columnId) ? { ...step, columnId:to.get(step.columnId) } : step);
@@ -334,7 +348,7 @@ function opened(s) {
   s.opened=false;
   const gone=listedSteps.flatMap((step,i)=>s.entries.some(x=>x.id===step.id && s.missing.includes(x.mark)) ? [i+1] : []);
   say('保存した手順「'+own.name+'」を開きました。'+(gone.length ? '手順'+gone.join('、')+'の対象は、このページにありません。ほかのページの対象なら、そのままで使えます。そうでなければ、その手順だけ「選び直す」を押してください。' :
-    '対象はすべて見つかりました。')+(!scenarioTableView() && listedSteps.some(step=>step.kind==='fill') ? 'CSVを読み込むと、実行できます。' : ''));
+    '対象はすべて見つかりました。')+(!scenarioTableView() && listedSteps.some(usesColumn) ? 'CSVを読み込むと、実行できます。' : ''));
 }
 const shapeOf = plan => plan && JSON.stringify([plan.steps.map(({ column, header, ...step })=>step), plan.success, plan.home]);
 // Another page of the site, with none of the fields (a button such as "register" is often on
@@ -382,7 +396,8 @@ async function lookAtSite() {
 const listeners=new Set(), emitted=()=> {
   const s=live, table=scenarioTableView();
   const problem = preflightProblem && preflightProblem.generation === table?.generation ?
-    { ...preflightProblem, message: (preflightProblem.why ? reasons[preflightProblem.why]+'。' : '')+problems[preflightProblem.code] } : null;
+    { ...preflightProblem, message: (preflightProblem.why ? reasons[preflightProblem.why]+'。' : '')+
+      (preflightProblem.code==='value' && listedSteps[preflightProblem.stepNumber-1]?.kind==='wait' ? emptyWait : problems[preflightProblem.code]) } : null;
   const entries=s?.entries ?? halted?.recovery?.entries ?? [];
   const snapshot={mappings:entries.map(x=>({id:x.id,kind:x.kind==='input'?'fill':x.kind,
     columnId:listedSteps.find(step=>step.id===x.id)?.columnId,label:targetText(x),
@@ -503,7 +518,7 @@ function nextPlace(s, from, note) {
 }
 function skip(s, row, step) {
   ++s.sum.skipped;
-  if (row.id!==null && !results.settled(row.id)) noteResult(row.id,{state:'skipped',step,code:'value',at:Date.now(),revision:row.revision});
+  if (row.id!==null && !results.settled(row.id)) noteResult(row.id,{state:'skipped',step,code:s.plan[step-1]?.kind==='wait' ? 'empty' : 'value',at:Date.now(),revision:row.revision});
 }
 // What is about to happen, for the user to look at before the start. Everything from the page
 // or the table is set as text.
@@ -556,7 +571,7 @@ function sameScreenClicks(s) {
 // One step on one line: what is done, to what, and the value that goes in. at: the place of the row.
 function planLine(s, op, row, step, at) {
   const line=node('li'), entry=s.entries.find(x=>x.target===op.target);
-  line.append(node('strong',kindWords[op.kind]),node('span','｜'+(op.kind==='wait' ? waitText(op) : targetText(entry))));
+  line.append(node('strong',kindWords[op.kind]),node('span','｜'+(op.kind==='wait' ? waitText(op,cellOf(op,row)) : targetText(entry))));
   // Two buttons may be called the same, so a step that clicks an earlier one again says so.
   const same=op.kind==='click' ? sameClickStep(s,step) : 0;
   if (same) line.append(node('span','（手順'+same+'と同じ対象）','web-plan-note'));
@@ -577,6 +592,7 @@ function factList(title, facts, cls) {
 function preview(s) {
   const ready=s.stage==='ready', all=s.mode==='all';
   const at=ready ? nextPlace(s,1) : s.position, row=s.rows[at-1];
+  const empty=(x,i)=>s.plan[badStep(s,i+1)-1]?.kind==='wait';
   const bad=s.rows.filter((x,i)=>badStep(s,i+1) && !passed(s,x)), left=s.rows.filter(x=>passed(s,x));
   const own=row && (!all || row.id===s.force) ? results.get(row.id) : null;
   // Fields that hold something and that a row to run writes.
@@ -602,7 +618,7 @@ function preview(s) {
         ...sameScreenClicks(s),
         ...(s.shown ? ['目印の文字は、今のページにも出ています。最後の手順の後に新しく出たときだけ「成功」にします。'] : []),
       ],'web-facts web-facts-warn'),
-      ...factList('飛ばす行',[...group('値が欄に合わない行',bad),...group('成功の行',inState('success')),
+      ...factList('飛ばす行',[...group('値が欄に合わない行',bad.filter(x=>!empty(x,s.rows.indexOf(x)))),...group('待つ列が空の行',bad.filter(x=>empty(x,s.rows.indexOf(x)))),...group('成功の行',inState('success')),
         ...group('実行済み（未確認）の行',inState('done')),...group('要確認の行',inState('review'))],'web-facts'),
     ]),
     ...factList('進み方',[
@@ -620,7 +636,7 @@ const firstEntry = s => s.entries.find(x=>x.id===listedSteps.find(step=>step.kin
 // Asked only after a row, when its first target is not on the page that is shown now.
 function showReturn(s) {
   const first=s?.stage==='mapping' && firstEntry(s), info=webRowInfo();
-  const needed=Boolean(first && s.ran && listedSteps.some(x=>x.kind==='fill') && info && !s.elsewhere && s.missing.includes(first.mark) && (halted || !results.settled(info.id)));
+  const needed=Boolean(first && s.ran && listedSteps.some(usesColumn) && info && !s.elsewhere && s.missing.includes(first.mark) && (halted || !results.settled(info.id)));
   // A button that is used as the way back stays in view while the first step has no target, as click
   // steps are still checked against it and it can only be taken back here (#103).
   const choose=needed && (!s.home || s.homeFailed);
@@ -698,7 +714,7 @@ function state() {
   $('webPauseRow').hidden = stage !== 'ready' || s.mode !== 'all';
   $('webAgainRow').hidden = !settled;
   $('webOnwardRow').hidden = $('webPauseRow').hidden;
-  $('webBlankRow').hidden = stage !== 'ready' || !s.rows.some(row => row.cells.some(([, value]) => value === ''));
+  $('webBlankRow').hidden = stage !== 'ready' || !s.rows.some(row => s.plan.some(op => op.kind === 'input' && cellOf(op, row) === ''));
   $('webMarkRow').hidden = !listedSteps.length;
   $('webMark').disabled = $('webMarkSeconds').disabled = Boolean(s && stage !== 'mapping');
   showWait(s);
@@ -798,7 +814,7 @@ function read(s, message) {
     }
     preflightProblem = locateWebPreflightIssue(message,
       s.rows.map(row => ({ number: row.number, columns: row.cells.map(([id]) => id) })),
-      s.plan.map(x => x.kind === 'input' ? x.column : null), s.generation);
+      s.plan.map(x => x.column ?? null), s.generation);
     if (!preflightProblem) return finish('context');
     toSettings(s);
     say('実行前の確認で不備が見つかりました。入力はしていません。設定した対象は残っています。');
@@ -912,7 +928,9 @@ function read(s, message) {
 const codeOf = code => Object.hasOwn(reasons,code) ? code : 'unknown';
 // Why a row ended, in words. A wait step tells its text; in the results it is a fixed word.
 function reasonOf(s, { code, step }) {
-  const op=s.plan[step-1];
+  const op=s.plan[step-1], value=op?.mode==='value' ? shorten(cellOf(op,s.rows[s.position-1])) : '';
+  if (value && code==='text') return '「'+value+'」が、'+op.seconds+'秒以内に出ませんでした。次の手順はしていません。検索の結果を確かめてください';
+  if (value && code==='same') return reasons.same.replace('待つ列の値','「'+value+'」');
   return code==='text' && op?.kind==='wait' ?
     '「'+op.text+'」が、'+op.seconds+'秒以内に'+(op.mode==='appear' ? '出ません' : '消えません')+'でした' : reasons[codeOf(code)];
 }
@@ -1014,9 +1032,10 @@ function waitFor(s, op, { step, waiting, left }) {
     return showWait(s);
   }
   const marked=['mark','stale'].includes(waiting), next=s.mode==='all' && nextPlace(s,s.position+1);
+  const value=op.mode==='value' ? cellOf(op,s.rows[s.position-1]) : op.text;
   const text=marked ? '登録の結果を待っています。「'+shorten(s.mark)+'」が'+(waiting==='stale' ? '新しく' : '')+'出れば'+(next ? '次へ進みます。' : '完了です。') :
-    op.kind!=='wait' || !['text','seconds'].includes(waiting) ? null : op.mode==='seconds' ? op.seconds+'秒待っています。' :
-      '「'+shorten(op.text)+'」が'+(op.mode==='appear' ? '出る' : '消える')+'のを待っています。';
+    op.kind!=='wait' || !['text','seconds','same'].includes(waiting) ? null : op.mode==='seconds' ? op.seconds+'秒待っています。' :
+      '「'+shorten(value)+'」が'+(waiting==='same' ? '新しく出る' : op.mode==='vanish' ? '消える' : '出る')+'のを待っています。';
   s.wait=text===null ? null : { step, text, seconds:left, left:left===undefined ? '' : (op.kind==='wait' && op.mode==='seconds' && !marked ? 'あと' : 'あと最大')+left+'秒' };
   showWait(s);
 }
@@ -1032,8 +1051,8 @@ function progress(s, { step, waiting, left }) {
   if (!op) return;
   if (waiting==='pace-input' || waiting==='pace-click') return status(at+stepName(step)+'／'+s.plan.length+'：'+
     (waiting==='pace-input' ? '入力・選択を反映しました。' : 'まもなくクリックします。'));
-  if (op.kind==='wait' && ['text','seconds'].includes(waiting))
-    return status(at+stepName(step)+'／'+s.plan.length+'（待機）：'+waitText(op)+'、待っています。');
+  if (op.kind==='wait' && ['text','seconds','same'].includes(waiting))
+    return status(at+stepName(step)+'／'+s.plan.length+'（待機）：'+waitText(op,shorten(cellOf(op,row)))+'、待っています。');
   status(at+stepName(step)+'／'+s.plan.length+'（'+kindWords[op.kind]+'）：'+(waits[waiting] ?? '実行しています。'));
 }
 // The row ended on the way. It is never started again by itself; the targets stay.
@@ -1164,11 +1183,12 @@ function review(steps, mode='one', force=null){
   if (!Array.isArray(steps)||!steps.length||steps.length>24||new Set(steps.map(x=>x?.id)).size!==steps.length)
     return refuse('手順を確認できません。手順を追加し直してください。');
   const waiting=steps.filter(x=>x.kind==='wait');
-  if (waiting.some(waitProblem)) return refuse('待機の手順の、文字か秒数を確認してください。');
+  if (waiting.some(x=>waitProblem({ ...x, column:x.columnId }))) return refuse('待機の手順の、文字・列・秒数を確認してください。');
+  if (steps.some((_,i)=>waitsTooSoon(steps,i))) return refuse('「CSVの値が出るまで」の前に、検索などの入力かクリックの手順が必要です。');
   if (markProblem()) return refuse(markProblem());
   const updated=steps.filter(x=>x.kind!=='wait').map(x=>s.entries.find(y=>y.id===x.id && y.kind===(x.kind==='fill'?'input':x.kind)));
   if (updated.some(x=>!x)) return refuse('すべての手順で対象を指定してください。');
-  const columns=[...new Set(steps.filter(x=>x.kind==='fill').map(x=>x.columnId))];
+  const columns=[...new Set(steps.filter(usesColumn).map(x=>x.columnId))];
   let rows;
   try { rows=columns.length?webRunRows(mode==='all'):[{number:1,id:null,revision:0,values:[],columns:[]}]; }
   catch { return refuse('データ行と列を確認してください。'); }
@@ -1179,7 +1199,7 @@ function review(steps, mode='one', force=null){
   reviewNotice=''; pickFeedback=null; preflightProblem=null;
   Object.assign(s,{result:null,homeFailed:false,mode:columns.length?mode:'one',force,bad:new Map(),away:false,sum:{success:0,done:0,skipped:0,review:0,reshaped:0},mark:bareText($('webMark').value) ? $('webMark').value.trim() : '',markSeconds:markSeconds(),worded:new Map(),shown:false,onward:false,streak:0,reviews:[],entries:back?[...updated,back]:updated,advanced:steps.some(x=>x.kind!=='fill'),generation:scenarioTableView()?.generation,
     plan:steps.map(step=>{
-      if (step.kind==='wait') return { kind:'wait', mode:step.mode, text:step.text, seconds:step.seconds };
+      if (step.kind==='wait') return { kind:'wait', mode:step.mode, ...(usesColumn(step) ? { column:step.columnId } : { text:step.text }), seconds:step.seconds };
       const x=updated.find(y=>y.id===step.id);
       return {kind:x.kind,target:x.target,...(x.kind==='input'?{column:step.columnId}:{})};
     }),
@@ -1283,7 +1303,7 @@ function carryOver(former, map, install) {
   let count=0;
   const unset=[];
   listedSteps=listedSteps.map((step,i)=>{
-    if (step.kind!=='fill') return step;
+    if (!usesColumn(step)) return step;
     if (moved.has(step.columnId)) {
       const columnId=moved.get(step.columnId);
       if (own.guessed.get(step.id)===step.columnId) own.guessed.set(step.id,columnId);

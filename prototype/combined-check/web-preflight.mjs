@@ -7,7 +7,7 @@ const whys = new Set(['missing','many','changed','blocked']);
 const positive = n => Number.isSafeInteger(n) && n > 0;
 const revision = n => Number.isSafeInteger(n) && n >= 0;
 
-// steps: the column of each checked step in order, or null for a step without one.
+// steps: the column of each checked step in order, or null for a step without one. A wait may have one too.
 export function locateWebPreflightIssue(message, rows, steps, generation) {
   if (!codes.has(message?.code)) return null;
   const { code, position, columnId, step: at } = message;

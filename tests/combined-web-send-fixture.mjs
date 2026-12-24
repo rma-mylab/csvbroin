@@ -5,7 +5,7 @@ import { searchForm } from './combined-web-search.mjs';
 export const sendSites = ['http://combo-a.csvbroin.invalid', 'https://combo-b.csvbroin.invalid'];
 export const sendPaths = ['/fictional-demo', '/mock-accept', '/fictional-send', '/mock-send', '/wizard-1', '/wizard-2', '/wizard-done', '/wizard-away',
   '/entry', '/entry-done', '/entry-menu', '/slow-entry', '/slow-done', '/depend', '/depend-lost', '/edit', '/fields', '/old', '/shift', '/completion-dialog', '/search-form', '/repeat', '/confirm', '/twins', '/slow-confirm',
-  '/twin-names', '/twin-headings', '/twin-radios', '/slow-fields', '/slow-screens'];
+  '/twin-names', '/twin-headings', '/twin-radios', '/slow-fields', '/slow-screens', '/find-items', '/find-sorts'];
 const head = '<!doctype html><html lang="ja"><meta charset="utf-8"><link rel="icon" href="data:,"><title>架空受付</title>';
 // The page handles the send itself and stays. It writes its words again without taking the
 // former ones away; they stay as they are for 202, and go for an error.
@@ -156,6 +156,31 @@ const wizard = {
     if (className === 'c' && kind === 'back') setTimeout(show, 2500, 'd');
     if (className === 'c' && !['search', 'back', 'stays'].includes(kind)) setTimeout(show, 700, 'e'); });
   show('e');
+</script>`,
+  // A search and its result on one screen (#121). The heading and the result stay until the next one comes, 1.5 seconds
+  // after the press where one is shown already. While it searches the field is closed and the button says so.
+  '/find-items': `<div id="screen"></div><script>
+  const items = { P1: 'ノート A4', P2: 'ノート', P3: '鉛筆', P4: 'ノート', X9: '見本' };
+  window.show = code => { document.getElementById('screen').innerHTML = '<form><label>品番<input class="m" name="kw"></label><button type="button" class="s">検索</button></form>' +
+    (code ? '<h2>検索結果</h2><p><span>品番：</span><span id="code">' + code + '</span></p><table><tr><th>品名</th><td id="name">' + items[code] + '</td></tr></table><button type="button" class="c">登録</button>' : ''); };
+  addEventListener('click', ev => { const { className } = ev.target, field = document.querySelector('.m');
+    if (ev.isTrusted || ev.target.tagName !== 'BUTTON') return;
+    if (className === 'c') sessionStorage.sent = (sessionStorage.sent ?? '') + document.getElementById('code').textContent + ':' + document.getElementById('name').textContent + '|';
+    if (className !== 's') return;
+    const code = field.value;
+    field.disabled = true;
+    ev.target.textContent = '検索中…';
+    if (items[code]) setTimeout(show, document.getElementById('name') ? 1500 : 50, code); });
+  show(null);
+</script>`,
+  // The same with three keys. The sorts of a kind are taken away when the kind is chosen, and come a second later.
+  '/find-sorts': `<form><label>区分<select id="kind"><option value="">-</option><option value="1">一般</option><option value="2">特別</option></select></label>
+<label>種類<select id="sort"><option value="">-</option></select></label><label>品名<input id="name"></label><button type="button" id="find">検索</button></form><div id="screen"></div><script>
+  const el = id => document.getElementById(id);
+  el('kind').onchange = () => { el('sort').length = 1; setTimeout(() => { for (const x of [1, 2]) el('sort').add(new Option('種類' + x, x)); }, 1000); };
+  window.show = item => { el('screen').innerHTML = item ? '<h2>検索結果</h2><table><tr>' + item.map(x => '<td>' + x + '</td>').join('') + '</tr></table><button type="button" id="send">登録</button>' : '';
+    if (item) el('send').onclick = () => { sessionStorage.sent = (sessionStorage.sent ?? '') + item + '|'; }; };
+  el('find').onclick = () => setTimeout(show, 1500, [el('kind').value, el('sort').value, el('name').value]);
 </script>`,
   // One button that several steps press (#92), right under a field: its mark lies over that field.
   '/repeat': `<style>form{width:320px;margin-top:40px} input,#add{display:block;width:100%;box-sizing:border-box}</style>

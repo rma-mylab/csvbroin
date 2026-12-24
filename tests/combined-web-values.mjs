@@ -1,7 +1,7 @@
 // What a cell of the table means for each kind of field. Fictional values only.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { choiceFinder, fitValue, switchValue } from '../prototype/combined-check/web-values.mjs';
+import { choiceFinder, fitValue, switchValue, holdsValue, plainForm, valueForm } from '../prototype/combined-check/web-values.mjs';
 
 test('a date whose order is clear gets the form of the field; every other one is left out', () => {
   for (const text of ['2026-01-05', '2026/1/5', '2026/01/05', '2026.1.5', '2026年1月5日', '２０２６／１／５', '20260105', ' 2026/1/5 ', '2026/1/5 0:00', '2026/01/05 00:00:00', '2026年 1月 5日'])
@@ -36,4 +36,22 @@ test('the value inside comes first, then the words; what is there twice is not c
     { value: '4', words: '丁' }, { value: '5', words: '丁' }, { value: '6', words: '3' }]);
   assert.deepEqual(['1', '2', '甲', ' 乙\n', '3', '丁', '戊', ''].map(text => find(text) && [find(text).item.value, find(text).worded]),
     [['1', false], ['2', false], ['2', true], ['3', true], null, null, null, null]);
+});
+
+test('the value of a row is found on the page as a whole, never as a part of another one (#121)', () => {
+  const holds = (line, value) => holdsValue(plainForm(line), valueForm(value));
+  for (const [value, ...lines] of [['山田', '山田太郎', '山田 太郎 様', '小山田 様', '山田君子', '山田・佐藤', '山田氏家'], ['林', '小林 様'], ['John', 'John Smith', 'Johnson'], ['Smith', 'Smith-Jones'],
+    ['12', '123', '番号：123', '0012', '12-34', 'A12', '12.5', '2026/12/24', '12:30', '1 2 3', '検索結果 12件', '12月24日', '12%', '12+3'], ['1', '1 2 3', '1,234'], ['1001', '1001 件'], ['5', '5kg', '5 kg'],
+    ['ノート', 'ノート A4', 'ノートA4', 'ノート-A4'], ['ノート A4', 'ノート A4 方眼', 'ノートA4 方眼', 'ノート A4 Plus'], ['架空市中央1-1', '架空市中央1-1 青葉ビル'], ['りんご', 'りんごジュース', '青りんご'], ['AB-100', 'AB-1000', 'AB-100-R', 'AB-100R'], ['iPhone 15', 'iPhone 15 Pro'], ['C', 'C++入門', 'C#'],
+    ['山田商事', '山田商事株式会社'], ['山田商事(株)', '山田商事(株)大阪支店', '山田商事(株) 大阪支店'], ['(株)山田', '東京(株)山田'], ['架空市中央1-2', '架空市中央1-2-3'], ['2026-0012', '2026-0012-1']])
+    for (const line of lines) assert.equal(holds(line, value), false, value + ' in ' + line);
+  for (const [value, ...lines] of [['佐藤', '佐藤', '佐藤 様', '佐藤様の情報', '氏名：佐藤', '佐藤（営業）', '001 佐藤 様', '新規 佐藤', '【更新】佐藤 様'], ['佐藤 花子', '佐藤花子', '佐藤　花子 さん'], ['佐藤花子', '氏名: 佐藤 花子 様'],
+    ['1001', '番号：1001', '番号1001', 'No.1001', 'No 1001', 'ID 1001', '1001 佐藤', '1001番', '#1001', '１００１'], ['A-12', 'A−12', '型番 A-12 / 在庫あり'],
+    ['ノート A4', 'ノート A4', 'ノートA4', '更新 ノート A4', '「ノート A4」', 'ノート A4（方眼）'], ['架空ビル1', '架空ビル1 御中'], ['りんご', 'りんご 5個', 'りんご 1,000円', 'りんご（青森産）'], ['山田商事', '山田商事 御中'], ['㈱山田商事', '(株)山田商事 御中'],
+    ['ヤマダ', 'ﾔﾏﾀﾞ 様'], ['1000', '1,000円'], ['1,000', '1000'], ['2026/1/5', '2026年1月5日（月）', '2026-01-05', '2026/01/05'], ['a@example.invalid', 'a@example.invalid']])
+    for (const line of lines) assert.equal(holds(line, value), true, value + ' in ' + line);
+  // Another way of writing is not guessed, and the row stops.
+  for (const [line, value] of [['12月24日', '2026/12/24'], ['1,000.00', '1000'], ['髙橋 様', '高橋'], ['氏名 佐藤', '佐藤'], ['新規佐藤', '佐藤'], ['ノート A4 5冊', 'ノート A4']]) assert.equal(holds(line, value), false, value + ' in ' + line);
+  for (const none of ['', ' 　', '-', '（）', null, undefined]) assert.equal(valueForm(none), '');
+  assert.equal(holdsValue('佐藤 様', ''), false);
 });

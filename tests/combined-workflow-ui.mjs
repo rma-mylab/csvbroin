@@ -138,3 +138,26 @@ test('pick feedback is inside the row it belongs to', () => {
   assert.equal(shown()[0].textContent, 'Not supported');
   assert.equal(marked(root, 'workflowPick')[0].disabled, false);
 });
+
+test('a wait for the value of the row has a column of its own and says what is missing (#121)', () => {
+  const root = document.createElement('div'), bar = document.createElement('div');
+  let steps;
+  const ui = mountWorkflowUI(root, { onChange: next => { steps = next; } }, bar), columns = [{ id: 17, label: 'A列：品番', value: 'P1' }, { id: 21, label: 'B列：品名', value: 'ノート' }];
+  const wait = { id: 'w', kind: 'wait', mode: 'value', text: '', limit: 30, seconds: 3 }, click = { id: 'c', kind: 'click', targetLabel: '検索' };
+  const reason = () => marked(bar, 'workflowNextStatus')[0].textContent, names = () => marked(root, 'workflowSelected').map(x => x.textContent);
+  ui.render({ columns, steps: [click, wait] });
+  assert.equal(names()[1], '待機｜CSVの値が出るまで（列を選択）');
+  assert.equal(reason(), 'CSVの列が未選択の手順：2。');
+  const [select] = marked(root, 'workflowWaitColumn');
+  assert.equal(select.attrs['aria-label'], '2：待つ列');
+  assert.deepEqual(select.children.map(x => x.textContent), ['列を選択', 'A列：品番（P1）', 'B列：品名（ノート）']);
+  select.value = '1';
+  select.onchange();
+  assert.deepEqual(steps[1], { id: 'w', kind: 'wait', mode: 'value', columnId: 21, seconds: 30 });
+  assert.equal(names()[1], '待機｜「B列：品名」の値が出るまで');
+  assert.equal(reason(), '');
+  assert(find(bar, '最後まで実行'), 'it uses the table');
+  assert.equal(marked(root, 'workflowUnassigned')[0].textContent, 'まだ割り当てていない列：A列：品番');
+  ui.render({ columns, steps: [{ ...wait, columnId: 21 }, click], replaceSteps: true });
+  assert.equal(reason(), '「CSVの値が出るまで」の前に、検索などの入力かクリックの手順が必要です。手順：1。');
+});
