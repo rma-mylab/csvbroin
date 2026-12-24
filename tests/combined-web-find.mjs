@@ -7,7 +7,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { buildCombinedCheck } from './combined-check-kit.mjs';
-import { openPage } from './mini-page.mjs';
+import { openPage as openMiniPage } from './mini-page.mjs';
+import { virtualClock } from './virtual-clock.mjs';
 import { acceptPlan } from '../prototype/combined-check/web-plans.mjs';
 import { numberOf, wordsNumber } from '../prototype/combined-check/web-values.mjs';
 
@@ -15,6 +16,8 @@ const root = await mkdtemp(join(tmpdir(), 'csvbroin-web-find-'));
 after(() => rm(root, { recursive: true, force: true }));
 const { extension } = await buildCombinedCheck(root);
 const code = await readFile(join(extension, 'combo-web-surface.js'), 'utf8');
+// Nobody waits for the clock of the pages. performance is the real one here: how long a large page takes is measured.
+const clock = virtualClock(), { setTimeout } = clock, openPage = code => openMiniPage(code, clock);
 const fieldsOf = page => page.find('input,select,textarea').filter(x => !['hidden', 'submit', 'button'].includes(x.type));
 const touched = page => fieldsOf(page).filter(x => x.events.length || x.clicks);
 // Chooses the field marked with "me" on the first page and writes into it on the second one.

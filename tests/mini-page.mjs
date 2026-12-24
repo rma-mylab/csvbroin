@@ -90,7 +90,7 @@ export function openPage(code, clock = {}) {
   html.document = document;
   const window = { document, location: new URL('https://sample.invalid/'), innerWidth: 800, innerHeight: 600, HTMLElement, HTMLInputElement, HTMLTextAreaElement, HTMLSelectElement,
     getComputedStyle: () => ({ visibility: 'visible', display: 'block', opacity: '1' }), CSS: { escape: x => x }, MutationObserver: class { observe() {} disconnect() {} },
-    performance, setTimeout, clearTimeout, ...clock, MessageChannel, Event, AbortController, requestAnimationFrame: () => 1, cancelAnimationFrame() {},
+    performance, setTimeout, clearTimeout, MessageChannel, ...clock, Event, AbortController, requestAnimationFrame: () => 1, cancelAnimationFrame() {},
     setInterval: fn => { beats.add(fn); return fn; }, clearInterval: fn => beats.delete(fn), addEventListener: listen,
     chrome: { runtime: { id: 'ext', onConnect: { addListener: fn => { onConnect = fn; } } } } };
   window.window = window.top = window;
@@ -123,11 +123,11 @@ export function openPage(code, clock = {}) {
     },
     async ask(action, mark, extra = {}) {
       const own = ++id;
-      port.say({ action, id: own, sent: Date.now(), row: 1, limit: 0, target: targets.get(mark), ...extra });
+      port.say({ action, id: own, sent: (clock.Date ?? Date).now(), row: 1, limit: 0, target: targets.get(mark), ...extra });
       for (;;) {
         const found = port.sent.find(x => x.id === own && !['waiting', 'clicked'].includes(x.kind));
         if (found) return found;
-        await new Promise(done => setTimeout(done, 5));
+        await new Promise(done => (clock.setTimeout ?? setTimeout)(done, 5));
       }
     },
     // Does one step as the worker does it. Returns why it stopped, or 'done'.
