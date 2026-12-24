@@ -17,13 +17,15 @@ const guide = '<section id="webGuide" aria-label="練習の案内" hidden><div i
   '<div class="web-row"><button id="webGuideNext" hidden>次へ</button> <button id="webGuideRestart">最初からやり直す</button> ' +
   '<button id="webGuideQuit">案内を閉じる</button></div></div><button id="webGuideOpen" hidden>練習の案内を出す</button></section>\n  ';
 const web = '<section id="webPane" hidden aria-label="通常Web転記">' +
-  '<div id="webTop"><div class="web-row"><button id="webLoad">CSVを読み込む</button> <button id="webTable">表を開く</button></div>' +
+  // Where the user is (#94). Only told, not pressed.
+  '<ol id="webStages" aria-label="段階">' + ['edit 編集', 'confirm 確認', 'run 実行', 'result 結果'].map(x => x.split(' ')).map(([id, name]) =>
+    '<li id="webStage-' + id + '">' + name + '</li>').join('') + '</ol>' +
+  '<div id="webTop"><h2 id="webEditTitle" class="workflow-sr" tabindex="-1">データと手順</h2><div class="web-row"><button id="webLoad">CSVを読み込む</button> <button id="webTable">表を開く</button></div>' +
   '<div class="web-row" id="webRowNav" hidden><button id="webRowPrev" aria-label="前の行">◀</button> <strong id="webRowLabel"></strong> ' +
   '<button id="webRowNext" aria-label="次の行">▶</button></div><p id="webRowValues"></p>' +
   // What came of the row in view, and apart from it the numbers of all rows.
   '<div id="webRowResult" hidden><p><strong id="webRowState"></strong> <span id="webRowTime"></span></p><p id="webRowReason"></p></div>' +
-  '<p id="webTotal"></p>' +
-  '<div class="web-row" id="webSaveRow" hidden><button id="webSave">結果をCSVで保存</button> <span id="webSaveNote" role="status"></span></div>' +
+  '<div id="webTotalRow" hidden><p><strong id="webTotal"></strong> <span id="webTotalNote"></span></p><button id="webSeeResult">結果を見る</button></div>' +
   '<p id="webCsvStatus" role="status"></p></div>' +
   '<p><button id="webGrant">ChromeでHTTP(S)を許可</button></p>' +
   // What is about to be written, shown after the check.
@@ -41,10 +43,17 @@ const web = '<section id="webPane" hidden aria-label="通常Web転記">' +
     ['webAgain', '<span id="webAgainText"></span>', 'もう一度実行すると、二重に入力・送信されることがあります。選ばなければ、飛ばします。'],
   ].map(([id, name, note]) => '<div id="' + id + 'Row" class="web-option" hidden><label><input id="' + id + '" type="checkbox" aria-describedby="' +
     id + 'Note"><span>' + name + '</span></label><p id="' + id + 'Note">' + note + '</p></div>').join('') + '</div></div></section>' +
+  // The row that runs.
+  '<section id="webRun" aria-labelledby="webRunTitle" hidden><h2 id="webRunTitle" tabindex="-1"></h2><progress id="webRunBar" aria-labelledby="webRunCount"></progress>' +
+  '<p id="webRunCount" class="web-small"></p><ol id="webRunSteps" class="web-plan" aria-label="実行中の手順"></ol></section>' +
+  // What came of the run: what to look at first, then the numbers and the other rows.
+  '<section id="webOutcome" aria-labelledby="webOutcomeTitle" hidden><p id="webOutcomeSign"></p><h2 id="webOutcomeTitle" tabindex="-1"></h2><div id="webOutcomeText"></div></section>' +
   // How to come back to the first page for the next row, asked only where it is needed.
   '<div id="webReturn" hidden><p id="webReturnText" role="status"></p><div class="web-row">' +
   '<button id="webReturnPress">ページ内のボタンやリンクで戻る（おすすめ）</button> <button id="webReturnOpen">最初のページを開き直す</button> ' +
   '<button id="webReturnChange">戻り方を選び直す</button> <button id="webReturnCancel" hidden>対象選択を取り消す</button></div></div>' +
+  '<div id="webOutcomeMore" hidden></div><div id="webOutcomeSave" hidden>' +
+  '<div class="web-row" id="webSaveRow" hidden><button id="webSave">結果をCSVで保存</button> <span id="webSaveNote" role="status"></span></div></div>' +
   // The steps saved for this site (#51 C-2).
   '<p id="webGuideNote" class="note" hidden>練習ページの手順は保存しません。</p>' +
   '<details id="webSaved"><summary id="webSavedTitle">手順セット</summary>' +
@@ -75,10 +84,11 @@ const web = '<section id="webPane" hidden aria-label="通常Web転記">' +
   // What is being waited for and for how long. Not a live region: read aloud, it would speak every second.
   '<div id="webWait" hidden><p id="webWaitText"></p><p id="webWaitLeft"></p></div>' +
   '<p id="webStatus" role="status">CSVを読み込み、「連続で選ぶ」でページの欄を順にクリックします。</p>' +
-  '<div data-workflow-bar></div>' +
+  '<div id="webBarSave" hidden></div>' +
+  // 「開始」 is above 「戻って直す」, away from where the buttons that lead to it are at the bottom of the other screens.
   '<div class="web-run"><button id="webStart" hidden disabled>開始</button> <button id="webNext" hidden disabled>次の行へ</button> ' +
   '<button id="webPauseRun" hidden disabled>一時停止</button> <button id="webResumeRun" hidden disabled>再開</button> ' +
-  '<button id="webCancel" hidden disabled>中止</button></div></div></section>\n';
+  '<button id="webCancel" hidden disabled>中止</button></div><div data-workflow-bar></div></div></section>\n';
 
 export async function buildCombinedCheck(root) {
   const { extension } = await buildOfflineRegistrationCheck(root);
@@ -92,7 +102,7 @@ export async function buildCombinedCheck(root) {
   assert.deepEqual(fixed.optional_host_permissions, ['http://*/*', 'https://*/*']);
   manifest.permissions = fixed.permissions;
   manifest.optional_host_permissions = fixed.optional_host_permissions;
-  manifest.version = '0.10.2'; // Distinguishes this kit in exported diagnostics.
+  manifest.version = '0.11.0'; // Distinguishes this kit in exported diagnostics.
   // A fixed public key: the same extension, whatever folder it is loaded from, so that the saved
   // steps are still there with the next version. Nobody holds the private one; nothing is signed.
   manifest.key = 'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyEmq81MIBcmN4l2fI3lMaFQBg2lYVIN/SXR1Y5PfjrcbRx79RmhfJ4AHVPk9RTZSpYQ/gUYNwYucBVN/W1Lr3pX5JWxKyuJ5xToxEmNDYIrSjLOSbRPZ2/7bGI+otPkjE5WS7bcT7JEY2uwM2MklxXl0JNSZr/bWaNu24SYlfkecq305/D42Hnfsm01NOdBD8fWROWL4MmKX1q1Z2MUmqJGvvmrI3/BMDA+RjZk0Ku2hjqz95Im5ltsurof++6eTMtE7sEZ61uFILtK3j9LhjdWyFsuWGkwD+yg7PG5rObJhsbaIzCdhQRHlTnVRCs2PxbHtyp5BFwmnZdVkwD6KKwIDAQAB';
@@ -276,7 +286,7 @@ export async function buildCombinedCheck(root) {
       "['dataTab', 'opsTab', 'planTab', 'runTab', 'webTab'].map($)"));
   }
   await write('combo-web-panel.mjs', (await readFile(new URL('web-panel.mjs', local), 'utf8')).replace(/\r\n/g, '\n'));
-  for (const name of ['workflow-ui.css', 'workflow-ui.mjs', 'workflow-adapter.mjs', 'combo-workflow-entry.mjs', 'web-preflight.mjs', 'web-target-name.mjs', 'web-reload.mjs', 'web-workflow.mjs', 'web-results.mjs', 'web-values.mjs', 'web-plans.mjs', 'web-store.mjs', 'web-saved.mjs', 'web-tutorial.mjs',
+  for (const name of ['workflow-ui.css', 'workflow-ui.mjs', 'workflow-adapter.mjs', 'combo-workflow-entry.mjs', 'web-preflight.mjs', 'web-target-name.mjs', 'web-reload.mjs', 'web-workflow.mjs', 'web-results.mjs', 'web-values.mjs', 'web-plans.mjs', 'web-store.mjs', 'web-saved.mjs', 'web-screen.mjs', 'web-tutorial.mjs',
     'tutorial.html', 'tutorial.js', 'tutorial.css']) {
     await write(name, (await readFile(new URL(name, local), 'utf8')).replace(/\r\n/g, '\n'));
   }

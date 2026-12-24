@@ -66,6 +66,9 @@ export async function verifyCombinedTutorial({ context, viewer, origin, csv, unt
     const drawn = name => look({ view: viewer, panelUrl: () => panelUrl, context, origin, shots }, name);
     // The panel is as high as the window allows, and the window follows the page: how much of it the
     // panel gets differs from system to system, so the height is read back from the panel.
+    // Another page that was opened for a picture resizes the window too. The same size asked for once more would then
+    // change nothing, so each time starts from another one.
+    let from = 643;
     const lower = async () => {
       const height = async () => (await panel()).height;
       const resize = async wanted => {
@@ -74,8 +77,8 @@ export async function verifyCombinedTutorial({ context, viewer, origin, csv, unt
         return until(async () => { const now = await height(); return now !== before && now; }, 'the panel did not follow the window');
       };
       if (await height() === low) return;
-      const got = await resize(643);
-      if (got !== low) await resize(643 + low - got);
+      const got = await resize(++from);
+      if (got !== low) await resize(from + low - got);
     };
     await drawn('T1-tutorial-start');
     for (let turn = 0; ; turn++) {
@@ -108,22 +111,24 @@ export async function verifyCombinedTutorial({ context, viewer, origin, csv, unt
         await page.screenshot(); // The marks are painted.
       }
       if (now.marked[0] === '連続で選ぶ' || now.marked[0] === '開始' && way.length < 12) await drawn('T' + way.length + '-tutorial');
-      if (now.marked[0] === '次の行から続ける') {
+      if (now.marked[0] === '登録しないまま、次の行へ進む') {
         assert.match(now.text, /数量が100を超える/);
+        assert(now.height === low && now.room > 0, 'the guide and the answers cover each other: ' + [now.height, now.room]);
+        console.log('COMBO_TUTORIAL_INFO: panel ' + now.height + 'px, ' + now.room + 'px between the guide and the answers');
         assert.deepEqual(await received(page), ['1|架空一郎|3|新規', '2|架空二郎|10|継続']);
         await drawn('T' + way.length + '-tutorial-needs-a-look');
         const shot = await page.screenshot({ fullPage: true });
         shots.push({ name: 'the practice page', width: 900, data: shot.toString('base64') });
       }
       if (now.marked[0] === '開始') {
-        // The last run ends in 6／6, where the bar grows and the button to save is above the list.
-        if (way.includes('5／6 次の行から続ける')) await lower();
+        // The run of the rest ends in the question, with the highest bar, and the last one in 6／6.
+        if (way.includes('5／6 最後まで実行（2行目から）')) await lower();
         const speed = key.startsWith('3') ? 'normal' : 'slow';
         assert.deepEqual([now.speed, now.speeds], ['fast', ['早い', '普通', '遅い']]);
         await panel('speed', speed);
         await page.evaluate(speed => window.speedRuns.push({ speed, events: [], marks: [] }), speed);
         await panel('press');
-        if (process.env.CSVBROIN_SHOTS && !way.includes('5／6 次の行から続ける')) await captureSpeed(speed === 'normal' ? '普通' : '遅い');
+        if (process.env.CSVBROIN_SHOTS && !way.includes('5／6 登録しないまま、次の行へ進む')) await captureSpeed(speed === 'normal' ? '普通' : '遅い');
       } else if (now.marked[0] === 'CSVを読み込む') await panel('csv', csv);
       else if (now.marked.length) await panel('press');
       else {
@@ -135,7 +140,7 @@ export async function verifyCombinedTutorial({ context, viewer, origin, csv, unt
       }
     }
     assert.deepEqual(way, ['1／6 CSVを読み込む', '2／6 連続で選ぶ', '2／6 practice-name', '2／6 practice-count', '2／6 practice-kind', '2／6 ＋追加', '2／6 クリック', '2／6 practice-send',
-      '3／6 1行だけ試す', '3／6 開始', '4／6 次へ', '5／6 最後まで実行', '5／6 開始', '5／6 次の行から続ける', '5／6 開始', '6／6 結果をCSVで保存', '6／6 練習はおわりです']);
+      '3／6 1行だけ試す', '3／6 開始', '4／6 次へ', '5／6 最後まで実行（2行目から）', '5／6 開始', '5／6 登録しないまま、次の行へ進む', '5／6 開始', '6／6 結果をCSVで保存', '6／6 練習はおわりです']);
     await page.setViewportSize({ width: 900, height: 900 }); // Not low any more.
     assert.deepEqual(await received(page), ['1|架空一郎|3|新規', '2|架空二郎|10|継続', '3|架空四郎|1|新規', '4|架空五郎|25|継続'], 'each row once, and the refused one never');
     assert.deepEqual(await received(other), []);

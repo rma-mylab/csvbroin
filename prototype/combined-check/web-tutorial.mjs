@@ -4,8 +4,8 @@
 export const practiceFields = Object.freeze({ 氏名: 'practice-name', 数量: 'practice-count', 区分: 'practice-kind' });
 const send = 'practice-send', stages = 6;
 
-// facts: { table: headers or null, away: the table is open, stage, adding, sequence, steps: [{ kind, header, target }],
-// picking: { kind, header } or null, results: { pending, done, unsaved } or null, halted: { next, code } or null, seen }.
+// facts: { table: headers or null, away: the table is open, screen: which one is shown, stage, adding, sequence, steps: [{ kind, header, target }],
+// picking: { kind, header } or null, results: { pending, done, unsaved } or null, halted: { atNext, next, code } or null, seen }.
 // steps: target is the id of what was chosen, '' for one without an id, null for none.
 // Returns { at, title, text, mark: a place in the panel, page: a place on the practice page, next }.
 export function guideFor(f) {
@@ -32,30 +32,42 @@ export function guideFor(f) {
     const what = at === send ? '「登録する」ボタン' : at ? '「' + f.picking.header + '」の欄' : '対象';
     return say(2, choosing, '練習ページで、' + what + 'をクリックします。', { page: at });
   }
+  // On the result screen the way to the steps comes first.
+  const onResult = f.screen === 'result', steps = (text, mark) => onResult ?
+    say(2, choosing, '手順を直します。「手順を直す」か「手順の画面に戻る」を押します。', { mark: 'edit' }) : say(2, choosing, text, { mark });
   const expected = step => step.kind === 'fill' ? practiceFields[step.header] : step.kind === 'click' ? send : undefined;
   const off = f.steps.findIndex(step => expected(step) && step.target !== null && step.target !== expected(step));
-  if (off >= 0) return say(2, choosing, '手順' + (off + 1) + 'の対象が、' + (f.steps[off].kind === 'click' ? '「登録する」ボタン' : '「' + f.steps[off].header + '」の欄') +
-    'ではありません。その手順を押して開き、「選び直す」を押します。', { mark: 'pick:' + off });
+  if (off >= 0) return steps('手順' + (off + 1) + 'の対象が、' + (f.steps[off].kind === 'click' ? '「登録する」ボタン' : '「' + f.steps[off].header + '」の欄') +
+    'ではありません。その手順を押して開き、「選び直す」を押します。', 'pick:' + off);
   const empty = f.steps.findIndex(step => expected(step) && step.target === null);
-  if (empty >= 0) return say(2, choosing, '手順' + (empty + 1) + 'の対象がまだありません。その手順の「選ぶ」を押します。', { mark: 'pick:' + empty });
+  if (empty >= 0) return steps('手順' + (empty + 1) + 'の対象がまだありません。その手順の「選ぶ」を押します。', 'pick:' + empty);
   if (Object.keys(practiceFields).some(name => !f.steps.some(step => step.kind === 'fill' && step.header === name)))
-    return say(2, choosing, '「連続で選ぶ」を押します。表の列の順に、入れる欄を練習ページでクリックしていきます。', { mark: 'sequence' });
+    return steps('「連続で選ぶ」を押します。表の列の順に、入れる欄を練習ページでクリックしていきます。', 'sequence');
   if (!f.steps.some(step => step.kind === 'click')) return f.adding ?
-    say(2, choosing, '「クリック」を押します。', { mark: 'click' }) :
-    say(2, choosing, '3つの欄を選びました。次は登録のボタンです。「＋追加」を押します。', { mark: 'add' });
+    steps('「クリック」を押します。', 'click') : steps('3つの欄を選びました。次は登録のボタンです。「＋追加」を押します。', 'add');
 
   if (!f.results) return say(3, oneRow, '手順ができました。まず1行で確かめます。「1行だけ試す」を押します。内容が出るだけで、まだ登録しません。', { mark: 'one' });
   if (!f.seen && f.results.done === 1 && !f.halted) return say(4, '届いたかを確かめる',
     '練習ページの「届いた登録」に、1行目が1件あることを確かめます。実際の業務でも、最初の1件は業務システムの側で確かめてください。', { page: 'received', next: true });
-  if (f.halted) {
+  const saving = '結果を保存する';
+  if (f.halted && onResult) {
+    const { atNext, next, code } = f.halted, look = '「届いた登録」で、この行が届いたかを確かめてから、';
+    // The row that the practice stops at on purpose: it was not registered, and is left out.
+    if (code === 'reverted' && next) return say(5, otherRows, '「要確認」で止まりました。この練習ページは、数量が100を超えると欄を空にするためです。「届いた登録」にこの行がないことを確かめてから、' +
+      '「登録しないまま、次の行へ進む」を押します。', { page: 'received', mark: 'pass' });
+    if (atNext) return say(5, otherRows, '途中で止まりました。「届いた登録」を確かめてから、「…行目から続ける」を押します。', { page: 'received', mark: 'continue' });
+    if (next) return say(5, otherRows, '途中で止まりました。' + look + '下の、あてはまるボタンを押します。', { page: 'received' });
+    if (f.results.unsaved) return say(6, saving, '途中で止まりました。' + look + '「結果をCSVで保存」を押します。', { page: 'received', mark: 'webSave' });
+  } else if (f.halted) {
     const planned = f.halted.code === 'reverted';
     const why = planned ? '「要確認」で止まりました。この練習ページは、数量が100を超えると欄を空にするためです。「届いた登録」にこの行がないことを確かめてから、' :
       '途中で止まりました。「届いた登録」で、この行が届いたかを確かめてから、';
     return say(5, otherRows, why + (f.halted.next ? '「次の行から続ける」を押します。' : '結果へ進みます。「◀」を押すと、前の行を見られます。'),
-      { page: 'received', mark: f.halted.next ? 'resume' : 'webRowPrev' });
+      { page: 'received', mark: f.halted.next ? 'next' : 'webRowPrev' });
   }
   if (f.results.pending) return say(5, otherRows, '残りの行をまとめて登録します。「最後まで実行」を押します。', { mark: 'all' });
-  if (f.results.unsaved) return say(6, '結果を保存する', '最後の行まで終わりました。行ごとの結果は「表を開く」でも見られます。「結果をCSVで保存」を押します。', { mark: 'webSave' });
+  if (f.results.unsaved) return onResult ? say(6, saving, '最後の行まで終わりました。「結果をCSVで保存」を押します。', { mark: 'webSave' }) :
+    say(6, saving, '最後の行まで終わりました。「結果を見る」を押し、「結果をCSVで保存」を押します。', { mark: 'webSeeResult' });
   return say(6, '練習はおわりです', '実際のWebページを表示し、Chromeのツールバーのcsvbroinアイコンを押すと、同じ画面で使えます。そこで作った手順は自動で保存され、次にそのページでパネルを開くと出てきます。');
 }
 
@@ -63,13 +75,13 @@ export function guideFor(f) {
 export function mountTutorial(doc, tab, panel) {
   const $ = id => doc.getElementById(id);
   let on = false, off = false, seen = false, channel = null, told, marked = null, shown = '';
-  const bar = text => [...doc.querySelectorAll('[data-workflow-bar] button')].find(button => button.textContent === text);
-  const places = { sequence: () => [...doc.querySelectorAll('[data-workflow-tail] button')].find(button => button.textContent === '連続で選ぶ'), add: () => bar('＋追加'), one: () => bar('1行だけ試す'), all: () => bar('最後まで実行'),
-    resume: () => bar('次の行から続ける'), click: () => doc.querySelector('[data-workflow-kind="click"]') };
+  // By the marks in the list and the bar, never by the words of a button.
+  const actions = ['sequence', 'add', 'one', 'all', 'next', 'pass', 'continue', 'edit'];
   function placeOf(mark) {
     // A step that has its target is closed: until it is opened, its line is pointed at.
     const at = !mark ? null : mark.startsWith('pick:') ? (step => step?.querySelector('[data-workflow-pick]') ?? step?.querySelector('.workflow-step-name'))(doc.querySelectorAll('.workflow-step')[Number(mark.slice(5))]) :
-      places[mark] ? places[mark]() : $(mark);
+      mark === 'click' ? doc.querySelector('[data-workflow-kind="click"]') :
+      actions.includes(mark) ? doc.querySelector('[data-action="' + mark + '"]') : $(mark);
     return at && !at.disabled && at.getClientRects().length ? at : null;
   }
   const tell = (message, always) => {

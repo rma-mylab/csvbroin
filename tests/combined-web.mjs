@@ -4,7 +4,7 @@ import { openCombinedToolbar } from './combined-toolbar-scope.mjs';
 import { verifyCombinedPages } from './combined-web-pages.mjs';
 import { verifyCombinedCompletionDialog } from './combined-web-dialog.mjs';
 import { verifyCombinedNewTab, verifyCombinedRows, verifyCombinedReopen, verifyCombinedManyRows, verifyCombinedMark, verifyCombinedMarkMoves,
-  verifyCombinedSelfReload, verifyCombinedLook, verifyCombinedLongTable, verifyCombinedBlankCells,
+  verifyCombinedSelfReload, verifyCombinedAnswers, verifyCombinedLook, verifyCombinedLongTable, verifyCombinedBlankCells,
   verifyCombinedFields, fieldsCsv, keepCombinedShots,
   verifyCombinedOldForm, oldCsv, verifyCombinedShiftingIds, shiftCsv, verifyCombinedSaved, verifyCombinedSharedColumns,
   verifyCombinedNumbers, verifyCombinedRepeatedClicks, verifyCombinedSameWords, verifyCombinedSameButtons, verifyCombinedSameFields, verifyCombinedSlowScreens, verifyCombinedValueWait,
@@ -269,7 +269,7 @@ async function verifyStart(kit) {
   await b.waitForTimeout(1000);
   assert.deepEqual(await values(b), ['', '', ''], 'nothing more may be written on the next page');
   assert.equal((await act()).next, false);
-  assert.deepEqual((await act()).bar, ['＋追加', 'この行をやり直す'], 'after the last row there is no next one');
+  assert.deepEqual((await act()).outcome.answers, ['入力されていた／終わる', '入力されていない／この行をやり直す', '手順を直す'], 'after the last row there is no next one');
   await act('press', 'again');
   await until(async () => (await act()).start, 'the row could not be prepared again');
   assert.match((await act()).preview, /この行は要確認です。もう一度実行すると、二重に/);
@@ -390,6 +390,7 @@ async function verifyScreens(kit) {
   c=await newScope(c,entry,'name,kind\nLOOK-1,N\nLOOK-2,S\n,N\nLOOK-4,OUTSIDE\n');
   const pictures={...panelTools,context,origin:grantedOrigin,shots};
   await verifyCombinedLook({...pictures,page:c});
+  await verifyCombinedAnswers({...pictures,open:async seed=>(c=await newScope(c,comboSites[0]+'/fictional-demo',seed))});
   c=await newScope(c,comboSites[0]+'/fields',fieldsCsv);
   await verifyCombinedFields({...pictures,page:c});
   c=await newScope(c,comboSites[0]+'/old',oldCsv);
@@ -460,7 +461,7 @@ async function verifyStops(kit) {
   await choose(generic,{index:2,kind:'fill',column:'C'},'#region',3);
   const marked={'#item':'1','#note':'2','#region':'3'};
   const load=async(text,shown)=>{
-    await until(async()=>(await act())?.pick,'the steps are not open for another table');
+    await until(async()=>{ const now=await act(); return now?.pick || now?.outcome?.answers.length; },'the steps are not open for another table');
     await act('csv',text);
     await until(async()=>shown(await act()),'the other table did not arrive');
   };
@@ -511,8 +512,9 @@ async function verifyStops(kit) {
     await choose(c, { index: 1, kind: 'fill', column: 'B' }, '#attempt', 2);
     await choose(c, { index: 2, kind: 'click' }, '#submit', 3);
   }
+  // mode: a button of the steps by its name, or an answer on the result.
   async function startPacedRun(mode = 'one', speed = 'slow', options = {}) {
-    await act('press', mode);
+    await act(typeof mode === 'string' ? 'press' : 'answer', mode);
     await until(async () => (await act()).start, 'the paced form did not pass the check');
     await act('configure', { webSpeed: speed, ...options });
     await act('click', 'webStart');
@@ -607,6 +609,12 @@ async function verifyStops(kit) {
       if (waitsBetweenSteps) await c.evaluate(() => document.body.append('一時停止試験の合図'));
     }
     await waitStatus('一時停止中');
+    // The real worker: what is done, and where it stands. Nothing of the next row is done while it waits before it.
+    const { title, steps } = (await act()).run;
+    assert.match(title, condition === 'rows' ? /^一時停止中：.*2行目「/ : /^一時停止中：1行目「/);
+    if (condition === 'rows') assert(!steps.some(step => step.startsWith('done')), 'the next row shows steps as done: ' + steps);
+    else assert.deepEqual([steps.filter(step => step === 'now：一時停止中').length, steps.at(-1)], [1, 'todo'], steps.join());
+    if (waitsBetweenSteps) assert.deepEqual(steps, ['done', 'done', 'now：一時停止中', 'todo']);
     const beforeSubmit = condition.startsWith('speed');
     if (!beforeSubmit) await until(() => received().length === 1, 'the current submit must finish before pausing');
     assert.deepEqual(received(), beforeSubmit ? [] : [first]);
@@ -619,8 +627,8 @@ async function verifyStops(kit) {
       assert.match((await act()).result, /要確認1/);
       assert.deepEqual(await c.evaluate(() => window.pauseWrites), [first]);
       assert.deepEqual(received(), [first]);
-      assert.deepEqual((await act()).bar, ['＋追加', '次の行から続ける', 'この行をやり直す']);
-      await startPacedRun('next', 'fast');
+      assert.deepEqual((await act()).outcome.answers, ['登録されていた／次の行から続ける', '登録されていない／1行目からやり直す', '登録しないまま、次の行へ進む', '手順を直す']);
+      await startPacedRun({ name: 'registered' }, 'fast'); // It arrived above.
     } else {
       if (condition === 'ambiguous') await c.evaluate(() => {
         const field = document.getElementById('attempt');
@@ -635,7 +643,7 @@ async function verifyStops(kit) {
       assert.deepEqual(await c.evaluate(() => window.pauseWrites), [first]);
       assert.deepEqual(received(), [first]);
       await c.evaluate(() => document.querySelectorAll('#attempt')[1].remove());
-      await startPacedRun('next', 'fast');
+      await startPacedRun({ name: 'registered' }, 'fast');
     }
     await waitStatus(allRows ? '最後の行まで終わりました' : '次の行へ進みました');
     await until(() => received().length >= (allRows ? 2 : 1), 'the resumed row did not reach the fictional form');
@@ -685,7 +693,7 @@ async function verifyStops(kit) {
         assert.deepEqual(received(), []);
         assert.equal(await c.locator('#attempt').inputValue(), '', 'no later step after dismissing confirm');
         assert.match((await act()).result, /要確認1/);
-        await startPacedRun('next', 'fast');
+        await startPacedRun({ name: 'pass' }, 'fast'); // It did not arrive, and is left out.
         await waitStatus('最後の行まで終わりました');
         assert.deepEqual(received(), [second]);
       }
@@ -722,7 +730,7 @@ async function verifyStops(kit) {
       if (condition === 'wait') document.body.append('実行を続ける合図');
       if (condition === 'between') document.getElementById('case').hidden = false;
     }, condition);
-    await startPacedRun('next', 'fast');
+    await startPacedRun({ wait: { name: 'pass' }, between: { name: 'goOn', row: 2 }, confirm: { name: 'registered' } }[condition], 'fast');
     await waitStatus('最後の行まで終わりました');
     assert.deepEqual(received(), condition === 'wait' ? [second] : [first, second]);
     console.log('COMBO_WEB_HALT_RESUME_PASS: ' + condition + ', resumed at row 2, received ' + received().length);
@@ -746,7 +754,10 @@ async function verifyStops(kit) {
   assert.equal(await c.locator('#attempt').inputValue(), '');
   assert.deepEqual(afterTimeout(), ['TIMEOUT-1']);
   await c.evaluate(() => document.body.append('中止試験の続行の合図'));
-  await act('press', 'next');
+  const lost = (await act()).outcome;
+  assert.deepEqual([lost.title, lost.answers], ['1行目「TIMEOUT-1」が登録されたか、ページで確かめてください', ['2行目から続ける', '手順を直す']]);
+  assert.match(lost.text, /「架空登録」は、押しました。/);
+  await act('answer', { name: 'goOn', row: 2 });
   await until(async () => (await act()).start, 'the next row did not pass preflight on the new port');
   assert.match((await act()).preview, /2行目/);
   assert.deepEqual(afterTimeout(), ['TIMEOUT-1']);

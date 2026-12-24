@@ -30,10 +30,27 @@ test('from the table to the saved results, each state points at exactly what com
   assert.deepEqual(points({ results: count(4, 1) }), [4, null, 'received', true]);
   assert.deepEqual(points({ results: count(4, 1), seen: true }), [5, 'all', null, false]);
   assert.deepEqual(points({ stage: 'ready', results: count(4, 1), seen: true }), [5, 'webStart', null, false]);
-  assert.deepEqual(points({ results: count(2, 2), halted: { next: true, code: 'reverted' } }), [5, 'resume', 'received', false]);
-  assert.deepEqual(points({ results: count(0, 4) }), [6, 'webSave', null, false]);
+  assert.deepEqual(points({ results: count(2, 2), halted: { next: true, code: 'reverted' } }), [5, 'next', 'received', false]);
+  assert.deepEqual(points({ results: count(0, 4) }), [6, 'webSeeResult', null, false], 'the file is saved from the result');
   assert.deepEqual(points({ results: count(0, 4, false) }), [6, null, null, false]);
   assert.match(guideFor(facts({ results: count(0, 4, false) })).title, /おわり/);
+});
+test('on the result screen each state points at what is there', () => {
+  const at = change => points({ screen: 'result', ...change }), text = change => guideFor(facts({ screen: 'result', ...change })).text;
+  assert.deepEqual(at({ results: count(4, 1) }), [4, null, 'received', true]);
+  assert.deepEqual(at({ results: count(4, 1), seen: true }), [5, 'all', null, false]);
+  // The third row, which the page refuses, is left out: it was not registered, and that is what the button says.
+  const planned = { results: count(2, 2), halted: { next: true, code: 'reverted' } };
+  assert.deepEqual(at(planned), [5, 'pass', 'received', false]);
+  assert.match(text(planned), /この行がないことを確かめてから、「登録しないまま、次の行へ進む」を押します/);
+  // Any other stop: the user answers what is asked.
+  assert.deepEqual(at({ results: count(2, 2), halted: { next: true, code: 'cancel' } }), [5, null, 'received', false]);
+  assert.deepEqual(at({ results: count(2, 2), halted: { next: true, atNext: true, code: null } }), [5, 'continue', 'received', false]);
+  assert.deepEqual(at({ results: count(0, 4), halted: { next: false, code: 'cancel' } }), [6, 'webSave', 'received', false]);
+  assert.deepEqual(at({ results: count(0, 4) }), [6, 'webSave', null, false]);
+  assert.deepEqual(at({ results: count(0, 4, false) }), [6, null, null, false]);
+  // The steps have to be corrected: they are on the other screen.
+  assert.deepEqual(at({ steps: [fill('氏名', null), ...all.slice(1)], results: count(2, 2) }), [2, 'edit', null, false]);
 });
 test('the part of a run is told by what is run: no "5／6" flashes up while the first row ends (#94)', () => {
   // The first row is recorded before the stage of its run is over: the results already say 4 rows are left.

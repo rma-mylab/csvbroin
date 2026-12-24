@@ -13,7 +13,7 @@ const kit = await mkdtemp(join(tmpdir(), 'csvbroin-web-panel-'));
 after(() => rm(kit, { recursive: true, force: true }));
 const prototype = new URL('../prototype/combined-check/', import.meta.url);
 for (const name of ['web-panel.mjs', 'web-preflight.mjs', 'web-target-name.mjs', 'web-reload.mjs', 'web-workflow.mjs', 'web-results.mjs',
-  'web-values.mjs', 'web-plans.mjs', 'web-store.mjs', 'web-saved.mjs', 'web-tutorial.mjs', 'workflow-adapter.mjs', 'workflow-ui.mjs'])
+  'web-values.mjs', 'web-plans.mjs', 'web-store.mjs', 'web-saved.mjs', 'web-screen.mjs', 'web-tutorial.mjs', 'workflow-adapter.mjs', 'workflow-ui.mjs'])
   await copyFile(new URL(name, prototype), join(kit, name));
 await writeFile(join(kit, 'data.mjs'), `
 const table = () => globalThis.csvbroinTestTable;
@@ -144,7 +144,16 @@ async function open(data = [['SAMPLE-A', 'SAMPLE-B']], { storage = memory(), url
   await new Promise(done => setImmediate(done)); // The panel has looked at its tab.
 
   const all = () => descendants(root);
-  const button = name => all().find(x => x.tagName === 'button' && x.textContent === name);
+  // The buttons of the steps are on the edit screen. From the result of a run it is one press away, on the button
+  // that leads there: it has to be there, and what the user does next is the same as before that screen (#94).
+  const onSteps = ['＋追加', '実行', '1行だけ試す', '最後まで実行', '次の行から続ける', 'この行をやり直す'];
+  const toSteps = () => {
+    if (document.body.dataset.screen === 'result') all().find(x => x.dataset.action === 'edit')?.onclick();
+  };
+  const button = name => {
+    if (onSteps.includes(name)) toSteps();
+    return all().find(x => x.tagName === 'button' && x.textContent === name);
+  };
   // Anything else the user does first ends a selection that adding a step started.
   const settle = target => {
     if (page.pending && target !== '対象選択を取り消す' && target?.textContent !== '対象選択を取り消す')
@@ -690,7 +699,8 @@ test('pausing after each row waits for a press; a stop there keeps what was done
   ui.$('webStart').onclick();
   done(ui);
   assert.deepEqual([fills(ui), ui.$('webNext').hidden], [[1], false]);
-  assert.match(sheet(ui), /実行する行：2行目（次の行）\n2行目の手順と、入力する値\n1：入力｜.+：v2/);
+  assert.equal(ui.$('webRunTitle').textContent, '次は2行目「v2」');
+  assert.match(runs(ui).join('\n'), /^todo 1：入力｜.+：v2\ntodo 2：クリック｜/, 'what the next row enters is shown before the press');
   ui.$('webNext').onclick();
   done(ui);
   ui.$('webCancel').onclick();
@@ -2800,4 +2810,548 @@ test('the steps of the practice page are not kept; on a site there is no guide',
   ui.reply({ kind: 'mapped', target: ui.page.pending.target, field: 'click', shape: 'button', clue: { role: 'click', type: 'BUTTON:submit', id: 'practice-send', name: '', label: 7 } });
   assert.deepEqual([ui.list(), [...ui.page.numbers]], [['クリック｜ボタン'], [[1, 1]]]);
   assert.equal(storage.length, 0);
+});
+
+// ---- The screens of a run and of its result (#94) ----
+const onScreen = () => document.body.dataset.screen;
+// The steps on the run screen: how far each is, its line and what is told of it.
+const runs = ui => ui.$('webRunSteps').children.map(line => line.dataset.run + ' ' + textOf(line));
+const bar = ui => ui.all().filter(x => x.tagName === 'button' && x.dataset.action);
+const wordsOf = node => node.children.length ? node.children.map(x => x.textContent).join('／') : node.textContent;
+// The result: its first sentence, what stands below, and the buttons (＊: the one that is filled).
+const result = ui => ({ title: ui.$('webOutcomeTitle').textContent, text: ui.$('webOutcomeText').children.map(x => x.textContent).join('\n'),
+  look: ui.$('webOutcome').dataset.look, buttons: onScreen() === 'result' ? bar(ui).map(x => (x.className === 'primary' ? '＊' : '') + wordsOf(x)).filter(x => x !== '連続で選ぶ') : null,
+  ask: ui.all().find(x => x.className === 'workflow-ask')?.textContent ?? '', why: ui.all().find(x => x.className === 'workflow-reason')?.textContent ?? '' });
+const push = (ui, name) => {
+  assert.equal(onScreen(), 'result');
+  const node = bar(ui).find(x => x.dataset.action === name);
+  assert(node, 'not offered: ' + name + ' of ' + result(ui).buttons);
+  assert.equal(node.disabled, false, name);
+  node.onclick();
+};
+const stopAt = (ui, position, step, rest = {}) => ui.reply({ kind: 'stopped', code: 'missing', position, step, done: Math.max(step - 1, 0), touched: false, unsure: false, ...rest });
+const start = (ui, found = {}) => { ui.reply({ kind: 'checked', overwrite: 0, ...found }); ui.$('webStart').onclick(); };
+const runAll = (ui, set = {}) => {
+  ui.press('最後まで実行');
+  ui.reply({ kind: 'checked', overwrite: 0 });
+  for (const [id, on] of Object.entries(set)) ui.$(id).checked = on;
+  ui.$('webStart').onclick();
+};
+const tryOne = ui => { ui.press('1行だけ試す'); start(ui); };
+// What the confirmation says about the row, after a button of the result was pressed. Nothing is sent to run before.
+const confirmed = (ui, name) => {
+  const before = fills(ui).length, checks = ui.prepares();
+  push(ui, name);
+  assert.equal(ui.prepares(), checks + 1, 'checked once more: ' + ui.status());
+  assert.equal(onScreen(), 'result', 'the screen stays until the check is over');
+  assert.equal(ui.$('webCancel').hidden, false, 'and can be stopped');
+  ui.reply({ kind: 'checked', overwrite: 0 });
+  assert.equal(onScreen(), 'confirm');
+  assert.equal(fills(ui).length, before);
+  return [/実行する行：(.*)/.exec(sheet(ui))[1], ui.prepared()[0].split('=')[1]];
+};
+const PASS = '登録しないまま、次の行へ進む', FIX = '手順を直す', BACK = '手順の画面に戻る';
+
+test('the screens follow what is under way: edit, confirm, run, result, and back only on purpose', async () => {
+  const ui = await inputAndSend(letters(3)), current = () => ['edit', 'confirm', 'run', 'result'].filter(id => ui.$('webStage-' + id).attrs['aria-current'] === 'step');
+  assert.deepEqual([onScreen(), current(), ui.$('webTotalRow').hidden], ['edit', ['edit'], true]);
+  ui.press('最後まで実行');
+  assert.equal(onScreen(), 'edit');
+  ui.reply({ kind: 'checked', overwrite: 0 });
+  assert.deepEqual([onScreen(), current()], ['confirm', ['confirm']]);
+  ui.press('戻って直す');
+  assert.equal(onScreen(), 'edit');
+  runAll(ui);
+  assert.deepEqual([onScreen(), current(), ui.$('webRun').hidden], ['run', ['run'], false]);
+  done(ui); done(ui); done(ui);
+  assert.deepEqual([onScreen(), current(), ui.$('webRun').hidden], ['result', ['result'], true]);
+  push(ui, 'edit');
+  assert.deepEqual([onScreen(), ui.$('webTotalRow').hidden, ui.$('webTotalNote').textContent], ['edit', false, 'まだ保存していません']);
+  ui.$('webSeeResult').onclick();
+  assert.equal(onScreen(), 'result');
+  assert.equal(result(ui).title, '✓ 最後の行まで終わりました');
+  // Another table takes the result with it.
+  ui.load([['品名', '地区'], ['x', 'y']]);
+  ui.asked.pop()();
+  assert.deepEqual([onScreen(), ui.$('webTotalRow').hidden], ['edit', true]);
+});
+
+test('a problem that the check finds is shown at the steps; a check that is given up leaves the result', async () => {
+  const ui = await inputAndSend(letters(3));
+  tryOne(ui);
+  done(ui);
+  assert.equal(ui.$('webStatus').dataset.told, 'true', 'the screen tells it already');
+  push(ui, 'all');
+  ui.$('webCancel').onclick();
+  assert.equal(onScreen(), 'result');
+  assert.equal(ui.$('webStatus').dataset.told, 'false', 'another message than that of the end is seen');
+  push(ui, 'all');
+  ui.reply({ kind: 'refused', code: 'target', step: 1 });
+  assert.equal(onScreen(), 'edit');
+});
+
+test('stopped on a row that may be registered: three answers, none filled; each leads to its row through the check', async () => {
+  for (const [name, row, value] of [['next', '2件（3行目から）', 'v3'], ['again', '3件（2行目から）', 'v2'], ['pass', '2件（3行目から）', 'v3']]) {
+    const ui = await inputAndSend(letters(4));
+    runAll(ui);
+    done(ui);
+    stopAt(ui, 2, 2, { code: 'unknown', touched: true, unsure: true });
+    const shown = result(ui);
+    assert.deepEqual([shown.title, shown.look, shown.ask], ['2行目「v2」が登録されたか、ページで確かめてください', 'check', '「v2」は、ページで登録されていましたか']);
+    assert.match(shown.text, /^止まった所：手順2：ボタンを押す\n理由：入力の途中で応答が途切れました。\nボタンは、押した結果を確認できません。$/);
+    assert.deepEqual(shown.buttons, ['登録されていた／次の行から続ける', '登録されていない／2行目からやり直す', PASS, FIX]);
+    assert.equal(ui.$('webStatus').dataset.told, 'true');
+    assert.deepEqual(confirmed(ui, name), [row, value]);
+    ui.$('webStart').onclick();
+    assert.equal(ui.table().at, name === 'again' ? 1 : 2, 'the row that runs is the one in view');
+    // The answer is not kept: the row needs a look as before, until it is run again.
+    assert.equal(counts(ui), '実行済み（未確認）1・要確認1・未実行2');
+  }
+  // The edit screen has the same two, and fills neither.
+  const ui = await inputAndSend(letters(4));
+  runAll(ui);
+  stopAt(ui, 1, 2, { code: 'reverted', touched: true });
+  push(ui, 'edit');
+  assert.deepEqual(['次の行から続ける', 'この行をやり直す'].map(name => ui.button(name).className ?? ''), ['', '']);
+});
+
+test('one row that stopped, and the last one: the answers say what they do', async () => {
+  const one = await inputAndSend(letters(3));
+  tryOne(one);
+  stopAt(one, 1, 2, { code: 'reverted', touched: true });
+  assert.deepEqual(result(one).buttons, ['登録されていた／次の1行だけ試す', '登録されていない／この行をやり直す', PASS, FIX]);
+  assert.match(result(one).text, /ボタンは、まだ押していません。/);
+  assert.deepEqual(confirmed(one, 'next'), ['2行目だけ', 'v2']);
+  const last = await inputAndSend(letters(2));
+  runAll(last);
+  done(last);
+  stopAt(last, 2, 2, { code: 'reverted', touched: true });
+  assert.deepEqual(result(last).buttons, ['登録されていた／終わる', '登録されていない／この行をやり直す', FIX]);
+  const sent = last.page.sent.length;
+  push(last, 'end');
+  assert.deepEqual([onScreen(), last.page.sent.length], ['edit', sent], 'to end sends nothing');
+  last.$('webSeeResult').onclick();
+  assert.deepEqual(confirmed(last, 'again'), ['1件（2行目から）', 'v2']);
+});
+
+test('whether the button was pressed is told by the steps, never by an unknown end alone', async () => {
+  const at = async (add, stop) => {
+    const ui = await open(letters(2));
+    add(ui);
+    runAll(ui);
+    stopAt(ui, 1, stop.step, { touched: true, ...stop });
+    return result(ui);
+  };
+  const named = { name: '登録する', shape: 'button' };
+  const inputs = ui => { ui.add('fill', 0); ui.choose('field'); };
+  const sending = ui => { inputs(ui); ui.add('click'); ui.choose('send', 'click', named); ui.add('fill', 1); ui.choose('note'); };
+  // The input before the button ended without an answer: nothing was pressed.
+  assert.match((await at(sending, { code: 'unknown', step: 1, done: 0, unsure: true })).text, /\n「登録する」は、まだ押していません。$/);
+  assert.match((await at(sending, { code: 'unknown', step: 2, done: 1, unsure: true })).text, /\n「登録する」は、押した結果を確認できません。$/);
+  // Pressed, and a step after it failed.
+  assert.match((await at(sending, { code: 'missing', step: 3, done: 2 })).text, /\n「登録する」は、押しました。$/);
+  assert.match((await at(sending, { code: 'unknown', step: 3, done: 2, unsure: true })).text, /\n「登録する」は、押しました。$/);
+  // Steps without a click register nothing by themselves.
+  const shown = await at(inputs, { code: 'reverted', step: 1, done: 0 });
+  assert.equal(shown.title, '1行目「v1」が入力されたか、ページで確かめてください');
+  assert.deepEqual([shown.ask, ...shown.buttons], ['「v1」は、ページで入力されていましたか', '入力されていた／次の行から続ける', '入力されていない／1行目からやり直す', '入力しないまま、次の行へ進む', FIX]);
+  // Two buttons with the same words are told apart by their steps.
+  const twice = ui => { for (const id of ['one', 'two']) { ui.add('click'); ui.choose(id, 'click', named); } ui.add('fill', 0); ui.choose('field'); };
+  assert.match((await at(twice, { code: 'missing', step: 2, done: 1 })).text, /手順1の「登録する」は、押しました。手順2の「登録する」は、まだ押していません。$/);
+});
+
+test('a row that entered nothing goes on with itself, whoever stopped it: it is never left out silently', async () => {
+  for (const code of ['missing', 'cancel']) {
+    const ui = await inputAndSend(letters(4));
+    runAll(ui);
+    done(ui);
+    stopAt(ui, 2, 1, { code });
+    const shown = result(ui);
+    assert.deepEqual([shown.title, shown.look], ['2行目「v2」で' + (code === 'cancel' ? '中止しました' : '止まりました'), 'calm']);
+    assert.match(shown.text, /^何も入力していません。/);
+    assert.deepEqual(shown.buttons, ['＊2行目から続ける', FIX]);
+    assert.deepEqual(confirmed(ui, 'continue'), ['3件（2行目から）', 'v2']);
+    ui.$('webStart').onclick();
+    done(ui); done(ui); done(ui);
+    assert.equal(counts(ui), '実行済み（未確認）4');
+  }
+});
+
+test('done again without entering anything: the former result stays, and is told apart from this run', async () => {
+  const ui = await inputAndSend(letters(3));
+  runAll(ui);
+  stopAt(ui, 1, 2, { code: 'reverted', touched: true });
+  push(ui, 'again');
+  start(ui);
+  stopAt(ui, 1, 1);
+  const shown = result(ui);
+  assert.equal(shown.title, '1行目「v1」で止まりました', 'the kind is that of this run, not of the record');
+  assert.match(shown.text, /今回は何も入力していません。前の結果は「要確認」のままです。/);
+  assert.equal(counts(ui), '要確認1・未実行2');
+  assert.deepEqual(shown.buttons, ['＊1行目から続ける', FIX]);
+  assert.deepEqual(confirmed(ui, 'continue'), ['3件（1行目から）', 'v1']);
+});
+
+test('stopped before a row: it goes on with that row, in the same kind of run', async () => {
+  // The page did not get to the first target. No row to go on with is noted.
+  const ui = await inputAndSend(letters(4));
+  runAll(ui);
+  done(ui);
+  stopAt(ui, 2, 0, { code: 'elsewhere' });
+  assert.deepEqual([result(ui).title, result(ui).buttons], ['2行目の前で止まりました', ['＊2行目から続ける', FIX]]);
+  assert.deepEqual(confirmed(ui, 'continue'), ['3件（2行目から）', 'v2']);
+  const one = await inputAndSend(letters(4));
+  tryOne(one);
+  stopAt(one, 1, 0, { code: 'elsewhere' });
+  assert.deepEqual(confirmed(one, 'continue'), ['1行目だけ', 'v1']);
+  // Stopped by the user in front of a row, whether it was paused or not.
+  for (const paused of [false, true]) {
+    const by = await inputAndSend(letters(4));
+    runAll(by);
+    done(by);
+    if (paused) by.$('webPauseRun').onclick();
+    by.$('webCancel').onclick();
+    stopAt(by, 2, 0, { code: 'cancel' });
+    assert.deepEqual([result(by).title, result(by).buttons], ['2行目の前で中止しました', ['＊2行目から続ける', FIX]]);
+    assert.deepEqual(confirmed(by, 'continue'), ['3件（2行目から）', 'v2']);
+  }
+  // Paused between two rows, then stopped.
+  const between = await inputAndSend(letters(4));
+  runAll(between);
+  between.$('webPauseRun').onclick();
+  done(between);
+  assert.equal(between.$('webRunTitle').textContent, '一時停止中：次は2行目「v2」');
+  between.$('webCancel').onclick();
+  assert.deepEqual([result(between).title, result(between).buttons], ['1行目まで済みました', ['＊2行目から続ける', FIX]]);
+  assert.deepEqual(confirmed(between, 'continue'), ['3件（2行目から）', 'v2']);
+});
+
+test('paused in front of a row to do again, then stopped: the next row goes on, and what stays open is told', async () => {
+  const ui = await inputAndSend(letters(3));
+  runAll(ui);
+  stopAt(ui, 1, 2, { code: 'reverted', touched: true });
+  push(ui, 'again');
+  start(ui);
+  ui.$('webPauseRun').onclick();
+  ui.$('webCancel').onclick();
+  stopAt(ui, 1, 0, { code: 'cancel' });
+  assert.match(result(ui).text, /1行目は、前の結果「要確認」のまま残ります。/);
+  assert.deepEqual(result(ui).buttons, ['＊2行目から続ける', FIX]);
+  assert.deepEqual(confirmed(ui, 'continue'), ['2件（2行目から）', 'v2']);
+});
+
+test('stopped before a row that was run already: only the one that was to be done again is offered', async () => {
+  const again = await inputAndSend(letters(3));
+  runAll(again);
+  stopAt(again, 1, 2, { code: 'reverted', touched: true });
+  push(again, 'again');
+  start(again);
+  stopAt(again, 1, 0, { code: 'elsewhere' });
+  assert.deepEqual(result(again).buttons, ['この行をやり直す', FIX]);
+  assert.deepEqual(confirmed(again, 'again'), ['3件（1行目から）', 'v1']);
+  for (const code of ['elsewhere', 'cancel']) {
+    const taken = await inputAndSend(letters(3));
+    tryOne(taken);
+    done(taken);
+    push(taken, 'edit');
+    taken.$('webRowPrev').onclick();
+    runAll(taken, { webAgain: true });
+    assert.deepEqual(fills(taken), [1, 1]);
+    stopAt(taken, 1, 0, { code });
+    assert.deepEqual(result(taken).buttons, [BACK], code);
+  }
+});
+
+test('a stop with the pause after each row, or that crosses the end of a row, goes on with the next one', async () => {
+  const paused = await inputAndSend(letters(4));
+  runAll(paused, { webPause: true });
+  done(paused);
+  assert.equal(onScreen(), 'run');
+  paused.$('webCancel').onclick();
+  assert.deepEqual([result(paused).title, result(paused).buttons], ['1行目まで済みました', ['＊2行目から続ける', FIX]]);
+  assert.deepEqual(confirmed(paused, 'continue'), ['3件（2行目から）', 'v2']);
+  // The row ended with a look to take while the stop was on its way.
+  const crossed = await inputAndSend(letters(4));
+  runAll(crossed, { webOnward: true });
+  crossed.$('webCancel').onclick();
+  look(crossed);
+  crossed.reply({ kind: 'reset' });
+  const shown = result(crossed);
+  assert.equal(shown.title, '1行目「v1」が登録されたか、ページで確かめてください');
+  assert.deepEqual([shown.ask, shown.buttons], ['', ['2行目から続ける', FIX]], 'not filled: the row above comes first');
+  assert.match(shown.why, /1行目が登録されていなければ、手順の画面でその行を選んで実行します。/);
+  assert.deepEqual(confirmed(crossed, 'continue'), ['3件（2行目から）', 'v2']);
+  // Nothing is left to go on with.
+  const end = await inputAndSend(letters(1));
+  runAll(end);
+  end.$('webCancel').onclick();
+  done(end);
+  end.reply({ kind: 'reset' });
+  assert.deepEqual([result(end).title, result(end).buttons], ['1行目まで済みました', [BACK]]);
+});
+
+test('an unanswered stop asks to look at the row that ran and goes on with the next; a row that had ended counts', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const ui = await inputAndSend(letters(3), true);
+  runAll(ui);
+  ui.reply({ kind: 'progress', step: 2, waiting: null });
+  ui.$('webCancel').onclick();
+  t.mock.timers.tick(5000);
+  const shown = result(ui);
+  assert.equal(shown.title, '1行目「v1」が登録されたか、ページで確かめてください', 'the row in view is the next one');
+  assert.match(shown.text, /ボタンは、押した結果を確認できません。/);
+  assert.deepEqual(shown.buttons, ['2行目から続ける', FIX]);
+  assert.match(ui.status(), /「2行目から続ける」を押してください。/);
+  ui.page.silent = true;
+  push(ui, 'continue');
+  assert.deepEqual([onScreen(), ui.$('webCancel').hidden], ['result', false]);
+  ui.reply({ kind: 'end', code: 'connection' });
+  assert.match(ui.status(), /もう一度「2行目から続ける」を押してください/);
+  assert.equal(ui.$('webStatus').dataset.told, 'false');
+  ui.page.silent = false;
+  assert.deepEqual(confirmed(ui, 'continue'), ['2件（2行目から）', 'v2']);
+  // The row ended just before; only the last answer did not come.
+  const ended = await inputAndSend(letters(3), true);
+  runAll(ended);
+  ended.$('webCancel').onclick();
+  done(ended);
+  t.mock.timers.tick(5000);
+  assert.equal(counts(ended), '実行済み（未確認）1・未実行2');
+  assert.deepEqual([result(ended).title, result(ended).buttons], ['1行目まで済みました', ['＊2行目から続ける', FIX]]);
+});
+
+test('after one row the next is told by the row that ran, not by the one in view', async () => {
+  const ui = await inputAndSend(letters(4));
+  ui.$('webRowNext').onclick();
+  tryOne(ui); // Row 2 first.
+  done(ui);
+  assert.deepEqual([result(ui).title, result(ui).buttons], ['2行目「v2」を実行しました', ['＊最後まで実行（3行目から）', '次の1行を試す', FIX]]);
+  push(ui, 'edit');
+  while (ui.table().at > 0) ui.$('webRowPrev').onclick();
+  tryOne(ui); // Then row 1: the panel shows row 2, which is done.
+  done(ui);
+  assert.equal(ui.table().at, 1);
+  assert.deepEqual(result(ui).buttons, ['＊最後まで実行（3行目から）', '次の1行を試す', FIX]);
+  assert.deepEqual(confirmed(ui, 'one'), ['3行目だけ', 'v3']);
+  ui.$('webStart').onclick();
+  done(ui);
+  assert.deepEqual(confirmed(ui, 'all'), ['1件（4行目から）', 'v4']);
+  ui.$('webStart').onclick();
+  done(ui);
+  assert.equal(counts(ui), '実行済み（未確認）4');
+  // The last row alone, and one after which every row is done.
+  const last = await inputAndSend(letters(2));
+  last.$('webRowNext').onclick();
+  tryOne(last);
+  done(last);
+  assert.deepEqual(result(last).buttons, [BACK]);
+  push(last, 'edit');
+  last.$('webRowPrev').onclick();
+  tryOne(last);
+  done(last);
+  assert.deepEqual([result(last).title, result(last).buttons], ['1行目「v1」を実行しました', [BACK]]);
+});
+
+test('one row whose value does not fit is not run; a row passed over before can be the next one', async () => {
+  const ui = await inputAndSend(letters(3));
+  tryOne(ui);
+  ui.reply({ kind: 'skipped', position: 1, step: 1 });
+  assert.equal(result(ui).title, '1行目「v1」は、値が欄に合わないため実行しませんでした');
+  assert.deepEqual(result(ui).buttons, [FIX, '表を開く']);
+  let opened = 0;
+  ui.$('dataTab').onclick = () => { opened++; };
+  push(ui, 'table');
+  assert.equal(opened, 1);
+  // Row 2 is passed over in a run from there; then row 1 is tried: row 2 comes next again.
+  push(ui, 'edit');
+  ui.$('webRowNext').onclick();
+  ui.press('最後まで実行');
+  start(ui, { bad: [{ position: 1, step: 1 }] });
+  done(ui);
+  assert.equal(result(ui).title, '✓ 最後の行まで終わりました');
+  push(ui, 'edit');
+  while (ui.table().at > 0) ui.$('webRowPrev').onclick();
+  tryOne(ui);
+  done(ui);
+  assert.deepEqual(result(ui).buttons, ['＊最後まで実行（2行目から）', '次の1行を試す', FIX]);
+  assert.deepEqual(confirmed(ui, 'one'), ['2行目だけ', 'v2']);
+});
+
+test('the end of all rows shows what needs a look first, then what was passed over; saving is filled until it is done', async () => {
+  const ui = await inputAndSend(letters(4)), more = () => textOf(ui.$('webOutcomeMore'));
+  ui.press('最後まで実行');
+  start(ui, { bad: [{ position: 2, step: 1 }] });
+  done(ui); done(ui); done(ui);
+  assert.deepEqual([result(ui).title, result(ui).look, result(ui).buttons], ['✓ 最後の行まで終わりました', 'good', [BACK]]);
+  assert.match(more(), /3実行済み（未確認）\n?1飛ばした/);
+  assert.match(more(), /！ 飛ばした行（1件）\n2行目　飛ばした：手順1の値が欄に合いません\n飛ばした行は、表で値を直し、その行を選んで実行します。\n表を開く/);
+  assert.match(more(), /実行済み（未確認）の行（3件）\n1、3〜4行目/);
+  assert.deepEqual([ui.$('webSave').className, ui.$('webSaveRow').hidden], ['primary', false]);
+  const looked = await inputAndSend(letters(3));
+  runAll(looked, { webOnward: true });
+  look(looked);
+  done(looked); done(looked);
+  assert.deepEqual([result(looked).title, result(looked).look], ['1行目が登録されたか、ページで確かめてください', 'check']);
+  assert.match(result(looked).text, /最後の行まで終わりました。/);
+});
+
+test('the former screen stayed: the row that was operated last is the one to look at, also with rows passed over between', async () => {
+  const ui = await inputAndSend(letters(4));
+  ui.press('最後まで実行');
+  start(ui, { bad: [{ position: 2, step: 1 }] });
+  done(ui);
+  stopAt(ui, 3, 0, { code: 'former-back' });
+  const shown = result(ui);
+  assert.equal(shown.title, '1行目「v1」が登録されたか、ページで確かめてください');
+  assert.match(shown.text, /^3行目の前で止まりました。この行には、何も入力していません。\n理由：最後のクリック/);
+  assert.deepEqual([shown.look, shown.buttons], ['check', ['3行目から続ける', FIX]], 'not filled');
+  assert.deepEqual(confirmed(ui, 'continue'), ['2件（3行目から）', 'v3']);
+});
+
+test('another row chosen, added or deleted meanwhile: the question goes, and nothing runs by an old button', async () => {
+  const begin = async () => {
+    const ui = await inputAndSend(letters(4));
+    runAll(ui);
+    done(ui);
+    stopAt(ui, 2, 2, { code: 'reverted', touched: true });
+    return ui;
+  };
+  const changed = () => globalThis.csvbroinTestChanged();
+  const other = await begin(), kept = bar(other).find(x => x.dataset.action === 'again'), sent = other.page.sent.length;
+  other.table().at = 3; // On the table screen.
+  changed();
+  assert.deepEqual([result(other).title, result(other).ask, result(other).buttons], ['2行目「v2」が登録されたか、ページで確かめてください', '', [BACK]]);
+  kept.onclick();
+  assert.equal(other.page.sent.length, sent);
+  const added = await begin();
+  added.table().list.splice(0, 0, { id: 7001, values: ['new', 'w'] });
+  added.table().at = 2;
+  changed();
+  assert.equal(result(added).title, '3行目「v2」が登録されたか、ページで確かめてください', 'the number follows the row');
+  assert.equal(result(added).buttons[1], '登録されていない／3行目からやり直す');
+  const deleted = await begin();
+  deleted.table().list.splice(1, 1);
+  changed();
+  assert.deepEqual([result(deleted).title, result(deleted).buttons], ['実行が終わりました。記録を確かめてください', [BACK]]);
+});
+
+test('a connection that ends tells of this run only, and offers nothing without the targets', async () => {
+  // The run before stopped on a row; the next one is between two rows when the connection ends.
+  const ui = await inputAndSend(letters(4));
+  runAll(ui);
+  stopAt(ui, 1, 2, { code: 'reverted', touched: true });
+  push(ui, 'next');
+  ui.reply({ kind: 'checked', overwrite: 0 });
+  ui.$('webPause').checked = true;
+  ui.$('webStart').onclick();
+  done(ui);
+  ui.reply({ kind: 'end', code: 'context' });
+  assert.deepEqual([onScreen(), result(ui).title, result(ui).buttons], ['result', '2行目まで済みました', [BACK]]);
+  // Inside a row, before and after something was entered.
+  for (const [code, title] of [['context', '1行目「v1」で止まりました'], ['unknown', '1行目「v1」が登録されたか、ページで確かめてください']]) {
+    const lost = await inputAndSend(letters(3));
+    runAll(lost);
+    lost.reply({ kind: 'progress', step: 1, waiting: null });
+    lost.reply({ kind: 'end', code });
+    assert.deepEqual([result(lost).title, result(lost).buttons], [title, [BACK]]);
+    assert.doesNotMatch(result(lost).text, /まだ押していません/, 'the worker did not tell how far it came');
+  }
+  // The port fails while the next row is sent: the report is of that row.
+  const fails = async (n, action) => {
+    const ui = await inputAndSend(letters(n));
+    runAll(ui);
+    ui.page.sent.push = message => { if (message.action === action) throw Error('closed'); return Array.prototype.push.call(ui.page.sent, message); };
+    done(ui);
+    return ui;
+  };
+  assert.equal(result(await fails(3, 'fill')).title, '2行目「v2」が登録されたか、ページで確かめてください');
+  // And while the end of the last row is told: it had ended.
+  assert.equal(result(await fails(1, 'reset')).title, '✓ 最後の行まで終わりました');
+});
+
+test('steps without a table: no numbers, no question; what was not finished is to be looked at', async () => {
+  const begin = async () => { const ui = await open(); ui.add('click'); ui.choose('send', 'click', { name: '登録する', shape: 'button' }); ui.press('実行'); start(ui); return ui; };
+  const ui = await begin();
+  stopAt(ui, 1, 1, { code: 'unknown', touched: true, unsure: true });
+  assert.deepEqual([result(ui).title, result(ui).look, result(ui).ask, result(ui).buttons], ['ページで確かめてください', 'check', '', [BACK]]);
+  assert.equal(textOf(ui.$('webOutcomeMore')), '');
+  const well = await begin();
+  done(well);
+  assert.deepEqual([result(well).title, result(well).look, result(well).buttons], ['実行しました', 'calm', [BACK]]);
+  push(well, 'edit');
+  assert.equal(well.$('webTotalRow').hidden, false, 'the result can be seen again');
+});
+
+test('what the end tells is kept: fields the page showed differently, three rows in a row, the text of a success', async () => {
+  const ui = await inputAndSend(letters(2));
+  runAll(ui);
+  ui.reply({ kind: 'filled', position: 1, changed: 2 });
+  done(ui);
+  assert.match(result(ui).text, /2件の欄は、ページ側で値の表示が変わりました。内容を確認してください。/);
+  const three = await inputAndSend(letters(5));
+  runAll(three, { webOnward: true });
+  look(three); look(three);
+  stopAt(three, 3, 2, { code: 'mark', done: 2, touched: true });
+  assert.match(result(three).text, /要確認が3行続いたため、止まりました。/);
+  assert.match(textOf(three.$('webOutcomeMore')), /ほかに見ておく行（2件）\n1行目　要確認：手順2：/);
+  const marked = await inputAndSend(letters(2));
+  marked.$('webMark').value = '受付しました';
+  tryOne(marked);
+  marked.reply({ kind: 'filled', position: 1, changed: 0, success: true });
+  assert.match(result(marked).text, /登録されたか、ページで確かめてください。\n目印の文字「受付しました」が出ました。/);
+});
+
+test('while a row runs its steps show how far it is; the list is not built again for the seconds', async () => {
+  const ui = await inputAndSend([['v1', 'w'], ['', 'w'], ['v3', 'w']]);
+  ui.$('webMark').value = '受付しました';
+  runAll(ui, { webBlank: true });
+  assert.equal(ui.$('webRunTitle').textContent, '1行目「v1」を実行中');
+  assert.equal(ui.$('webRunCount').textContent, '3件中0件まで済み');
+  const states = () => runs(ui).map(line => line.split(' ')[0]);
+  assert.deepEqual(states(), ['todo', 'todo']);
+  ui.reply({ kind: 'progress', step: 1, waiting: null });
+  assert.deepEqual(states(), ['now', 'todo']);
+  ui.$('webPauseRun').onclick();
+  ui.reply({ kind: 'progress', step: 2, waiting: null });
+  ui.reply({ kind: 'paused', position: 1 });
+  assert.equal(ui.$('webRunTitle').textContent, '一時停止中：1行目「v1」');
+  assert.match(runs(ui)[1], /^now .*一時停止中$/);
+  ui.$('webResumeRun').onclick();
+  const lines = ui.$('webRunSteps').children;
+  for (const left of [30, 29, 28]) ui.reply({ kind: 'progress', step: 2, waiting: 'mark', left });
+  assert.equal(ui.$('webRunSteps').children, lines);
+  assert.match(runs(ui)[1], /^now .*登録の結果を待っています$/);
+  assert.equal(states()[0], 'done');
+  done(ui);
+  assert.deepEqual([states(), ui.$('webRunTitle').textContent], [['todo', 'todo'], '2行目を実行中'], 'the next row starts at its first step');
+  assert.match(runs(ui)[0], /入力なし$/, 'an empty cell that is left alone');
+  assert.equal(ui.$('webRunCount').textContent, '3件中1件まで済み（実行済み（未確認）1）');
+});
+
+test('the second press of a double click starts nothing; the keyboard does', async () => {
+  const ui = await inputAndSend(letters(2));
+  ui.press('最後まで実行');
+  ui.reply({ kind: 'checked', overwrite: 0 });
+  ui.$('webPause').checked = true;
+  ui.$('webStart').onclick({ detail: 2 });
+  assert.deepEqual(fills(ui), []);
+  ui.$('webStart').onclick({ detail: 0 });
+  done(ui);
+  ui.$('webNext').onclick({ detail: 2 });
+  assert.deepEqual(fills(ui), [1]);
+  ui.$('webNext').onclick({ detail: 1 });
+  assert.deepEqual(fills(ui), [1, 2]);
+});
+
+test('the report holds values: nothing of it is saved', async () => {
+  const storage = memory(), ui = await open([['SECRET-VALUE', 'w'], ['v2', 'w']], { storage });
+  ui.add('fill', 0);
+  ui.choose('field', 'text', { clue: clueFor('input', 'field') });
+  ui.add('click');
+  ui.choose('submit', 'click', { clue: clueFor('click', 'submit') });
+  runAll(ui);
+  stopAt(ui, 1, 2, { code: 'reverted', touched: true });
+  assert.match(result(ui).title, /SECRET-VALUE/);
+  const kept = Array.from({ length: storage.length }, (_, i) => storage.getItem(storage.key(i))).join();
+  assert(kept.length > 0 && !kept.includes('SECRET-VALUE'));
 });

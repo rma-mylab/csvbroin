@@ -285,6 +285,8 @@ export async function verifyCombinedReselection({ act, ...scope }) {
     'only the last selected targets of the listed steps may be operated');
   // The targets stay on the same page: the same steps run again without choosing anything.
   await expectPageMarks(page, until, { '#case': '1', '#other': '2' }, 'the targets are not marked again after the run');
+  await until(async () => (await get())?.outcome?.answers.length, 'the result did not follow the run');
+  await act('steps');
   await until(async () => (await get())?.canReview, 'the steps did not stay ready after the run');
   state = await get();
   assert(state.shown.every(step => !step.includes('選び直し')), 'a target was lost by running: ' + state.shown);
@@ -292,7 +294,7 @@ export async function verifyCombinedReselection({ act, ...scope }) {
   await click('one');
   await until(async () => (await act())?.start, 'the kept targets did not pass the next check');
   await act('click', 'webStart');
-  await until(async () => (await get())?.canReview && (await page.locator('#case').inputValue()) === 'SAMPLE-003', 'the second run did not finish');
+  await until(async () => (await get())?.outcome?.answers.length && (await page.locator('#case').inputValue()) === 'SAMPLE-003', 'the second run did not finish');
   assert.deepEqual(await effects(), { clicks: ['other', 'other'], case: 'SAMPLE-003', attempt: '' });
   console.log('COMBO_RESELECT_PASS: give up, select again, replaced field and button, deleted step, run twice with the kept targets');
 }

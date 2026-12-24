@@ -27,6 +27,7 @@ export function connectWorkflowUI(root, bridge, { readContext, onReturnToCell, b
     onChange(steps) { bridge.syncSteps?.(steps); },
     onConfirm(steps, mode) { bridge.review(steps, mode); },
     onResume(steps, which) { bridge.resume(steps, which); },
+    onAnswer(steps, name) { bridge.answer(steps, name); },
     onEdit() { bridge.edit(); },
     onCancel() { return bridge.cancelPick(); },
     onReturnToCell(rowNumber,columnId) {
@@ -44,7 +45,7 @@ export function connectWorkflowUI(root, bridge, { readContext, onReturnToCell, b
     const { remap, clearSteps, replaceSteps } = current;
     current = { ...current, replaceSteps: false, remap: undefined, clearSteps: false };
     // Last: the view may start the next selection, which calls back into this function.
-    view.render({ problem, stage: current.stage, halted: current.halted, mappings: current.mappings,
+    view.render({ problem, stage: current.stage, screen: current.screen, outcome: current.outcome, halted: current.halted, mappings: current.mappings,
       reviewNotice: current.reviewNotice, settingProblem: current.settingProblem, pickingStepId: current.pickingStepId,
       pickFeedback: current.pickFeedback, remap, clearSteps, replaceSteps,
       columns: workflowColumns(context.table, context.record),

@@ -120,13 +120,16 @@ export async function verifyCombinedEntry({ context, origin }) {
     assert.deepEqual(logged, { own: [], control: true, bar: true });
     await page.setViewportSize(narrow);
     // What is shown before the start and between rows, with everything it can hold.
-    const parts = ['webSaveRow', 'webMarkRow', 'webSheet', 'webOptions', 'webSpeedRow', 'webMore', 'webMoreToggle', 'webPauseRow', 'webBlankRow', 'webOnwardRow', 'webAgainRow', 'webOptions', 'webRowResult', 'webReturn', 'webReturnPress', 'webReturnOpen', 'webReturnChange', 'webReturnCancel'];
+    const parts = ['webTotalRow', 'webRun', 'webOutcome', 'webOutcomeSave', 'webSaveRow', 'webMarkRow', 'webSheet', 'webOptions', 'webSpeedRow', 'webMore', 'webMoreToggle', 'webPauseRow', 'webBlankRow', 'webOnwardRow', 'webAgainRow', 'webOptions', 'webRowResult', 'webReturn', 'webReturnPress', 'webReturnOpen', 'webReturnChange', 'webReturnCancel'];
     await page.evaluate(ids => {
       for (const id of ids) document.getElementById(id).hidden = false;
       document.getElementById('webAgainText').textContent = '成功・実行済み・要確認の行（2000件）も実行する';
       document.getElementById('webRowState').textContent = 'この行：実行済み（未確認）';
       document.getElementById('webRowReason').textContent = '手順20：目印の文字は前から出ていたため、この行で出たものか見分けられません。';
       document.getElementById('webRowResult').dataset.state = 'done';
+      document.getElementById('webTotal').textContent = '全体：成功1000・実行済み（未確認）500・飛ばした200・要確認200・未実行100';
+      document.getElementById('webTotalNote').textContent = 'まだ保存していません';
+      document.getElementById('webRunTitle').textContent = document.getElementById('webOutcomeTitle').textContent = '2000行目「ABCDEFGHIJKLMNOPQRS…」が登録されたか、ページで確かめてください';
       document.getElementById('webSaveNote').textContent = '結果はまだ保存していません。パネルを閉じるか、別の表に替えると消えます。';
     }, parts);
     for (const id of parts) assert(await page.locator('#' + id).isVisible(), id);
