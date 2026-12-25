@@ -794,17 +794,41 @@ test('a group is found when the id of its form changes, if it is the only one of
 });
 
 // ---- Many fields ----
-test('a page with thousands of fields is looked at in a moment', async () => {
-  const page = openPage(code), rows = Array.from({ length: 1500 }, (_, i) => ['項目' + i, '<input>', '備考' + i, '<input type=checkbox>' + (i % 2 ? '' : ' 済')]);
-  page.show(form(table(...rows, ['', '<input me>-<input class=b>'])) + form(table(['品名', '数量'], ...Array.from({ length: 1500 }, () => ['<input>', '<input>']))));
-  const from = performance.now();
-  page.choose(1, page.find('[me]')[0]);
-  page.choose(2, page.find('input')[0]);
-  const marks = [1, 2];
-  for (let i = 0; i < 5; i++) { page.look(); assert.equal(page.check(marks, ['X', 'X']).kind, 'checked'); }
-  const ms = performance.now() - from;
-  assert(ms < 6500, 'slow: ' + ms);
-  console.log('# 7502 fields, 12 looks: ' + Math.round(ms) + ' ms');
+// The time may grow with the number of fields, but no faster. What reads the whole page once for every field takes a
+// hundred times as long for ten times the fields, and a large page stands still. So a large page is compared with a
+// small one that is looked at ten times as often. A limit in seconds told more of the computer, and of what else it did
+// at the time, than of the code (#138). Code that is slower by the same factor on every page is not noticed here.
+test('ten times as many fields take about ten times as long to look at, not a hundred times', () => {
+  const pageOf = length => {
+    const page = openPage(code), rows = Array.from({ length }, (_, i) => ['項目' + i, '<input>', '備考' + i, '<input type=checkbox>' + (i % 2 ? '' : ' 済')]);
+    page.show(form(table(...rows, ['', '<input me>-<input class=b>'])) + form(table(['品名', '数量'], ...Array.from({ length }, () => ['<input>', '<input>']))));
+    return page;
+  };
+  const time = (page, times) => {
+    const from = performance.now();
+    for (let i = 0; i < times; i++) {
+      page.choose(1, page.find('[me]')[0]);
+      page.choose(2, page.find('input')[0]);
+      page.look();
+      assert.equal(page.check([1, 2], ['X', 'X']).kind, 'checked');
+    }
+    return performance.now() - from;
+  };
+  time(pageOf(10), 20); // The first looks are slower: nothing is compiled yet.
+  // Larger and larger, so that code that is far too slow is told early and not after many minutes.
+  for (const length of [100, 400, 1500]) {
+    const small = pageOf(length / 10), large = pageOf(length), said = [];
+    // One right after the other, so that a busy computer slows down both. Something may still come between them: what two
+    // of three say counts. Seen: about 1.1 for this code, and 1.7 or more where something is not kept but read again.
+    let fine = 0, slow = 0;
+    while (fine < 2 && slow < 2) {
+      const few = time(small, 10), many = time(large, 1), ratio = many / few;
+      if (ratio < 1.5) fine++; else slow++;
+      said.push(Math.round(few) + ' and ' + Math.round(many) + ' ms, ratio ' + ratio.toFixed(2));
+    }
+    console.log('# ' + fieldsOf(small).length + ' fields ten times and ' + fieldsOf(large).length + ' fields once: ' + said.join('; '));
+    assert(slow < 2, 'the time grows faster than the number of fields: ' + said.join('; '));
+  }
 });
 
 // ---- Saved steps (#51 C-2) ----
