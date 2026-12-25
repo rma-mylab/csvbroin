@@ -1,3 +1,6 @@
+// The table: its screen and what is done to it. Both panels of the package use this file, the ordinary Web one (onWeb) and
+// that of the former demo, which keeps its own words and ways.
+// It began as a copy of src/data.mjs with changes. The two are separate now (#138): a change in one does not reach the other.
 import {
   limits, DataError, decode, parse, tableFrom, serialize, headerWarning, formulaRisk,
   addRow, addColumn, deleteRow, deleteColumn, setCell, replacement,
@@ -8,15 +11,21 @@ import { columnLetter, headingLock, mountCellBox, readPaste } from './web-table.
 const $ = id => document.getElementById(id);
 const pageRows = 12;
 const onWeb = document.body.classList.contains('web-screen');
+// Plainer words for errors of table.mjs on the ordinary Web screen (#94). The build reads this line, and checks that table.mjs
+// still says them.
 const plain = {"4 MiBを超えるファイルです。":"ファイルが大きすぎます（約4MBまで）。","扱えない制御文字または不正な文字があります。":"使えない文字が入っています。","UTF-8 BOMを検出しました。UTF-8を選んでください。":"このファイルはUTF-8です。「読み込みの設定」の文字コードで「UTF-8」を選んでください。","指定した文字コードで読み取れません。":"このファイルはShift_JISでは読めませんでした。"};
 let table = null, row = 0, column = 0, dirty = false, requested = false;
 let generation = 0, pending = null;
+// Only that a row was edited is kept, as a number. The results of a run are told apart by it.
 const webRevisions = new Map();
 const webEdited = id => webRevisions.set(id, (webRevisions.get(id) ?? 0) + 1);
+// On the ordinary Web screen, loading over a table is decided together with the steps.
 let edited = false, webReplace = null, webNote = () => '';
 export function setWebNote(note) { webNote = note; }
 export function setWebReplace(handler) { webReplace = handler; }
 const urls = new Set();
+// cellBox: where a cell is rewritten on the ordinary Web screen (#94 4b). What is not settled there never stays behind: not on
+// another screen, not under another table, not in a run. ran: whether a row of this table was run.
 let cellBox = null, ran = false;
 export function webMarkRun() {
   ran = true;
@@ -67,12 +76,15 @@ function switchPane(next, how) {
 }
 for (const pane of panes) $(pane + 'Tab').onclick = () => switchPane(pane);
 
+// A file that is not UTF-8 can be read again as Shift_JIS, by a button: never by itself, as a wrong guess may pass unseen.
+// Only the file is remembered, until anything else is told.
 let webAgain = null;
 export const webRetry = Object.freeze({ possible: () => Boolean(webAgain), run() { if (webAgain) void readFile(webAgain, 'shift_jis'); } });
 function message(text, error = false, again = null) {
   webAgain = again;
   $('dataStatus').textContent = text;
   $('dataStatus').classList.toggle('error', error);
+  // The Web screen follows the table and its messages.
   document.dispatchEvent(new Event('csv-changed'));
 }
 function describe(error) {
@@ -146,6 +158,7 @@ function entry(tr, type, label, r, c) {
   cell.append(button);
   tr.append(cell);
 }
+// How the table screen of the ordinary Web panel names rows and columns, and what it says (#94). The demo keeps its words.
 function rowName(r) {
   return table.header && r === 0 ? '見出し' : (r + 1 - Number(table.header)) + (onWeb ? '行目' : '行');
 }
@@ -227,6 +240,7 @@ function clearData() {
   table = null;
   row = column = 0;
   dirty = requested = false;
+  // The box of the demo to put a table in is not there on the ordinary Web screen.
   if (!onWeb) $('importBox').open = true;
   $('dataControls').disabled = $('opsTab').disabled = $('planTab').disabled = $('runTab').disabled = $('webTab').disabled = false;
   render();
@@ -236,9 +250,12 @@ window.addEventListener('pagehide', clearData);
 $('discard').onclick = () => confirmAction(webNote() +
   (onWeb ? 'パネルの中の表と、保存していない変更を消します。元のファイルは変わりません。' : 'パネル内の表と未保存の変更を破棄します。元のファイルは変更しません。'), (onWeb ? '表を消す' : '破棄する'), clearData);
 
+// Whether the first row is the heading is chosen on the table screen, once the table is there (#94 4b). A table is read with
+// a heading, unless the one it replaces has none: then its steps would lose their columns. That is told.
 function headingNow() {
   return onWeb ? table?.header ?? true : $('hasHeader').checked;
 }
+// from: 'paste' or 'new' leads to the table screen, with what was read. A file is told as before, and the screen stays.
 function offer(values, header, format, saved, from) {
   if (cellBox && !cellBox.settle()) return;
   function install() {
@@ -334,6 +351,7 @@ $('commitCell').onclick = () => {
 };
 
 } else {
+  // The cell that is rewritten. It is found by its ids, so that it can never be another one.
   const place = at => {
     const r = table ? table.rows.findIndex(item => item.id === at.row) : -1, c = table ? table.columns.indexOf(at.column) : -1;
     return r < 0 || c < 0 ? null : [r, c];
@@ -360,6 +378,7 @@ $('commitCell').onclick = () => {
     },
     why: describe,
   });
+  // Only the mark goes: values, rows, columns and their ids stay, and with them what the steps use.
   $('hasHeader').onchange = () => {
     if (!table || headingLock({ rows: table.rows.length, ran })) return render();
     const first = row === Number(table.header);
@@ -449,11 +468,13 @@ $('save').onclick = () => attempt(() => {
   } else download();
 });
 
+// The Web screen reads the row in view here, and moves between rows.
 export function webRowInfo() {
   if (!table) return null;
   const start = Number(table.header);
   return { id: table.rows[row].id, row: row - start + 1, rows: table.rows.length - start, values: table.rows[row].values.slice() };
 }
+// The rows to run: the one in view, or from there to the last. revision counts the edits of a row.
 export function webRunRows(all) {
   if (!table || cellBox?.pending()) throw Error('ROW_INVALID');
   const start = Number(table.header);
