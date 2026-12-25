@@ -9,7 +9,7 @@ parser.add_argument("operation", choices=["pack", "extract"])
 parser.add_argument("folder", type=Path)
 parser.add_argument("archive", type=Path)
 args = parser.parse_args()
-max_files_exclusive = 65  # Previous limit of 60 plus the five extension icon PNGs.
+max_files_exclusive = 66  # Previous limit of 60, the five extension icon PNGs, and web-table.mjs (#94).
 
 if args.operation == "pack":
     with zipfile.ZipFile(args.archive, "x", compression=zipfile.ZIP_STORED) as out:

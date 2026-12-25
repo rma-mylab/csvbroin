@@ -1,4 +1,5 @@
-import { focusWebDataCell, scenarioTableView, setWebNote, setWebReplace, webMoveRow, webRowIds, webRowInfo, webRunRows, webShowRow } from './data.mjs';
+import { focusWebDataCell, scenarioTableView, setWebNote, setWebReplace, webMoveRow, webRetry, webRowIds, webRowInfo, webRunRows, webShowRow } from './data.mjs';
+import { mountSource } from './web-table.mjs';
 import { compareTables } from './web-reload.mjs';
 import { locateWebPreflightIssue, webCellReturnPosition } from './web-preflight.mjs';
 import { bareText, waitProblem, waitsTooSoon } from './web-workflow.mjs';
@@ -175,6 +176,7 @@ async function showsPractice() {
     return (await chrome.runtime.getContexts({ contextTypes:['TAB'], tabIds:[Number(ownTab)], documentUrls:[url], frameIds:[0] })).length===1;
   } catch { return false; }
 }
+const source=mountSource(document,{ table:scenarioTableView, retry:webRetry, changed:()=>showBegin() });
 // How far the user has come, for the guide of the tutorial.
 function tutorialFacts() {
   const s=live, table=scenarioTableView(), names=table?.header ? table.rows[0].values.map(text=>text.trim()) : [];
@@ -521,9 +523,9 @@ function showRow(busy) {
   $('webLoad').disabled = $('webTable').disabled = busy;
   // The note on a table that was just made is for that moment only (#94).
   const data=$('dataStatus').textContent;
-  if (data!==lastData) { lastData=data; freshTable=/^表を作成しました/.test(data); }
+  if (data!==lastData) { lastData=data; freshTable=/^表を作成しました/.test(data); } // What was pasted or made new is told on the table screen.
   // Before a table the buttons tell how to begin. A file that could not be read is always told.
-  $('webCsvStatus').textContent = (/^表を作成しました/.test(data) && !freshTable) || (screenNow()==='start' && data===firstData) ? '' : data;
+  $('webCsvStatus').textContent = (/^表を作成しました|^新しい表を作りました|を貼り付けました。/.test(data) && !freshTable) || (screenNow()==='start' && data===firstData) ? '' : data;
   $('webCsvStatus').dataset.error = String(Boolean($('dataStatus').classList.contains?.('error')));
 }
 let lastData='', freshTable=false;
@@ -778,17 +780,17 @@ function showBegin() {
   $('webSkip').hidden=!on;
   $('webSkip').disabled=Boolean(s && s.stage!=='mapping');
   $('webSkip').textContent=set ? '手順を確認・修正する' : 'CSVを使わずに手順を作る';
-  $('webTable').textContent=on ? '貼り付け・新しい表で始める' : '表を開く';
+  source.update({ busy:Boolean(s && s.stage!=='mapping') });
   // One button is filled. Without the permission of Chrome nothing of a page can be chosen: that comes first.
   // Allowed for this site alone, the page can be used: then it does not.
   const grant=on && !$('webGrant').hidden && !site;
   $('webGrant').classList.toggle('primary',grant);
   $('webGrantNote').hidden=!grant;
-  $('webLoad').classList.toggle('primary',!scenarioTableView() && !grant);
+  $('webLoad').classList.toggle('primary',!scenarioTableView() && !grant && !source.pasting());
   const chosen=listedSteps.some(step=>own.clues.has(step.id)), lost=set && !s && chosen;
   $('webBeginAgain').hidden=!lost || !planStore.get(own.id);
   if (!set) return;
-  const gone=s ? goneSteps(s) : [], load='CSVを読み込むと、実行できます。';
+  const gone=s ? goneSteps(s) : [], load='表を読み込むと、実行できます。';
   $('webBeginName').textContent=own.name+'（'+listedSteps.length+'手順）';
   $('webBeginText').textContent=lost ? 'ページにつながっていません。'+(grant ? '先に、上のボタンで許可してください。' : 'ページの読み込みが終わってから、「開き直す」を押してください。') :
     !chosen ? '対象がまだありません。「手順を確認・修正する」を押して、選んでください。' :

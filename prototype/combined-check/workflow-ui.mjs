@@ -2,6 +2,7 @@
 // One screen: the list of steps, with every control of a step in its own row, and a
 // bar of buttons at the bottom.
 import { waitProblem, waitsTooSoon } from './web-workflow.mjs';
+import { columnLetter } from './web-table.mjs';
 
 const kinds = Object.freeze({ fill: '入力', click: 'クリック', scroll: 'スクロール', wait: '待機' });
 const waitModes = Object.freeze({ appear: 'この文字が出るまで', vanish: 'この文字が消えるまで', value: '表の値が出るまで', seconds: '○秒待つ' });
@@ -265,7 +266,7 @@ export function mountWorkflowUI(root, actions = {}, bar = null, tail = null) {
   function columnSelect(step, index, locked, text) {
     const select = el('select');
     select.setAttribute('aria-label', (index + 1) + '：' + text);
-    const blank = el('option', columns().length ? '列を選択' : '先にCSVを読み込んでください');
+    const blank = el('option', columns().length ? '列を選択' : '先に表を読み込んでください');
     blank.value = '';
     select.append(blank);
     for (const [position, column] of columns().entries()) {
@@ -474,7 +475,7 @@ export function mountWorkflowUI(root, actions = {}, bar = null, tail = null) {
     const body = el('div');
     if (model.problem) {
       const column = model.problem.columnId == null ? 0 : columns().findIndex(entry => entry.id === model.problem.columnId) + 1;
-      const coord = model.problem.rowNumber != null && column ? model.problem.rowNumber + '行目・' + column + '列目：' : '';
+      const coord = model.problem.rowNumber != null && column ? model.problem.rowNumber + '行目・' + columnLetter(column) + '列：' : '';
       const which = model.problem.stepNumber == null ? '' : '手順' + model.problem.stepNumber + '：';
       const alert = el('div', undefined, 'workflow-problem');
       const text = el('p', coord + which + model.problem.message);

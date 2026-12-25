@@ -160,7 +160,8 @@ async function main() {
   const origin = 'chrome-extension://' + new URL(worker.url()).hostname + '/';
   // The fixed key gives the same id from any folder, so that saved steps are found again.
   if (combined) assert.equal(origin, 'chrome-extension://jdfljalbhnebhmfhncplpapndlephaab/');
-  if (part === 'start') await verifyCombinedEntry({ context, origin });
+  const shots = [];
+  if (part === 'start') await verifyCombinedEntry({ context, origin, shots });
   const viewer = await context.newPage();
   viewer.on('pageerror', error => errors.push(error.message));
   await viewer.goto(origin + 'panel.html');
@@ -213,7 +214,6 @@ async function main() {
   await until(async () => Boolean(await act()), 'native packaged panel unavailable');
   if (!combined || part === 'start') await demoScenarios({ context, viewer, worker, origin, act, csv, plan, outside, errors });
   if (combined) {
-    const shots = [];
     if (part === 'screens') await verifyCombinedTutorial({ context, viewer, origin, csv: await readFile(join(root, 'tutorial-data.csv'), 'utf8'), until, shots });
     const granted = workers.find(entry => entry.granted)?.worker;
     assert(granted);

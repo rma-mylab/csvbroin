@@ -23,17 +23,20 @@ const web = '<section id="webPane" hidden aria-label="通常Web転記">' +
   '<div id="webGrantRow"><p id="webGrantNote" hidden>はじめに、Webページで使う許可が要ります（初回だけ）。</p><button id="webGrant">ChromeでHTTP(S)を許可</button></div>' +
   // Before there is a table (#94): what the work is, or the steps that were opened. The buttons to begin with are those of the edit screen.
   '<section id="webBegin" aria-labelledby="webBeginTitle" hidden><h2 id="webBeginTitle" class="workflow-sr" tabindex="-1">はじめに</h2><ol id="webBeginFlow">' +
-  [['CSVを読み込む', '表の1行が、1件の登録になります。'], ['入れる欄を選ぶ', 'ページの欄を順にクリックします。'], ['1行だけ試す', '確認してから、残りの行を実行します。']].map(([what, how]) =>
+  [['表を入れる', '表の1行が、1件の登録になります。'], ['入れる欄を選ぶ', 'ページの欄を順にクリックします。'], ['1行だけ試す', '確認してから、残りの行を実行します。']].map(([what, how]) =>
     '<li><strong>' + what + '</strong><span>' + how + '</span></li>').join('') + '</ol>' +
   '<div id="webBeginSet" hidden><p>手順セットを開きました</p><p><strong id="webBeginName"></strong></p><p id="webBeginText"></p><button id="webBeginAgain" hidden>開き直す</button></div></section>' +
-  '<div id="webTop"><h2 id="webEditTitle" class="workflow-sr" tabindex="-1">データと手順</h2><div class="web-row" id="webSource"><button id="webLoad">CSVを読み込む</button> <button id="webTable">表を開く</button> ' +
-  '<button id="webSkip" hidden>CSVを使わずに手順を作る</button></div>' +
+  '<div id="webTop"><h2 id="webEditTitle" class="workflow-sr" tabindex="-1">データと手順</h2><div class="web-row" id="webSource"><button id="webLoad">CSVを読み込む</button> <button id="webPaste">Excelから貼り付ける</button> <button id="webTable" hidden>表を開く</button></div>' +
+  '<div id="webSourceHost"></div>' +
+  '<div class="web-read"><p id="webCsvStatus" role="status"></p><button id="webRetry" hidden>Shift_JISで読み直す</button></div>' +
+  '<div id="webSourceMore" class="web-links"><button id="webNew">新しい表を作る</button> <button id="webSkip" hidden>CSVを使わずに手順を作る</button></div>' +
+  '<div id="webSourceSettings"></div>' +
   '<div class="web-row" id="webRowNav" hidden><button id="webRowPrev" aria-label="前の行">◀</button> <strong id="webRowLabel"></strong> ' +
   '<button id="webRowNext" aria-label="次の行">▶</button></div><p id="webRowValues"></p>' +
   // What came of the row in view, and apart from it the numbers of all rows.
   '<div id="webRowResult" hidden><p><strong id="webRowState"></strong> <span id="webRowTime"></span></p><p id="webRowReason"></p><details id="webRowFix" class="web-fix" hidden></details></div>' +
   '<div id="webTotalRow" hidden><p><strong id="webTotal"></strong> <span id="webTotalNote"></span></p><button id="webSeeResult">結果を見る</button></div>' +
-  '<p id="webCsvStatus" role="status"></p></div>' +
+  '</div>' +
   // What is about to be written, shown after the check.
   '<section id="webSheet" tabindex="-1" aria-labelledby="webSheetTitle" hidden><h2 id="webSheetTitle">実行する内容</h2><div id="webPreview" hidden></div><p id="webOverwriteNote" class="web-small">入力欄に元の値があっても、入れる値で上書きします。</p>' +
   '<div id="webOptions" role="group" aria-labelledby="webOptionsTitle" aria-describedby="webOptionsNote" hidden><h2 id="webOptionsTitle">実行方法</h2>' +
@@ -97,6 +100,30 @@ const web = '<section id="webPane" hidden aria-label="通常Web転記">' +
   '<button id="webPauseRun" hidden disabled>一時停止</button> <button id="webResumeRun" hidden disabled>再開</button> ' +
   '<button id="webCancel" hidden disabled>中止</button></div><div data-workflow-bar></div></div></section>\n';
 
+// One box to paste into and one set of settings, moved to the screen that is shown (web-table.mjs). The demo has its own.
+const pasteBox = '<div id="webPasteBox" hidden><textarea id="pasteArea" rows="3" autocomplete="off" aria-label="Excelの範囲を貼り付ける所" aria-describedby="webPasteNote" ' +
+  'placeholder="Excelで範囲をコピーし、&#10;ここで Ctrl+V を押します"></textarea><p id="webPasteNote" class="web-small">Excelの画面に見えている文字のまま入ります。日付や、「####」と出ているセルに注意してください。</p>' +
+  '<p class="web-links"><button id="webPasteStop">貼り付けをやめる</button></p></div>';
+const readSettings = '<details id="webSettings"><summary>読み込みの設定</summary><label class="web-check"><input id="hasHeader" type="checkbox" autocomplete="off" checked>1行目を見出しにする</label>' +
+  '<label>CSVの文字コード<select id="encoding" autocomplete="off"><option value="utf-8">UTF-8</option><option value="shift_jis">Shift_JIS</option></select></label></details>';
+// The table: how it can be replaced, what was read, the table, and what is seldom used, folded in.
+const tableScreen = '<fieldset id="dataControls"><div id="webSwapBox" hidden><button id="webSwapLoad">CSVを読み込む</button> <button id="webSwapPaste">Excelから貼り付ける</button>' +
+  '<div id="webSwapHost"></div><p class="web-links"><button id="createTable">新しい表を作る</button></p><div id="webSwapSettings"></div></div>' +
+  '<input id="sourceFile" type="file" accept=".csv,.tsv" autocomplete="off" aria-label="CSV・TSVファイル" hidden>' +
+  '<div class="web-read"><p id="dataStatus" role="status">CSVかExcelの表を入れます。</p><button id="webRetryTable" hidden>Shift_JISで読み直す</button></div>' +
+  '<section id="workspace" hidden aria-label="表の編集と保存"><h2 id="summary" tabindex="-1"></h2><p id="webTableResult" class="note"></p><p id="warnings" class="warning"></p>' +
+  '<div class="grid"><table aria-label="文字列の表" id="grid"></table></div>' +
+  '<div class="row tools" id="webPages"><button id="previous">前へ</button><span id="range"></span><button id="next">次へ</button></div><small id="selection"></small>' +
+  '<div class="row tools"><button id="edit">選択セルを編集</button><button id="addRow">＋行</button><button id="addColumn">＋列</button></div>' +
+  '<details id="searchBox"><summary>検索・置換</summary><p class="web-small">見出しも含めて、すべてのセルを探します。</p><label class="stack">探す文字<input id="find" autocomplete="off"></label>' +
+  '<label class="stack">置き換える文字<input id="insert" autocomplete="off"></label><div class="row"><button id="findNext">次を探す</button><button id="replaceAll">すべて置き換える</button></div></details>' +
+  '<details id="webTableMore"><summary>その他（保存・削除）</summary><p class="web-small">表は、このパネルの中だけにあります。元のファイルは変わりません。残すときは、ファイルに保存します。</p>' +
+  '<div class="web-save-as"><select id="format" aria-label="保存形式" autocomplete="off"><option value="csv">CSV</option><option value="tsv">TSV</option></select>' +
+  '<select id="outputEncoding" aria-label="保存文字コード" autocomplete="off"><option value="bom">UTF-8（BOMあり）</option><option value="plain">UTF-8（BOMなし）</option></select>' +
+  '<button id="save">ファイルに保存</button></div><p class="web-small">Excelで直接開くと、先頭のゼロや日付が変わることがあります。すべて文字列として取り込んでください。</p>' +
+  '<div class="web-saved-part web-row"><button id="delRow" class="web-danger"></button> <button id="delColumn" class="web-danger"></button> <button id="discard" class="web-danger">表を消す</button></div></details>' +
+  '</section></fieldset>\n';
+
 export async function buildCombinedCheck(root) {
   const { extension } = await buildOfflineRegistrationCheck(root);
   const read = async name => (await readFile(join(extension, name), 'utf8')).replace(/\r\n/g, '\n');
@@ -109,7 +136,7 @@ export async function buildCombinedCheck(root) {
   assert.deepEqual(fixed.optional_host_permissions, ['http://*/*', 'https://*/*']);
   manifest.permissions = fixed.permissions;
   manifest.optional_host_permissions = fixed.optional_host_permissions;
-  manifest.version = '0.11.2'; // Distinguishes this kit in exported diagnostics.
+  manifest.version = '0.12.0'; // Distinguishes this kit in exported diagnostics.
   // A fixed public key: the same extension, whatever folder it is loaded from, so that the saved
   // steps are still there with the next version. Nobody holds the private one; nothing is signed.
   manifest.key = 'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyEmq81MIBcmN4l2fI3lMaFQBg2lYVIN/SXR1Y5PfjrcbRx79RmhfJ4AHVPk9RTZSpYQ/gUYNwYucBVN/W1Lr3pX5JWxKyuJ5xToxEmNDYIrSjLOSbRPZ2/7bGI+otPkjE5WS7bcT7JEY2uwM2MklxXl0JNSZr/bWaNu24SYlfkecq305/D42Hnfsm01NOdBD8fWROWL4MmKX1q1Z2MUmqJGvvmrI3/BMDA+RjZk0Ku2hjqz95Im5ltsurof++6eTMtE7sEZ61uFILtK3j9LhjdWyFsuWGkwD+yg7PG5rObJhsbaIzCdhQRHlTnVRCs2PxbHtyp5BFwmnZdVkwD6KKwIDAQAB';
@@ -206,7 +233,13 @@ export async function buildCombinedCheck(root) {
   webPage = swap(webPage, '<body spellcheck="false" translate="no">', '<body class="web-screen" spellcheck="false" translate="no">');
   webPage = swap(webPage, '<nav ', '<nav hidden ');
   webPage = swap(webPage, '<section id="dataPane" aria-label="表データ">',
-    '<section id="dataPane" aria-label="表データ" hidden><p><button id="webBack">手順に戻る</button></p><p id="webTableResult" class="note"></p>');
+    '<section id="dataPane" aria-label="表データ" hidden><div class="web-row web-table-top"><button id="webBack" class="primary">手順に戻る</button> <button id="webSwap" aria-expanded="false" aria-controls="webSwapBox">データを切り替える</button></div>');
+  // What the demo has in there is laid out anew, with the same parts (#94): data.mjs finds them by their names.
+  const controls = /<p class="note">表はこのパネルの中だけに保持します[\s\S]*?<\/fieldset>\n/.exec(webPage)?.[0];
+  assert(controls, 'the data screen changed');
+  webPage = swap(webPage, controls, tableScreen);
+  webPage = swap(webPage, '<div id="webSourceHost">', '<div id="webSourceHost">' + pasteBox);
+  webPage = swap(webPage, '<div id="webSourceSettings">', '<div id="webSourceSettings">' + readSettings);
   webPage = swap(webPage, '<section id="webPane" hidden ', '<section id="webPane" ');
   // The question before replacing a table must show on either screen.
   const confirm = /<dialog id="confirm"[\s\S]*?<\/dialog>/.exec(webPage)?.[0];
@@ -234,7 +267,8 @@ export async function buildCombinedCheck(root) {
   const plain = {
     '4 MiBを超えるファイルです。': 'ファイルが大きすぎます（約4MBまで）。',
     '扱えない制御文字または不正な文字があります。': '使えない文字が入っています。',
-    'UTF-8 BOMを検出しました。UTF-8を選んでください。': 'このファイルはUTF-8です。文字コードで「UTF-8」を選んでください。',
+    'UTF-8 BOMを検出しました。UTF-8を選んでください。': 'このファイルはUTF-8です。「読み込みの設定」の文字コードで「UTF-8」を選んでください。',
+    '指定した文字コードで読み取れません。': 'このファイルはShift_JISでは読めませんでした。',
   };
   const tableText = await read('table.mjs');
   for (const text of Object.keys(plain)) assert(tableText.includes("'" + text + "'"), 'table.mjs says something else than ' + text);
@@ -245,6 +279,53 @@ export async function buildCombinedCheck(root) {
   data = swap(data, "message('保存を依頼しました。閉じる前にダウンロードの完了と内容を確認してください。');",
     "message(onWeb ? 'ダウンロードを始めました。終わったか確認してください。' : '保存を依頼しました。閉じる前にダウンロードの完了と内容を確認してください。');");
   data = swap(data, "confirmAction('Excelなどで数式と解釈される", "confirmAction(onWeb ? '「=」などで始まる値があり、Excelで開くと数式として扱われることがあります。このまま保存しますか？' : 'Excelなどで数式と解釈される");
+  // How the table screen of the ordinary Web panel names rows and columns, and what it says (#94). The demo keeps its words.
+  const reword = (before, there) => { data = swap(data, before, '(onWeb ? ' + there + ' : ' + before + ')'); };
+  data = swap(data, "import { selectedRecord } from './record-plan.mjs';\n", "import { selectedRecord } from './record-plan.mjs';\nimport { columnLetter, readPaste } from './web-table.mjs';\n");
+  data = swap(data, "  return table.header && r === 0 ? '見出し' : (r + 1 - Number(table.header)) + '行';", "  return table.header && r === 0 ? '見出し' : (r + 1 - Number(table.header)) + (onWeb ? '行目' : '行');");
+  data = swap(data, "  return rowName(r) + '・' + (c + 1) + '列';", "  return rowName(r) + '・' + columnName(c);");
+  data = swap(data, "function position(r, c) {", "function columnName(c) {\n  return onWeb ? columnLetter(c + 1) + '列' : (c + 1) + '列';\n}\nfunction position(r, c) {");
+  data = swap(data, "entry(top, 'th', (c + 1) + '列', null, c)", "entry(top, 'th', columnName(c), null, c)");
+  reword("'行 / 列'", "'行'");
+  reword("(rows.length - Number(header)) + '行 × ' + columns.length +\n    '列 ｜ 見出し' + (header ? 'あり' : 'なし') + ' ｜ ' + state",
+    "'表：' + (rows.length - Number(header)) + '行・' + columns.length + '列' + (header ? '' : '（見出しなし）')");
+  reword("'空欄または重複する見出しがあります。列番号で区別してください。'", "'空欄か、同じ見出しの列があります。「A列」などで区別してください。'");
+  data = swap(data, "  $('delColumn').disabled = columns.length === 1;\n", "  $('delColumn').disabled = columns.length === 1;\n" +
+    "  if (onWeb) {\n    $('delRow').textContent = rowName(row) + 'を削除';\n    $('delColumn').textContent = columnName(column) + 'を削除';\n" +
+    "    $('webPages').hidden = rows.length <= pageRows;\n  }\n");
+  reword("rowName(row) + '目を削除しますか？'", "rowName(row) + 'を削除しますか？'");
+  reword("(column + 1) + '列目を削除しますか？'", "columnName(column) + 'を削除しますか？'");
+  reword("'パネル内の表と未保存の変更を破棄します。元のファイルは変更しません。'", "'パネルの中の表と、保存していない変更を消します。元のファイルは変わりません。'");
+  reword("'破棄する'", "'表を消す'");
+  reword("'データはありません。'", "'表はありません。'");
+  data = swap(data, "message('検索語を入力してください。', true)", "message(onWeb ? '探す文字を入れてください。' : '検索語を入力してください。', true)");
+  // The box of the demo to put a table in is not there.
+  data = swap(data, "  $('importBox').open = true;\n", "  if (!onWeb) $('importBox').open = true;\n");
+  data = swap(data, "    $('importBox').open = false;\n", "    if (!onWeb) $('importBox').open = false;\n");
+  // from: 'paste' or 'new' leads to the table screen, with what was read. A file is told as before, and the screen stays.
+  data = swap(data, "function offer(values, header, format, saved) {", "function offer(values, header, format, saved, from) {");
+  data = swap(data, "    message('表を作成しました。文字化けや列のずれがないか確認してください。');\n",
+    "    const many = values.length - Number(header);\n" +
+    "    message(!onWeb || !from ? '表を作成しました。文字化けや列のずれがないか確認してください。' : from === 'new' ? '新しい表を作りました。セルを選び、「選択セルを編集」で値を入れます。' :\n" +
+    "      many ? many + '行・' + values[0].length + '列を貼り付けました。列がずれていないか確認してください。' :\n" +
+    "      '貼り付けたのは、見出しの1行だけです。登録する行も含めて、もう一度貼り付けてください。見出しのない表なら、「読み込みの設定」の「1行目を見出しにする」を外してから貼り付けます。');\n" +
+    "    if (onWeb && from) switchPane('data', 'put');\n");
+  data = swap(data, "function switchPane(next) {", "function switchPane(next, how) {");
+  data = swap(data, "header, 'csv', false);\n};", "header, 'csv', false, 'new');\n};");
+  data = swap(data, "    offer(parse(text, '\\t'), $('hasHeader').checked, 'tsv', false);",
+    "    offer(onWeb ? readPaste(text, parse, () => new DataError('「\"」の入ったセルを、1通りに読み取れませんでした。CSVで保存して、「CSVを読み込む」を使ってください。')) : parse(text, '\\t'),\n" +
+    "      $('hasHeader').checked, 'tsv', false, 'paste');");
+  // A file that is not UTF-8 can be read again as Shift_JIS, by a button: never by itself, as a wrong guess may pass unseen.
+  // Only the file is remembered, until anything else is told.
+  data = swap(data, "function message(text, error = false) {\n", "let webAgain = null;\nexport const webRetry = Object.freeze({ possible: () => Boolean(webAgain), run() { if (webAgain) void readFile(webAgain, 'shift_jis'); } });\n" +
+    "function message(text, error = false, again = null) {\n  webAgain = again;\n");
+  data = swap(data, "$('sourceFile').onchange = async event => {\n  const file = event.target.files[0];\n  event.target.value = '';\n",
+    "$('sourceFile').onchange = event => {\n  const file = event.target.files[0];\n  event.target.value = '';\n  return readFile(file);\n};\nasync function readFile(file, known) {\n");
+  data = swap(data, "encoding = $('encoding').value;", "encoding = known ?? $('encoding').value;");
+  const unread = "    if (ticket === generation) message(describe(error), true);\n  } finally {\n    if (ticket === generation) $('dataControls').disabled = $('opsTab').disabled = $('planTab').disabled = $('runTab').disabled = false;\n  }\n};";
+  data = swap(data, unread, "    const other = onWeb && encoding === 'utf-8' && error instanceof DataError && error.message === '指定した文字コードで読み取れません。';\n" +
+    "    if (ticket === generation) message(other ? 'このファイルはUTF-8では読めませんでした。Excelで保存したCSVなら、Shift_JISのことがあります。' : describe(error), true, other ? file : null);\n" +
+    unread.slice(unread.indexOf('  } finally')).replace(/\};$/, '}'));
   // On the ordinary Web screen, loading over a table is decided together with the steps.
   data = swap(data, "let generation = 0, pending = null;\n",
     "let generation = 0, pending = null;\nlet edited = false, webReplace = null, webNote = () => '';\n" +
@@ -262,7 +343,7 @@ export async function buildCombinedCheck(root) {
     "  if (!table) install();\n" +
     "  else if (webReplace && document.body.classList.contains('web-screen')) webReplace({ values, header, edited, install, ask });\n" +
     "  else ask(install);\n");
-  data = swap(data, "$('discard').onclick = () => confirmAction(\n  'パネル内の", "$('discard').onclick = () => confirmAction(webNote() +\n  'パネル内の");
+  data = swap(data, "$('discard').onclick = () => confirmAction(\n  (onWeb ?", "$('discard').onclick = () => confirmAction(webNote() +\n  (onWeb ?");
   // The Web screen follows the table and its messages, and moves between rows.
   data = swap(data, "  $('dataStatus').classList.toggle('error', error);\n",
     "  $('dataStatus').classList.toggle('error', error);\n  document.dispatchEvent(new Event('csv-changed'));\n");
@@ -286,6 +367,7 @@ export async function buildCombinedCheck(root) {
   data = swap(data, "const panes = ['data', 'ops', 'plan', 'run'];", "const panes = ['data', 'ops', 'plan', 'run', 'web'];");
   data = swap(data, "  if (next === 'plan') document.dispatchEvent(new Event('plan-show'));",
     "  if (next === 'web') document.dispatchEvent(new Event('combo-web-show'));\n" +
+    "  if (next === 'data') document.dispatchEvent(new CustomEvent('web-table-show', { detail: how }));\n" +
     "  if (next === 'plan') document.dispatchEvent(new Event('plan-show'));");
   assert(data.split("$('planTab').disabled = $('runTab').disabled = ").length >= 3);
   data = data.replaceAll("$('planTab').disabled = $('runTab').disabled = ",
@@ -308,7 +390,7 @@ export async function buildCombinedCheck(root) {
       "['dataTab', 'opsTab', 'planTab', 'runTab', 'webTab'].map($)"));
   }
   await write('combo-web-panel.mjs', (await readFile(new URL('web-panel.mjs', local), 'utf8')).replace(/\r\n/g, '\n'));
-  for (const name of ['workflow-ui.css', 'workflow-ui.mjs', 'workflow-adapter.mjs', 'combo-workflow-entry.mjs', 'web-preflight.mjs', 'web-target-name.mjs', 'web-reload.mjs', 'web-workflow.mjs', 'web-results.mjs', 'web-reasons.mjs', 'web-values.mjs', 'web-plans.mjs', 'web-store.mjs', 'web-saved.mjs', 'web-screen.mjs', 'web-tutorial.mjs',
+  for (const name of ['workflow-ui.css', 'workflow-ui.mjs', 'workflow-adapter.mjs', 'combo-workflow-entry.mjs', 'web-preflight.mjs', 'web-target-name.mjs', 'web-reload.mjs', 'web-workflow.mjs', 'web-results.mjs', 'web-reasons.mjs', 'web-values.mjs', 'web-plans.mjs', 'web-store.mjs', 'web-saved.mjs', 'web-screen.mjs', 'web-table.mjs', 'web-tutorial.mjs',
     'tutorial.html', 'tutorial.js', 'tutorial.css']) {
     await write(name, (await readFile(new URL(name, local), 'utf8')).replace(/\r\n/g, '\n'));
   }
