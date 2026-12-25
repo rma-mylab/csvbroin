@@ -271,163 +271,12 @@ export async function buildCombinedCheck(root) {
     'Chromeのツールバーのcsvbroinアイコンを押すと使えます。</p>');
   await write('offline-demo.html', demo);
 
-  let data = await read('data.mjs');
-  // Plainer words on the ordinary Web screen (#94). The demo shares this file and keeps its own.
-  const plain = {
-    '4 MiBを超えるファイルです。': 'ファイルが大きすぎます（約4MBまで）。',
-    '扱えない制御文字または不正な文字があります。': '使えない文字が入っています。',
-    'UTF-8 BOMを検出しました。UTF-8を選んでください。': 'このファイルはUTF-8です。「読み込みの設定」の文字コードで「UTF-8」を選んでください。',
-    '指定した文字コードで読み取れません。': 'このファイルはShift_JISでは読めませんでした。',
-  };
+  // The table of both panels is a file of its own, no longer made out of src/data.mjs (#138). It says some errors of table.mjs
+  // in plainer words, found by their text: that text changing in src/ would not be seen otherwise.
+  const plain = /^const plain = (\{.*\});$/m.exec((await readFile(new URL('data.mjs', local), 'utf8')).replace(/\r\n/g, '\n'))?.[1];
+  assert(plain, 'the plainer words of data.mjs changed');
   const tableText = await read('table.mjs');
-  for (const text of Object.keys(plain)) assert(tableText.includes("'" + text + "'"), 'table.mjs says something else than ' + text);
-  data = swap(data, "const pageRows = 12;\n", "const pageRows = 12;\nconst onWeb = document.body.classList.contains('web-screen');\n" +
-    "const plain = " + JSON.stringify(plain) + ";\n");
-  data = swap(data, "error instanceof DataError ? error.message :", "error instanceof DataError ? (onWeb && plain[error.message]) || error.message :");
-  data = swap(data, "message('保存を依頼しました。閉じる前にダウンロードの完了と内容を確認してください。');",
-    "message(onWeb ? 'ダウンロードを始めました。終わったか確認してください。' : '保存を依頼しました。閉じる前にダウンロードの完了と内容を確認してください。');");
-  data = swap(data, "confirmAction('Excelなどで数式と解釈される", "confirmAction(onWeb ? '「=」などで始まる値があり、Excelで開くと数式として扱われることがあります。このまま保存しますか？' : 'Excelなどで数式と解釈される");
-  // How the table screen of the ordinary Web panel names rows and columns, and what it says (#94). The demo keeps its words.
-  const reword = (before, there) => { data = swap(data, before, '(onWeb ? ' + there + ' : ' + before + ')'); };
-  data = swap(data, "import { selectedRecord } from './record-plan.mjs';\n", "import { selectedRecord } from './record-plan.mjs';\nimport { columnLetter, headingLock, mountCellBox, readPaste } from './web-table.mjs';\n");
-  data = swap(data, "  return table.header && r === 0 ? '見出し' : (r + 1 - Number(table.header)) + '行';", "  return table.header && r === 0 ? '見出し' : (r + 1 - Number(table.header)) + (onWeb ? '行目' : '行');");
-  data = swap(data, "  return rowName(r) + '・' + (c + 1) + '列';", "  return rowName(r) + '・' + columnName(c);");
-  data = swap(data, "function position(r, c) {", "function columnName(c) {\n  return onWeb ? columnLetter(c + 1) + '列' : (c + 1) + '列';\n}\nfunction position(r, c) {");
-  data = swap(data, "entry(top, 'th', (c + 1) + '列', null, c)", "entry(top, 'th', columnName(c), null, c)");
-  reword("'行 / 列'", "'行'");
-  reword("(rows.length - Number(header)) + '行 × ' + columns.length +\n    '列 ｜ 見出し' + (header ? 'あり' : 'なし') + ' ｜ ' + state",
-    "'表：' + (rows.length - Number(header)) + '行・' + columns.length + '列' + (header ? '' : '（見出しなし）')");
-  reword("'空欄または重複する見出しがあります。列番号で区別してください。'", "'空欄か、同じ見出しの列があります。「A列」などで区別してください。'");
-  data = swap(data, "  $('delColumn').disabled = columns.length === 1;\n", "  $('delColumn').disabled = columns.length === 1;\n" +
-    "  if (onWeb) {\n    $('delRow').textContent = rowName(row) + 'を削除';\n    $('delColumn').textContent = columnName(column) + 'を削除';\n" +
-    "    $('webPages').hidden = rows.length <= pageRows;\n  }\n");
-  reword("rowName(row) + '目を削除しますか？'", "rowName(row) + 'を削除しますか？'");
-  reword("(column + 1) + '列目を削除しますか？'", "columnName(column) + 'を削除しますか？'");
-  reword("'パネル内の表と未保存の変更を破棄します。元のファイルは変更しません。'", "'パネルの中の表と、保存していない変更を消します。元のファイルは変わりません。'");
-  reword("'破棄する'", "'表を消す'");
-  reword("'データはありません。'", "'表はありません。'");
-  data = swap(data, "message('検索語を入力してください。', true)", "message(onWeb ? '探す文字を入れてください。' : '検索語を入力してください。', true)");
-  // The box of the demo to put a table in is not there.
-  data = swap(data, "  $('importBox').open = true;\n", "  if (!onWeb) $('importBox').open = true;\n");
-  data = swap(data, "    $('importBox').open = false;\n", "    if (!onWeb) $('importBox').open = false;\n");
-  // from: 'paste' or 'new' leads to the table screen, with what was read. A file is told as before, and the screen stays.
-  data = swap(data, "function offer(values, header, format, saved) {", "function offer(values, header, format, saved, from) {");
-  data = swap(data, "    message('表を作成しました。文字化けや列のずれがないか確認してください。');\n",
-    "    const many = values.length - Number(header);\n" +
-    "    message(!onWeb || !from ? '表を作成しました。文字化けや列のずれがないか確認してください。' : from === 'new' ? '新しい表を作りました。セルを押すと、下の欄で値を入れられます。' :\n" +
-    "      many ? many + '行・' + values[0].length + '列を貼り付けました。列がずれていないか確認してください。' :\n" +
-    "      '貼り付けたのは1行だけなので、見出しとして扱いました。見出しと登録する行を合わせて、2行以上を貼り付けてください。');\n" +
-    "    if (onWeb && from) switchPane('data', 'put');\n");
-  data = swap(data, "function switchPane(next) {", "function switchPane(next, how) {");
-  data = swap(data, "header, 'csv', false);\n};", "header, 'csv', false, 'new');\n};");
-  data = swap(data, "    offer(parse(text, '\\t'), $('hasHeader').checked, 'tsv', false);",
-    "    offer(onWeb ? readPaste(text, parse, () => new DataError('「\"」の入ったセルを、1通りに読み取れませんでした。CSVで保存して、「CSVを読み込む」を使ってください。')) : parse(text, '\\t'),\n" +
-    "      headingNow(), 'tsv', false, 'paste');");
-  // A file that is not UTF-8 can be read again as Shift_JIS, by a button: never by itself, as a wrong guess may pass unseen.
-  // Only the file is remembered, until anything else is told.
-  data = swap(data, "function message(text, error = false) {\n", "let webAgain = null;\nexport const webRetry = Object.freeze({ possible: () => Boolean(webAgain), run() { if (webAgain) void readFile(webAgain, 'shift_jis'); } });\n" +
-    "function message(text, error = false, again = null) {\n  webAgain = again;\n");
-  data = swap(data, "$('sourceFile').onchange = async event => {\n  const file = event.target.files[0];\n  event.target.value = '';\n",
-    "$('sourceFile').onchange = event => {\n  const file = event.target.files[0];\n  event.target.value = '';\n  return readFile(file);\n};\nasync function readFile(file, known) {\n  if (cellBox && !cellBox.settle()) return;\n");
-  data = swap(data, "encoding = $('encoding').value;", "encoding = known ?? $('encoding').value;");
-  const unread = "    if (ticket === generation) message(describe(error), true);\n  } finally {\n    if (ticket === generation) $('dataControls').disabled = $('opsTab').disabled = $('planTab').disabled = $('runTab').disabled = false;\n  }\n};";
-  data = swap(data, unread, "    const other = onWeb && encoding === 'utf-8' && error instanceof DataError && error.message === '指定した文字コードで読み取れません。';\n" +
-    "    if (ticket === generation) message(other ? 'このファイルはUTF-8では読めませんでした。Excelで保存したCSVなら、Shift_JISのことがあります。' : describe(error), true, other ? file : null);\n" +
-    unread.slice(unread.indexOf('  } finally')).replace(/\};$/, '}'));
-  // Whether the first row is the heading is chosen on the table screen, once the table is there (#94 4b). A table is read with
-  // a heading, unless the one it replaces has none: then its steps would lose their columns. That is told.
-  data = swap(data, "function offer(", "function headingNow() {\n  return onWeb ? table?.header ?? true : $('hasHeader').checked;\n}\nfunction offer(");
-  data = swap(data, "  const header = $('hasHeader').checked;\n", "  const header = headingNow();\n");
-  data = swap(data, "  const header = $('hasHeader').checked, encoding", "  const header = headingNow(), encoding");
-  data = swap(data, "    if (onWeb && from) switchPane('data', 'put');\n", "    if (onWeb && !header && from !== 'new') message($('dataStatus').textContent + '前の表と同じく、見出しなしで読み込みました。');\n" +
-    "    if (onWeb && from) switchPane('data', 'put');\n");
-  // Only the mark goes: values, rows, columns and their ids stay, and with them what the steps use. ran: whether a row of this table was run.
-  data = swap(data, "const urls = new Set();\n", "const urls = new Set();\nlet cellBox = null, ran = false;\nexport function webMarkRun() {\n  ran = true;\n  drawHeading();\n}\n");
-  data = swap(data, "  grid.replaceChildren();\n", "  grid.replaceChildren();\n  drawHeading();\n");
-  data = swap(data, "function render() {\n", "function drawHeading() {\n  if (!onWeb || !table) return;\n  const lock = headingLock({ rows: table.rows.length, ran });\n" +
-    "  $('hasHeader').checked = table.header;\n  $('hasHeader').disabled = Boolean(lock);\n  $('webHeaderNote').textContent = lock;\n}\nfunction render() {\n");
-  // The cell that is rewritten. It is found by its ids, so that it can never be another one.
-  const window = /\$\('closeCell'\)\.onclick = [\s\S]*?(?=\$\('addRow'\)\.onclick = )/.exec(data)?.[0];
-  assert(window?.includes("$('commitCell').onclick"), 'the editor of the demo changed');
-  data = swap(data, window, "if (!onWeb) {\n" + window + "} else {\n" +
-    "  const place = at => {\n    const r = table ? table.rows.findIndex(item => item.id === at.row) : -1, c = table ? table.columns.indexOf(at.column) : -1;\n    return r < 0 || c < 0 ? null : [r, c];\n  };\n" +
-    "  cellBox = mountCellBox(document, {\n" +
-    "    read(at) { const found = place(at); return found ? table.rows[found[0]].values[found[1]] : undefined; },\n" +
-    "    write(at, value) {\n      const found = place(at);\n      if (!found) throw Error('CELL_GONE');\n      setCell(table, ...found, value);\n      webEdited(at.row);\n      changed('');\n    },\n" +
-    "    name(at) {\n      const [r, c] = place(at), title = table.header && r > 0 ? table.rows[0].values[c].trim() : '';\n      return position(r, c) + (title && ' ' + title);\n    },\n" +
-    "    below(at) { const [r, c] = place(at); return r + 1 < table.rows.length ? spot(r + 1, c) : null; },\n" +
-    "    show(at, pressed) {\n      const found = place(at);\n      if (!found) return;\n      if (pressed && $('dataStatus').textContent) message('');\n      choose(...found);\n    },\n" +
-    "    why: describe,\n  });\n" +
-    "  $('hasHeader').onchange = () => {\n    if (!table || headingLock({ rows: table.rows.length, ran })) return render();\n    const first = row === Number(table.header);\n    cellBox.close(); // Settled by the press. The row in view may be another one now: the box never stays at a cell that is not marked.\n" +
-    "    table.header = !table.header;\n    if (first || row < Number(table.header)) row = Number(table.header); // The first row to run stays the one in view.\n" +
-    "    ++generation; // A place that was told by its number is another one now.\n    render();\n" +
-    "    message(table.header ? '1行目を見出しにしました。' : '1行目も、登録する行にしました。');\n  };\n}\n" +
-    "function spot(r = row, c = column) {\n  return { row: table.rows[r].id, column: table.columns[c] };\n}\n\n");
-  data = swap(data, "function closeEditor() {\n", "function closeEditor() {\n  if (onWeb) return cellBox.close();\n");
-  data = swap(data, "  button.onclick = () => {\n    choose(r ?? row, c ?? column);\n", "  button.onclick = () => {\n    if (onWeb && r !== null && c !== null) return cellBox.open(spot(r, c), true);\n    cellBox?.close();\n    choose(r ?? row, c ?? column);\n");
-  for (const by of ["choose(Math.max(0, row - pageRows), column)", "choose(Math.min(table.rows.length - 1, row + pageRows), column)"])
-    data = swap(data, "= () => " + by + ";", "= () => { cellBox?.close(); " + by + "; };");
-  for (const said of ['末尾に行を追加しました。', '右端に列を追加しました。']) data = swap(data, "  changed('" + said + "');\n", "  changed('" + said + "');\n  if (onWeb) cellBox.open(spot());\n");
-  data = swap(data, "      choose(r, c);\n      return message(", "      if (onWeb) {\n        message('');\n        return cellBox.open(spot(r, c));\n      }\n      choose(r, c);\n      return message(");
-  data = swap(data, "  deleteRow(table, row);\n", "  deleteRow(table, row);\n  if (onWeb) ++generation; // The rows below have other numbers now.\n");
-  // What is not settled never stays behind: not on another screen, not under another table, not in a run.
-  data = swap(data, "  const leavingRun = ", "  if (cellBox && next !== 'data') {\n    if (!cellBox.settle()) return;\n    cellBox.close();\n  }\n  const leavingRun = ");
-  data = swap(data, "  function install() {\n", "  if (cellBox && !cellBox.settle()) return;\n  function install() {\n");
-  // On the ordinary Web screen, loading over a table is decided together with the steps.
-  data = swap(data, "let generation = 0, pending = null;\n",
-    "let generation = 0, pending = null;\nlet edited = false, webReplace = null, webNote = () => '';\n" +
-    "export function setWebNote(note) { webNote = note; }\n" +
-    "export function setWebReplace(handler) { webReplace = handler; }\n");
-  // Only that a row was edited is kept, as a number. The results of a run are told apart by it.
-  data = swap(data, "let generation = 0, pending = null;\n", "let generation = 0, pending = null;\nconst webRevisions = new Map();\n" +
-    "const webEdited = id => webRevisions.set(id, (webRevisions.get(id) ?? 0) + 1);\n");
-  data = swap(data, "    setCell(table, row, column, value);\n", "    setCell(table, row, column, value);\n    webEdited(table.rows[row].id);\n");
-  data = swap(data, "    table.rows = rows;\n", "    rows.forEach(({ id, values }, i) => { if (values.some((text, c) => text !== table.rows[i].values[c])) webEdited(id); });\n    table.rows = rows;\n");
-  data = swap(data, "function changed(text) {\n  dirty = true;\n", "function changed(text) {\n  dirty = edited = true;\n");
-  data = swap(data, "function clearData() {\n  ++generation;\n", "function clearData() {\n  ++generation;\n  edited = ran = false;\n  webRevisions.clear();\n");
-  data = swap(data, "  if (!table) install();\n  else confirmAction('現在の表と未保存の変更を破棄して、別の表に入れ替えますか？', '入れ替える', install);\n",
-    "  const ask = action => confirmAction(webNote() + (onWeb ? '今の表と、保存していない変更を消して、別の表に入れ替えますか？' : '現在の表と未保存の変更を破棄して、別の表に入れ替えますか？'), '入れ替える', action);\n" +
-    "  if (!table) install();\n" +
-    "  else if (webReplace && document.body.classList.contains('web-screen')) webReplace({ values, header, edited, install, ask });\n" +
-    "  else ask(install);\n");
-  data = swap(data, "$('discard').onclick = () => confirmAction(\n  (onWeb ?", "$('discard').onclick = () => confirmAction(webNote() +\n  (onWeb ?");
-  // The Web screen follows the table and its messages, and moves between rows.
-  data = swap(data, "  $('dataStatus').classList.toggle('error', error);\n",
-    "  $('dataStatus').classList.toggle('error', error);\n  document.dispatchEvent(new Event('csv-changed'));\n");
-  data = swap(data, "  grid.querySelector('td.current').scrollIntoView({ block: 'nearest', inline: 'nearest' });\n",
-    "  grid.querySelector('td.current').scrollIntoView({ block: 'nearest', inline: 'nearest' });\n" +
-    "  cellBox?.refresh();\n  document.dispatchEvent(new Event('csv-changed'));\n");
-  data += "\nexport function webRowInfo() {\n  if (!table) return null;\n  const start = Number(table.header);\n" +
-    "  return { id: table.rows[row].id, row: row - start + 1, rows: table.rows.length - start, values: table.rows[row].values.slice() };\n}\n" +
-    // The rows to run: the one in view, or from there to the last. revision counts the edits of a row.
-    "export function webRunRows(all) {\n  if (!table || cellBox?.pending()) throw Error('ROW_INVALID');\n  const start = Number(table.header);\n" +
-    "  if (!all) selectedRecord(table, row);\n  const columns = Object.freeze(table.columns.slice()), from = Math.max(row, start);\n" +
-    "  const rows = table.rows.slice(from, all ? undefined : from + 1);\n  if (!rows.length) throw Error('ROW_INVALID');\n" +
-    "  return rows.map(({ id, values }, i) => ({ id, number: from + i + 1 - start, revision: webRevisions.get(id) ?? 0, columns, values: values.slice() }));\n}\n" +
-    "export function webRowIds() {\n  return table ? table.rows.slice(Number(table.header)).map(item => item.id) : [];\n}\n" +
-    "export function webShowRow(id) {\n  const at = table ? table.rows.findIndex(item => item.id === id) : -1;\n" +
-    "  if (at < 0 || at < Number(table.header)) return false;\n  if (at !== row) choose(at, column);\n  return true;\n}\n" +
-    "export function webMoveRow(by) {\n  const next = row + by;\n" +
-    "  if (!table || $('dataControls').disabled || next < Number(table.header) || next >= table.rows.length) return false;\n" +
-    "  choose(next, column);\n  return true;\n}\n" +
-    "if ($('webBack')) $('webBack').onclick = () => $('webTab').onclick();\n";
-  data = swap(data, "const panes = ['data', 'ops', 'plan', 'run'];", "const panes = ['data', 'ops', 'plan', 'run', 'web'];");
-  data = swap(data, "  if (next === 'plan') document.dispatchEvent(new Event('plan-show'));",
-    "  if (next === 'web') document.dispatchEvent(new Event('combo-web-show'));\n" +
-    "  if (next === 'data') document.dispatchEvent(new CustomEvent('web-table-show', { detail: how }));\n" +
-    "  if (next === 'plan') document.dispatchEvent(new Event('plan-show'));");
-  assert(data.split("$('planTab').disabled = $('runTab').disabled = ").length >= 3);
-  data = data.replaceAll("$('planTab').disabled = $('runTab').disabled = ",
-    "$('planTab').disabled = $('runTab').disabled = $('webTab').disabled = ");
-  data = swap(data, "export function focusDataCell(revision, rowNumber, columnNumber) {\n" +
-    "  if (!table || generation !== revision || $('runPane').hidden ||",
-    "export function focusDataCell(revision, rowNumber, columnNumber) {\n" +
-    "  return focusScopedCell('runPane', revision, rowNumber, columnNumber);\n}\n" +
-    "export function focusWebDataCell(revision, rowNumber, columnNumber) {\n" +
-    "  return focusScopedCell('webPane', revision, rowNumber, columnNumber);\n}\n" +
-    "function focusScopedCell(pane, revision, rowNumber, columnNumber) {\n" +
-    "  if (!table || generation !== revision || $(pane).hidden ||");
-  await write('data.mjs', data);
+  for (const text of Object.keys(JSON.parse(plain))) assert(tableText.includes("'" + text + "'"), 'table.mjs says something else than ' + text);
   for (const [file, mentions] of [['run-panel.mjs', 3], ['batch-panel.mjs', 1]]) {
     let source = await read(file);
     // Their messages name the demo's setup screen.
@@ -437,7 +286,7 @@ export async function buildCombinedCheck(root) {
       "['dataTab', 'opsTab', 'planTab', 'runTab', 'webTab'].map($)"));
   }
   await write('combo-web-panel.mjs', (await readFile(new URL('web-panel.mjs', local), 'utf8')).replace(/\r\n/g, '\n'));
-  for (const name of ['workflow-ui.css', 'workflow-ui.mjs', 'workflow-adapter.mjs', 'combo-workflow-entry.mjs', 'web-preflight.mjs', 'web-target-name.mjs', 'web-reload.mjs', 'web-workflow.mjs', 'web-results.mjs', 'web-reasons.mjs', 'web-values.mjs', 'web-plans.mjs', 'web-store.mjs', 'web-saved.mjs', 'web-screen.mjs', 'web-table.mjs', 'web-tutorial.mjs',
+  for (const name of ['workflow-ui.css', 'workflow-ui.mjs', 'workflow-adapter.mjs', 'combo-workflow-entry.mjs', 'data.mjs', 'web-preflight.mjs', 'web-target-name.mjs', 'web-reload.mjs', 'web-workflow.mjs', 'web-results.mjs', 'web-reasons.mjs', 'web-values.mjs', 'web-plans.mjs', 'web-store.mjs', 'web-saved.mjs', 'web-screen.mjs', 'web-table.mjs', 'web-tutorial.mjs',
     'tutorial.html', 'tutorial.js', 'tutorial.css']) {
     await write(name, (await readFile(new URL(name, local), 'utf8')).replace(/\r\n/g, '\n'));
   }
