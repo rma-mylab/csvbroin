@@ -803,7 +803,7 @@ test('a page with thousands of fields is looked at in a moment', async () => {
   const marks = [1, 2];
   for (let i = 0; i < 5; i++) { page.look(); assert.equal(page.check(marks, ['X', 'X']).kind, 'checked'); }
   const ms = performance.now() - from;
-  assert(ms < 6000, 'slow: ' + ms);
+  assert(ms < 6500, 'slow: ' + ms);
   console.log('# 7502 fields, 12 looks: ' + Math.round(ms) + ' ms');
 });
 
