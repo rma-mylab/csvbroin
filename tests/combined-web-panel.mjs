@@ -2024,6 +2024,170 @@ test('unsaved results are told in the question before another table is loaded, a
   assert.deepEqual(other.asked, []);
 });
 
+// ---- Another table after one with rows that were run (#138) ----
+// Whether the confirmation tells of it: once, first under 「注意」. The start is offered all the same.
+const former = '前の表で実行した行が、この表にもないか確認してください。もう一度実行すると、二重に入力・送信されることがあります。';
+const toldFormer = ui => {
+  const lines = sheet(ui).split('\n'), at = lines.indexOf(former);
+  if (at < 0) { assert.doesNotMatch(sheet(ui), /前の表/); return false; }
+  assert.deepEqual([lines[at - 1], lines.filter(line => line.includes('前の表')).length, ui.$('webStart').disabled], ['注意', 1, false]);
+  return true;
+};
+const goBack = ui => ui.press('戻って修正する');
+// The row stops after its click: it needs a look.
+const halt = ui => ui.reply({ kind: 'stopped', code: 'mark', position: fills(ui).at(-1), step: 2, done: 2, touched: true, unsure: false });
+const nextTable = (n = 4) => [['品名', '地区'], ...letters(n)];
+// The first row is run, and ends as the page says.
+async function ranOnce(end = done, rows = 3) {
+  const ui = await inputAndSend(letters(rows));
+  review(ui);
+  assert.equal(toldFormer(ui), false, 'not with the first table');
+  ui.$('webStart').onclick();
+  end(ui);
+  return ui;
+}
+// The question about unsaved results, if there is one, is answered with yes.
+const swap = (ui, table = nextTable()) => { ui.load(table); ui.asked.pop()?.(); };
+const discard = ui => { globalThis.csvbroinTestTable = null; globalThis.csvbroinTestChanged(); };
+function save(ui) {
+  const { createElement } = document, { createObjectURL } = URL, { setTimeout } = globalThis;
+  document.createElement = tag => Object.assign(createElement(tag), { click() {} });
+  URL.createObjectURL = () => 'blob:test';
+  globalThis.setTimeout = () => {};
+  try { ui.$('webSave').onclick(); } finally { document.createElement = createElement; URL.createObjectURL = createObjectURL; globalThis.setTimeout = setTimeout; }
+  assert.equal(globalThis.csvbroinTestNote(), '', 'saved');
+}
+
+test('a table that takes the place of one with rows that were run is told of before the start, however it came (#138)', async () => {
+  const again = ui => { ui.add('fill', 0); ui.choose('field'); ui.add('click'); ui.choose('submit'); };
+  const ways = {
+    'the same layout, saved': ui => { save(ui); ui.load(nextTable()); assert.deepEqual([ui.asked.length, ui.dialog()], [0, ''], 'nothing more is asked'); },
+    'the same layout, not saved': ui => { ui.load(nextTable()); assert.equal(ui.asked.length, 1); ui.asked.pop()(); },
+    'another layout, steps kept': ui => { ui.load([['地区', '品名'], ['w', 'v1']]); ui.answer('Keep'); },
+    'another layout, steps removed': ui => { ui.load([['別1', '別2'], ['v1', 'w']]); ui.answer('Clear'); again(ui); },
+    'the table was removed first': ui => { discard(ui); ui.load(nextTable()); ui.select(0); ui.column(0); },
+    'two tables later': ui => { swap(ui); swap(ui); },
+    'the row that was run was deleted first': ui => {
+      ui.table().list.shift();
+      ui.table().at = 0;
+      globalThis.csvbroinTestChanged();
+      assert.equal(ui.$('webTotal').textContent, '', 'its result went with it');
+      swap(ui);
+    },
+  };
+  for (const [name, way] of Object.entries(ways)) for (const end of [success, done, halt]) {
+    const ui = await ranOnce(end);
+    way(ui);
+    review(ui);
+    assert.equal(toldFormer(ui), true, name);
+    goBack(ui);
+    checkAll(ui);
+    assert.equal(toldFormer(ui), true, name + ', all rows');
+  }
+  // Also when every row of the former table was run: the same file may have been chosen by mistake.
+  const all = await ranOnce(done, 1);
+  swap(all, nextTable(1));
+  review(all);
+  assert.equal(toldFormer(all), true);
+});
+
+test('nothing is told of a former table without a row that was run, nor where no row of a table is used (#138)', async () => {
+  // Passed over, or stopped before anything was put in.
+  const left = await inputAndSend(letters(2));
+  checkAll(left, { bad: [{ position: 1, step: 1 }] });
+  left.$('webStart').onclick();
+  left.reply({ kind: 'stopped', code: 'missing', position: 2, step: 1, done: 0, touched: false, unsure: false });
+  assert.equal(counts(left), '飛ばした1・未実行1');
+  swap(left);
+  review(left);
+  assert.equal(toldFormer(left), false);
+  // Only looked at, never started.
+  const seen = await inputAndSend(letters(2));
+  review(seen);
+  goBack(seen);
+  swap(seen);
+  discard(seen);
+  seen.load(nextTable());
+  seen.select(0);
+  seen.column(0);
+  review(seen);
+  assert.equal(toldFormer(seen), false);
+  // Without an input the steps use no row.
+  const clicks = await ranOnce();
+  swap(clicks);
+  clicks.select(0);
+  clicks.remove();
+  review(clicks);
+  assert.equal(toldFormer(clicks), false);
+});
+
+test('the notice of a former table stays until the rows were started with it in view (#138)', async () => {
+  const ui = await ranOnce();
+  swap(ui);
+  review(ui);
+  goBack(ui);
+  review(ui);
+  assert.equal(toldFormer(ui), true, 'going back is no start');
+  ui.$('webStart').onclick();
+  done(ui);
+  checkAll(ui);
+  assert.equal(toldFormer(ui), true, 'one row was tried: the rest was not');
+  ui.$('webStart').onclick();
+  halt(ui); // Row 2.
+  ui.press('この行をやり直す');
+  ui.reply({ kind: 'checked', overwrite: 0 });
+  assert.match(sheet(ui), /この行は要確認です。/);
+  assert.equal(toldFormer(ui), false);
+  goBack(ui);
+  ui.press('次の行から続ける');
+  ui.reply({ kind: 'checked', overwrite: 0 });
+  assert.match(sheet(ui), /2件（3行目から）/);
+  assert.equal(toldFormer(ui), false, 'these rows were started with it');
+  // The next table is another one again.
+  goBack(ui);
+  swap(ui);
+  checkAll(ui);
+  assert.equal(toldFormer(ui), true);
+});
+
+test('rows above the one the run began with, and rows that did not fit then, are told of when their turn comes (#138)', async () => {
+  const ui = await ranOnce();
+  swap(ui);
+  ui.$('webRowNext').onclick();
+  ui.$('webRowNext').onclick();
+  checkAll(ui);
+  assert.equal(toldFormer(ui), true);
+  ui.$('webStart').onclick();
+  done(ui);
+  done(ui);
+  assert.equal(counts(ui), '実行済み（未確認）2・未実行2');
+  while (!ui.$('webRowPrev').disabled) ui.$('webRowPrev').onclick();
+  checkAll(ui);
+  assert.match(sheet(ui), /2件（1行目から）/);
+  assert.equal(toldFormer(ui), true, 'rows 1 and 2 were never started');
+
+  // Row 1 is run again, and row 2 does not fit: nothing was told, so row 2 was not started with it.
+  const bad = { bad: [{ position: 2, step: 1 }] }, other = await ranOnce();
+  swap(other, nextTable(2));
+  review(other);
+  other.$('webStart').onclick();
+  done(other);
+  other.$('webRowPrev').onclick();
+  checkAll(other, bad);
+  assert.match(sheet(other), /実行する行がありません。/);
+  assert.equal(toldFormer(other), false);
+  other.$('webAgain').checked = true;
+  other.$('webAgain').onchange();
+  assert.match(sheet(other), /1件（1行目から）/);
+  assert.equal(toldFormer(other), false);
+  other.$('webStart').onclick();
+  done(other);
+  assert.equal(counts(other), '実行済み（未確認）1・飛ばした1');
+  checkAll(other); // Its value was corrected.
+  assert.match(sheet(other), /1件（2行目から）/);
+  assert.equal(toldFormer(other), true);
+});
+
 test('a page that was loaded again without the values needs a look', async () => {
   const ui = await inputAndSend();
   review(ui);

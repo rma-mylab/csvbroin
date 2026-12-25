@@ -137,7 +137,13 @@ function offerResumeAt(s, id) {
 }
 // Whether there are results that were not saved as a file yet.
 let unsaved=false;
-const noteResult=(id,result)=>{ webMarkRun(); results.record(id,result); unsaved=true; };
+const noteResult=(id,result)=>{ webMarkRun(); results.record(id,result); unsaved=true; ranHere||=results.settled(id); };
+// The results go with their table, but its rows may be in the next one too (#138). In memory only, and never a value.
+// ranHere: whether a row of this table was run. ranBefore: the same of any table before it. noticed: the rows of this
+// table that were started with the notice in view.
+let ranHere=false, ranBefore=false;
+const noticed=new Set();
+const otherTable=()=>{ ranBefore||=ranHere; ranHere=false; noticed.clear(); };
 const maxReviews=3; // In a row.
 const again='もう一度実行すると、二重に入力・送信されることがあります。';
 let live=null, nextSlot=1, preflightProblem=null, pickFeedback=null;
@@ -503,6 +509,7 @@ function saveResults() {
 // The top of the screen: which data row is used.
 function showRow(busy) {
   const info = webRowInfo();
+  if (!info) otherTable(); // The table was removed: the next one is put in without replaceTable().
   $('webRowNav').hidden = !info;
   if (!busy) {
     if (results.size()) results.keep(webRowIds());
@@ -649,6 +656,8 @@ function factList(title, facts, cls) {
   box.append(node('h3',title),list);
   return [box];
 }
+// Whether a row that is about to run may have been run with a table before this one. The panel cannot tell: it only says so.
+const mayRepeat = s => ranBefore && s.rows.some((row,i)=>row.id!==null && !noticed.has(row.id) && !badStep(s,i+1) && !passed(s,row));
 function preview(s) {
   const all=s.mode==='all', at=nextPlace(s,1), row=s.rows[at-1];
   const empty=(x,i)=>s.plan[badStep(s,i+1)-1]?.kind==='wait';
@@ -666,6 +675,7 @@ function preview(s) {
   plan.append(...s.plan.map((op,i)=>planLine(s,op,row,i+1,at)));
   const details=[
     ...factList('注意',[
+      ...(mayRepeat(s) ? ['前の表で実行した行が、この表にもないか確認してください。'+again] : []),
       ...(own && results.settled(row.id) ? ['この行は'+names[own.state]+'です。'+again] : []),
       ...(overwrite ? ['すでに値が入っている欄が'+overwrite+'件あります。上書きします。'] : []),
       ...(s.later?.length ? [places('あとのページの欄：',s.later)+'。開始前には、すでに値が入っているか調べられません。入っていても上書きします。'] : []),
@@ -1697,7 +1707,7 @@ function askReplace(text, keep, clear) {
 // The ordinary Web screen decides what happens to the steps. edited: the former
 // table has changes that are not saved. ask: the data screen's own question.
 function replaceTable({ values, header, edited, install:put, ask }) {
-  const install=()=>{ showResult=false; put(); };
+  const install=()=>{ showResult=false; otherTable(); put(); };
   if (live && live.stage!=='mapping') return say('対象の選択中や実行中は、表を入れ替えられません。');
   const lost=lossNote(), confirm=edited || lost;
   if (!listedSteps.length) return confirm ? ask(install) : install();
@@ -1751,6 +1761,7 @@ function startRow(s, position, resumed=false) {
 $('webStart').onclick = event => {
   if (event?.detail>1 || live?.stage!=='ready') return;
   live.total=live.rows.filter(row=>!passed(live,row)).length;
+  if (mayRepeat(live)) for (const { id } of live.rows) noticed.add(id);
   own.guessed.clear(); // The columns were shown with their values: from now on they are the right ones.
   startRow(live,nextPlace(live,1,true));
 };
