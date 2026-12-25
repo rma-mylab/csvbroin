@@ -2649,10 +2649,13 @@ test('a stop on the former screen says so, and what to do (#108)', async () => {
     assert(ui.status().includes(step ? '手順2で止まりました：' + brief : '1行目の前で止まりました：' + brief + 'この行には何も入力していません。'), ui.status());
     // Every way to mend it is there, folded in (#94): on the result, and once on the edit screen.
     const whole = fix.map(text => text + '。');
-    assert(result(ui).text.includes('理由：' + brief), result(ui).text);
+    // The title asks to look at the page already, so that the reason does not say it once more.
+    assert.match(result(ui).title, /登録されたか、ページで確かめてください|の前で止まりました/);
+    assert(result(ui).text.split('\n').includes('理由：' + (result(ui).look === 'check' ? what + '。' : brief)), result(ui).text);
     assert.deepEqual([folded(ui.$('webOutcomeText')), folded(ui.$('webStatusFix'))], [whole, []]);
     bar(ui).find(x => x.dataset.action === 'edit').onclick();
     assert.deepEqual([folded(ui.$('webRowFix')), folded(ui.$('webStatusFix'))], step ? [whole, []] : [[], whole]);
+    assert.equal(ui.$('webStatus').dataset.told, String(step > 0), 'the message is not shown below the row that tells the same');
     if (step) assert.equal(own(ui), 'この行：要確認\n手順2：' + brief);
     ui.$('webStart').onclick(); // Nothing is confirmed: nothing runs.
     assert.equal(ui.page.sent.filter(x => x.action === 'fill').length, 1);

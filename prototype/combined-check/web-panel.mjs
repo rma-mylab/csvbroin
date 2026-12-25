@@ -402,7 +402,9 @@ let statusFix=[];
 // The same for opening the steps, on the screen before a table.
 const tellOnce = () => {
   const text=$('webStatus').textContent, screen=document.body.dataset.screen;
-  const told = screen==='result' ? Boolean(report?.said) && report.said===text : screen==='start' && openSaid===text;
+  const told = screen==='result' ? Boolean(report?.said) && report.said===text : screen==='start' ? openSaid===text :
+    // On the edit screen the row in view tells why it stopped, above.
+    screen==='edit' && report?.kind==='review' && report.said===text && !$('webRowResult').hidden && webRowInfo()?.id===report.id;
   $('webStatus').dataset.told = String(told);
   // Not twice on one screen: the row in view may tell the same above.
   showFix('webStatusFix',told || (screen==='edit' && fixes.get('webRowFix')===statusFix.join('\n')) ? [] : statusFix);
@@ -853,7 +855,9 @@ function outcome(reviews) {
   if (!r) return calm('実行が終わりました。記録を確かめてください');
   const at=id=>{ const n=rowNumber(id); return n ? n+'行目' : '前の行'; }, of=(row=r)=>at(row.id)+row.name;
   const ask=(row=r)=>row.id===null ? 'ページで確かめてください' : of(row)+'が'+r.words+'されたか、ページで確かめてください';
-  const told=r.reason && !(r.kind==='still' && r.byUser), why=told ? ['理由：'+briefOf(r.reason)+'。'] : [], fix=told ? [fixOf(r.reason)] : [], where=r.where ? ['止まった所：'+r.where] : [];
+  const told=r.reason && !(r.kind==='still' && r.byUser), asked=r.kind==='review' || (r.check && r.moved),
+    // The title asks to look at the page: that is not told twice, unless the reason says more about it.
+    why=told ? ['理由：'+(asked && r.reason!==homeProblems['former-back'] && r.reason.what || briefOf(r.reason))+'。'] : [], fix=told ? [fixOf(r.reason)] : [], where=r.where ? ['止まった所：'+r.where] : [];
   const ended=r.mark ? '目印の文字「'+shorten(r.mark)+'」が出ました。' : '手順は最後まで終わりました。'+(r.words==='登録' ? '登録の成功までは確かめていません。' : '送信や登録はしていません。');
   const stopped=r.byUser ? '中止しました' : '止まりました', nothing='何も入力していません。';
   const prior=!r.prior ? [] : [r.before && r.byUser ? at(r.id)+'は、前の結果「'+names[r.prior]+'」のまま残ります。' :
@@ -893,8 +897,7 @@ function showOutcome() {
   if (text===outcomeShown) return;
   outcomeShown=text;
   $('webOutcome').dataset.look=look;
-  $('webOutcomeSign').textContent=look==='check' ? '！ 確かめてください' : '';
-  $('webOutcomeTitle').textContent=(look==='good' ? '✓ ' : '')+title;
+  $('webOutcomeTitle').textContent=(look==='good' ? '✓ ' : '')+title; // The sign of 'check' comes from the style.
   $('webOutcomeText').replaceChildren(...[...lines,...(report?.notes ?? [])].filter(line=>line?.length).map(line=>Array.isArray(line) ? fixBox(line) : node('p',line)));
   const parts=[];
   if (sum) {

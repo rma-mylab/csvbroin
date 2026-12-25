@@ -53,7 +53,7 @@ const web = '<section id="webPane" hidden aria-label="通常Web転記">' +
   '<section id="webRun" aria-labelledby="webRunTitle" hidden><h2 id="webRunTitle" tabindex="-1"></h2><progress id="webRunBar" aria-labelledby="webRunCount"></progress>' +
   '<p id="webRunCount" class="web-small"></p><ol id="webRunSteps" class="web-plan" aria-label="実行中の手順"></ol></section>' +
   // What came of the run: what to look at first, then the numbers and the other rows.
-  '<section id="webOutcome" aria-labelledby="webOutcomeTitle" hidden><p id="webOutcomeSign"></p><h2 id="webOutcomeTitle" tabindex="-1"></h2><div id="webOutcomeText"></div></section>' +
+  '<section id="webOutcome" aria-labelledby="webOutcomeTitle" hidden><h2 id="webOutcomeTitle" tabindex="-1"></h2><div id="webOutcomeText"></div></section>' +
   // How to come back to the first page for the next row, asked only where it is needed.
   '<div id="webReturn" hidden><p id="webReturnText" role="status"></p><div class="web-row">' +
   '<button id="webReturnPress">ページ内のボタンやリンクで戻る（おすすめ）</button> <button id="webReturnOpen">最初のページを開き直す</button> ' +

@@ -536,15 +536,16 @@ export async function verifyCombinedSlowScreens(scope) {
   assert.equal(await log(), 'e.m=P1 e.t');
   // What happened and what to look at first are seen; how to mend it is folded in, on the result and on the edit screen (#94).
   const stopped = await act(), [mend] = stopped.mend;
-  assert.match(stopped.outcome.text, /理由：前の画面のまま変わらないため、押していません。登録が済んでいないか、ページを確かめてください。/);
+  assert.match(stopped.outcome.text, /理由：前の画面のまま変わらないため、押していません。\n/);
+  assert.match(stopped.outcome.title, /登録されたか、ページで確かめてください$/, 'what to look at first is the title');
   assert(!stopped.outcome.text.includes('0.9.4以前'), 'the ways to mend it are folded in');
   assert.deepEqual([stopped.mend.length, mend.open, mend.lines.length], [1, false, 3]);
   await act('mend');
   assert.deepEqual((await act()).mend, [{ ...mend, open: true }]);
-  if (scope.shots) await look(scope, '13-stopped-with-the-way-to-mend-it');
+  if (scope.shots) { await act('mend'); await look(scope, '13-stopped'); await act('mend'); await look(scope, '13b-stopped-with-the-way-to-mend-it'); }
   await act('steps');
-  assert.deepEqual((await act()).mend, [mend], 'once on the edit screen');
-  await act('mend');
+  const edit = await act();
+  assert.deepEqual([edit.mend, edit.told], [[mend], true], 'once on the edit screen');
   if (scope.shots) await look(scope, '14-the-same-on-the-edit-screen');
   assert.equal(await log(), 'e.m=P1 e.t', 'looking at it runs nothing');
   // After a button with other words, the send button of the entry screen is not pressed in place of the next one (#118).

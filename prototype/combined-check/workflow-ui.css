@@ -20,10 +20,10 @@ body.web-screen #webRowTime{font-size:12px;white-space:nowrap}
 body.web-screen #webRowReason{margin-top:4px;font-size:14px;color:var(--ink)}
 /* How to mend what stopped a row: folded in. In the bar it never grows over the screen. */
 body.web-screen .web-fix[hidden]{display:none}
-body.web-screen .web-fix{margin:4px 0;font-size:14px;color:var(--ink)}
-body.web-screen .web-fix summary{width:fit-content;min-height:28px;padding:2px 4px;font-weight:bold;color:var(--accent);cursor:pointer}
-body.web-screen .web-fix ul{margin:2px 0 0;padding-left:1.4em}
-body.web-screen .web-fix li+li{margin-top:4px}
+body.web-screen .web-fix{margin:2px 0 0;padding:0;border:0;background:none;font-size:13px;line-height:1.4;color:var(--ink)}
+body.web-screen .web-fix summary{width:fit-content;padding:4px 4px 4px 0;font-weight:bold;color:var(--accent);cursor:pointer}
+body.web-screen .web-fix ul{margin:0;padding-left:1.2em}
+body.web-screen .web-fix li+li{margin-top:2px}
 body.web-screen #webBar .web-fix{max-height:9em;overflow-y:auto}
 body.web-screen #webRowResult[data-state=success]{color:#14532d;background:#dcf3e1}
 body.web-screen #webRowResult[data-state=done]{color:#0b4f5c;background:#e2f1f3}
@@ -236,11 +236,11 @@ body.web-screen #webRunSteps [data-run=now] .web-plan-text{font-weight:bold}
 body.web-screen #webRunSteps li[data-run=now] :is(.web-plan-text,small){background:#c9e1e6;box-shadow:inset 4px 0 var(--accent);padding-left:10px}
 /* What came of the run. */
 body.web-screen #webOutcome{margin:0 0 10px;padding:8px 10px;border:2px solid var(--accent);border-left-width:8px;border-radius:8px;background:#fff}
-body.web-screen #webOutcome[hidden],body.web-screen #webOutcomeMore[hidden],body.web-screen #webOutcomeSign:empty{display:none}
+body.web-screen #webOutcome[hidden],body.web-screen #webOutcomeMore[hidden]{display:none}
 body.web-screen #webOutcome p{margin:4px 0 0}
-body.web-screen #webOutcomeSign{margin:0;font-weight:bold;color:var(--warn)}
 body.web-screen #webOutcomeTitle{margin:0;font-size:16px;line-height:1.45}
 body.web-screen #webOutcome[data-look=check]{border-color:var(--warn);background:var(--warn-weak)}
+body.web-screen #webOutcome[data-look=check] #webOutcomeTitle::before{content:'！' / '';color:var(--warn)}
 body.web-screen #webOutcome[data-look=good]{border-color:#14532d;background:#dcf3e1}
 body.web-screen #webOutcome[data-look=good] #webOutcomeTitle{color:#14532d}
 body.web-screen .web-counts{display:flex;flex-wrap:wrap;gap:6px;list-style:none;margin:0 0 10px;padding:0;font-size:12px}
