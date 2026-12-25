@@ -141,7 +141,7 @@ test('adapter hides a preflight issue when the spreadsheet generation changes', 
   },{readContext:()=>({table:{generation,columns:[34,56,78]}})});
   listen({stage:null,problem:{code:'value',message:'設定の不備',generation:2,rowNumber:2,columnId:78}});
   assert(find(root,'該当セルへ戻る'));
-  assert(find(root,'2行目・3列目：設定の不備'));
+  assert(find(root,'2行目・C列：設定の不備'));
   generation=3;refresh();
   assert(!find(root,'該当セルへ戻る'));
 });

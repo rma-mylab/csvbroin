@@ -4,8 +4,8 @@ import { buttons, kindButton, parts as places } from './combined-panel-driver.mj
 
 const demoOnly = '#opsTab, #planTab, #runTab, #opsPane, #planPane, #runPane, #diagnostics, #runDiagnostics';
 // The ordinary Web panel is one screen: no tabs; these are the buttons it starts with, and those at the steps.
-const firstButtons = ['CSVを読み込む', '貼り付け・新しい表で始める', 'CSVを使わずに手順を作る'];
-const mainButtons = ['CSVを読み込む', '表を開く', '連続で選ぶ', '＋追加', '1行だけ試す', '最後まで実行'];
+const firstButtons = ['CSVを読み込む', 'Excelから貼り付ける', '新しい表を作る', 'CSVを使わずに手順を作る'];
+const mainButtons = ['CSVを読み込む', 'Excelから貼り付ける', '連続で選ぶ', '＋追加', '1行だけ試す', '最後まで実行'];
 const narrow = { width: 280, height: 700 };
 const widths = [280, 360, 400];
 
@@ -38,6 +38,128 @@ async function tabStops(page, forbidden) {
   return stops;
 }
 
+// Putting a table in, and the table screen (#94): a paste, a file that is not UTF-8, another table, and what is folded in.
+async function verifyTableScreen({ page, origin, shots }) {
+  const button = name => page.getByRole('button', { name, exact: true }), seen = id => page.locator('#' + id).isVisible(), text = id => page.locator('#' + id).textContent();
+  const paste = value => page.evaluate(value => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', value);
+    document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+  }, value);
+  const picture = async (name, heights = [760]) => {
+    for (const width of [280, 360]) for (const height of heights) {
+      await page.setViewportSize({ width, height });
+      await fits(page, name + ' at ' + width);
+      shots?.push({ name: name + ' / ' + width + 'px', width, data: (await page.screenshot({ fullPage: true })).toString('base64') });
+    }
+    await page.setViewportSize(narrow);
+  };
+  const grid = () => page.evaluate(() => [...document.querySelectorAll('#grid tr')].map(row => [...row.children].map(cell => cell.textContent.trim())));
+  const cells = [['氏名', '数量', '区分'], ['架空一郎', '3', '新規'], ['架空二郎', '5"', '継続'], ['"架空" 三郎', '250', '新規'], ['架空四郎', '1', '新規'], ['架空五郎', '25', '継続']];
+  const excel = rows => rows.map(row => row.join('\t')).join('\r\n') + '\r\n';
+
+  await page.goto(origin + 'panel-tab.html');
+  await until(() => seen('webBegin'), 'how to begin was not shown');
+  await picture('T1 before a table');
+  // The button turns into the box, which has the focus; Escape and the button below it lead back.
+  await button('Excelから貼り付ける').click();
+  assert.deepEqual([await page.evaluate(() => document.activeElement.id), await seen('webPaste'), await seen('webPasteNote')], ['pasteArea', false, true]);
+  await page.keyboard.type('abc');
+  assert.equal(await page.locator('#pasteArea').inputValue(), '', 'nothing can be typed in');
+  await picture('T2 the box to paste into');
+  await page.locator('#webPasteStop').focus(); // Also from the button below the box.
+  await page.keyboard.press('Escape');
+  assert.deepEqual([await page.evaluate(() => document.activeElement.id), await seen('pasteArea')], ['webPaste', false]);
+  await button('Excelから貼り付ける').click();
+  // What cannot be read is told there, and the box stays.
+  await paste('a\tb\r\nc\r\n');
+  assert.deepEqual([await text('webCsvStatus'), await seen('pasteArea'), await seen('dataPane'), await seen('webRetry')], ['2行目の列数が一致しません。', true, false, false]);
+  await paste(excel(cells));
+  assert.deepEqual([await seen('dataPane'), await seen('webPane'), await text('dataStatus'), await text('summary')],
+    [true, false, '5行・3列を貼り付けました。列がずれていないか確認してください。', '表：5行・3列']);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'summary', 'the keyboard goes on from the table');
+  assert.deepEqual(await grid(), [['行', 'A列', 'B列', 'C列'], ['見出し', ...cells[0]], ...cells.slice(1).map((row, i) => [i + 1 + '行目', ...row])]);
+  assert.deepEqual([await seen('webSwapBox'), await seen('webPages'), await seen('delRow')], [false, false, false]);
+  await picture('T3 pasted');
+  await page.setViewportSize(narrow);
+  await page.locator('#grid td button', { hasText: '250' }).click();
+  await page.evaluate(() => { document.getElementById('searchBox').open = document.getElementById('webTableMore').open = true; });
+  assert.deepEqual([await text('delRow'), await text('delColumn')], ['3行目を削除', 'B列を削除']);
+  assert.match(await text('selection'), /^選択：3行目・B列/);
+  await picture('T4 search and the rest, opened');
+  await button('B列を削除').click();
+  assert.equal(await text('question'), 'B列を削除しますか？');
+  await page.locator('#reject').click();
+  await page.evaluate(() => { document.getElementById('searchBox').open = document.getElementById('webTableMore').open = false; });
+
+  // Another table from there. One that was changed is asked about, and stays if it is not to go.
+  await button('＋行').click();
+  await button('データを切り替える').click();
+  assert.equal(await page.locator('#webSwap').getAttribute('aria-expanded'), 'true');
+  for (const name of ['CSVを読み込む', 'Excelから貼り付ける', '新しい表を作る']) assert(await button(name).isVisible(), name);
+  await picture('T5 another table');
+  assert((await tabStops(page, demoOnly)).has('webSwapPaste'));
+  await page.locator('#webSwapPaste').click();
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'pasteArea');
+  await paste('見出し\r\n値\r\n');
+  await until(() => seen('confirm'), 'nothing was asked before the table went');
+  await page.locator('#reject').click();
+  assert.equal(await text('summary'), '表：6行・3列');
+  await page.locator('#pasteArea').focus();
+  await paste('見出し\r\n値\r\n');
+  await page.locator('#accept').click();
+  assert.deepEqual([await text('summary'), await text('dataStatus'), await seen('webSwapBox')], ['表：1行・1列', '1行・1列を貼り付けました。列がずれていないか確認してください。', false]);
+
+  // The same with a file: the screen stays, and the keyboard goes on from the new table.
+  await button('データを切り替える').click();
+  await page.locator('#webSwapLoad').focus();
+  await page.locator('#sourceFile').setInputFiles({ name: 'next.csv', mimeType: 'text/csv', buffer: Buffer.from('a,b,c\n1,2,3\n') });
+  await until(async () => (await text('summary')) === '表：1行・3列', 'the file did not replace the table');
+  assert.deepEqual([await page.evaluate(() => document.activeElement.id), await seen('dataPane'), await seen('webSwapBox')], ['summary', true, false]);
+
+  // A file in Shift_JIS: never read as such by itself.
+  const file = bytes => page.locator('#sourceFile').setInputFiles({ name: 'excel.csv', mimeType: 'text/csv', buffer: Buffer.from(bytes) });
+  const shiftJis = [0x8e, 0x81, 0x96, 0xbc, 0x0d, 0x0a, 0x89, 0xcb, 0x8b, 0xf3, 0x0d, 0x0a]; // 氏名, 架空
+  await page.goto(origin + 'panel-tab.html');
+  await file(shiftJis);
+  await until(() => seen('webRetry'), 'reading it as Shift_JIS was not offered');
+  assert.deepEqual([await text('webCsvStatus'), await seen('webBegin')], ['このファイルはUTF-8では読めませんでした。Excelで保存したCSVなら、Shift_JISのことがあります。', true]);
+  await picture('T6 not UTF-8');
+  await button('Shift_JISで読み直す').click();
+  await until(async () => (await text('webRowValues')) === '架空', 'the file was not read as Shift_JIS');
+  assert.deepEqual([await seen('webRetry'), await page.locator('#encoding').inputValue(), await seen('webTable')], [false, 'utf-8', true]);
+  // Neither of the two: no button that leads nowhere.
+  await page.goto(origin + 'panel-tab.html');
+  await file([0x61, 0xff, 0xfe, 0x0a]);
+  await until(() => seen('webRetry'), 'reading it as Shift_JIS was not offered');
+  await page.locator('#webRetry').press('Enter');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'webLoad', 'the keyboard goes on from a place that stays');
+  await until(async () => (await text('webCsvStatus')) === 'このファイルはShift_JISでは読めませんでした。', 'the second refusal was not told');
+  assert.deepEqual([await seen('webRetry'), await seen('webBegin')], [false, true]);
+
+  // No heading row, a new table, and the table taken away.
+  await page.locator('#webSettings summary').click();
+  await page.getByRole('checkbox', { name: '1行目を見出しにする' }).uncheck();
+  await button('Excelから貼り付ける').click();
+  await paste(excel(cells.slice(1)));
+  assert.deepEqual([await text('summary'), (await grid())[1][0]], ['表：5行・3列（見出しなし）', '1行目']);
+  await page.locator('#webTableMore summary').click();
+  await button('表を消す').click();
+  await page.locator('#accept').click();
+  assert.deepEqual([await seen('workspace'), await seen('webSwap'), await seen('webSwapBox')], [false, false, true]);
+  await picture('T7 no table on the table screen');
+  await button('新しい表を作る').click();
+  assert.deepEqual([await text('summary'), await seen('webSwapBox')], ['表：1行・2列（見出しなし）', false]);
+  await button('手順に戻る').click();
+  assert.deepEqual([await seen('webPane'), await text('webCsvStatus')], [true, '']);
+  // Only a heading was copied.
+  await page.goto(origin + 'panel-tab.html');
+  await button('Excelから貼り付ける').click();
+  await paste('氏名\t数量\r\n');
+  assert.match(await text('dataStatus'), /^貼り付けたのは、見出しの1行だけです。/);
+  console.log('COMBO_TABLE_SCREEN_PASS: a paste, a file in Shift_JIS, another table, no heading row, a new table, and none');
+}
+
 // Layout, keyboard and accessibility of both documents, rendered at a narrow panel width.
 async function until(check, message) {
   for (let i = 0; i < 100; i++) {
@@ -46,7 +168,7 @@ async function until(check, message) {
   }
   throw Error(message);
 }
-export async function verifyCombinedEntry({ context, origin }) {
+export async function verifyCombinedEntry({ context, origin, shots }) {
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -67,7 +189,7 @@ export async function verifyCombinedEntry({ context, origin }) {
     }
     await page.setViewportSize(narrow);
     const starts = await tabStops(page, demoOnly);
-    for (const id of ['webGrant', 'webLoad', 'webTable', 'webSkip', 'openTutorial']) assert(starts.has(id), 'keyboard must reach ' + id + ' before a table');
+    for (const id of ['webGrant', 'webLoad', 'webPaste', 'webNew', 'webSkip', 'openTutorial']) assert(starts.has(id), 'keyboard must reach ' + id + ' before a table');
     // A file that cannot be read is told there, at once and in view.
     await page.locator('#sourceFile').setInputFiles({ name: 'bad.csv', mimeType: 'text/csv', buffer: Buffer.from([0x61, 0xff, 0xfe, 0x0a]) });
     await until(() => page.evaluate(() => { const note = document.getElementById('webCsvStatus'), box = note.getBoundingClientRect(); return note.dataset.error === 'true' && note.textContent && box.top >= 0 && box.bottom <= innerHeight; }), 'the file that could not be read was not told');
@@ -90,7 +212,7 @@ export async function verifyCombinedEntry({ context, origin }) {
     assert.equal(await page.locator('a[href="offline-demo.html"]').count(), 0, 'the former demo has no entry here');
     assert(await page.locator('#webGuide').isHidden(), 'no guide without the practice page');
     const stops = await tabStops(page, demoOnly);
-    for (const id of ['webLoad', 'webTable', 'openTutorial']) assert(stops.has(id), 'keyboard must reach ' + id);
+    for (const id of ['webLoad', 'webPaste', 'webNew', 'openTutorial']) assert(stops.has(id), 'keyboard must reach ' + id);
     // A table with long names, then steps of every kind, at the narrowest and widest panel.
     await page.locator('#sourceFile').setInputFiles({ name: 'long.csv', mimeType: 'text/csv',
       buffer: Buffer.from('依頼番号という長い見出しの列,備考\n' + 'SAMPLE-'.repeat(12) + ',架空\n') });
@@ -196,6 +318,8 @@ export async function verifyCombinedEntry({ context, origin }) {
     await page.keyboard.press('Escape');
     await until(async () => question.isHidden(), 'Escape did not close the question');
     assert(!(await page.locator('#webRowValues').textContent()).includes('SAMPLE-009'));
+
+    await verifyTableScreen({ page, origin, shots });
 
     await page.goto(origin + 'panel.html');
     const banner = page.getByRole('region', { name: 'チュートリアル（架空デモ）' });

@@ -69,8 +69,8 @@ export async function verifyCombinedWorkflowUi({ viewer, panelUrl, page, until, 
   };
   // Allowed, and no table yet: the file is what comes first, and one button leads to the steps.
   const begin = (await until(async () => { const now = await get(); return now?.begin?.filled.join() === 'CSVを読み込む' && now; }, 'final ZIP did not show how to begin'));
-  assert.deepEqual([begin.screen, begin.begin.buttons, begin.bar], ['start', ['CSVを読み込む', '貼り付け・新しい表で始める', 'CSVを使わずに手順を作る'], []]);
-  assert.match(begin.begin.text, /CSVを読み込む[\s\S]*入れる欄を選ぶ[\s\S]*1行だけ試す/);
+  assert.deepEqual([begin.screen, begin.begin.buttons, begin.bar], ['start', ['CSVを読み込む', 'Excelから貼り付ける', '新しい表を作る', 'CSVを使わずに手順を作る'], []]);
+  assert.match(begin.begin.text, /表を入れる[\s\S]*入れる欄を選ぶ[\s\S]*1行だけ試す/);
   await panelAct(viewer, panelUrl, 'steps');
   await until(async () => (await get())?.setup, 'final ZIP did not mount native workflow setup');
   assert.deepEqual((await get()).shown, []);
@@ -457,7 +457,7 @@ export async function verifyCombinedWorkflowCellReturn({ viewer, panelUrl, until
   await panelAct(viewer, panelUrl, 'press', 'toCell');
   await until(async () => {
     const { table, cell } = await panelAct(viewer, panelUrl);
-    return table && cell?.focused && cell.name.startsWith(rowNumber + '行・' + columnNumber + '列 ');
+    return table && cell?.focused && cell.name.startsWith(rowNumber + '行目・' + 'ABCDEFG'[columnNumber - 1] + '列 ');
   }, 'workflow did not return to the exact input cell');
   assert.deepEqual(await readEffects(), [], 'returning to an input cell must not touch the website');
   console.log('COMBO_FINAL_CELL_RETURN_PASS: preflight report returns to exact data cell with no page effects');
@@ -502,6 +502,6 @@ export async function prepareCombinedInvalidCell({ viewer, panelUrl, page, until
   await selectTarget({ viewer, panelUrl, page, until }, '#region');
   await startChecks();
   await click('one');
-  await until(async () => (await panelAct(viewer, panelUrl))?.problem.includes('2行目・3列目：'), 'Web preflight did not report row 2, column 3');
+  await until(async () => (await panelAct(viewer, panelUrl))?.problem.includes('2行目・C列：'), 'Web preflight did not report row 2, column 3');
   assert.match((await panelAct(viewer, panelUrl)).problem, /該当セルへ戻る$/, 'the way to the cell is not offered');
 }

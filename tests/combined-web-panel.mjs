@@ -14,7 +14,7 @@ const kit = await mkdtemp(join(tmpdir(), 'csvbroin-web-panel-'));
 after(() => rm(kit, { recursive: true, force: true }));
 const prototype = new URL('../prototype/combined-check/', import.meta.url);
 for (const name of ['web-panel.mjs', 'web-preflight.mjs', 'web-target-name.mjs', 'web-reload.mjs', 'web-workflow.mjs', 'web-results.mjs',
-  'web-values.mjs', 'web-plans.mjs', 'web-store.mjs', 'web-saved.mjs', 'web-screen.mjs', 'web-reasons.mjs', 'web-tutorial.mjs', 'workflow-adapter.mjs', 'workflow-ui.mjs'])
+  'web-values.mjs', 'web-plans.mjs', 'web-store.mjs', 'web-saved.mjs', 'web-screen.mjs', 'web-reasons.mjs', 'web-table.mjs', 'web-tutorial.mjs', 'workflow-adapter.mjs', 'workflow-ui.mjs'])
   await copyFile(new URL(name, prototype), join(kit, name));
 await writeFile(join(kit, 'data.mjs'), `
 const table = () => globalThis.csvbroinTestTable;
@@ -28,6 +28,7 @@ export const webRunRows = all => table().list.slice(table().at, all ? undefined 
   ({ id, number: table().at + i + 1, revision, columns: table().columns.slice(), values: values.slice() }));
 export const webRowIds = () => (table()?.list ?? []).map(row => row.id);
 export const focusWebDataCell = () => true;
+export const webRetry = { possible: () => Boolean(globalThis.csvbroinTestRetry), run() { globalThis.csvbroinTestRetry(); } };
 export const webRowInfo = () => table() && ({ id: table().list[table().at].id, row: table().at + 1, rows: table().list.length, values: table().list[table().at].values.slice() });
 export const webMoveRow = by => show(table().at + by);
 export const webShowRow = id => { const at = table().list.findIndex(row => row.id === id); return at === table().at || show(at); };
@@ -447,7 +448,7 @@ test('a problem found by the check names the step and the cell, and loses no tar
   ui.add('fill', 1);
   ui.choose('field');
   const list = ui.list();
-  for (const [answer, text, cell] of [[{ code: 'value', position: 1, step: 2, columnId: 21 }, /1行目・2列目：手順2：文字数/, true],
+  for (const [answer, text, cell] of [[{ code: 'value', position: 1, step: 2, columnId: 21 }, /1行目・B列：手順2：文字数/, true],
     [{ code: 'target', step: 2, why: 'many' }, /^手順2：対象が複数あり、1つに決められません。/m, false], [{ code: 'target', step: 1 }, /^手順1：対象が見つからない/m, false]]) {
     ui.press(ui.runName());
     ui.reply({ kind: 'refused', ...answer });
@@ -1679,7 +1680,7 @@ test('why a value does not count is told with the next step; what is kept of the
   ui.valueColumn(1);
   ui.press('1行だけ試す');
   ui.reply({ kind: 'refused', code: 'value', step: 3, position: 1, columnId: 21 });
-  assert.match(ui.text(), /1行目・2列目：手順3：待つ列の値が空です。/);
+  assert.match(ui.text(), /1行目・B列：手順3：待つ列の値が空です。/);
 });
 test('the column of a wait is found again by its name only; its number alone is not enough (#121)', async () => {
   const url = 'https://combo-b.csvbroin.invalid/entry', first = await valueWait([['P1', 'ノート']], { url }), { storage } = first;
@@ -2283,7 +2284,8 @@ const untold = ({ told, ...rest }) => rest;
 test('without a table the panel shows how to begin; a table or one button leads to the steps, for good', async () => {
   const ui = await open(undefined, { table: false });
   assert.deepEqual(begin(ui), { ...first, told: 'true' });
-  assert.equal(ui.$('webTable').textContent, '貼り付け・新しい表で始める');
+  const ways = () => ['webLoad', 'webPaste', 'webNew', 'webTable'].filter(id => !ui.$(id).hidden);
+  assert.deepEqual(ways(), ['webLoad', 'webPaste', 'webNew']);
   assert(!ui.all().some(x => x.dataset.action === 'add' || x.dataset.action === 'all'), 'nothing to run is offered');
   // A file that could not be read is told, and the screen stays.
   ui.$('dataStatus').textContent = 'CSVを読み取れません。';
@@ -2291,7 +2293,7 @@ test('without a table the panel shows how to begin; a table or one button leads 
   assert.deepEqual([ui.$('webCsvStatus').textContent, begin(ui).on], ['CSVを読み取れません。', 'start']);
   ui.load([['品名'], ['A']]);
   assert.deepEqual(untold(begin(ui)), nothing);
-  assert.equal(ui.$('webTable').textContent, '表を開く');
+  assert.deepEqual(ways(), ['webLoad', 'webTable']);
   // The table is discarded, and nothing was made of it: from the beginning.
   globalThis.csvbroinTestTable = null;
   globalThis.csvbroinTestChanged();
@@ -2318,9 +2320,9 @@ test('steps that open by themselves are named before the table, with what became
   const now = text => ({ on: 'start', flow: false, name: '手順1（3手順）', text, again: false, skip: '手順を確認・修正する', told: 'true' });
   assert.deepEqual(begin(ui), now('対象を探しています。'));
   ui.reply({ kind: 'place', at: 'page', missing: [2] });
-  assert.deepEqual(begin(ui), now('手順2の対象は、このページにありません。ほかのページの対象なら、そのままで使えます。CSVを読み込むと、実行できます。そうでなければ、「手順を確認・修正する」を押し、その手順だけ選び直してください。'));
+  assert.deepEqual(begin(ui), now('手順2の対象は、このページにありません。ほかのページの対象なら、そのままで使えます。表を読み込むと、実行できます。そうでなければ、「手順を確認・修正する」を押し、その手順だけ選び直してください。'));
   ui.reply({ kind: 'place', at: 'page', missing: [] });
-  assert.deepEqual(begin(ui), now('対象はすべて見つかりました。CSVを読み込むと、実行できます。'), 'as it is now, not as it was when they opened');
+  assert.deepEqual(begin(ui), now('対象はすべて見つかりました。表を読み込むと、実行できます。'), 'as it is now, not as it was when they opened');
   ui.reply({ kind: 'place', at: 'elsewhere', missing: [] });
   assert.match(begin(ui).text, /^別のサイトへ移動しました/);
   // The page is lost: why is told in the bar, and one button looks for the targets again.

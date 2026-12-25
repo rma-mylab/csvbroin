@@ -720,6 +720,46 @@ export async function verifyCombinedManyRows(scope) {
 
 // ---- The text that tells a success, going on, saving, and a page loaded again (#51 B-2b) ----
 // The page stays and writes the same words again for each row, without taking them away first.
+// A table from Excel, then one row, then the rest: every row is sent once, with its quotes. Another paste asks what a file asks (#94).
+export async function verifyCombinedPaste(scope) {
+  const { page, act, choose, until, sendFixture } = scope, { says, run } = tools(scope);
+  const before = sendFixture.accepted().length, cases = () => sendFixture.accepted().slice(before);
+  assert.equal((await act()).screen, 'start');
+  await act('paste', '依頼番号\r\nPASTE-1\r\nPASTE-5"\r\n"PASTE" 3\r\n');
+  const pasted = await act();
+  assert.deepEqual([pasted.table, pasted.data], [true, '3行・1列を貼り付けました。列がずれていないか確認してください。']);
+  await act('back');
+  await choose(page, { index: 0, kind: 'fill', column: 'A' }, '#case', 1);
+  await choose(page, { index: 1, kind: 'click' }, '#submit', 2);
+  await run('one');
+  await says('次の行へ進みました');
+  await page.waitForTimeout(500);
+  assert.deepEqual(cases(), ['PASTE-1']);
+  await run('all');
+  await says('最後の行まで終わりました。実行済み（未確認）2件。');
+  await page.waitForTimeout(500);
+  assert.deepEqual(cases(), ['PASTE-1', 'PASTE-5"', '"PASTE" 3'], 'each row once, as it was seen in Excel');
+  // The results are not saved: the question tells it, and nothing goes before the answer.
+  await act('paste', '依頼番号\r\nPASTE-4\r\n');
+  assert.equal((await act()).asked.startsWith('保存していない実行結果は消えます。'), true);
+  await act('ask', 'reject');
+  await act('back');
+  assert.match((await act()).result, /実行済み（未確認）3$/);
+  // Another heading: the steps stay, and their column is chosen again. Then the same steps run on the new table.
+  await act('paste', '番号\r\nPASTE-4\r\n');
+  assert.match((await act()).ask, /^保存していない実行結果は消えます。\n列の見出しが前の表と違います。/);
+  await act('ask', 'webReplaceKeep');
+  assert.equal((await act()).table, true, 'the new table is shown');
+  await act('back');
+  await says('列を選び直す手順：1。');
+  await act('column', { index: 0, column: 'A' });
+  await run('all');
+  await says('最後の行まで終わりました。実行済み（未確認）1件。');
+  await page.waitForTimeout(500);
+  assert.deepEqual(cases().slice(3), ['PASTE-4']);
+  console.log('COMBO_WEB_PASTE_PASS: pasted, one row, the rest, and another table over the same steps; each row sent once');
+}
+
 export async function verifyCombinedMark(scope) {
   const { page, act, choose, until, sendFixture } = scope, { says, run, prepare } = tools(scope);
   const before = sendFixture.accepted().length, cases = () => sendFixture.accepted().slice(before);
@@ -1555,10 +1595,10 @@ export async function verifyCombinedRepeatedClicks(scope) {
       guide: $('about').textContent.includes('使い方：同梱の README.txt と くわしい説明.txt') && $('about').textContent.includes('最新版：github.com/rma-mylab/csvbroin') && !$('about').querySelector('a'),
       trial: /検証版|技術検証|正式版ではありません/.test(side.document.body.textContent) };
   }, panelUrl());
-  assert.deepEqual(about, { title: 'このアプリについて', shown: true, version: '0.11.2', manifest: '0.11.2',
+  assert.deepEqual(about, { title: 'このアプリについて', shown: true, version: '0.12.0', manifest: '0.12.0',
     icon: ['author-icon.webp', 48, 96], guide: true, trial: false });
   await look(scope, '13-about-version');
-  console.log('COMBO_WEB_VERSION_PASS: このアプリについて shows 0.11.2 in the ordinary Web panel');
+  console.log('COMBO_WEB_VERSION_PASS: このアプリについて shows 0.12.0 in the ordinary Web panel');
 }
 
 export async function verifyCombinedSaved(scope) {
@@ -1577,7 +1617,7 @@ export async function verifyCombinedSaved(scope) {
   const begin = await act();
   assert.deepEqual(begin.spoken, withoutTable(list), 'the same steps with the same names and marks');
   assert.deepEqual([begin.screen, begin.told, begin.begin.filled, begin.begin.buttons.at(-1)], ['start', true, ['CSVを読み込む'], '手順を確認・修正する']);
-  assert.match(begin.begin.text, /手順1（9手順）\s+対象はすべて見つかりました。CSVを読み込むと、実行できます。/);
+  assert.match(begin.begin.text, /手順1（9手順）\s+対象はすべて見つかりました。表を読み込むと、実行できます。/);
   await look({ ...scope, page }, '10a-begin-with-saved-steps');
   await page.waitForTimeout(1000);
   assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.main [class]')].map(el => ['checkbox', 'radio'].includes(el.type) ? el.checked : el.value)),

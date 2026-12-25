@@ -1,18 +1,13 @@
 import { mountWorkflowUI } from './workflow-ui.mjs';
+import { columnLetter } from './web-table.mjs';
 
 // record: the values of the data row in view, in column order.
 export function workflowColumns(table, record) {
   const headers = table?.header ? table.rows?.[0]?.values : null;
   return (table?.columns ?? []).map((id, i) => {
-    let index = i + 1, letter = '';
-    while (index > 0) {
-      index--;
-      letter = String.fromCharCode(65 + index % 26) + letter;
-      index = Math.floor(index / 26);
-    }
     const title = headers?.[i];
     const value = record?.values?.[i];
-    return { id, label: letter + '列' + (typeof title === 'string' && title.trim() ? ' ' + title : ''),
+    return { id, label: columnLetter(i + 1) + '列' + (typeof title === 'string' && title.trim() ? ' ' + title : ''),
       ...(typeof value === 'string' ? { value } : {}) };
   });
 }

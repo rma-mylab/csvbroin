@@ -171,16 +171,28 @@ export const panelAct = (viewer, url, op = 'state', value) => viewer.evaluate(({
     // Returns null while the table cannot be opened.
     csv() {
       if (!pane.hidden) {
-        if (!visible(el('webTable'))) toSteps();
-        if (el('webTable').disabled || !visible(el('webTable'))) return null;
-        click('webTable');
+        if (!visible(el('webLoad'))) toSteps();
+        if (el('webLoad').disabled || !visible(el('webLoad'))) return null;
       }
-      el('importBox').open = true;
       const files = new panel.DataTransfer();
       files.items.add(new panel.File([value], 'combo-fixture.csv', { type: 'text/csv' }));
       el('sourceFile').files = files.files;
       el('sourceFile').dispatchEvent(new panel.Event('change', { bubbles: true }));
     },
+
+    // What Excel gives is put in as Ctrl+V does: into the box that has the focus. From the table screen, by the way to another table.
+    paste() {
+      if (!pane.hidden && !visible(el('webPaste'))) { toSteps(); click('webTable'); }
+      if (pane.hidden && !visible(el('webSwapPaste'))) click('webSwap');
+      click(pane.hidden ? 'webSwapPaste' : 'webPaste');
+      if (panel.document.activeElement !== el('pasteArea')) throw Error('the box to paste into has no focus');
+      const clipboardData = new panel.DataTransfer();
+      clipboardData.setData('text/plain', value);
+      el('pasteArea').dispatchEvent(new panel.ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+    },
+    // The answer to the question before a table goes: a button of either dialog by its name in the page.
+    ask: () => click(value),
+    'read-again': () => click(pane.hidden ? 'webRetryTable' : 'webRetry'),
 
     // ---- Faults, in the test panel only ----
     // A button that is there now is pressed later, when the panel has replaced it.
@@ -218,7 +230,7 @@ export const panelAct = (viewer, url, op = 'state', value) => viewer.evaluate(({
   const chosen = rows()[panel.csvbroinRow], cell = panel.document.querySelector('#grid td.current');
   return { data: el('dataStatus').textContent, status: el('webStatus').textContent,
     // The row in view, and the question asked when another kind of table is loaded.
-    values: el('webRowValues').textContent, ask: el('webReplace')?.open ? el('webReplaceText').textContent : '',
+    values: el('webRowValues').textContent, ask: el('webReplace')?.open ? el('webReplaceText').textContent : '', asked: el('confirm')?.open ? el('question').textContent : '',
     // Each step as the user reads it, and as a screen reader says it (with the kind and the target besides).
     shown: names.map(node => node.textContent), spoken,
     // Steps that have a target.
@@ -231,7 +243,7 @@ export const panelAct = (viewer, url, op = 'state', value) => viewer.evaluate(({
     outcome: el('webOutcome').hidden ? null : { title: el('webOutcomeTitle').textContent, text: el('webOutcomeText').innerText, ask: text('.workflow-ask'), more: el('webOutcomeMore').innerText,
       answers: [...bar.querySelectorAll('button')].filter(visible).map(node => node.children.length ? [...node.children].map(part => part.textContent).join('／') : node.textContent) },
     // Before there is a table: what is shown, and the buttons to begin with, as they are named there.
-    begin: el('webBegin').hidden ? null : { text: el('webBegin').innerText, buttons: words(pane.querySelector('#webSource')), filled: [...pane.querySelectorAll('button.primary')].filter(visible).map(node => node.textContent) },
+    begin: el('webBegin').hidden ? null : { text: el('webBegin').innerText, buttons: ['#webSource', '#webSourceMore'].flatMap(at => words(pane.querySelector(at))), filled: [...pane.querySelectorAll('button.primary')].filter(visible).map(node => node.textContent) },
     // How to mend what stopped a row: each part that is there, whether it is open, and its lines.
     mend: [...panel.document.querySelectorAll('.web-fix')].filter(visible).map(box => ({ open: box.open, lines: [...box.querySelectorAll('li')].map(line => line.textContent) })),
     run: el('webRun').hidden ? null : { title: el('webRunTitle').textContent, count: el('webRunCount').textContent,
@@ -314,6 +326,7 @@ export const tableAct = ({ view, panelUrl }, work, value) => view.evaluate(async
   }
   const cell = row => press($('grid').querySelectorAll('tr')[row].querySelector('td button'));
   const first = () => { while (!$('previous').disabled) press($('previous')); };
+  if (['delete'].includes(work)) $('webTableMore').open = true;
   if (work === 'delete') { first(); cell(2); press($('delRow')); press($('accept')); }
   if (work === 'edit') { cell(2); press($('edit')); $('cell').value = 'EDITED'; press($('commitCell')); }
   if (work === 'add') {
