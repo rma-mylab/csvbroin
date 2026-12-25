@@ -2188,6 +2188,36 @@ test('rows above the one the run began with, and rows that did not fit then, are
   assert.equal(toldFormer(other), true);
 });
 
+test('a row that was passed over in a run with the notice in view is told of when it is run at last (#138)', async () => {
+  const bad = { bad: [{ position: 2, step: 1 }] }, ui = await ranOnce();
+  swap(ui, nextTable(3));
+  checkAll(ui, bad);
+  assert.match(sheet(ui), /2件（1行目から）/);
+  assert.equal(toldFormer(ui), true);
+  ui.$('webStart').onclick();
+  done(ui);
+  done(ui);
+  assert.deepEqual([fills(ui).slice(1), counts(ui)], [[1, 3], '実行済み（未確認）2・飛ばした1']);
+  while (!ui.$('webRowPrev').disabled) ui.$('webRowPrev').onclick();
+  // Still not corrected, and only the rows that were started with the notice run again: nothing is told.
+  checkAll(ui, bad);
+  ui.$('webAgain').checked = true;
+  ui.$('webAgain').onchange();
+  assert.match(sheet(ui), /2件（1行目から）/);
+  assert.equal(toldFormer(ui), false);
+  goBack(ui);
+  checkAll(ui); // Its value was corrected.
+  assert.match(sheet(ui), /1件（2行目から）/);
+  assert.equal(toldFormer(ui), true);
+  // Started with the notice now: it is not told again.
+  ui.$('webStart').onclick();
+  halt(ui);
+  ui.press('この行をやり直す');
+  ui.reply({ kind: 'checked', overwrite: 0 });
+  assert.match(sheet(ui), /この行は要確認です。/);
+  assert.equal(toldFormer(ui), false);
+});
+
 test('a page that was loaded again without the values needs a look', async () => {
   const ui = await inputAndSend();
   review(ui);

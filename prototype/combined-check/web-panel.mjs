@@ -140,7 +140,7 @@ let unsaved=false;
 const noteResult=(id,result)=>{ webMarkRun(); results.record(id,result); unsaved=true; ranHere||=results.settled(id); };
 // The results go with their table, but its rows may be in the next one too (#138). In memory only, and never a value.
 // ranHere: whether a row of this table was run. ranBefore: the same of any table before it. noticed: the rows of this
-// table that were started with the notice in view.
+// table that were to run when a run was started with the notice in view.
 let ranHere=false, ranBefore=false;
 const noticed=new Set();
 const otherTable=()=>{ ranBefore||=ranHere; ranHere=false; noticed.clear(); };
@@ -656,8 +656,10 @@ function factList(title, facts, cls) {
   box.append(node('h3',title),list);
   return [box];
 }
-// Whether a row that is about to run may have been run with a table before this one. The panel cannot tell: it only says so.
-const mayRepeat = s => ranBefore && s.rows.some((row,i)=>row.id!==null && !noticed.has(row.id) && !badStep(s,i+1) && !passed(s,row));
+// The rows of the table that a start would run. One whose value does not fit is not among them, until it is corrected.
+const toRun = s => s.rows.filter((row,i)=>row.id!==null && !badStep(s,i+1) && !passed(s,row));
+// Whether one of them may have been run with a table before this one. The panel cannot tell: it only says so.
+const mayRepeat = s => ranBefore && toRun(s).some(row=>!noticed.has(row.id));
 function preview(s) {
   const all=s.mode==='all', at=nextPlace(s,1), row=s.rows[at-1];
   const empty=(x,i)=>s.plan[badStep(s,i+1)-1]?.kind==='wait';
@@ -1761,7 +1763,7 @@ function startRow(s, position, resumed=false) {
 $('webStart').onclick = event => {
   if (event?.detail>1 || live?.stage!=='ready') return;
   live.total=live.rows.filter(row=>!passed(live,row)).length;
-  if (mayRepeat(live)) for (const { id } of live.rows) noticed.add(id);
+  for (const { id } of toRun(live)) noticed.add(id);
   own.guessed.clear(); // The columns were shown with their values: from now on they are the right ones.
   startRow(live,nextPlace(live,1,true));
 };
