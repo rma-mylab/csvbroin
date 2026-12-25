@@ -67,6 +67,7 @@ async function verifyTableScreen({ page, origin, shots }) {
   await page.keyboard.type('abc');
   assert.equal(await page.locator('#pasteArea').inputValue(), '', 'nothing can be typed in');
   await picture('T2 the box to paste into');
+  await page.locator('#webPasteStop').focus(); // Also from the button below the box.
   await page.keyboard.press('Escape');
   assert.deepEqual([await page.evaluate(() => document.activeElement.id), await seen('pasteArea')], ['webPaste', false]);
   await button('Excelから貼り付ける').click();
@@ -124,7 +125,8 @@ async function verifyTableScreen({ page, origin, shots }) {
   await page.goto(origin + 'panel-tab.html');
   await file([0x61, 0xff, 0xfe, 0x0a]);
   await until(() => seen('webRetry'), 'reading it as Shift_JIS was not offered');
-  await button('Shift_JISで読み直す').click();
+  await page.locator('#webRetry').press('Enter');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'webLoad', 'the keyboard goes on from a place that stays');
   await until(async () => (await text('webCsvStatus')) === 'このファイルはShift_JISでは読めませんでした。', 'the second refusal was not told');
   assert.deepEqual([await seen('webRetry'), await seen('webBegin')], [false, true]);
 
