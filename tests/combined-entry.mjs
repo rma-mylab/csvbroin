@@ -152,13 +152,13 @@ export async function verifyCombinedEntry({ context, origin }) {
       document.getElementById('webRowResult').dataset.state = 'done';
       document.getElementById('webTotal').textContent = '全体：成功1000・実行済み（未確認）500・飛ばした200・要確認200・未実行100';
       document.getElementById('webTotalNote').textContent = 'まだ保存していません';
-      document.getElementById('webRunTitle').textContent = document.getElementById('webOutcomeTitle').textContent = '2000行目「ABCDEFGHIJKLMNOPQRS…」が登録されたか、ページで確かめてください';
-      document.getElementById('webSaveNote').textContent = '結果はまだ保存していません。パネルを閉じるか、別の表に替えると消えます。';
+      document.getElementById('webRunTitle').textContent = document.getElementById('webOutcomeTitle').textContent = '2000行目「ABCDEFGHIJKLMNOPQRS…」が登録されたか、ページで確認してください';
+      document.getElementById('webSaveNote').textContent = '結果はまだ保存していません。パネルを閉じるか、別の表に切り替えると消えます。';
     }, parts);
     for (const id of parts) assert(await page.locator('#' + id).isVisible(), id);
     await fits(page, 'the confirmation and the way back');
     // Headings, names and explanations as a screen reader gets them; every box by keyboard.
-    for (const name of ['実行する内容', '実行のしかた']) assert.equal(await page.getByRole('heading', { name, exact: true }).count(), 1, name);
+    for (const name of ['実行する内容', '実行方法']) assert.equal(await page.getByRole('heading', { name, exact: true }).count(), 1, name);
     assert(await page.getByRole('region', { name: '実行する内容' }).isVisible());
     for (const [id, name] of [['webPause', '行ごとに止める'], ['webBlank', '空のセルは入力しない（元の値を残す）'], ['webOnward', '要確認でも次の行へ進む'],
       ['webAgain', '成功・実行済み・要確認の行（2000件）も実行する']]) {

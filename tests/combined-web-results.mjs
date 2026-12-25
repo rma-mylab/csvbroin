@@ -37,3 +37,20 @@ test('a row that succeeded is settled, and the file counts the rows by their pla
   const file = resultsFile([9, 7, 5], results.get, { success: 'S', review: 'R', pending: 'P' }, { stale: 'why', unknown: '?' });
   assert.equal(file, '\uFEFF行番号,結果,止まった手順,理由,時刻\r\n1,R,3,why,2026-01-02 03:04:05\r\n2,P,,,\r\n3,S,,,2026-01-02 03:04:05\r\n');
 });
+
+test('a long reason is told in short, and nothing of it is lost: the rest is folded in, and the file has all (#94)', async () => {
+  const { briefOf, fixOf, formerRow, homeProblems, reasons, reasonTexts, wholeOf } = await import('../prototype/combined-check/web-reasons.mjs');
+  const all = [...Object.values(reasons), ...Object.values(homeProblems), formerRow], long = all.filter(reason => fixOf(reason).length);
+  assert.equal(long.length, 7);
+  for (const reason of all) {
+    assert.equal(wholeOf(reason), [briefOf(reason), ...fixOf(reason)].join('。'));
+    assert.doesNotMatch(wholeOf(reason), /[,"\r\n]|。。|。$/, 'the file puts it into one cell as it is');
+  }
+  for (const reason of long) assert(briefOf(reason).includes('ページ') && briefOf(reason).endsWith('確認してください'), 'what to look at first is always seen');
+  assert.deepEqual(Object.keys(reasonTexts), Object.keys(reasons));
+  assert(Object.values(reasonTexts).every(text => typeof text === 'string'));
+  // The conditions that keep a row from being sent twice, or for somebody else.
+  for (const code of ['former-last-click', 'former-last-input']) assert.match(reasonTexts[code], /登録などが済んでいないか.*選び直さず、その行だけ手作業で処理.*同じ状態の画面/);
+  for (const code of ['former-click', 'former-input']) assert.match(reasonTexts[code], /ページを確認してください.*「待機」.*0.9.4以前/);
+  assert.match(wholeOf(homeProblems['former-back']), /登録できていないおそれ.*登録できていれば.*どちらも使えず/);
+});

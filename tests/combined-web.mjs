@@ -170,7 +170,7 @@ async function verifyStart(kit) {
   const button = await a.locator('#pass').boundingBox();
   assert(button);
   await a.mouse.dblclick(button.x + button.width / 2, button.y + button.height / 2);
-  await waitStatus('対象外または重複');
+  await waitStatus('もう選んであります');
   assert.deepEqual(await effects(a), [], 'a rejected password field must not receive click or dblclick');
   // Choosing goes on by itself, so that the next click does not operate the page either.
   await until(() => overlay(a), 'choosing did not go on after a refusal');
@@ -208,7 +208,7 @@ async function verifyStart(kit) {
   b=await newScope(b,comboSites[1]+'/practice');
   await mapThree(b);
   await act('press', 'leave');
-  await waitStatus('操作設定に戻りました');
+  await waitStatus('手順の画面に戻りました');
   const threeMarks={'#item':'1','#note':'2','#region':'3'};
   for (const move of [() => b.goto(comboSites[1] + '/another-document'), () => b.reload()]) {
     await move();
@@ -273,13 +273,13 @@ async function verifyStart(kit) {
   await b.waitForTimeout(1000);
   assert.deepEqual(await values(b), ['', '', ''], 'nothing more may be written on the next page');
   assert.equal((await act()).next, false);
-  assert.deepEqual((await act()).outcome.answers, ['入力されていた／終わる', '入力されていない／この行をやり直す', '手順を直す'], 'after the last row there is no next one');
+  assert.deepEqual((await act()).outcome.answers, ['入力されていた／終わる', '入力されていない／この行をやり直す', '手順を修正する'], 'after the last row there is no next one');
   await act('press', 'again');
   await until(async () => (await act()).start, 'the row could not be prepared again');
   assert.match((await act()).preview, /この行は要確認です。もう一度実行すると、二重に/);
   assert.deepEqual(await values(b), ['', '', ''], 'nothing runs before the start');
   await act('press', 'leave');
-  await waitStatus('操作設定に戻りました');
+  await waitStatus('手順の画面に戻りました');
   assert.equal((await act()).pick, true);
   assert.equal((await act()).count, 3, 'the targets must stay');
   console.log('COMBO_WEB_UNKNOWN_PASS: navigation during the first field stops later fields and rows, no retry; the user goes on after a look');
@@ -311,7 +311,7 @@ async function verifyStart(kit) {
   await act('press','one');
   await until(async()=>(await act()).start,'the next row did not pass the check');
   await act('press', 'leave');
-  await waitStatus('操作設定に戻りました');
+  await waitStatus('手順の画面に戻りました');
   assert.equal((await act()).count,2,'the targets must stay after a stop');
   assert.equal(sendFixture.counts().attempts,1);
   await runRow();
@@ -358,7 +358,7 @@ async function verifyStart(kit) {
 }
 
 async function verifyRows(kit) {
-  const { context, newScope, rowTools, panelTools } = kit;
+  const { context, grantedOrigin, newScope, rowTools, panelTools } = kit, shots = [];
   let c;
   const entry=comboSites[0]+'/entry';
   c=await newScope(c,entry,'name,kind\nROW-1,N\nROW-2,S\nROW-3,OUTSIDE\nROW-4,N\nROW-5,S\n');
@@ -370,7 +370,8 @@ async function verifyRows(kit) {
   await verifyCombinedSameButtons({...panelTools,open:async(path,keep)=>(c=await newScope(c,comboSites[0]+path,null,keep))});
   await verifyCombinedSameFields({...panelTools,open:async(path,seed,keep)=>(c=await newScope(c,comboSites[0]+path,seed,keep))});
   await verifyCombinedValueWait({...panelTools,open:async (seed,keep,path='/find-items')=>(c=await newScope(c,comboSites[0]+path,seed,keep))});
-  await verifyCombinedSlowScreens({...panelTools,open:async seed=>(c=await newScope(c,comboSites[0]+'/slow-screens',seed))});
+  await verifyCombinedSlowScreens({...panelTools,context,origin:grantedOrigin,shots,open:async seed=>(c=await newScope(c,comboSites[0]+'/slow-screens',seed))});
+  if (process.env.CSVBROIN_SHOTS) await keepCombinedShots({context,shots},process.env.CSVBROIN_SHOTS.replace(/(\.png)?$/,'-rows.png'));
   c=await newScope(c,comboSites[0]+'/confirm','品名\nKEPT-1\nKEPT-2\n');
   await verifyCombinedForgottenWayBack({...rowTools,page:c,reopen:async()=>(c=await newScope(c,comboSites[0]+'/confirm',null,true))});
   c=await newScope(c,comboSites[0]+'/confirm','品名\nLOST-1\nLOST-2\nLOST-3\nLOST-4\n');
@@ -631,7 +632,7 @@ async function verifyStops(kit) {
       assert.match((await act()).result, /要確認1/);
       assert.deepEqual(await c.evaluate(() => window.pauseWrites), [first]);
       assert.deepEqual(received(), [first]);
-      assert.deepEqual((await act()).outcome.answers, ['登録されていた／次の行から続ける', '登録されていない／1行目からやり直す', '登録しないまま、次の行へ進む／この行は「要確認」のまま残る', '手順を直す']);
+      assert.deepEqual((await act()).outcome.answers, ['登録されていた／次の行から続ける', '登録されていない／1行目からやり直す', '登録しないまま、次の行へ進む／この行は「要確認」のまま残る', '手順を修正する']);
       await startPacedRun({ name: 'registered' }, 'fast'); // It arrived above.
     } else {
       if (condition === 'ambiguous') await c.evaluate(() => {
@@ -759,7 +760,7 @@ async function verifyStops(kit) {
   assert.deepEqual(afterTimeout(), ['TIMEOUT-1']);
   await c.evaluate(() => document.body.append('中止試験の続行の合図'));
   const lost = (await act()).outcome;
-  assert.deepEqual([lost.title, lost.answers], ['1行目「TIMEOUT-1」が登録されたか、ページで確かめてください', ['2行目から続ける', '手順を直す']]);
+  assert.deepEqual([lost.title, lost.answers], ['1行目「TIMEOUT-1」が登録されたか、ページで確認してください', ['2行目から続ける', '手順を修正する']]);
   assert.match(lost.text, /「架空登録」は、押しました。/);
   await act('answer', { name: 'goOn', row: 2 });
   await until(async () => (await act()).start, 'the next row did not pass preflight on the new port');

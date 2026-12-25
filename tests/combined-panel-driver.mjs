@@ -20,10 +20,10 @@ export const buttons = Object.freeze({
   up: '↑上', down: '↓下', insert: '後に追加', drop: '削除',
   cancelPick: '対象選択を取り消す', toCell: '該当セルへ戻る',
   run: '実行', one: '1行だけ試す', all: '最後まで実行', next: '次の行から続ける', again: 'この行をやり直す',
-  leave: '戻って直す',
+  leave: '戻って修正する',
   // On the result. The number of a row in 「○行目から続ける」 and 「最後まで実行（○行目から）」 is given by the test.
   registered: '登録されていた', unregistered: '登録されていない', pass: '登録しないまま、次の行へ進む',
-  goOn: '○行目から続ける', rest: '最後まで実行（○行目から）', another: '次の1行を試す', correct: '手順を直す', back: '手順の画面に戻る',
+  goOn: '○行目から続ける', rest: '最後まで実行（○行目から）', another: '次の1行を試す', correct: '手順を修正する', back: '手順の画面に戻る',
   // Below the steps, in 「手順セット」.
   savedExport: 'JSONに書き出す', savedUse: '切り替える', savedDrop: '削除',
 });
@@ -163,6 +163,8 @@ export const panelAct = (viewer, url, op = 'state', value) => viewer.evaluate(({
         setting.dispatchEvent(new panel.Event('change'));
       }
     },
+    // Opens, or closes, the one part that is shown under 「修正方法を見る」.
+    mend: () => only([...panel.document.querySelectorAll('.web-fix > summary')], 'how to mend it').click(),
     back() { if (pane.hidden) click('webBack'); },
     release() { if (panel.document.body.dataset.screen !== 'start') toSteps(); el('webRelease').closest('details').open = true; click('webRelease'); },
     escape() { panel.document.body.dispatchEvent(new panel.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); },
@@ -230,6 +232,8 @@ export const panelAct = (viewer, url, op = 'state', value) => viewer.evaluate(({
       answers: [...bar.querySelectorAll('button')].filter(visible).map(node => node.children.length ? [...node.children].map(part => part.textContent).join('／') : node.textContent) },
     // Before there is a table: what is shown, and the buttons to begin with, as they are named there.
     begin: el('webBegin').hidden ? null : { text: el('webBegin').innerText, buttons: words(pane.querySelector('#webSource')), filled: [...pane.querySelectorAll('button.primary')].filter(visible).map(node => node.textContent) },
+    // How to mend what stopped a row: each part that is there, whether it is open, and its lines.
+    mend: [...panel.document.querySelectorAll('.web-fix')].filter(visible).map(box => ({ open: box.open, lines: [...box.querySelectorAll('li')].map(line => line.textContent) })),
     run: el('webRun').hidden ? null : { title: el('webRunTitle').textContent, count: el('webRunCount').textContent,
       steps: [...el('webRunSteps').children].map(line => line.dataset.run + (line.querySelector('small').textContent && '：' + line.querySelector('small').textContent)) },
     text: root.textContent + bar.textContent,

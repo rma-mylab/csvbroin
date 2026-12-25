@@ -69,7 +69,7 @@ async function main() {
   if (!packed) execFileSync('python', [archiver, 'pack', source, zip], { stdio: 'inherit' });
   execFileSync('python', [archiver, 'extract', extract, zip], { stdio: 'inherit' });
   const root = join(extract, 'csvbroin-registration-check'), extension = join(root, 'extension');
-  assert.deepEqual((await readdir(root)).sort(), ['LICENSE', 'README.txt', 'demo-data.csv', 'extension', 'trial-plan.json', ...(combined ? ['tutorial-data.csv'] : [])]);
+  assert.deepEqual((await readdir(root)).sort(), ['LICENSE', 'README.txt', 'demo-data.csv', 'extension', 'trial-plan.json', ...(combined ? ['tutorial-data.csv', 'くわしい説明.txt'] : [])]);
   const runtimeFiles = (await readdir(extension)).sort();
   assert(!runtimeFiles.some(name => /playwright|fixture-client\.js|content\.js$|test|node_modules/.test(name) &&
     !['run-content.js', 'terminal-content.js', 'offline-fixture-client.js'].includes(name)));

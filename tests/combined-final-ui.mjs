@@ -81,7 +81,7 @@ export async function verifyCombinedWorkflowUi({ viewer, panelUrl, page, until, 
   const rejected = await page.locator(rejectedSelector).boundingBox();
   assert(rejected, 'the synthetic submit button must be visible');
   await page.mouse.dblclick(rejected.x + rejected.width / 2, rejected.y + rejected.height / 2);
-  await until(async () => { const state = await get(); return state?.waiting && state.pickStatus.includes('対象外'); },
+  await until(async () => { const state = await get(); return state?.waiting && state.pickStatus.includes('もう選んであります'); },
     'native workflow rejected target did not explain and go on choosing');
   assert.deepEqual(await readEffects(), [], 'a rejected selection must not activate the submit button');
   const targetBefore = await page.locator(buttonSelector).evaluate(el => el.outerHTML);
@@ -134,7 +134,7 @@ export async function verifyCombinedWorkflowUi({ viewer, panelUrl, page, until, 
   // The buttons of an open step and those at the bottom, as the user reads them.
   assert.deepEqual(state.tools, ['選び直す', '↑上', '↓下', '後に追加', '削除']);
   assert.deepEqual(state.bar, ['＋追加', '実行']);
-  assert.match(state.detail, /移動先：選んだ要素が画面の中央に来るまで移動します。/);
+  assert.match(state.detail, /移動先：選んだ場所が画面の中央に来るまで移動します。/);
   assert.doesNotMatch(state.text, /スクロール対象/);
   await expectPageMarks(page, until, { [buttonSelector]: '1', [scrollSelector]: '2' }, 'both marks must show their own numbers');
 
@@ -168,7 +168,7 @@ export async function verifyCombinedWorkflowUi({ viewer, panelUrl, page, until, 
   await until(async () => !(await get())?.waiting, 'choosing did not end');
   assert.equal((await get()).spoken[0], first);
   await click('run');
-  await until(async () => (await get())?.bar.join() === '戻って直す', 'configured steps did not reach explicit review');
+  await until(async () => (await get())?.bar.join() === '戻って修正する', 'configured steps did not reach explicit review');
   assert.deepEqual(await readEffects(), [], 'review without an explicit start must not operate the page');
   console.log('COMBO_FINAL_WORKFLOW_PASS: native ZIP panel, click and scroll require no CSV column, cancel keeps another step, review applies no effects');
 }
@@ -257,7 +257,7 @@ export async function verifyCombinedReselection({ act, ...scope }) {
   await selectTarget(scope, '#removed');
   await expectPageMarks(page, until, { '#case': '1', '#other': '2', '#removed': '3' }, 'marks after the third target');
   await click('one');
-  await until(async () => (await get())?.bar.join() === '戻って直す' && (await act()).start, 'selected again but could not review');
+  await until(async () => (await get())?.bar.join() === '戻って修正する' && (await act()).start, 'selected again but could not review');
   await click('leave');
   assert.equal((await act()).start, false);
   assert((await get()).canReview, 'going back to the settings lost a target');

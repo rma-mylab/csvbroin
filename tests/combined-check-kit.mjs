@@ -23,7 +23,7 @@ const web = '<section id="webPane" hidden aria-label="通常Web転記">' +
   '<div id="webGrantRow"><p id="webGrantNote" hidden>はじめに、Webページで使う許可が要ります（初回だけ）。</p><button id="webGrant">ChromeでHTTP(S)を許可</button></div>' +
   // Before there is a table (#94): what the work is, or the steps that were opened. The buttons to begin with are those of the edit screen.
   '<section id="webBegin" aria-labelledby="webBeginTitle" hidden><h2 id="webBeginTitle" class="workflow-sr" tabindex="-1">はじめに</h2><ol id="webBeginFlow">' +
-  [['CSVを読み込む', '表の1行が、1件の登録になります。'], ['入れる欄を選ぶ', 'ページの欄を順にクリックします。'], ['1行だけ試す', '確かめてから、残りの行を実行します。']].map(([what, how]) =>
+  [['CSVを読み込む', '表の1行が、1件の登録になります。'], ['入れる欄を選ぶ', 'ページの欄を順にクリックします。'], ['1行だけ試す', '確認してから、残りの行を実行します。']].map(([what, how]) =>
     '<li><strong>' + what + '</strong><span>' + how + '</span></li>').join('') + '</ol>' +
   '<div id="webBeginSet" hidden><p>手順セットを開きました</p><p><strong id="webBeginName"></strong></p><p id="webBeginText"></p><button id="webBeginAgain" hidden>開き直す</button></div></section>' +
   '<div id="webTop"><h2 id="webEditTitle" class="workflow-sr" tabindex="-1">データと手順</h2><div class="web-row" id="webSource"><button id="webLoad">CSVを読み込む</button> <button id="webTable">表を開く</button> ' +
@@ -31,29 +31,29 @@ const web = '<section id="webPane" hidden aria-label="通常Web転記">' +
   '<div class="web-row" id="webRowNav" hidden><button id="webRowPrev" aria-label="前の行">◀</button> <strong id="webRowLabel"></strong> ' +
   '<button id="webRowNext" aria-label="次の行">▶</button></div><p id="webRowValues"></p>' +
   // What came of the row in view, and apart from it the numbers of all rows.
-  '<div id="webRowResult" hidden><p><strong id="webRowState"></strong> <span id="webRowTime"></span></p><p id="webRowReason"></p></div>' +
+  '<div id="webRowResult" hidden><p><strong id="webRowState"></strong> <span id="webRowTime"></span></p><p id="webRowReason"></p><details id="webRowFix" class="web-fix" hidden></details></div>' +
   '<div id="webTotalRow" hidden><p><strong id="webTotal"></strong> <span id="webTotalNote"></span></p><button id="webSeeResult">結果を見る</button></div>' +
   '<p id="webCsvStatus" role="status"></p></div>' +
   // What is about to be written, shown after the check.
   '<section id="webSheet" tabindex="-1" aria-labelledby="webSheetTitle" hidden><h2 id="webSheetTitle">実行する内容</h2><div id="webPreview" hidden></div><p id="webOverwriteNote" class="web-small">入力欄に元の値があっても、入れる値で上書きします。</p>' +
-  '<div id="webOptions" role="group" aria-labelledby="webOptionsTitle" aria-describedby="webOptionsNote" hidden><h2 id="webOptionsTitle">実行のしかた</h2>' +
+  '<div id="webOptions" role="group" aria-labelledby="webOptionsTitle" aria-describedby="webOptionsNote" hidden><h2 id="webOptionsTitle">実行方法</h2>' +
   '<p id="webOptionsNote" class="web-small">選ばなくても、そのまま「開始」できます。</p>' +
   '<div id="webSpeedRow" class="web-option web-options-line" hidden><label for="webSpeed">実行速度</label>' +
-  '<select id="webSpeed"><option value="fast">早い</option><option value="normal">普通</option><option value="slow">遅い</option></select>' +
+  '<select id="webSpeed"><option value="fast">速い</option><option value="normal">普通</option><option value="slow">遅い</option></select>' +
   '<button id="webMoreToggle" type="button" aria-expanded="false" aria-controls="webMore">ほかの設定</button></div>' +
   '<p id="webSettingsNow" class="web-small"></p>' +
   '<div id="webMore" hidden>' +
   [['webPause', '行ごとに止める', '1行終わるたびに止まり、「次の行へ」を押すと進みます。'],
     ['webBlank', '空のセルは入力しない（元の値を残す）', '空のセルの欄には触れません。選ばなければ、欄を空にします。'],
     ['webOnward', '要確認でも次の行へ進む', '途中で止まった行を「要確認」として残し、次の行へ進みます。3行続いたら止まります。'],
-    ['webAgain', '<span id="webAgainText"></span>', 'もう一度実行すると、二重に入力・送信されることがあります。選ばなければ、飛ばします。'],
+    ['webAgain', '<span id="webAgainText"></span>', 'もう一度実行すると、二重に入力・送信されることがあります。選ばないときは、その行を飛ばします。'],
   ].map(([id, name, note]) => '<div id="' + id + 'Row" class="web-option" hidden><label><input id="' + id + '" type="checkbox" aria-describedby="' +
     id + 'Note"><span>' + name + '</span></label><p id="' + id + 'Note">' + note + '</p></div>').join('') + '</div></div></section>' +
   // The row that runs.
   '<section id="webRun" aria-labelledby="webRunTitle" hidden><h2 id="webRunTitle" tabindex="-1"></h2><progress id="webRunBar" aria-labelledby="webRunCount"></progress>' +
   '<p id="webRunCount" class="web-small"></p><ol id="webRunSteps" class="web-plan" aria-label="実行中の手順"></ol></section>' +
   // What came of the run: what to look at first, then the numbers and the other rows.
-  '<section id="webOutcome" aria-labelledby="webOutcomeTitle" hidden><p id="webOutcomeSign"></p><h2 id="webOutcomeTitle" tabindex="-1"></h2><div id="webOutcomeText"></div></section>' +
+  '<section id="webOutcome" aria-labelledby="webOutcomeTitle" hidden><h2 id="webOutcomeTitle" tabindex="-1"></h2><div id="webOutcomeText"></div></section>' +
   // How to come back to the first page for the next row, asked only where it is needed.
   '<div id="webReturn" hidden><p id="webReturnText" role="status"></p><div class="web-row">' +
   '<button id="webReturnPress">ページ内のボタンやリンクで戻る（おすすめ）</button> <button id="webReturnOpen">最初のページを開き直す</button> ' +
@@ -83,16 +83,16 @@ const web = '<section id="webPane" hidden aria-label="通常Web転記">' +
   '<label>最後の手順の後に、ページに出る文字（任意）<input id="webMark" type="text" autocomplete="off"></label>' +
   '<label>待つ秒数<input id="webMarkSeconds" type="number" min="1" max="300" value="30" autocomplete="off"></label></details>' +
   '<div data-workflow-tail></div>' +
-  '<details id="webRules"><summary>許可と注意</summary><ul><li>使用を許可された画面だけで使います。</li><li>初めての画面では「1行だけ試す」で1件だけ登録し、業務システムで確かめます。</li>' +
+  '<details id="webRules"><summary>許可と注意</summary><ul><li>使用を許可された画面だけで使います。</li><li>初めての画面では「1行だけ試す」で1件だけ登録し、業務システムで確認します。</li>' +
   '<li>クリックや入力で、ページが処理を始めることがあります。</li></ul>' +
   '<div class="web-rule"><h3>選んだ対象をすべて外す</h3><p>手順は残ります。ページの欄を選び直すときに使います。</p><button id="webRelease" disabled>すべて外す</button></div>' +
   '<div class="web-rule"><h3>サイトの許可</h3><p id="webPermission" role="status"></p><button id="webRevoke">許可を取り消す</button></div></details>' +
   '<div id="webBar">' +
   // What is being waited for and for how long. Not a live region: read aloud, it would speak every second.
   '<div id="webWait" hidden><p id="webWaitText"></p><p id="webWaitLeft"></p></div>' +
-  '<p id="webStatus" role="status">CSVを読み込み、「連続で選ぶ」でページの欄を順にクリックします。</p>' +
+  '<p id="webStatus" role="status">CSVを読み込み、「連続で選ぶ」でページの欄を順にクリックします。</p><details id="webStatusFix" class="web-fix" hidden></details>' +
   '<div id="webBarSave" hidden></div>' +
-  // 「開始」 is above 「戻って直す」, away from where the buttons that lead to it are at the bottom of the other screens.
+  // 「開始」 is above 「戻って修正する」, away from where the buttons that lead to it are at the bottom of the other screens.
   '<div class="web-run"><button id="webStart" hidden disabled>開始</button> <button id="webNext" hidden disabled>次の行へ</button> ' +
   '<button id="webPauseRun" hidden disabled>一時停止</button> <button id="webResumeRun" hidden disabled>再開</button> ' +
   '<button id="webCancel" hidden disabled>中止</button></div><div data-workflow-bar></div></div></section>\n';
@@ -109,7 +109,7 @@ export async function buildCombinedCheck(root) {
   assert.deepEqual(fixed.optional_host_permissions, ['http://*/*', 'https://*/*']);
   manifest.permissions = fixed.permissions;
   manifest.optional_host_permissions = fixed.optional_host_permissions;
-  manifest.version = '0.11.1'; // Distinguishes this kit in exported diagnostics.
+  manifest.version = '0.11.2'; // Distinguishes this kit in exported diagnostics.
   // A fixed public key: the same extension, whatever folder it is loaded from, so that the saved
   // steps are still there with the next version. Nobody holds the private one; nothing is signed.
   manifest.key = 'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyEmq81MIBcmN4l2fI3lMaFQBg2lYVIN/SXR1Y5PfjrcbRx79RmhfJ4AHVPk9RTZSpYQ/gUYNwYucBVN/W1Lr3pX5JWxKyuJ5xToxEmNDYIrSjLOSbRPZ2/7bGI+otPkjE5WS7bcT7JEY2uwM2MklxXl0JNSZr/bWaNu24SYlfkecq305/D42Hnfsm01NOdBD8fWROWL4MmKX1q1Z2MUmqJGvvmrI3/BMDA+RjZk0Ku2hjqz95Im5ltsurof++6eTMtE7sEZ61uFILtK3j9LhjdWyFsuWGkwD+yg7PG5rObJhsbaIzCdhQRHlTnVRCs2PxbHtyp5BFwmnZdVkwD6KKwIDAQAB';
@@ -171,7 +171,7 @@ export async function buildCombinedCheck(root) {
     '      <p>確認手順は同梱の README.txt をお読みください。この版に外部リンクはありません。</p>';
   html = swap(html, about, '<img id="aboutIcon" src="author-icon.webp" width="48" height="48" alt="">\n      ' +
     '<p><strong>csvbroin</strong><br>バージョン <span id="aboutVersion">不明</span><br>\n        <span id="aboutCopyright">© 2026 R.Matsu (MIT License)</span></p>\n' +
-    '      <p>使い方：同梱の README.txt<br>最新版：github.com/rma-mylab/csvbroin</p>');
+    '      <p>使い方：同梱の README.txt と くわしい説明.txt<br>最新版：github.com/rma-mylab/csvbroin</p>');
   // Only the tutorial (bundled demo) pane shows these names, so they cannot be taken for Web controls.
   html = swap(html, 'aria-pressed="false">操作設定</button>', 'aria-pressed="false">デモの操作設定</button>');
   html = swap(html, '<section id="planPane" aria-label="操作設定" hidden>',
@@ -230,6 +230,21 @@ export async function buildCombinedCheck(root) {
   await write('offline-demo.html', demo);
 
   let data = await read('data.mjs');
+  // Plainer words on the ordinary Web screen (#94). The demo shares this file and keeps its own.
+  const plain = {
+    '4 MiBを超えるファイルです。': 'ファイルが大きすぎます（約4MBまで）。',
+    '扱えない制御文字または不正な文字があります。': '使えない文字が入っています。',
+    'UTF-8 BOMを検出しました。UTF-8を選んでください。': 'このファイルはUTF-8です。文字コードで「UTF-8」を選んでください。',
+  };
+  const tableText = await read('table.mjs');
+  for (const text of Object.keys(plain)) assert(tableText.includes("'" + text + "'"), 'table.mjs says something else than ' + text);
+  data = swap(data, "const pageRows = 12;\n", "const pageRows = 12;\nconst onWeb = document.body.classList.contains('web-screen');\n" +
+    "const plain = " + JSON.stringify(plain) + ";\n");
+  data = swap(data, "error instanceof DataError ? error.message :", "error instanceof DataError ? (onWeb && plain[error.message]) || error.message :");
+  data = swap(data, "value.includes('\\r') ?", "value.includes('\\r') && !onWeb ?");
+  data = swap(data, "message('保存を依頼しました。閉じる前にダウンロードの完了と内容を確認してください。');",
+    "message(onWeb ? 'ダウンロードを始めました。終わったか確認してください。' : '保存を依頼しました。閉じる前にダウンロードの完了と内容を確認してください。');");
+  data = swap(data, "confirmAction('Excelなどで数式と解釈される", "confirmAction(onWeb ? '「=」などで始まる値があり、Excelで開くと数式として扱われることがあります。このまま保存しますか？' : 'Excelなどで数式と解釈される");
   // On the ordinary Web screen, loading over a table is decided together with the steps.
   data = swap(data, "let generation = 0, pending = null;\n",
     "let generation = 0, pending = null;\nlet edited = false, webReplace = null, webNote = () => '';\n" +
@@ -243,7 +258,7 @@ export async function buildCombinedCheck(root) {
   data = swap(data, "function changed(text) {\n  dirty = true;\n", "function changed(text) {\n  dirty = edited = true;\n");
   data = swap(data, "function clearData() {\n  ++generation;\n", "function clearData() {\n  ++generation;\n  edited = false;\n  webRevisions.clear();\n");
   data = swap(data, "  if (!table) install();\n  else confirmAction('現在の表と未保存の変更を破棄して、別の表に入れ替えますか？', '入れ替える', install);\n",
-    "  const ask = action => confirmAction(webNote() + '現在の表と未保存の変更を破棄して、別の表に入れ替えますか？', '入れ替える', action);\n" +
+    "  const ask = action => confirmAction(webNote() + (onWeb ? '今の表と、保存していない変更を消して、別の表に入れ替えますか？' : '現在の表と未保存の変更を破棄して、別の表に入れ替えますか？'), '入れ替える', action);\n" +
     "  if (!table) install();\n" +
     "  else if (webReplace && document.body.classList.contains('web-screen')) webReplace({ values, header, edited, install, ask });\n" +
     "  else ask(install);\n");
@@ -293,13 +308,14 @@ export async function buildCombinedCheck(root) {
       "['dataTab', 'opsTab', 'planTab', 'runTab', 'webTab'].map($)"));
   }
   await write('combo-web-panel.mjs', (await readFile(new URL('web-panel.mjs', local), 'utf8')).replace(/\r\n/g, '\n'));
-  for (const name of ['workflow-ui.css', 'workflow-ui.mjs', 'workflow-adapter.mjs', 'combo-workflow-entry.mjs', 'web-preflight.mjs', 'web-target-name.mjs', 'web-reload.mjs', 'web-workflow.mjs', 'web-results.mjs', 'web-values.mjs', 'web-plans.mjs', 'web-store.mjs', 'web-saved.mjs', 'web-screen.mjs', 'web-tutorial.mjs',
+  for (const name of ['workflow-ui.css', 'workflow-ui.mjs', 'workflow-adapter.mjs', 'combo-workflow-entry.mjs', 'web-preflight.mjs', 'web-target-name.mjs', 'web-reload.mjs', 'web-workflow.mjs', 'web-results.mjs', 'web-reasons.mjs', 'web-values.mjs', 'web-plans.mjs', 'web-store.mjs', 'web-saved.mjs', 'web-screen.mjs', 'web-tutorial.mjs',
     'tutorial.html', 'tutorial.js', 'tutorial.css']) {
     await write(name, (await readFile(new URL(name, local), 'utf8')).replace(/\r\n/g, '\n'));
   }
   await copyFile(new URL('author-icon.webp', local), join(extension, 'author-icon.webp')); // Not a text.
   await writeFile(join(root, 'tutorial-data.csv'), (await readFile(new URL('tutorial-data.csv', local), 'utf8')).replace(/\r\n/g, '\n'));
-  await writeFile(join(root, 'README.txt'), (await readFile(new URL('README.txt', local), 'utf8')).replace(/\r\n/g, '\n'));
+  for (const name of ['README.txt', 'くわしい説明.txt'])
+    await writeFile(join(root, name), (await readFile(new URL(name, local), 'utf8')).replace(/\r\n/g, '\n'));
   return { root, extension };
 }
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {

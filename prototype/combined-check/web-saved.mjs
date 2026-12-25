@@ -114,7 +114,7 @@ export function mountSavedPlans(document, store, panel) {
       link.download = 'csvbroin-steps.json';
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 30000);
-      say('全手順セット（' + plans.length + '件）の書き出しを依頼しました。ほかのサイトの手順セットも入ります。サイトのアドレス、欄のIDやname、表の見出し名、自分で入れた文字がそのまま入るので、人に渡す前に確かめてください。CSVの値は入りません。');
+      say('全手順セット（' + plans.length + '件）の書き出しを始めました。ほかのサイトの手順セットも入ります。サイトのアドレス、欄のIDやname、表の見出し名、自分で入れた文字がそのまま入るので、人に渡す前に確認してください。CSVの値は入りません。');
     } catch {
       if (url) URL.revokeObjectURL(url);
       say('書き出しを始められませんでした。Chromeのダウンロードの設定を確認してください。');

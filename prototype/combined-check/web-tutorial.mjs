@@ -22,10 +22,10 @@ export function guideFor(f) {
   // is entered before its stage ends, and "5／6" must not flash up for it (#94).
   const part = !f.results || f.mode === 'one' ? 3 : f.mode === 'all' ? 5 : f.results.pending || f.halted ? 5 : 6;
   const oneRow = '1行だけ試す', otherRows = '残りの行を実行する', trying = part === 3 ? oneRow : otherRows;
-  if (f.stage === 'ready') return say(part, trying, '入れる欄と値を確かめます。操作を目で追うには、実行速度を「普通」か「遅い」にして「開始」を押します。', { mark: 'webStart' });
+  if (f.stage === 'ready') return say(part, trying, '入れる欄と値を確認します。操作を目で追うには、実行速度を「普通」か「遅い」にして「開始」を押します。', { mark: 'webStart' });
   if (f.stage === 'next') return say(part, trying, '1行終わりました。続けるときは「次の行へ」を押します。', { mark: 'webNext' });
   if (['preflight', 'applying', 'stopping', 'resetting', 'returning'].includes(f.stage))
-    return say(part, trying, f.stage === 'applying' ? '実行しています。やめるときは「中止」を押します。' : '確かめています。');
+    return say(part, trying, f.stage === 'applying' ? '実行しています。やめるときは「中止」を押します。' : '確認しています。');
 
   const choosing = '欄とボタンを選ぶ';
   if (f.stage === 'binding' || f.stage === 'selecting') {
@@ -35,7 +35,7 @@ export function guideFor(f) {
   }
   // On the result screen the way to the steps comes first.
   const onResult = f.screen === 'result', steps = (text, mark) => onResult ?
-    say(2, choosing, '手順を直します。「手順を直す」か「手順の画面に戻る」を押します。', { mark: 'edit' }) : say(2, choosing, text, { mark });
+    say(2, choosing, '手順を修正します。「手順を修正する」か「手順の画面に戻る」を押します。', { mark: 'edit' }) : say(2, choosing, text, { mark });
   const expected = step => step.kind === 'fill' ? practiceFields[step.header] : step.kind === 'click' ? send : undefined;
   const off = f.steps.findIndex(step => expected(step) && step.target !== null && step.target !== expected(step));
   if (off >= 0) return steps('手順' + (off + 1) + 'の対象が、' + (f.steps[off].kind === 'click' ? '「登録する」ボタン' : '「' + f.steps[off].header + '」の欄') +
@@ -47,30 +47,30 @@ export function guideFor(f) {
   if (!f.steps.some(step => step.kind === 'click')) return f.adding ?
     steps('「クリック」を押します。', 'click') : steps('3つの欄を選びました。次は登録のボタンです。「＋追加」を押します。', 'add');
 
-  if (!f.results) return say(3, oneRow, '手順ができました。まず1行で確かめます。「1行だけ試す」を押します。内容が出るだけで、まだ登録しません。', { mark: 'one' });
-  if (!f.seen && f.results.done === 1 && !f.halted) return say(4, '届いたかを確かめる',
-    '練習ページの「届いた登録」に、1行目が1件あることを確かめます。実際の業務でも、最初の1件は業務システムの側で確かめてください。', { page: 'received', next: true });
+  if (!f.results) return say(3, oneRow, '手順ができました。「1行だけ試す」を押します。先に確認画面が出ます。登録するのは、「開始」を押した後です。', { mark: 'one' });
+  if (!f.seen && f.results.done === 1 && !f.halted) return say(4, '届いたかを確認する',
+    '練習ページの「届いた登録」に、1行目が1件あることを確認します。実際の業務でも、最初の1件は業務システムの側で確認します。', { page: 'received', next: true });
   const saving = '結果を保存する';
   // Stopped with a row to go on with, whether one was noted or not.
   const offers = name => onResult && Boolean(f.offered?.includes(name));
-  const goOn = offers('continue') ? say(5, otherRows, '途中で止まりました。「届いた登録」を確かめてから、「…行目から続ける」を押します。', { page: 'received', mark: 'continue' }) : null;
+  const goOn = offers('continue') ? say(5, otherRows, '途中で止まりました。「届いた登録」を確認してから、「…行目から続ける」を押します。', { page: 'received', mark: 'continue' }) : null;
   if (f.halted && onResult) {
-    const { next, code } = f.halted, look = '「届いた登録」で、この行が届いたかを確かめてから、';
+    const { next, code } = f.halted, look = '「届いた登録」で、この行が届いたかを確認してから、';
     // The row that the practice stops at on purpose: it was not registered, and is left out.
-    if (code === 'reverted' && next && offers('pass')) return say(5, otherRows, '「要確認」で止まりました。この練習ページは、数量が100を超えると欄を空にします。「届いた登録」に、この行がないことを確かめます。' +
+    if (code === 'reverted' && next && offers('pass')) return say(5, otherRows, '「要確認」で止まりました。この練習ページは、数量が100を超えると欄を空にします。「届いた登録」に、この行がないことを確認します。' +
       'やり直しても同じ所で止まるので、ここでは「登録しないまま、次の行へ進む」を押します。', { page: 'received', mark: 'pass' });
     if (goOn) return goOn;
     if (next) return say(5, otherRows, '途中で止まりました。' + look + '下の、あてはまるボタンを押します。', { page: 'received' });
     if (f.results.unsaved) return say(6, saving, '途中で止まりました。' + look + '「結果をCSVで保存」を押します。', { page: 'received', mark: 'webSave' });
   } else if (f.halted) {
     const planned = f.halted.code === 'reverted';
-    const why = planned ? '「要確認」で止まりました。この練習ページは、数量が100を超えると欄を空にするためです。「届いた登録」にこの行がないことを確かめてから、' :
-      '途中で止まりました。「届いた登録」で、この行が届いたかを確かめてから、';
+    const why = planned ? '「要確認」で止まりました。この練習ページは、数量が100を超えると欄を空にするためです。「届いた登録」にこの行がないことを確認してから、' :
+      '途中で止まりました。「届いた登録」で、この行が届いたかを確認してから、';
     return say(5, otherRows, why + (f.halted.next ? '「次の行から続ける」を押します。' : '結果へ進みます。「◀」を押すと、前の行を見られます。'),
       { page: 'received', mark: f.halted.next ? 'next' : 'webRowPrev' });
   }
   if (goOn) return goOn;
-  if (f.results.pending && onResult && !offers('all')) return say(5, otherRows, 'まだ済んでいない行があります。「手順の画面に戻る」か「手順を直す」を押します。', { mark: 'edit' });
+  if (f.results.pending && onResult && !offers('all')) return say(5, otherRows, 'まだ済んでいない行があります。「手順の画面に戻る」か「手順を修正する」を押します。', { mark: 'edit' });
   if (f.results.pending) return say(5, otherRows, '残りの行をまとめて登録します。「最後まで実行」を押します。', { mark: 'all' });
   if (f.results.unsaved) return onResult ? say(6, saving, '最後の行まで終わりました。「結果をCSVで保存」を押します。', { mark: 'webSave' }) :
     say(6, saving, '最後の行まで終わりました。「結果を見る」を押し、「結果をCSVで保存」を押します。', { mark: 'webSeeResult' });
