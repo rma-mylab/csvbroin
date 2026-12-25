@@ -7,13 +7,14 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { memory } from './memory-storage.mjs';
+import { reasonTexts } from '../prototype/combined-check/web-reasons.mjs';
 import { acceptPlansFile, plansFile } from '../prototype/combined-check/web-plans.mjs';
 
 const kit = await mkdtemp(join(tmpdir(), 'csvbroin-web-panel-'));
 after(() => rm(kit, { recursive: true, force: true }));
 const prototype = new URL('../prototype/combined-check/', import.meta.url);
 for (const name of ['web-panel.mjs', 'web-preflight.mjs', 'web-target-name.mjs', 'web-reload.mjs', 'web-workflow.mjs', 'web-results.mjs',
-  'web-values.mjs', 'web-plans.mjs', 'web-store.mjs', 'web-saved.mjs', 'web-screen.mjs', 'web-tutorial.mjs', 'workflow-adapter.mjs', 'workflow-ui.mjs'])
+  'web-values.mjs', 'web-plans.mjs', 'web-store.mjs', 'web-saved.mjs', 'web-screen.mjs', 'web-reasons.mjs', 'web-tutorial.mjs', 'workflow-adapter.mjs', 'workflow-ui.mjs'])
   await copyFile(new URL(name, prototype), join(kit, name));
 await writeFile(join(kit, 'data.mjs'), `
 const table = () => globalThis.csvbroinTestTable;
@@ -52,6 +53,8 @@ const textOf = node => node.className === 'workflow-number' ? '' : node.children
 const sheet = ui => textOf(ui.$('webPreview'));
 // The result of the row in view, as its two lines.
 const own = ui => ui.$('webRowResult').hidden ? '' : ui.$('webRowState').textContent + '\n' + ui.$('webRowReason').textContent;
+// The lines folded in under 「直し方を見る」, or none.
+const folded = node => node.hidden ? [] : descendants(node).filter(x => x.tagName === 'li').map(x => x.textContent);
 const descendants = node => [node, ...(node.children ?? []).flatMap(descendants)];
 let loads = 0;
 
@@ -310,7 +313,7 @@ test('a cancelled or rejected re-pick keeps the former target and says so', asyn
   assert.deepEqual(ui.list(), before);
   ui.pickAgain();
   ui.reject();
-  assert.match(ui.text(), /対象外.*以前に選んだ対象のまま/);
+  assert.match(ui.text(), /選べないか、もう選んであります。.*以前に選んだ対象のまま/);
   assert.deepEqual(ui.list(), before);
   assert(ui.page.pending, 'choosing goes on: the next click on the page must not operate it');
   assert.equal(ui.page.sent.at(-1).repick, true);
@@ -399,7 +402,7 @@ test('a refused review always gives a reason', async () => {
   ui.$('webRelease').onclick();
   window.csvbroinComboWorkflow.review([{ id: 'workflow-1', kind: 'click' }]);
   assert.match(ui.text(), /選び直しが必要な手順：1。/);
-  assert.match(ui.$('webStatus').textContent, /選び直してください/);
+  assert.match(ui.$('webStatus').textContent, /対象がまだ選ばれていません。各手順の「選ぶ」を押してください。/);
 });
 
 test('two presses run one row: the check shows target, row and values at once, then the start', async () => {
@@ -847,7 +850,7 @@ test('a way back is asked for only when the first target is missing after a row;
   assert.deepEqual(told(), [false, true, true, false, 'true']);
   assert.match($('webReturnText').textContent, /^Webページの中の「続けて登録」「一覧へ戻る」などを、クリックしてください。/);
   ui.reject();
-  assert.match($('webReturnText').textContent, /^この要素は使えません。Webページの中の/);
+  assert.match($('webReturnText').textContent, /^ここは使えません。Webページの中の/);
   assert.equal(ui.page.sent.at(-1).alone, true, 'the way back may not be a button of a step');
   assert.equal(ui.page.sent.at(-1).back, undefined);
   assert.deepEqual(told(), [false, true, true, false, 'true'], 'another one can be clicked at once');
@@ -920,7 +923,7 @@ test('a click step is checked against the way back only while that is used; a re
   // Refused as the way back: the question stays, and says which way is left.
   $('webReturnPress').onclick();
   ui.reject('words');
-  assert.match($('webReturnText').textContent, /^この要素は、「クリック」の手順と同じ文字のため使えません。Webページの中の/);
+  assert.match($('webReturnText').textContent, /^ここは、「クリック」の手順と同じ文字のため使えません。Webページの中の/);
   assert.match(ui.status(), /戻り方に選べません.*「最初のページを開き直す」/);
   assert.equal(ui.page.sent.at(-1).alone, true);
   $('webReturnCancel').onclick();
@@ -982,10 +985,10 @@ test('a click step that the saved way back would have refused makes it forgotten
     ui.remove();
     step(2); point('go', refusedNot);
     assert.equal(home().how, 'button', name + ': another button');
-    assert.doesNotMatch(ui.status(), /忘れました/);
+    assert.doesNotMatch(ui.status(), /戻り方を消しました/);
     step(2); point('send', forgetting);
     assert.equal(home(), null, name);
-    assert.match(ui.status(), /保存していた次の行への戻り方は、このボタンと見分けられないため忘れました。次に必要になったときに聞き直します。/);
+    assert.match(ui.status(), /次の行への戻り方のボタンと見分けられないため、保存していた戻り方を消しました。必要になったら、もう一度選びます。/);
     // Opened again, there is no way back that would press the button of the step a second time.
     const next = await open(undefined, { storage: ui.storage, url: site + '/entry' });
     assert.deepEqual(next.page.sent[0].targets.map(x => x.clue.id), ['a', 'b', forgetting.id], name);
@@ -1224,13 +1227,13 @@ test('scroll explains that choosing the element is the setting, before and after
   ui.add('scroll');
   ui.cancel();
   assert.deepEqual(ui.list(), ['スクロール｜対象は未選択']);
-  assert.match(ui.text(), /移動先：選んだ要素が画面の中央に来るまで移動します。/);
-  assert.match(ui.text(), /移動先にしたい要素を選んでください/);
+  assert.match(ui.text(), /移動先：選んだ場所が画面の中央に来るまで移動します。/);
+  assert.match(ui.text(), /移動先にしたい場所を選んでください/);
   ui.choose('place', undefined, { shape: 'section', name: '本文の一部' });
   assert.deepEqual(ui.list(), ['スクロール｜区画'], 'the text of a section is never shown');
   ui.rows()[0].down; // Opens the row.
-  assert.match(ui.text(), /移動先：選んだ要素が画面の中央に来るまで移動します。/);
-  assert.doesNotMatch(ui.text(), /移動先にしたい要素を選んでください|本文の一部/);
+  assert.match(ui.text(), /移動先：選んだ場所が画面の中央に来るまで移動します。/);
+  assert.doesNotMatch(ui.text(), /移動先にしたい場所を選んでください|本文の一部/);
 });
 
 test('a name from the page is checked again: only a short clean name of a control is shown', async () => {
@@ -1251,7 +1254,7 @@ test('a name from the page is checked again: only a short clean name of a contro
     again.add('scroll');
     again.choose('p', undefined, { shape, name: '受付番号 R-1' });
     assert.doesNotMatch(again.text(), /R-1/, String(shape));
-    assert.match(again.list()[0], /^スクロール｜(見出し|区画|リンク|要素)$/);
+    assert.match(again.list()[0], /^スクロール｜(見出し|区画|リンク|選んだ場所)$/);
   }
 });
 
@@ -1305,7 +1308,7 @@ test('the panel says that the page can be used after a choice, and how to give u
   assert.doesNotMatch(ui.text(), /そのまま操作できます/);
   ui.choose('button');
   ui.rows()[0].down; // Opens the row.
-  const said = 'ページの「印1」が、選んだ要素です。ページは、そのまま操作できます。';
+  const said = 'ページの「印1」が、選んだ対象です。ページは、そのまま操作できます。';
   assert(!ui.text().includes('印1'), 'not before the page has looked for it');
   ui.reply({ kind: 'place', at: 'page', missing: [] });
   assert(ui.text().includes(said));
@@ -1324,7 +1327,7 @@ test('a refused element keeps the choosing open until another one is taken; noth
   for (let i = 0; i < 120; i++) ui.reject(); // However often.
   const { target, mark } = ui.page.pending;
   assert.deepEqual([target, mark], ['1', 1], 'the same place and number');
-  assert.match(ui.text(), /対象外または選択済みです。続けて/);
+  assert.match(ui.text(), /選べないか、もう選んであります。青い枠が出る別の場所を/);
   ui.point('button');
   assert.equal(ui.page.pending, null);
   assert.deepEqual(ui.list(), ['クリック｜ボタン']);
@@ -1499,7 +1502,7 @@ test('a refused element asks again for the same column; Escape or a stop ends th
     ui.reject();
     assert.equal(ui.page.pending.target, 1);
     assert.doesNotMatch(ui.text(), /対象選択を取り消す/, 'only the buttons that are there are named');
-    assert.match(ui.text(), /対象外または選択済みです/);
+    assert.match(ui.text(), /選べないか、もう選んであります/);
     assert.equal(ui.list().length, 1);
     ui.point('first');
     if (end === 'escape') { ui.page.pending = null; ui.reply({ kind: 'pick-cancelled' }); }
@@ -1657,7 +1660,7 @@ test('a wait for the value of the row is sent as a column; the value is shown, a
 });
 test('why a value does not count is told with the next step; what is kept of the row holds no value (#121)', async () => {
   for (const [code, step, shown, fixed] of [
-    ['same', 3, /「ノート」は検索の前から出ていて、この行の検索結果か見分けられません。.*やり直してください/, /待つ列の値は検索の前から出ていて/],
+    ['same', 3, /「ノート」は検索の前から出ていて、この行の検索結果か見分けられません。次の手順はしていません。ページを確かめてください/, /待つ列の値は検索の前から出ていて/],
     ['gone', 4, /待っていた列の値が画面から消えたか/, /待っていた列の値が画面から消えたか/]]) {
     const ui = await valueWait([['P1', 'ノート']]);
     ui.valueColumn(1);
@@ -1667,6 +1670,7 @@ test('why a value does not count is told with the next step; what is kept of the
     ui.$('webStart').onclick();
     ui.reply({ kind: 'stopped', code, position: 1, step, done: step - 1, touched: true, unsure: false });
     assert.match(ui.status(), shown);
+    if (code === 'same') assert.deepEqual(folded(ui.$('webOutcomeText')), ['前の結果を消すか、ページを開き直して、この行をやり直してください。', '同じ名前の別のものが続くときは、番号など1件ごとに違う列を待ってください。']);
     assert.match(own(ui), fixed);
     assert(!own(ui).includes('ノート'), 'the result keeps a fixed text');
   }
@@ -1808,7 +1812,7 @@ test('without steps nothing is asked about targets; unsaved changes are asked ab
 
   const other = await twoFields();
   other.load([['別1', '別2'], ['SAMPLE-1', 'SAMPLE-2']], { edited: true });
-  assert.match(other.dialog(), /未保存の変更は破棄されます。\n列の見出しが前の表と違います/);
+  assert.match(other.dialog(), /今の表の、保存していない変更は消えます。\n列の見出しが前の表と違います/);
   assert.deepEqual(other.asked, [], 'one question only');
 });
 
@@ -1981,7 +1985,7 @@ test('the results are saved with row number, result, step, reason and time only;
     const time = '\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d';
     assert.match(text, new RegExp('^行番号,結果,止まった手順,理由,時刻\\r\\n1,成功,,,' + time + '\\r\\n2,要確認,2,目印の文字が出ませんでした,' + time + '\\r\\n3,未実行,,,\\r\\n$'));
     assert.doesNotMatch(text, /SECRET|MARK-TEXT|品名|invalid|https?:/);
-    assert.match(ui.$('webSaveNote').textContent, /保存を依頼しました/);
+    assert.match(ui.$('webSaveNote').textContent, /ダウンロードを始めました。終わったか確かめてください/);
     assert.equal(globalThis.csvbroinTestNote(), '');
   } finally { globalThis.setTimeout = setTimeout; Object.assign(URL, { createObjectURL, revokeObjectURL }); }
 });
@@ -2004,7 +2008,7 @@ test('unsaved results are told in the question before another table is loaded, a
   assert.equal(same.asked.length, 1, 'without results nothing is asked, as before');
   const other = await ran();
   other.load([['別1', '別2'], ['SAMPLE-1', 'SAMPLE-2']], { edited: true });
-  assert.match(other.dialog(), /^保存していない実行結果は消えます。\n現在の表の未保存の変更は破棄されます。\n列の見出しが/);
+  assert.match(other.dialog(), /^保存していない実行結果は消えます。\n今の表の、保存していない変更は消えます。\n列の見出しが/);
   assert.deepEqual(other.asked, []);
 });
 
@@ -2628,12 +2632,12 @@ test('clicks with the same words that cannot be told apart by their screens are 
 });
 
 test('a stop on the former screen says so, and what to do (#108)', async () => {
-  const click = '前の画面のまま変わらないため、押していません。ページを確かめてください。同じ画面で2回押す手順なら、どちらも同じ状態の画面で選び直してください。画面が変わっているのに止まるときは、間に「待機」（次の画面だけに出る文字）を足してください。0.9.4以前に選んだ手順は待機では直らないので、両方を選び直してください。';
-  const input = '前の画面のまま変わらないため、入力していません。ページを確かめてください。画面が変わっているのに止まるときは、画面を移るクリックの後に「待機」（次の画面だけに出る文字）を足してください。0.9.4以前に選んだ手順は待機では直らないので、両方の欄を選び直してください。';
-  const between = '前の行の最後の画面のまま変わらないため、次の行を始めていません。ページを確かめてください。画面が変わっているのに止まるときは、手順の最後に「待機」（変わった後の画面だけに出る文字）を足してください。0.9.4以前に選んだ手順は待機では直らないので、選び直してください。';
+  const click = ['前の画面のまま変わらないため、押していません', '登録が済んでいないか、ページを確かめてください', '同じ画面で2回押す手順なら、どちらも同じ状態の画面で選び直してください', '画面が変わっているのに止まるときは、2つのクリックの間に「待機」（次の画面だけに出る文字）を足してください', '0.9.4以前に選んだ手順は待機では直らないので、両方を選び直してください'];
+  const input = ['前の画面のまま変わらないため、入力していません', '登録が済んでいないか、ページを確かめてください', '画面が変わっているのに止まるときは、画面を移るクリックの後に「待機」（次の画面だけに出る文字）を足してください', '0.9.4以前に選んだ手順は待機では直らないので、両方の欄を選び直してください'];
+  const between = ['前の行の最後の画面のまま変わらないため、次の行を始めていません', '前の行の登録が済んでいるか、ページを確かめてください', '画面が変わっているのに止まるときは、手順の最後に「待機」（変わった後の画面だけに出る文字）を足してください', '0.9.4以前に選んだ手順は待機では直らないので、選び直してください'];
   // The screen of the last click, whatever its words (#118): a wait may not help there, so it is not proposed.
-  const last = done => '直前のクリックをした画面のまま変わらないと判断したため、' + done + 'いません。登録などが済んでいないか、ページを確かめてください。' +
-    '前の行と同じ人などで、検索しても画面が変わらない行なら、選び直さず、その行だけ手で処理してください。ほかの場合は、直前のクリックとこの手順を、どちらも実行の時と同じ状態の画面（「お知らせ」、検索の結果、明細の行などの出方が同じ画面）で選び直してください。';
+  const last = done => ['直前のクリックをした画面のまま変わらないと判断したため、' + done + 'いません', '登録などが済んでいないか、ページを確かめてください',
+    '前の行と同じ人などで、検索しても画面が変わらない行なら、選び直さず、その行だけ手で処理してください', 'ほかの場合は、直前のクリックとこの手順を、どちらも実行の時と同じ状態の画面（「お知らせ」、検索の結果、明細の行などの出方が同じ画面）で選び直してください'];
   for (const [code, reason, steps = [2, 0]] of [['former-click', click], ['former-input', input], ['former-last-click', last('押して'), [2]], ['former-last-input', last('入力して'), [2]]]) for (const step of steps) {
     const ui = await inputAndSend(letters(2)), stop = { kind: 'stopped', code, position: 1, step, done: Math.max(0, step - 1), touched: step > 0, unsure: false };
     review(ui);
@@ -2641,7 +2645,18 @@ test('a stop on the former screen says so, and what to do (#108)', async () => {
     ui.reply({ kind: 'progress', step: 2, waiting: code });
     assert.match(ui.status(), /画面が変わるのを待っています。$/);
     ui.reply(stop);
-    assert(ui.status().includes(step ? '手順2で止まりました：' + reason : '1行目の前で止まりました：' + between + 'この行には何も入力していません。'), ui.status());
+    const [what, check, ...fix] = step ? reason : between, brief = what + '。' + check + '。';
+    assert(ui.status().includes(step ? '手順2で止まりました：' + brief : '1行目の前で止まりました：' + brief + 'この行には何も入力していません。'), ui.status());
+    // Every way to mend it is there, folded in (#94): on the result, and once on the edit screen.
+    const whole = fix.map(text => text + '。');
+    assert(result(ui).text.includes('理由：' + brief), result(ui).text);
+    assert.deepEqual([folded(ui.$('webOutcomeText')), folded(ui.$('webStatusFix'))], [whole, []]);
+    bar(ui).find(x => x.dataset.action === 'edit').onclick();
+    assert.deepEqual([folded(ui.$('webRowFix')), folded(ui.$('webStatusFix'))], step ? [whole, []] : [[], whole]);
+    if (step) assert.equal(own(ui), 'この行：要確認\n手順2：' + brief);
+    ui.$('webStart').onclick(); // Nothing is confirmed: nothing runs.
+    assert.equal(ui.page.sent.filter(x => x.action === 'fill').length, 1);
+    if (step) assert.equal(reasonTexts[code] + '。', reason.join('。') + '。', 'the file of the results has all of it');
   }
 });
 
@@ -2661,7 +2676,9 @@ test('a stop before the way back tells why, and asks for the way back again (#11
   ui.reply({ kind: 'progress', step: 0, waiting: 'former-back' });
   assert.match(ui.status(), /最初の対象のあるページを確かめています。画面が変わるのを待っています。$/);
   ui.reply({ kind: 'stopped', code: 'former-back', position: 1, step: 0, done: 0, touched: false, unsure: false });
-  assert(ui.status().includes('2行目の前で止まりました：最後のクリック（「登録」など）の後も画面が変わらないため、戻らずに止まりました。登録できていないおそれがあるので、ページで登録を確かめてください。登録できていれば、戻り方に「最初のページを開き直す」を選ぶか、手順の最後に「待機」（登録した後の画面だけに出る文字）を足してください。どちらも使えず、いつも画面が変わらないサイトなら、最後のクリックの手順、次に戻り方の順に、どちらもいま出ている画面で選び直してください。この行には何も入力していません。'), ui.status());
+  assert(ui.status().includes('2行目の前で止まりました：最後のクリック（「登録」など）の後も画面が変わらないため、戻らずに止まりました。登録できていないおそれがあるので、ページで登録を確かめてください。この行には何も入力していません。'), ui.status());
+  assert.deepEqual(folded(ui.$('webOutcomeText')), ['登録できていれば、戻り方に「最初のページを開き直す」を選ぶか、手順の最後に「待機」（登録した後の画面だけに出る文字）を足してください。',
+    'どちらも使えず、いつも画面が変わらないサイトなら、最後のクリックの手順、次に戻り方の順に、どちらもいま出ている画面で選び直してください。']);
   assert(!ui.status().includes('見つからないか、押せません'));
   ui.reply({ kind: 'place', at: 'page', missing: [1, 2] });
   assert.deepEqual([ui.$('webReturn').hidden, ui.$('webReturnPress').hidden, ui.$('webReturnOpen').hidden], [false, false, false]);
@@ -2802,7 +2819,7 @@ test('after an unanswered stop, a step chosen again is not replaced by the noted
   const ui = await unanswered(t);
   ui.press(ui.rows()[2].pick);
   ui.point('send', 'click', { shape: 'button', name: '登録', clue: again });
-  assert.match(ui.status(), /忘れました/);
+  assert.match(ui.status(), /戻り方を消しました/);
   resumesNothing(ui);
 });
 

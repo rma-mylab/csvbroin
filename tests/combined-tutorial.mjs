@@ -124,7 +124,7 @@ export async function verifyCombinedTutorial({ context, viewer, origin, csv, unt
         // The run of the rest ends in the question, with the highest bar, and the last one in 6／6.
         if (way.includes('5／6 最後まで実行（2行目から）')) await lower();
         const speed = key.startsWith('3') ? 'normal' : 'slow';
-        assert.deepEqual([now.speed, now.speeds], ['fast', ['早い', '普通', '遅い']]);
+        assert.deepEqual([now.speed, now.speeds], ['fast', ['速い', '普通', '遅い']]);
         await panel('speed', speed);
         await page.evaluate(speed => window.speedRuns.push({ speed, events: [], marks: [] }), speed);
         await panel('press');

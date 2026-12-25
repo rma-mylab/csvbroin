@@ -248,7 +248,7 @@ export function mountWorkflowUI(root, actions = {}, bar = null, tail = null) {
       text.setAttribute('role', 'status');
       box.append(text);
       if (sequence.note) box.append(el('p', sequence.note));
-      box.append(el('p', '途中でやめるときは「選び終わる」か Esc。選んだ対象は残ります。', 'workflow-note'));
+      box.append(el('p', '終わるときは「選び終わる」か Esc を押します。選んだ対象は残ります。', 'workflow-note'));
       const row = el('div', undefined, 'workflow-buttons');
       row.append(button('この列を飛ばす', () => command('skip'), sequence.command),
         button('1つ戻す', () => command('undo'), sequence.command || !sequence.history.length),
@@ -375,10 +375,10 @@ export function mountWorkflowUI(root, actions = {}, bar = null, tail = null) {
     if (model.pickingStepId === step.id && !sequence)
       body.append(el('p', 'やめるときは「対象選択を取り消す」か Esc。', 'workflow-note'));
     if (step.kind === 'scroll')
-      body.append(el('p', '移動先：選んだ要素が画面の中央に来るまで移動します。' +
-        (step.targetLabel ? '' : '移動先にしたい要素を選んでください。'), 'workflow-note'));
+      body.append(el('p', '移動先：選んだ場所が画面の中央に来るまで移動します。' +
+        (step.targetLabel ? '' : '移動先にしたい場所を選んでください。'), 'workflow-note'));
     if (step.kind !== 'wait' && step.targetLabel && step.seen)
-      body.append(el('p', 'ページの「印' + (index + 1) + '」が、選んだ要素です。' +
+      body.append(el('p', 'ページの「印' + (index + 1) + '」が、選んだ対象です。' +
         (picking() ? '' : 'ページは、そのまま操作できます。'), 'workflow-note'));
     // One row of four, also at 280px; the deletion apart, on the right.
     const tools = el('div', undefined, 'workflow-tools');

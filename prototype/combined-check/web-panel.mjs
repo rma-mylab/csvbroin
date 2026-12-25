@@ -3,6 +3,7 @@ import { compareTables } from './web-reload.mjs';
 import { locateWebPreflightIssue, webCellReturnPosition } from './web-preflight.mjs';
 import { bareText, waitProblem, waitsTooSoon } from './web-workflow.mjs';
 import { createRowResults, resultsFile } from './web-results.mjs';
+import { briefOf, fixOf, formerRow, homeProblems, reasonTexts, reasonWith, reasons } from './web-reasons.mjs';
 import { fitValue, foldText, switchValue } from './web-values.mjs';
 import { clueValid, freePlanName, makePlan, matchColumns } from './web-plans.mjs';
 import { createPlanStore } from './web-store.mjs';
@@ -21,41 +22,12 @@ const notices = Object.freeze({
   context: '対象のタブ・パネル・接続が変わったため停止しました。この行には入力していません。',
   timeout: 'ページからの応答がないため停止しました。この行には入力していません。ページの状態を確認し、対象を選び直してください。',
   unknown: '入力結果を確認できないため停止しました。ページで結果を確認してください。同じ行は自動でやり直しません。',
-  cancel: '中止して、選んだ対象をすべて外しました。',
+  cancel: '選んだ対象をすべて外しました。手順は残っています。',
 });
 // Why the targets were given up while nothing was running.
 const idleNotices = Object.freeze({
   context: '対象のタブ・パネル・接続が変わったため、選んだ対象を外しました。対象を選び直してください。',
   timeout: 'ページからの応答がないため、選んだ対象を外しました。ページの状態を確認し、対象を選び直してください。',
-});
-// Why a row stopped at a step. The targets stay.
-const reasons = Object.freeze({
-  missing: '対象が見つかりません',
-  many: '対象が複数あり、1つに決められません',
-  changed: '対象の種類かボタンの文字が、選んだときと違います',
-  'pace-changed': '間を置いている間に操作対象が変わりました',
-  'page-changed': '確認したページが変わりました。対象を確かめてから実行してください',
-  'choice-changed': 'プルダウンの選択肢が確認したときと変わりました',
-  blocked: '対象が表示されていないか、操作できません',
-  value: '値の文字数・改行・選択肢・日付や数値の形などが、対象の欄に合いません',
-  reverted: 'ページ側で入力欄、入力条件、または入力済みの値が変わりました',
-  elsewhere: '別のサイトへ移動しました。元のサイトへ戻ると続けて使えます',
-  loading: 'ページの読み込みが60秒以内に終わりませんでした',
-  text: '待っていた文字の条件になりませんでした',
-  mark: '目印の文字が出ませんでした',
-  stale: '目印の文字は前から出ていたため、この行で出たものか見分けられません',
-  reload: 'ページが読み込み直され、入力した値が残っていません',
-  'confirm-dismissed': 'Chrome の確認でキャンセルされました',
-  'former-click': '前の画面のまま変わらないため、押していません。ページを確かめてください。同じ画面で2回押す手順なら、どちらも同じ状態の画面で選び直してください。画面が変わっているのに止まるときは、間に「待機」（次の画面だけに出る文字）を足してください。0.9.4以前に選んだ手順は待機では直らないので、両方を選び直してください',
-  'former-input': '前の画面のまま変わらないため、入力していません。ページを確かめてください。画面が変わっているのに止まるときは、画面を移るクリックの後に「待機」（次の画面だけに出る文字）を足してください。0.9.4以前に選んだ手順は待機では直らないので、両方の欄を選び直してください',
-  'former-last-click': '直前のクリックをした画面のまま変わらないと判断したため、押していません。登録などが済んでいないか、ページを確かめてください。前の行と同じ人などで、検索しても画面が変わらない行なら、選び直さず、その行だけ手で処理してください。ほかの場合は、直前のクリックとこの手順を、どちらも実行の時と同じ状態の画面（「お知らせ」、検索の結果、明細の行などの出方が同じ画面）で選び直してください',
-  'former-last-input': '直前のクリックをした画面のまま変わらないと判断したため、入力していません。登録などが済んでいないか、ページを確かめてください。前の行と同じ人などで、検索しても画面が変わらない行なら、選び直さず、その行だけ手で処理してください。ほかの場合は、直前のクリックとこの手順を、どちらも実行の時と同じ状態の画面（「お知らせ」、検索の結果、明細の行などの出方が同じ画面）で選び直してください',
-  same: '待つ列の値は検索の前から出ていて、この行の検索結果か見分けられません。次の手順はしていません。前の結果を消すか、ページを開き直して、この行をやり直してください。同じ名前の別のものが続くときは、番号など1件ごとに違う列を待ってください',
-  gone: '待っていた列の値が画面から消えたか、別の表示に変わったため、この手順はしていません。ページを確かめてください',
-  empty: '待つ列が空のため、実行していません',
-  unknown: '入力の途中で応答が途切れました',
-  context: 'タブ・パネル・接続が変わりました',
-  cancel: '中止しました',
 });
 const waits = Object.freeze({
   missing: '対象が見つかるのを待っています。',
@@ -82,36 +54,30 @@ const problems = Object.freeze({
   value: '文字数・改行・選択肢・日付や数値の形などが対象の欄に合いません。値を直すか、対象を選び直してください。',
 });
 const emptyWait = '待つ列の値が空です。値を入れるか、待つ列を選び直してください。';
-// Why the next row could not begin. Nothing of it was done.
-const homeProblems = Object.freeze({
-  lost: '次の行の最初の対象が見つかりません',
-  back: 'ページ内の戻るボタンかリンクが、見つからないか、押せません',
-  'former-back': '最後のクリック（「登録」など）の後も画面が変わらないため、戻らずに止まりました。登録できていないおそれがあるので、ページで登録を確かめてください。登録できていれば、戻り方に「最初のページを開き直す」を選ぶか、手順の最後に「待機」（登録した後の画面だけに出る文字）を足してください。どちらも使えず、いつも画面が変わらないサイトなら、最後のクリックの手順、次に戻り方の順に、どちらもいま出ている画面で選び直してください',
-});
-// The last screen of the former row stayed (#108): no step lies between, so that a wait goes to the end.
-const formerRow = '前の行の最後の画面のまま変わらないため、次の行を始めていません。ページを確かめてください。画面が変わっているのに止まるときは、手順の最後に「待機」（変わった後の画面だけに出る文字）を足してください。0.9.4以前に選んだ手順は待機では直らないので、選び直してください';
 const labels = { text: '入力欄', textarea: '複数行入力欄', select: '選択肢', email: 'メール欄', tel: '電話番号欄', number: '数値欄', date: '日付欄',
   search: '検索欄', url: 'URL欄', checkbox: 'チェックボックス', radio: 'ラジオボタン', click:'クリック', scroll:'スクロール' };
+// The checks of panel-scope.js. What to do is the same for all; the number tells which of them failed.
+const unsure = number => 'パネルを確かめられませんでした。Chromeのツールバーのcsvbroinアイコンから開き直してください。（確認番号 '+number+'）';
 const pickNotices = Object.freeze({
   checking: '対象のタブ・ページを確認しています。',
-  selecting: 'このパネルを開いたタブのページで、青い枠が出る要素をクリックしてください。',
+  selecting: 'このパネルを開いたタブのページで、青い枠が出る欄やボタンをクリックしてください。',
   selected: '対象を選びました。',
-  rejected: 'この要素は対象外または選択済みです。続けて、青い枠が出る別の要素をクリックしてください。',
-  'rejected-many': '同じ名前・見出し・文字のものがほかにもあり、1つに決められないため選べません。続けて、青い枠が出る別の要素をクリックしてください。',
+  rejected: 'ここは選べないか、もう選んであります。青い枠が出る別の場所をクリックしてください。',
+  'rejected-many': '同じ名前・見出し・文字のものがほかにもあり、1つに決められないため選べません。青い枠が出る別の場所をクリックしてください。',
   // The way back and a click step never say the same (#98): the first when a step is chosen, the other for the way back.
-  'rejected-words': '次の行への戻り方と同じ文字のボタン・リンクは、手順に選べません（同じ行が2回登録されるのを防ぐためです）。別の要素をクリックするか、取り消してから「戻り方を選び直す」（出ていなければ「最初のページを開き直す」）を押してください。',
-  'rejected-words-way': '「クリック」の手順と同じ文字のボタン・リンクは、戻り方に選べません（同じ行が2回登録されるのを防ぐためです）。別の要素をクリックするか、取り消してから「最初のページを開き直す」を選んでください（開き直すと最初の画面に戻るサイトに限ります）。',
+  'rejected-words': '次の行への戻り方と同じ文字のボタン・リンクは、手順に選べません（同じ行が2回登録されるのを防ぐためです）。別の場所をクリックするか、取り消してから「戻り方を選び直す」（出ていなければ「最初のページを開き直す」）を押してください。',
+  'rejected-words-way': '「クリック」の手順と同じ文字のボタン・リンクは、戻り方に選べません（同じ行が2回登録されるのを防ぐためです）。別の場所をクリックするか、取り消してから「最初のページを開き直す」を選んでください（開き直すと最初の画面に戻るサイトに限ります）。',
   cancel: '対象の選択を取り消しました。選んだ対象は残っています。',
-  'rejected-kept': 'この要素は対象外または選択済みです。以前に選んだ対象のままです。変える場合は、続けて、青い枠が出る別の要素をクリックしてください。',
+  'rejected-kept': 'ここは選べないか、もう選んであります。以前に選んだ対象のままです。変えるときは、青い枠が出る別の場所をクリックしてください。',
   'cancel-kept': '対象の選び直しを取り消しました。以前に選んだ対象のままです。',
   permission: '対象はHTTP(S)のWebページです。Chromeのサイト許可を確認してください。',
   panel: 'サイドパネルの情報をChromeから取得できませんでした。',
-  'panel-record': 'このパネルを開いた記録を確認できません。対象ページのツールバーから開き直してください。',
-  'panel-sender': 'パネルの通信元が、開いた対象タブと一致しません。',
-  'panel-document': 'Chromeが報告するサイドパネル文書を一意に照合できません。',
-  'panel-owner': 'パネルが報告するタブ・ウィンドウが開いた対象と一致しません。',
-  'panel-options': 'Chromeのタブ別パネル設定が一致しません。',
-  'panel-tab': 'パネルを開いたタブが、閉じられたか別のウィンドウへ移りました。対象ページのツールバーから開き直してください。',
+  'panel-record': unsure(1),
+  'panel-sender': unsure(2),
+  'panel-document': unsure(3),
+  'panel-owner': unsure(4),
+  'panel-options': unsure(5),
+  'panel-tab': 'パネルを開いたタブが、閉じられたか別のウィンドウへ移りました。Chromeのツールバーのcsvbroinアイコンから開き直してください。',
   tab: '対象のタブ・ページを確認できません。対象ページの読み込みが終わってから選び直してください。',
   connection: 'Webページへ接続できませんでした。対象ページを確認して選び直してください。',
   context: 'タブ・ページ・接続が変わったため中止しました。対象ページを確認して選び直してください。',
@@ -119,13 +85,13 @@ const pickNotices = Object.freeze({
   elsewhere: '別のサイトが開いているため、対象を選べません。選んだ対象は残っています。',
   loading: 'ページの読み込みが終わらないため、対象を選べません。選んだ対象は残っています。',
   timeout: 'ページからの応答がないため中止しました。ページの状態を確認し、対象を選び直してください。',
-  column: '先に、転記元の表の列を選んでください。',
+  column: '先に、表の列を選んでください。',
   limit: '対象をこれ以上設定できません。「許可と注意」の「すべて外す」を押して設定し直してください。',
   busy: '別の操作中は対象を選べません。現在の処理を終了してから選び直してください。',
 });
 // How a chosen element is named on screen: its kind, and a short name
 // only for controls. The name came from the page and is shown as text only.
-const shapeWords = { button:'ボタン', heading:'見出し', section:'区画', link:'リンク', input:'入力欄', textarea:'複数行入力欄', select:'選択肢', other:'要素' };
+const shapeWords = { button:'ボタン', heading:'見出し', section:'区画', link:'リンク', input:'入力欄', textarea:'複数行入力欄', select:'選択肢', other:'選んだ場所' };
 const kindWords = { input:'入力', click:'クリック', scroll:'スクロール', wait:'待機' };
 // text is what the user typed into the step, value what the row has in the column of the step. Both are shown as text only.
 const waitText = ({ mode, text, seconds }, value='', verb='') => mode==='seconds' ? seconds+'秒待つ' :
@@ -134,7 +100,7 @@ const waitText = ({ mode, text, seconds }, value='', verb='') => mode==='seconds
 // Input steps write a column, and a wait may look for one (#121).
 const usesColumn = step => step.kind==='fill' || (step.kind==='wait' && step.mode==='value');
 const cellOf = (op, row) => row?.cells.find(([column])=>column===op?.column)?.[1] ?? '';
-const targetKind = (field, shape) => field==='click' ? shape==='link' ? 'リンク' : 'ボタン' : field==='scroll' ? shapeWords[shape] ?? '要素' : labels[field];
+const targetKind = (field, shape) => field==='click' ? shape==='link' ? 'リンク' : 'ボタン' : field==='scroll' ? shapeWords[shape] ?? shapeWords.other : labels[field];
 const targetText = ({ field, shape, name }) => targetKind(field, shape)+(name ? '「'+name+'」' : '');
 // A mark tells the target of one step apart for the panel, the worker and the page. It stays the same however the
 // steps are moved, and is not given to another target during a connection, except after every step was deleted: the
@@ -429,12 +395,17 @@ const markProblem = () => bareText($('webMark').value) && waitProblem({mode:'sec
   '成功の目印を待つ秒数を、1〜300にしてください。' : '';
 // stopping: the stop was sent; the row may still have ended by itself.
 const inFlight = s => ['applying', 'stopping'].includes(s?.stage);
-const say = message => { $('webStatus').textContent = message; tellOnce(); };
+// why: the reason the message tells, whose ways to mend it are folded in under it.
+const say = (message, why='') => { $('webStatus').textContent = message; statusFix = fixOf(why); tellOnce(); };
+let statusFix=[];
 // The result screen tells what the message of the end tells, so that one is only read aloud there. Any other is seen.
 // The same for opening the steps, on the screen before a table.
 const tellOnce = () => {
   const text=$('webStatus').textContent, screen=document.body.dataset.screen;
-  $('webStatus').dataset.told = String(screen==='result' ? Boolean(report?.said) && report.said===text : screen==='start' && openSaid===text);
+  const told = screen==='result' ? Boolean(report?.said) && report.said===text : screen==='start' && openSaid===text;
+  $('webStatus').dataset.told = String(told);
+  // Not twice on one screen: the row in view may tell the same above.
+  showFix('webStatusFix',told || (screen==='edit' && fixes.get('webRowFix')===statusFix.join('\n')) ? [] : statusFix);
 };
 // The data can be opened and corrected while the targets are being set up, but not
 // during a selection, a check or a run.
@@ -445,7 +416,25 @@ function lock(on) {
   for (const tab of tabs) tab.disabled = on;
 }
 const names = Object.freeze({ success:'成功', done:'実行済み（未確認）', skipped:'飛ばした', review:'要確認', pending:'未実行' });
+// What the two that are easily taken for each other mean, under their numbers.
+const meanings = Object.freeze({ done:'最後まで終わりました。登録できたかは見ていません。', review:'途中で止まったか、目印の文字が出ませんでした。' });
 const clock = at => new Date(at).toLocaleTimeString('ja-JP', { hour:'2-digit', minute:'2-digit' });
+// How to mend what stopped a row, folded in. Built anew only when it says something else: opened, it stays open.
+const fixTitle='直し方を見る', fixes=new Map();
+const fixList = fix => { const list=node('ul'); list.append(...fix.map(text=>node('li',text+'。'))); return list; };
+function fixBox(fix) {
+  const box=node('details',undefined,'web-fix');
+  box.append(node('summary',fixTitle),fixList(fix));
+  return box;
+}
+function showFix(id, fix) {
+  const box=$(id), text=fix.join('\n');
+  box.hidden=!fix.length;
+  if ((fixes.get(id) ?? '')===text) return;
+  fixes.set(id,text);
+  box.open=false;
+  box.replaceChildren(node('summary',fixTitle),fixList(fix));
+}
 // The rows that are gone take their results with them. The row in view, then all of them.
 function showResults(info) {
   const own=results.size() && info ? results.get(info.id) : null, sum=results.size() ? results.count(webRowIds()) : null;
@@ -454,7 +443,8 @@ function showResults(info) {
   $('webRowResult').dataset.state=own?.state ?? '';
   $('webRowState').textContent=own ? 'この行：'+names[own.state] : '';
   $('webRowTime').textContent=own ? clock(own.at) : '';
-  $('webRowReason').textContent=own && (own.step || own.code) ? [own.step ? stepName(own.step) : '', reasons[own.code] ?? ''].filter(Boolean).join('：')+'。' : '';
+  $('webRowReason').textContent=own && (own.step || own.code) ? [own.step ? stepName(own.step) : '', briefOf(reasons[own.code] ?? '')].filter(Boolean).join('：')+'。' : '';
+  showFix('webRowFix',own ? fixOf(reasons[own.code]) : []);
   $('webTotal').textContent=total;
   $('webTotalRow').hidden=!total && !report;
   $('webTotalNote').textContent=total && unsaved ? 'まだ保存していません' : '';
@@ -487,14 +477,14 @@ function showSave(busy) {
   $('webSave').className=last && unsaved ? 'primary' : '';
   $('webSave').disabled=busy;
   $('webSaveNote').textContent=unsaved ? '結果はまだ保存していません。パネルを閉じるか、別の表に替えると消えます。' :
-    '結果の保存を依頼しました。ダウンロードの完了を確認してください。';
+    'ダウンロードを始めました。終わったか確かめてください。';
 }
 function saveResults() {
   if (!results.size() || (live && live.stage!=='mapping')) return;
   let url;
   try {
     const link=document.createElement('a');
-    url=URL.createObjectURL(new Blob([resultsFile(webRowIds(),results.get,names,reasons)],{type:'text/csv;charset=utf-8'}));
+    url=URL.createObjectURL(new Blob([resultsFile(webRowIds(),results.get,names,reasonTexts)],{type:'text/csv;charset=utf-8'}));
     link.href=url;
     link.download='csvbroin-results.csv';
     link.click();
@@ -716,8 +706,8 @@ function showReturn(s) {
   $('webReturnCancel').hidden=!picking;
   $('webReturnPress').hidden=$('webReturnOpen').hidden=!choose;
   $('webReturnChange').hidden=!shown || choose;
-  const refused=pickFeedback?.code==='rejected-words-way' ? 'この要素は、「クリック」の手順と同じ文字のため使えません。' :
-    pickFeedback?.code.startsWith('rejected') ? 'この要素は使えません。' : '';
+  const refused=pickFeedback?.code==='rejected-words-way' ? 'ここは、「クリック」の手順と同じ文字のため使えません。' :
+    pickFeedback?.code.startsWith('rejected') ? 'ここは使えません。' : '';
   const text=picking ? refused+
     'Webページの中の「続けて登録」「一覧へ戻る」などを、クリックしてください。このパネルの中ではありません。' : !shown ? '' : choose ?
     '次の行の最初の対象が、このページにありません。次の行への戻り方を選んでください。選ぶと、その場で試します。' :
@@ -753,17 +743,17 @@ function tryReturn(s, how) {
 }
 const homeOf = (s, how) => how==='button' ? { how, back:returnEntry(s).target } : { how };
 function tried(s, code) {
-  const how=s.trying;
+  const how=s.trying, why=homeProblems[code] ?? reasons[code] ?? reasons.unknown;
   s.stage='mapping';
   s.homeFailed=Boolean(code);
   own.home=s.home=code ? null : how;
   say(!code ? '最初の対象が見つかりました。次の行から、この戻り方を使います。' :
-    (homeProblems[code] ?? reasons[code] ?? reasons.unknown)+'。この戻り方は使えませんでした。もう一度選ぶか、もう一方を選んでください。');
+    briefOf(why)+'。この戻り方は使えませんでした。もう一度選ぶか、もう一方を選んでください。',code ? why : '');
   state();
 }
 // The settings in force, small, under the row where they are chosen.
 function settingsNow() {
-  const speed={ fast:'早い', normal:'普通', slow:'遅い' }[$('webSpeed').value] ?? '';
+  const speed={ fast:'速い', normal:'普通', slow:'遅い' }[$('webSpeed').value] ?? '';
   const more=[['webPause','行ごとに止める'],['webBlank','空のセルは入力しない'],['webOnward','要確認でも次の行へ進む'],['webAgain','実行済みの行も実行する']]
     .filter(([id])=>!$(id+'Row').hidden && $(id).checked).map(([,text])=>text);
   $('webSettingsNow').textContent='選んでいる設定：実行速度「'+speed+'」'+(more.length ? '、'+more.join('、') : '、ほかは標準');
@@ -863,17 +853,17 @@ function outcome(reviews) {
   if (!r) return calm('実行が終わりました。記録を確かめてください');
   const at=id=>{ const n=rowNumber(id); return n ? n+'行目' : '前の行'; }, of=(row=r)=>at(row.id)+row.name;
   const ask=(row=r)=>row.id===null ? 'ページで確かめてください' : of(row)+'が'+r.words+'されたか、ページで確かめてください';
-  const why=r.reason && !(r.kind==='still' && r.byUser) ? ['理由：'+r.reason+'。'] : [], where=r.where ? ['止まった所：'+r.where] : [];
+  const told=r.reason && !(r.kind==='still' && r.byUser), why=told ? ['理由：'+briefOf(r.reason)+'。'] : [], fix=told ? [fixOf(r.reason)] : [], where=r.where ? ['止まった所：'+r.where] : [];
   const ended=r.mark ? '目印の文字「'+shorten(r.mark)+'」が出ました。' : '手順は最後まで終わりました。'+(r.words==='登録' ? '登録の成功までは確かめていません。' : '送信や登録はしていません。');
   const stopped=r.byUser ? '中止しました' : '止まりました', nothing='何も入力していません。';
   const prior=!r.prior ? [] : [r.before && r.byUser ? at(r.id)+'は、前の結果「'+names[r.prior]+'」のまま残ります。' :
     '今回は何も入力していません。前の結果は「'+names[r.prior]+'」のままです。'];
-  if (r.kind==='review') return check(ask(),...where,...why,r.pressed);
+  if (r.kind==='review') return check(ask(),...where,...why,r.pressed,...fix);
   if (r.kind==='still') {
     if (r.id===null) return calm(stopped,nothing,...where,...why);
     const title=(r.before ? at(r.id)+'の前' : of())+'で'+stopped;
-    return r.check && r.moved ? check(ask(r.moved),title+'。この行には、'+nothing,...why,...prior) :
-      calm(title,(r.before ? 'この行には、' : '')+nothing,...where,...why,...prior);
+    return r.check && r.moved ? check(ask(r.moved),title+'。この行には、'+nothing,...why,...prior,...fix) :
+      calm(title,(r.before ? 'この行には、' : '')+nothing,...where,...why,...prior,...fix);
   }
   if (r.kind==='tried' || r.id===null) return r.id===null ? calm('実行しました','ページで確かめてください。',ended) :
     calm(of()+'を実行しました',r.words+'されたか、ページで確かめてください。',ended);
@@ -892,7 +882,7 @@ function showOutcome() {
   const top=['review','skipped'].includes(report?.kind) ? report.id : report?.check ? report.moved?.id : null;
   const also=table ? ids.filter(id=>id!==top && ['review','skipped'].includes(stateOf(id))) : [];
   const line=id=>{
-    const { state, step, code }=results.get(id), why=code==='value' ? 'の値が欄に合いません' : code ? '：'+(reasons[code] ?? reasons.unknown).split('。')[0] : '';
+    const { state, step, code }=results.get(id), why=code==='value' ? 'の値が欄に合いません' : code ? '：'+briefOf(reasons[code] ?? reasons.unknown).split('。')[0] : '';
     return [rowNumber(id)+'行目',names[state]+(step ? '：'+stepName(step)+why : '')]; // The first sentence is enough here.
   };
   const done=['success','done'].map(state=>[state,inState(state)]).filter(([,rows])=>rows.length);
@@ -905,7 +895,7 @@ function showOutcome() {
   $('webOutcome').dataset.look=look;
   $('webOutcomeSign').textContent=look==='check' ? '！ 確かめてください' : '';
   $('webOutcomeTitle').textContent=(look==='good' ? '✓ ' : '')+title;
-  $('webOutcomeText').replaceChildren(...[...lines,...(report?.notes ?? [])].filter(Boolean).map(line=>node('p',line)));
+  $('webOutcomeText').replaceChildren(...[...lines,...(report?.notes ?? [])].filter(line=>line?.length).map(line=>Array.isArray(line) ? fixBox(line) : node('p',line)));
   const parts=[];
   if (sum) {
     const tiles=node('ul',undefined,'web-counts');
@@ -917,6 +907,7 @@ function showOutcome() {
       tiles.append(tile);
     }
     parts.push(tiles);
+    for (const [key,text] of Object.entries(meanings)) if (sum[key]) parts.push(node('p',names[key]+'：'+text,'web-small'));
   }
   if (also.length) {
     const see=node('section',undefined,'web-also');
@@ -1127,7 +1118,7 @@ function read(s, message) {
     noteResult(id,{state:'review',step:message.step,code:codeOf(message.code),at:Date.now(),revision});
     reviewed(s,number);
     came(s,'review',message);
-    return goOn(s,number+'行目は「要確認」です（'+stepName(message.step)+'：'+reasonOf(s,message)+'）。');
+    return goOn(s,number+'行目は「要確認」です（'+stepName(message.step)+'：'+briefOf(reasonOf(s,message))+'）。',reasonOf(s,message));
   }
   if (message?.kind === 'skipped' && inFlight(s) && message.position === s.position) {
     const row=s.rows[s.position-1];
@@ -1199,7 +1190,7 @@ function read(s, message) {
     s.stage = 'mapping';
     const { pickingId:id, pickRole, target, cancelling }=s, feedback=pickFeedback;
     s.pickingId=null; s.cancelling=false;
-    say(words ? feedback.text : (message.why==='many' ? '同じ名前・見出し・文字のものがほかにもあり、1つに決められません。' : 'この要素は対象外または重複です。')+'続けて別の要素をクリックするか、取り消してください。');
+    say(words ? feedback.text : (message.why==='many' ? '同じ名前・見出し・文字のものがほかにもあり、1つに決められません。' : 'ここは選べないか、もう選んであります。')+'別の場所をクリックするか、取り消してください。');
     state(); // Choosing one after another goes on by itself here.
     if (live!==s || s.stage!=='mapping' || cancelling) return;
     // Choosing is not over: the next click on the page must not operate it.
@@ -1228,7 +1219,7 @@ function read(s, message) {
     s.pickingId=null;
     s.stage = 'mapping';
     if (entry.id===returnId) return tryReturn(s,'button');
-    say(forgotten ? '対象を指定しました。保存していた次の行への戻り方は、このボタンと見分けられないため忘れました。次に必要になったときに聞き直します。' :
+    say(forgotten ? '対象を指定しました。次の行への戻り方のボタンと見分けられないため、保存していた戻り方を消しました。必要になったら、もう一度選びます。' :
       '対象を指定しました。ほかの対象も指定するか、「実行」を押してください。');
   } else if (message?.kind === 'checked' && s.stage === 'preflight') {
     s.stage = 'ready';
@@ -1264,7 +1255,7 @@ const codeOf = code => Object.hasOwn(reasons,code) ? code : 'unknown';
 function reasonOf(s, { code, step }) {
   const op=s.plan[step-1], value=op?.mode==='value' ? shorten(cellOf(op,s.rows[s.position-1])) : '';
   if (value && code==='text') return '「'+value+'」が、'+op.seconds+'秒以内に出ませんでした。次の手順はしていません。検索の結果を確かめてください';
-  if (value && code==='same') return reasons.same.replace('待つ列の値','「'+value+'」');
+  if (value && code==='same') return reasonWith(reasons.same,'待つ列の値','「'+value+'」');
   return code==='text' && op?.kind==='wait' ?
     '「'+op.text+'」が、'+op.seconds+'秒以内に'+(op.mode==='appear' ? '出ません' : '消えません')+'でした' : reasons[codeOf(code)];
 }
@@ -1277,7 +1268,7 @@ function reviewed(s, number) {
 const sumText = ({ sum }) => Object.entries(names).filter(([key])=>sum[key]).map(([key,text])=>text+sum[key]+'件').join('・')+'。';
 const reviewText = s => s.reviews.length ? '要確認の行：'+rowList(s.reviews)+'。自動ではやり直しません。ページを確認してください。' : '';
 // A row is over: the next one, a pause before it, or the end. text: if it needs a look.
-function goOn(s, text='') {
+function goOn(s, text='', why='') {
   const clicked=s.plan.some(x=>x.kind==='click'), stopping=s.stage==='stopping';
   const next=!stopping && s.mode==='all' ? nextPlace(s,s.position+1,true) : 0;
   const { done, success, reshaped }=s.sum;
@@ -1303,7 +1294,7 @@ function goOn(s, text='') {
     s.stage='paused-next';
     s.wait=null;
     webShowRow(s.rows[next-1].id);
-    say(text+'一時停止中です。「再開」を押すと、'+s.rows[next-1].number+'行目から続けます。');
+    say(text+'一時停止中です。「再開」を押すと、'+s.rows[next-1].number+'行目から続けます。',why);
     return state();
   }
   if (next && !s.pause) return startRow(s,next);
@@ -1313,7 +1304,7 @@ function goOn(s, text='') {
     s.step=0;
     s.stage='next';
     webShowRow(s.rows[next-1].id);
-    say((text || 'この行を実行しました。')+changed+'続ける場合は「次の行へ」を押してください。');
+    say((text || 'この行を実行しました。')+changed+'続ける場合は「次の行へ」を押してください。',why);
     return state();
   }
   conclude(s,s.mode==='all' ? { kind:'finished' } : { ...s.last, kind:'tried', mark:success ? s.mark : '' });
@@ -1411,10 +1402,10 @@ function stopped(s, { code, step, done, touched, unsure }) {
     // The former screen stayed: the row that was operated last has to be looked at.
     const why=homeProblems[code] ?? (code.startsWith('former-') ? formerRow : reasons[code]) ?? reasons.unknown;
     conclude(s,{ kind:'still', before:true, byUser, reason:why, prior:settledAs(s), nextId:id, check:code.startsWith('former-'), moved:s.moved });
-    const text=(row+'行目の前で'+(byUser ? '中止しました。' : '止まりました：'+why+'。')+
+    const text=(row+'行目の前で'+(byUser ? '中止しました。' : '止まりました：'+briefOf(why)+'。')+
       'この行には何も入力していません。'+reviewText(s)+'選んだ対象は残っています。'+(homeProblems[code] ? 'この行から続けられます。' : next));
     toSettings(s);
-    say(said(text));
+    say(said(text),byUser ? '' : why);
     return state();
   }
   const reason=reasonOf(s,{code,step}), review=touched || unsure;
@@ -1430,11 +1421,11 @@ function stopped(s, { code, step, done, touched, unsure }) {
   came(s,review ? 'review' : 'pending',{ code, step, done, unsure });
   conclude(s,{ ...s.last, kind:review ? 'review' : 'still', byUser, prior:review ? null : prior });
   toSettings(s);
-  say(said((byUser ? where+'で中止しました。' : where+'で止まりました：'+reason+'。')+
+  say(said((byUser ? where+'で中止しました。' : where+'で止まりました：'+briefOf(reason)+'。')+
     (unsure ? stepName(step)+'の結果は確認できません。' : '')+(done ? stepName(done)+'まで終わっています。' : '')+
     (touched ? '自動ではやり直しません。ページを確認してください。' :
       '何も入力していません。')+others+'選んだ対象は残っています。'+
-    (next ? (webRowIds().indexOf(next)+1)+'行目から続けられます。' : '')));
+    (next ? (webRowIds().indexOf(next)+1)+'行目から続けられます。' : '')),byUser ? '' : reason);
   state();
 }
 // After a stop: goes on with the next row, or does this one again. It is checked and shown
@@ -1530,7 +1521,7 @@ function review(steps, mode='one', force=null){
   const s=live;
   const refuse=text=>{ if (!s || s.stage==='mapping') showResult=false; reviewNotice=text; say(text); state(); };
   if (!s) return refuse(listedSteps.every(x=>x.kind==='wait') ? '待機だけの手順は実行できません。入力・クリック・スクロールの手順を足してください。' :
-    '対象の対応付けがありません。各手順の「選ぶ」を押して選び直してください。');
+    '対象がまだ選ばれていません。各手順の「選ぶ」を押してください。');
   if (s.stage!=='mapping') return refuse(['binding','selecting'].includes(s.stage) ?
     '対象の選択を終えてから、もう一度押してください。' : '確認または実行の途中です。やめる場合は「中止」を押してください。');
   if (!Array.isArray(steps)||!steps.length||steps.length>24||new Set(steps.map(x=>x?.id)).size!==steps.length)
@@ -1606,7 +1597,7 @@ function edit() {
   preflightProblem=null;
   if (s?.stage==='ready') {
     showResult=false;
-    return backToSettings(s,'操作設定に戻りました。設定した対象は残っています。');
+    return backToSettings(s,'手順の画面に戻りました。選んだ対象は残っています。');
   }
   state();
 }
@@ -1712,7 +1703,7 @@ function replaceTable({ values, header, edited, install:put, ask }) {
     const keep=()=>{ carry(); say('同じ形式の表を読み込みました。手順と対象はそのまま使えます。'); };
     return confirm ? ask(keep) : keep();
   }
-  askReplace(lost+(edited?'現在の表の未保存の変更は破棄されます。\n':'')+
+  askReplace(lost+(edited?'今の表の、保存していない変更は消えます。\n':'')+
     '列の見出しが前の表と違います。手順と対象を残しますか？', ()=>{
     const { count, unset }=carry();
     say('手順と対象を残しました。列を'+count+'件割り当て直しました。'+

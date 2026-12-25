@@ -47,9 +47,9 @@ export function guideFor(f) {
   if (!f.steps.some(step => step.kind === 'click')) return f.adding ?
     steps('「クリック」を押します。', 'click') : steps('3つの欄を選びました。次は登録のボタンです。「＋追加」を押します。', 'add');
 
-  if (!f.results) return say(3, oneRow, '手順ができました。まず1行で確かめます。「1行だけ試す」を押します。内容が出るだけで、まだ登録しません。', { mark: 'one' });
+  if (!f.results) return say(3, oneRow, '手順ができました。「1行だけ試す」を押します。先に確認の画面が出ます。登録するのは、「開始」を押した後です。', { mark: 'one' });
   if (!f.seen && f.results.done === 1 && !f.halted) return say(4, '届いたかを確かめる',
-    '練習ページの「届いた登録」に、1行目が1件あることを確かめます。実際の業務でも、最初の1件は業務システムの側で確かめてください。', { page: 'received', next: true });
+    '練習ページの「届いた登録」に、1行目が1件あることを確かめます。実際の業務でも、最初の1件は業務システムの側で確かめます。', { page: 'received', next: true });
   const saving = '結果を保存する';
   // Stopped with a row to go on with, whether one was noted or not.
   const offers = name => onResult && Boolean(f.offered?.includes(name));

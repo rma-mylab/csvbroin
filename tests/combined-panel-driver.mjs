@@ -163,6 +163,8 @@ export const panelAct = (viewer, url, op = 'state', value) => viewer.evaluate(({
         setting.dispatchEvent(new panel.Event('change'));
       }
     },
+    // Opens, or closes, the one part that is shown under 「直し方を見る」.
+    mend: () => only([...panel.document.querySelectorAll('.web-fix > summary')], 'how to mend it').click(),
     back() { if (pane.hidden) click('webBack'); },
     release() { if (panel.document.body.dataset.screen !== 'start') toSteps(); el('webRelease').closest('details').open = true; click('webRelease'); },
     escape() { panel.document.body.dispatchEvent(new panel.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); },
@@ -230,6 +232,8 @@ export const panelAct = (viewer, url, op = 'state', value) => viewer.evaluate(({
       answers: [...bar.querySelectorAll('button')].filter(visible).map(node => node.children.length ? [...node.children].map(part => part.textContent).join('／') : node.textContent) },
     // Before there is a table: what is shown, and the buttons to begin with, as they are named there.
     begin: el('webBegin').hidden ? null : { text: el('webBegin').innerText, buttons: words(pane.querySelector('#webSource')), filled: [...pane.querySelectorAll('button.primary')].filter(visible).map(node => node.textContent) },
+    // How to mend what stopped a row: each part that is there, whether it is open, and its lines.
+    mend: [...panel.document.querySelectorAll('.web-fix')].filter(visible).map(box => ({ open: box.open, lines: [...box.querySelectorAll('li')].map(line => line.textContent) })),
     run: el('webRun').hidden ? null : { title: el('webRunTitle').textContent, count: el('webRunCount').textContent,
       steps: [...el('webRunSteps').children].map(line => line.dataset.run + (line.querySelector('small').textContent && '：' + line.querySelector('small').textContent)) },
     text: root.textContent + bar.textContent,

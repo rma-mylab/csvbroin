@@ -30,7 +30,7 @@ test('every row is one line; the controls of a step are in it once it is open; o
   assert.equal(marked(root, 'workflowPick').length, 1);
   assert.equal(marked(root, 'workflowDelete').length, 1);
   assert.equal(marked(root, 'workflowColumn').length, 1);
-  assert(find(root, 'ページの「印2」が、選んだ要素です。ページは、そのまま操作できます。'));
+  assert(find(root, 'ページの「印2」が、選んだ対象です。ページは、そのまま操作できます。'));
   marked(root, 'workflowSelected')[2].onclick();
   assert(!descendants(root).some(x => /印/.test(x.textContent)), 'nothing is said of a mark that the page does not show');
   marked(root, 'workflowSelected')[0].onclick();

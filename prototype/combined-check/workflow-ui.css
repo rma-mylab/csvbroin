@@ -18,6 +18,13 @@ body.web-screen #webRowState{font-size:16px}
 body.web-screen #webRowState::before{margin-right:.3em}
 body.web-screen #webRowTime{font-size:12px;white-space:nowrap}
 body.web-screen #webRowReason{margin-top:4px;font-size:14px;color:var(--ink)}
+/* How to mend what stopped a row: folded in. In the bar it never grows over the screen. */
+body.web-screen .web-fix[hidden]{display:none}
+body.web-screen .web-fix{margin:4px 0;font-size:14px;color:var(--ink)}
+body.web-screen .web-fix summary{width:fit-content;min-height:28px;padding:2px 4px;font-weight:bold;color:var(--accent);cursor:pointer}
+body.web-screen .web-fix ul{margin:2px 0 0;padding-left:1.4em}
+body.web-screen .web-fix li+li{margin-top:4px}
+body.web-screen #webBar .web-fix{max-height:9em;overflow-y:auto}
 body.web-screen #webRowResult[data-state=success]{color:#14532d;background:#dcf3e1}
 body.web-screen #webRowResult[data-state=done]{color:#0b4f5c;background:#e2f1f3}
 body.web-screen #webRowResult[data-state=skipped]{color:#48535f;background:#e8ecef}
