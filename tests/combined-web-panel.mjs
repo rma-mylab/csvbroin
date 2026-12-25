@@ -49,7 +49,8 @@ class Element {
   showModal() { this.open = true; }
   close() { this.open = false; }
 }
-const event = () => ({ addListener() {} });
+// An event of Chrome. fire: Chrome tells everyone who listens.
+const event = () => { const heard = []; return { addListener(fn) { heard.push(fn); }, fire() { for (const fn of heard) fn(); } }; };
 // What the confirmation shows: one line for each step, sentence and heading.
 const textOf = node => node.className === 'workflow-number' ? '' : node.children.length ? node.children.map(textOf).join(['li', 'p', 'span'].includes(node.tagName) ? '' : '\n') : node.textContent;
 const sheet = ui => textOf(ui.$('webPreview'));
@@ -114,8 +115,10 @@ async function open(data = [['SAMPLE-A', 'SAMPLE-B']], { storage = memory(), url
     Option: class { constructor(textContent, value) { Object.assign(this, { textContent, value }); } },
     chrome: {
       tabs: { get: async () => ({ ...tab }), onUpdated: { addListener: fn => updated.push(fn) } },
-      permissions: { contains: async () => allowed, request: async () => true, remove: async () => true, onRemoved: event() },
-      runtime: { connect: () => ({
+      // As in Chrome, a permission that is taken back is told to the panel also when the panel did it.
+      permissions: { contains: async () => allowed, request: async () => true, onRemoved: event(),
+        remove: async () => { allowed = false; chrome.permissions.onRemoved.fire(); return true; } },
+      runtime: { connect: () => page.port = ({
         onDisconnect: event(), onMessage: { addListener(fn) { page.receive = fn; } }, disconnect() { page.closed = true; },
         postMessage(message) {
           page.sent.push(message);
@@ -210,6 +213,13 @@ async function open(data = [['SAMPLE-A', 'SAMPLE-B']], { storage = memory(), url
     table: () => globalThis.csvbroinTestTable,
     status: () => $('webStatus').textContent,
     $, page, press, button, reply, rows, all,
+    // The ways a connection is lost without a word from the worker: the worker was stopped, the permission was taken
+    // back in Chrome, or with the button of the panel.
+    lose: {
+      port() { page.port.onDisconnect.fire(); },
+      async permission() { await chrome.permissions.remove(); await new Promise(done => setImmediate(done)); },
+      revoke: () => $('webRevoke').onclick(),
+    },
     // Each row as the list said it before the redesign: kind｜target ← column.
     list: () => rows().map(({ name }) => {
       const label = name.attrs['aria-label'], [, summary, kind, target] = /^\d+：(.*?)（(入力|クリック|スクロール|待機)｜(.*)）$/.exec(label), inner = kind + '｜' + target;
@@ -3378,6 +3388,87 @@ test('a connection that ends tells of this run only, and offers nothing without 
   assert.equal(result(await fails(3, 'fill')).title, '2行目「v2」が登録されたか、ページで確認してください');
   // And while the end of the last row is told: it had ended.
   assert.equal(result(await fails(1, 'reset')).title, '✓ 最後の行まで終わりました');
+});
+
+// Lost without a word from the worker (#138): the worker was stopped, or the permission was taken back. The row that was
+// under way may have been registered. Noted as one that was not run, the next run would register it a second time.
+const underWay = {
+  'just begun': () => {},
+  'at its first step': ui => ui.reply({ kind: 'progress', step: 1, waiting: null }),
+  'at the click': ui => ui.reply({ kind: 'progress', step: 2, waiting: null }),
+  'waiting for a target': ui => ui.reply({ kind: 'progress', step: 2, waiting: 'missing' }),
+  'paused in the row': ui => { ui.$('webPauseRun').onclick(); ui.reply({ kind: 'paused', position: 2 }); assert.match(ui.status(), /^一時停止中です/); },
+  'being stopped': ui => { ui.$('webCancel').onclick(); assert.match(ui.status(), /^中止しています/); },
+};
+const LOOK = '入力結果を確認できない';
+for (const [how, name] of [['port', 'the connection is lost'], ['permission', 'the permission is taken back in Chrome'], ['revoke', 'the permission is taken back in the panel']])
+  test(name + ' in the middle of a row: the row needs a look, the rest was not run, and the next run of all rows leaves it out', async () => {
+    for (const [when, go] of Object.entries(underWay)) {
+      const ui = await inputAndSend(letters(4)), rows = ['', '実行済み（未確認）', '要確認', '未実行', '未実行'];
+      runAll(ui);
+      done(ui);
+      go(ui);
+      const sent = ui.page.sent.length;
+      await ui.lose[how]();
+      assert.deepEqual([badges(ui), counts(ui)], [rows, '実行済み（未確認）1・要確認1・未実行2'], when);
+      assert.equal(result(ui).title, '2行目「v2」が登録されたか、ページで確認してください', when);
+      assert.match(ui.status(), when === 'being stopped' && how === 'port' ? /実行中だった行は「要確認」です/ : new RegExp(LOOK), when);
+      for (const late of [{ kind: 'filled', position: 2, changed: 0 }, { kind: 'end', code: 'permission' }]) ui.reply(late);
+      assert.deepEqual([badges(ui), ui.page.sent.length], [rows, sent], when + ': a late answer changes nothing, and nothing is sent');
+
+      // All rows once more from the first one, after the targets were chosen again.
+      push(ui, 'edit');
+      for (const [i, element, field] of [[0, 'field', 'text'], [1, 'submit', 'click']]) { ui.select(i); ui.choose(element, field); }
+      while (!ui.$('webRowPrev').disabled) ui.$('webRowPrev').onclick();
+      checkAll(ui);
+      assert.match(sheet(ui), /実行する行：2件（3行目から）\n飛ばす行\n実行済み（未確認）の行：1件（1行目）\n要確認の行：1件（2行目）\n/, when);
+      assert.equal(ui.$('webAgain').checked, false);
+      ui.$('webStart').onclick();
+      done(ui);
+      done(ui);
+      assert.deepEqual([fills(ui), counts(ui)], [[1, 2, 3, 4], '実行済み（未確認）3・要確認1'], when + ': each row once');
+    }
+  });
+
+test('a connection or a permission that is lost while no row runs changes no result', async () => {
+  const toRest = ui => { ui.$('webRowNext').onclick(); ui.press('最後まで実行'); };
+  const begin = (ui, set = {}) => {
+    toRest(ui);
+    ui.reply({ kind: 'checked', overwrite: 0 });
+    for (const [id, on] of Object.entries(set)) ui.$(id).checked = on;
+    ui.$('webStart').onclick();
+  };
+  const ran = '実行済み（未確認）', not = '未実行', before = [ran, '要確認', not, not], one = [ran, '要確認', ran, not];
+  const moments = {
+    'after a run that stopped': [() => {}, before],
+    'a target is being chosen': [ui => ui.pickAgain(), before],
+    'the page is checked': [toRest, before],
+    'before the start': [ui => { toRest(ui); ui.reply({ kind: 'checked', overwrite: 0 }); }, before],
+    'between two rows': [ui => { begin(ui, { webPause: true }); done(ui); assert.equal(ui.$('webNext').hidden, false); }, one],
+    'paused before the next row': [ui => { begin(ui); ui.$('webPauseRun').onclick(); done(ui); assert.match(ui.status(), /一時停止中です/); }, one],
+    'after the last row': [ui => { begin(ui); done(ui); done(ui); }, [ran, '要確認', ran, ran]],
+  };
+  for (const how of ['port', 'permission', 'revoke']) {
+    for (const [when, [go, rows]] of Object.entries(moments)) {
+      const ui = await inputAndSend(letters(4)), at = how + ', ' + when;
+      runAll(ui);
+      done(ui);
+      stopAt(ui, 2, 2, { code: 'reverted', touched: true });
+      go(ui);
+      const now = () => [badges(ui), counts(ui), own(ui), ui.page.sent.length], shown = now(); // own: with the reason.
+      assert.deepEqual(shown[0], ['', ...rows], at);
+      await ui.lose[how]();
+      assert.deepEqual(now(), shown, at);
+      assert.doesNotMatch(ui.status(), new RegExp(LOOK), at);
+      assert.equal(ui.page.closed, true, at);
+    }
+    // Nothing was run yet, or nothing is connected.
+    for (const connected of [true, false]) {
+      const ui = connected ? await inputAndSend(letters(4)) : await open(letters(4));
+      if (connected || how !== 'port') await ui.lose[how]();
+      assert.deepEqual([badges(ui), ui.$('webTotal').textContent], [Array(5).fill(''), ''], how);
+    }
+  }
 });
 
 test('steps without a table: no numbers, no question; what was not finished is to be looked at', async () => {

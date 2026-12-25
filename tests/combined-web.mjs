@@ -9,6 +9,7 @@ import { verifyCombinedNewTab, verifyCombinedRows, verifyCombinedReopen, verifyC
   verifyCombinedOldForm, oldCsv, verifyCombinedShiftingIds, shiftCsv, verifyCombinedSaved, verifyCombinedSharedColumns,
   verifyCombinedNumbers, verifyCombinedRepeatedClicks, verifyCombinedSameWords, verifyCombinedSameButtons, verifyCombinedSameFields, verifyCombinedSlowScreens, verifyCombinedValueWait,
   verifyCombinedForgottenWayBack, verifyCombinedUnansweredStop } from './combined-web-rows.mjs';
+import { verifyCombinedWorkerStop } from './combined-web-worker-stop.mjs';
 import { panelAct } from './combined-panel-driver.mjs';
 import assert from 'node:assert/strict';
 import { verifyCombinedWorkflowUi, verifyCombinedReselection, verifyCombinedEscape, verifyCombinedStay, verifyCombinedLongForm, prepareCombinedInvalidCell, verifyCombinedStaleCellReturn,
@@ -776,4 +777,5 @@ async function verifyStops(kit) {
   assert.match((await act()).result, /要確認1/);
   console.log('COMBO_WEB_HALT_TIMEOUT_PASS: row 1 kept for review; row 2 preflight on a new port; each row received once');
   await Promise.all([generic.close(), c.close(), b.close()]);
+  await verifyCombinedWorkerStop({ context, view, until, act, choose, waitStatus, newScope, sendFixture, site: comboSites[0] });
 }
