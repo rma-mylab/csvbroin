@@ -75,6 +75,119 @@ export function readPaste(text, parse, ambiguous) {
   return parse(quoted(rows.map(row => row.split('\t'))), '\t');
 }
 
+// ---- Rewriting a cell (#94 4b) ----
+// What is typed belongs to one cell, known by the ids of its row and its column, never by its place. Until it is settled
+// it is only here. table: { read(at): the value or undefined, write(at, value): throws a reason and changes nothing }.
+const plainBreaks = value => value.replace(/\r\n?/g, '\n'); // As a textarea gives them.
+export function createCellEdit({ read, write }) {
+  let at = null, kept = '', typed = '', error = null;
+  const shut = () => { at = error = null; kept = typed = ''; };
+  const changed = () => at !== null && typed !== kept;
+  return Object.freeze({
+    at: () => at, text: () => typed, error: () => error, changed,
+    type(text) { if (at && text !== typed) { typed = text; error = null; } },
+    undo() { typed = kept; error = null; },
+    // Whether nothing is left to be settled. A cell that was not changed is not written: its line breaks stay as they were.
+    settle() {
+      if (!changed()) return true;
+      const former = kept;
+      kept = typed; // Writing draws the table anew, which comes back to refresh().
+      try { write(at, typed); } catch (reason) { kept = former; error = reason; return false; }
+      error = null;
+      return true;
+    },
+    // Another cell, once this one is settled.
+    open(next) {
+      if (changed()) return false;
+      const value = read(next);
+      if (value === undefined) { shut(); return false; }
+      at = next;
+      kept = typed = plainBreaks(value);
+      error = null;
+      return true;
+    },
+    shut,
+    // The table was changed by something else: a cell that is gone is let go, and a new value is shown.
+    refresh() {
+      if (!at) return;
+      const value = read(at);
+      if (value === undefined) shut();
+      else if (!changed()) kept = typed = plainBreaks(value);
+    },
+  });
+}
+// The Enter that ends the conversion of Japanese text is not one that settles.
+export function cellKey({ key, isComposing, keyCode, shiftKey, ctrlKey, altKey, metaKey }) {
+  if (isComposing || keyCode === 229) return null;
+  if (key === 'Escape') return 'undo';
+  return key === 'Enter' && !shiftKey && !ctrlKey && !altKey && !metaKey ? 'down' : null;
+}
+// Whether the first row can become the heading, or stop being it. After a run it cannot: the rows would be counted anew,
+// and the heading would be a row that was not run yet. The reason, or an empty text.
+export const headingLock = ({ rows, ran }) => ran ? '実行した後は切り替えられません。変更するときは、「データを切り替える」で入れ直します。' :
+  rows < 2 ? '1行だけの表では切り替えられません。' : '';
+
+// The box below the table. table: read and write as above, name(at): how the cell is called, below(at): the cell under it
+// or null, show(at, pressed): makes it the current one, why(error): the reason in words.
+export function mountCellBox(doc, table) {
+  const $ = id => doc.getElementById(id), edit = createCellEdit(table);
+  function draw() {
+    const at = edit.at(), changed = edit.changed(), error = edit.error();
+    $('webCellBox').hidden = !at;
+    $('webCellHint').hidden = Boolean(at);
+    const name = at ? table.name(at) : '';
+    if ($('webCellAt').textContent !== name) $('webCellAt').textContent = name;
+    if ($('webCell').value !== edit.text()) $('webCell').value = edit.text();
+    $('webCell').setAttribute('aria-invalid', String(Boolean(error)));
+    $('webCellError').textContent = error ? 'この値は入れられません。' + table.why(error) : '';
+    $('webCellSettle').disabled = $('webCellUndo').disabled = !changed;
+    // One button is filled: what comes next.
+    $('webCellSettle').classList.toggle('primary', changed && !error);
+    $('webBack').classList.toggle('primary', !changed);
+  }
+  // What is in the box counts, whether an event told of it or not.
+  function settle() {
+    edit.type($('webCell').value);
+    const done = edit.settle();
+    draw();
+    if (!done) $('webCell').focus();
+    return done;
+  }
+  function open(at, focus) {
+    if (!settle()) return false;
+    table.show(at, focus);
+    edit.open(at);
+    draw();
+    if (focus && edit.at()) $('webCell').focus();
+    return true;
+  }
+  $('webCell').oninput = () => { edit.type($('webCell').value); draw(); };
+  $('webCell').onkeydown = event => {
+    const what = cellKey(event);
+    if (!what) return;
+    event.preventDefault();
+    if (what === 'undo') { edit.undo(); return draw(); }
+    if (!settle()) return;
+    const next = table.below(edit.at());
+    if (next) open(next, true);
+  };
+  $('webCellSettle').onclick = () => { if (settle()) $('webCell').focus(); };
+  $('webCellUndo').onclick = () => { edit.undo(); draw(); $('webCell').focus(); };
+  // Any other button settles first, and does nothing if that is refused. Before the button hears of the click.
+  doc.addEventListener('click', event => {
+    if (!edit.at() || $('webCellBox').contains(event.target) || !event.target.closest?.('button, a, input, select, summary, label')) return;
+    if (settle()) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
+  return Object.freeze({
+    settle, open,
+    pending: () => { edit.type($('webCell').value); return edit.changed(); },
+    close() { edit.shut(); draw(); },
+    refresh() { edit.refresh(); draw(); },
+  });
+}
+
 // The places to put a table in: before there is one, and 「データを切り替える」 on the table screen. The box to paste into and
 // the settings are one each, and are moved to the screen that is shown. A button alone cannot paste: that would need the
 // permission to read the clipboard. table: what the panel knows of the table, or null. retry: reads the refused file again. changed: the box was opened or closed.

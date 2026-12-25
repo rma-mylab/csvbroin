@@ -212,7 +212,7 @@ body.web-screen #pasteArea{display:block;height:5.6em;margin:0;padding:1.1em 10p
 body.web-screen #pasteArea::placeholder{color:var(--ink);font-weight:bold;opacity:1}
 body.web-screen #webSettings{margin:6px 0;font-size:13px;background:#fff}
 body.web-screen .web-check{display:flex;gap:8px;align-items:center}
-body.web-screen .web-check input{flex:none;width:18px;height:18px;margin:0}
+body.web-screen .web-check input{accent-color:var(--accent);flex:none;width:18px;height:18px;margin:0}
 /* What was read. A file or a paste that could not be read stands out, with what can be done. */
 body.web-screen .web-read:has([data-error=true],.error){margin:6px 0;padding:8px 10px;border:1px solid var(--warn);border-left-width:6px;border-radius:8px;background:var(--warn-weak)}
 body.web-screen .web-read :is([data-error=true],.error){margin:0;font-size:14px;color:var(--ink);background:none;padding:0}
@@ -224,6 +224,7 @@ body.web-screen #dataPane{padding:0;border:0;background:none}
 body.web-screen .web-table-top{flex-wrap:nowrap}
 body.web-screen .web-table-top button{flex:1 1 auto;min-width:0;padding-inline:6px}
 body.web-screen #dataStatus{margin:0 0 8px;padding:6px 10px;border:1px solid var(--accent);border-radius:8px;background:var(--accent-weak)}
+body.web-screen #dataStatus:empty{margin:0;padding:0;border:0}
 body.web-screen #dataStatus.error{border:0}
 body.web-screen #summary{margin:0 0 4px;font-size:16px}
 body.web-screen #summary:focus{outline:none}
@@ -232,6 +233,18 @@ body.web-screen #workspace .warning:empty{display:none}
 body.web-screen #workspace details{margin:6px 0;background:#fff}
 body.web-screen .grid{max-height:52vh;border-color:#b8c5cc;border-radius:6px;background:#fff}
 body.web-screen td button{min-width:3.5em}
+/* The box to rewrite a cell, where the bar is on the other screens. It grows with the text, up to a few lines. */
+body.web-screen #webCellBar{position:fixed;left:0;right:0;bottom:0;z-index:5;background:var(--canvas);border-top:2px solid var(--line);padding:6px 12px}
+body.web-screen #webCellBar p{margin:0}
+body.web-screen :is(#webCellBox,#webCellHint)[hidden],body.web-screen :is(#webCellError,#webHeaderNote):empty{display:none}
+body.web-screen #webCellBar #webCellAt{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-weight:bold}
+body.web-screen .web-cell-line{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;margin:4px 0;align-items:start}
+body.web-screen #webCell{box-sizing:border-box;width:100%;min-height:36px;max-height:6.2em;margin:0;padding:6px 8px;font:inherit;line-height:1.5;field-sizing:content;resize:none;overflow-y:auto}
+body.web-screen #webCell[aria-invalid=true]{border-color:var(--warn);outline:2px solid var(--warn)}
+body.web-screen #webCellUndo{justify-self:start}
+body.web-screen #webCellError{font-size:14px;font-weight:bold;color:var(--warn)}
+body.web-screen #webCellError::before{content:'！ ' / ''}
+@media (max-height:480px){body.web-screen #webCellNote{display:none}body.web-screen .web-cell-line{grid-template-columns:minmax(0,1fr) auto auto}body.web-screen #webCellBar button{padding-inline:8px}body.web-screen .grid{max-height:40vh}}
 body.web-screen #workspace .tools{gap:6px;margin:6px 0}
 body.web-screen .web-save-as{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
 body.web-screen #save{color:var(--ink);background:#fff}

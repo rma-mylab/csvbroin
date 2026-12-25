@@ -85,7 +85,7 @@ async function verifyTableScreen({ page, origin, shots }) {
   await page.locator('#grid td button', { hasText: '250' }).click();
   await page.evaluate(() => { document.getElementById('searchBox').open = document.getElementById('webTableMore').open = true; });
   assert.deepEqual([await text('delRow'), await text('delColumn')], ['3行目を削除', 'B列を削除']);
-  assert.match(await text('selection'), /^選択：3行目・B列/);
+  assert.equal(await text('webCellAt'), '3行目・B列 数量');
   await picture('T4 search and the rest, opened');
   await button('B列を削除').click();
   assert.equal(await text('question'), 'B列を削除しますか？');
@@ -138,25 +138,188 @@ async function verifyTableScreen({ page, origin, shots }) {
   assert.deepEqual([await seen('webRetry'), await seen('webBegin')], [false, true]);
 
   // No heading row, a new table, and the table taken away.
-  await page.locator('#webSettings summary').click();
-  await page.getByRole('checkbox', { name: '1行目を見出しにする' }).uncheck();
+  const heading = page.getByRole('checkbox', { name: '1行目を見出しにする' });
   await button('Excelから貼り付ける').click();
   await paste(excel(cells.slice(1)));
-  assert.deepEqual([await text('summary'), (await grid())[1][0]], ['表：5行・3列（見出しなし）', '1行目']);
+  assert.deepEqual([await text('summary'), await heading.isChecked()], ['表：4行・3列', true]);
+  await heading.uncheck();
+  assert.deepEqual([await text('summary'), (await grid())[1], await text('dataStatus')], ['表：5行・3列（見出しなし）', ['1行目', ...cells[1]], '1行目も、登録する行にしました。']);
+  assert.equal(await page.locator('#grid tr.chosen th').textContent(), '1行目', 'the first row to run is the one in view');
+  await picture('T8 no heading');
+  // The next table in place of one without a heading has none either, and this is told.
+  await button('データを切り替える').click();
+  await page.locator('#webSwapPaste').click();
+  await paste(excel(cells.slice(1, 3)));
+  assert.deepEqual([await text('summary'), await text('dataStatus')], ['表：2行・3列（見出しなし）', '2行・3列を貼り付けました。列がずれていないか確認してください。前の表と同じく、見出しなしで読み込みました。']);
   await page.locator('#webTableMore summary').click();
   await button('表を消す').click();
   await page.locator('#accept').click();
   assert.deepEqual([await seen('workspace'), await seen('webSwap'), await seen('webSwapBox')], [false, false, true]);
   await picture('T7 no table on the table screen');
   await button('新しい表を作る').click();
-  assert.deepEqual([await text('summary'), await seen('webSwapBox')], ['表：1行・2列（見出しなし）', false]);
+  assert.deepEqual([await text('summary'), await seen('webSwapBox')], ['表：1行・2列', false]);
   await button('手順に戻る').click();
   assert.deepEqual([await seen('webPane'), await text('webCsvStatus')], [true, '']);
   // Only a heading was copied.
   await page.goto(origin + 'panel-tab.html');
   await button('Excelから貼り付ける').click();
   await paste('氏名\t数量\r\n');
-  assert.match(await text('dataStatus'), /^貼り付けたのは、見出しの1行だけです。/);
+  assert.match(await text('dataStatus'), /^貼り付けたのは1行だけなので、見出しとして扱いました。/);
+  assert.deepEqual([await heading.isDisabled(), await text('webHeaderNote')], [true, '1行だけの表では切り替えられません。']);
+
+  // Rewriting cells with the real keyboard (#94 4b).
+  await page.goto(origin + 'panel-tab.html');
+  await button('Excelから貼り付ける').click();
+  await paste(excel(cells));
+  const cell = (row, column) => page.locator('#grid tr').nth(row + 1).locator('td button').nth(column), at = () => text('webCellAt');
+  const box = page.locator('#webCell'), focus = () => page.evaluate(() => document.activeElement.id), values = async () => (await grid()).slice(1).map(row => row.slice(1));
+  assert.deepEqual([await seen('webCellHint'), await seen('webCellBox')], [true, false]);
+  await cell(3, 1).click();
+  assert.deepEqual([await at(), await box.inputValue(), await focus(), await seen('webCellHint'), await text('dataStatus')], ['3行目・B列 数量', '250', 'webCell', false, '']);
+  assert.deepEqual([await page.locator('#webCellSettle').isDisabled(), await page.locator('#webCellUndo').isDisabled()], [true, true]);
+  await page.keyboard.press('Control+A');
+  await page.keyboard.type('100');
+  assert.deepEqual(await values(), cells, 'only typed');
+  await picture('T9 rewriting a cell', [760, 400]);
+  await page.keyboard.press('Enter');
+  const now = cells.map(row => row.slice());
+  now[3][1] = '100';
+  assert.deepEqual([await values(), await at(), await box.inputValue(), await focus()], [now, '4行目・B列 数量', '1', 'webCell']);
+  // Escape takes back what was typed; Shift+Enter is a line break.
+  await page.keyboard.type('9');
+  await page.keyboard.press('Escape');
+  assert.deepEqual([await box.inputValue(), await values()], ['1', now]);
+  await page.keyboard.press('Shift+Enter');
+  await page.keyboard.type('2');
+  await button('確定').click();
+  now[4][1] = '1↵2';
+  assert.deepEqual([await values(), await at(), await focus()], [now, '4行目・B列 数量', 'webCell']);
+  // Japanese text: the Enter that ends the conversion settles nothing.
+  await cell(5, 0).click();
+  await page.keyboard.press('Control+A');
+  const keys = await page.context().newCDPSession(page);
+  await keys.send('Input.imeSetComposition', { text: 'かくう', selectionStart: 3, selectionEnd: 3 });
+  await keys.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 229 });
+  assert.deepEqual([await at(), await values(), await box.inputValue()], ['5行目・A列 氏名', now, 'かくう']);
+  await keys.send('Input.insertText', { text: '架空六郎' });
+  assert.deepEqual([await at(), await values(), await box.inputValue()], ['5行目・A列 氏名', now, '架空六郎']);
+  await page.keyboard.press('Enter'); // The last row: settled, and the cell stays.
+  now[5][0] = '架空六郎';
+  assert.deepEqual([await at(), await values()], ['5行目・A列 氏名', now]);
+  // Any other button settles first: another cell, a button of the screen, one that asks, and the way back.
+  await box.fill('架空七郎');
+  await cell(1, 2).click();
+  now[5][0] = '架空七郎';
+  assert.deepEqual([await at(), await values()], ['1行目・C列 区分', now]);
+  await box.fill('継続');
+  await page.locator('#webTableMore summary').click();
+  now[1][2] = '継続';
+  assert.deepEqual([await values(), await page.locator('#webTableMore').evaluate(node => node.open)], [now, true]);
+  await box.fill('終了');
+  await button('1行目を削除').click();
+  assert.equal(await text('question'), '1行目を削除しますか？');
+  await page.locator('#accept').click();
+  now.splice(1, 1);
+  assert.deepEqual([await values(), await seen('webCellBox')], [now, false], 'the cell that is gone is let go');
+  // The heading itself.
+  await cell(0, 1).click();
+  await box.fill('個数');
+  await page.keyboard.press('Enter');
+  now[0][1] = '個数';
+  assert.deepEqual([await at(), await values()], ['1行目・B列 個数', now]);
+  // A value that cannot be put in: nothing is pressed, switched or pasted over it, by the mouse or by the keyboard.
+  await box.fill('悪い\u0001値');
+  for (const press of [() => page.locator('#webBack').click(), () => cell(2, 0).click(), () => heading.click(), () => button('＋行').click(), () => page.locator('#webBack').press('Enter'),
+    () => page.locator('#webSwap').press('Space'), () => box.press('Enter'), () => button('確定').click()]) {
+    await press();
+    assert.deepEqual([await seen('dataPane'), await at(), await focus(), await heading.isChecked(), await seen('webSwapBox'), await values(), await text('webCellError')],
+      [true, '1行目・B列 個数', 'webCell', true, false, now, 'この値は入れられません。使えない文字が入っています。']);
+  }
+  await picture('T10 a value that cannot be put in', [760, 400]);
+  // The screen itself does not go away either, without any click to hear of.
+  await page.evaluate(() => document.getElementById('webTab').onclick());
+  assert.deepEqual([await seen('dataPane'), await seen('webPane'), await box.inputValue(), await values()], [true, false, '悪い\u0001値', now]);
+  await button('元に戻す').click();
+  assert.deepEqual([await box.inputValue(), await text('webCellError'), await focus()], ['5"', '', 'webCell']);
+  // What was typed while the box to paste into is open is not lost either: it is settled before the question.
+  await button('データを切り替える').click();
+  await page.locator('#webSwapPaste').click();
+  await box.fill('6"');
+  await page.locator('#pasteArea').focus();
+  await paste('見出し\r\n値\r\n');
+  now[1][1] = '6"';
+  assert.deepEqual([await seen('confirm'), await values()], [true, now]);
+  await page.locator('#reject').click();
+  // Found by the search: shown in the box, while the button keeps the focus.
+  await page.locator('#searchBox summary').click();
+  await page.locator('#find').fill('五');
+  await page.locator('#find').fill('250');
+  await button('次を探す').click();
+  assert.match(await text('dataStatus'), /一致するセルはありません/);
+  await page.locator('#find').fill('100');
+  await button('次を探す').click();
+  assert.deepEqual([await at(), await focus()], ['2行目・B列 個数', 'findNext']);
+  assert.equal(await text('dataStatus'), '', 'what the search said before is gone');
+  // The heading is switched and back: what was typed is settled, and the box closes, so that it never names another cell than the table marks.
+  const marked = () => page.evaluate(() => document.querySelector('#grid td.current button').getAttribute('aria-label'));
+  for (const [r, c, on, name] of [[2, 1, false, '3行目・B列 '], [3, 1, true, '3行目・B列 '], [1, 0, false, '1行目・A列 '], [0, 0, true, '1行目・A列 '], [0, 2, false, '1行目・C列 '], [1, 2, true, '1行目・C列 ']]) {
+    // The first rows by their place on screen: the heading is the first when there is one.
+    await cell(r, c).click();
+    now[r][c] = '値' + r + c + on;
+    await box.fill(now[r][c]);
+    await heading.click();
+    assert.deepEqual([await heading.isChecked(), await seen('webCellBox'), await values()], [on, false, now]);
+    assert((await marked()).startsWith(name), await marked());
+    await page.locator('#grid td.current button').click();
+    assert.equal((await at()).split(' ')[0], name.trim(), 'the box opens for the marked cell');
+  }
+  // What was told by the number of a row is void once the rows are counted otherwise. A run gets nothing while something is typed.
+  const inside = work => page.evaluate(async work => {
+    const data = await import('./data.mjs');
+    if (work === 'ran') data.webMarkRun();
+    if (work === 'rows') try { return data.webRunRows(true).length; } catch (error) { return error.message; }
+    return data.scenarioTableView().generation;
+  }, work);
+  let generation = await inside();
+  const counted = async () => { const former = generation; generation = await inside(); return generation !== former; };
+  await heading.uncheck();
+  assert(await counted(), 'the heading was switched');
+  await heading.check();
+  assert(await counted());
+  await cell(1, 1).click();
+  await box.fill('7');
+  assert.equal(await inside('rows'), 'ROW_INVALID');
+  await button('元に戻す').click();
+  assert.equal(await inside('rows'), 4);
+  assert.equal(await counted(), false);
+  await cell(4, 0).click();
+  await button('4行目を削除').click();
+  await page.locator('#accept').click();
+  now.pop();
+  assert(await counted(), 'a row was deleted');
+  // A file does not go over a value that cannot be put in.
+  await cell(1, 0).click();
+  await box.fill('悪い\u0001値');
+  await page.locator('#sourceFile').setInputFiles({ name: 'next.csv', mimeType: 'text/csv', buffer: Buffer.from('a,b,c\n1,2,3\n') });
+  await page.waitForTimeout(300);
+  assert.deepEqual([await values(), await box.inputValue(), await page.locator('#dataControls').isDisabled(), await seen('confirm')], [now, '悪い\u0001値', false, false]);
+  await button('元に戻す').click();
+  // The heading is fixed for the table that was run, not for the next one.
+  await inside('ran');
+  assert.equal(await heading.isDisabled(), true);
+  await page.locator('#pasteArea').focus(); // Still open from before.
+  await paste(excel(cells));
+  await page.locator('#accept').click();
+  now.splice(0, now.length, ...cells.map(row => row.slice()));
+  assert.deepEqual([await heading.isDisabled(), await values()], [false, now]);
+  await cell(2, 1).click();
+  await button('＋行').click();
+  assert.equal(await at(), '6行目・B列 数量');
+  await box.fill('最後');
+  await button('手順に戻る').click();
+  await button('表を開く').click();
+  now.push(['', '最後', '']);
+  assert.deepEqual([await values(), await seen('webCellHint')], [now, true], 'settled by leaving');
   console.log('COMBO_TABLE_SCREEN_PASS: a paste, a file in Shift_JIS, another table, no heading row, a new table, and none');
 }
 

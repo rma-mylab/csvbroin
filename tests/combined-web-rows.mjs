@@ -760,6 +760,56 @@ export async function verifyCombinedPaste(scope) {
   console.log('COMBO_WEB_PASTE_PASS: pasted, one row, the rest, and another table over the same steps; each row sent once');
 }
 
+// Cells that are rewritten, each settled in another way, then one row, then the rest: every value goes once to its own row and field (#94).
+export async function verifyCombinedCells(scope) {
+  const { page, act, choose, until, sendFixture } = scope, { says, run } = tools(scope);
+  const before = sendFixture.accepted().length, cases = () => sendFixture.accepted().slice(before);
+  await act('paste', '番号\r\nOLD-1\r\nOLD-2\r\nOLD-3\r\nCELL-4\r\nCELL-5\r\n');
+  await act('back');
+  await choose(page, { index: 0, kind: 'fill', column: 'A' }, '#case', 1);
+  await choose(page, { index: 1, kind: 'click' }, '#submit', 2);
+  await act('click', 'webTable');
+  // With Enter, which goes on to the row below; by another cell; and not at all before 「手順に戻る」.
+  assert.deepEqual((await act('cell', { row: 1, column: 0, text: 'CELL-1', enter: true })).editing, { at: '2行目・A列 番号', text: 'OLD-2', error: '' });
+  await act('cell', { row: 2, column: 0, text: 'CELL-2' });
+  assert.deepEqual((await act('cell', { row: 3, column: 0, text: 'bad\u0007' })).editing, { at: '3行目・A列 番号', text: 'bad\u0007', error: '' });
+  await act('click', 'webBack');
+  const refused = await act();
+  assert.deepEqual([refused.table, refused.focus, refused.editing.error], [true, 'webCell', 'この値は入れられません。使えない文字が入っています。'], 'nothing leaves with a value that cannot be put in');
+  await act('click', 'webCellUndo');
+  await act('cell', { row: 3, column: 0, text: 'CELL-3' });
+  await act('click', 'webBack');
+  assert.equal((await act()).table, false);
+  // The heading is taken for a row, and back: the steps keep their column.
+  await act('click', 'webTable');
+  assert.deepEqual((await act('click', 'hasHeader')).heading, { on: false, locked: false, why: '' });
+  assert.match((await act()).grid, /1行目番号2行目CELL-13行目CELL-24行目CELL-3/);
+  await act('click', 'hasHeader');
+  await act('click', 'webBack');
+  for (let i = 0; i < 5 && !(await act()).values.startsWith('CELL-1'); i++) await act('click', 'webRowPrev');
+  await run('one');
+  await says('次の行へ進みました');
+  await page.waitForTimeout(500);
+  assert.deepEqual(cases(), ['CELL-1']);
+  // After a run the heading stays. A row that was run and rewritten is told, and not sent again.
+  await act('click', 'webTable');
+  assert.deepEqual((await act()).heading, { on: true, locked: true, why: '実行した後は切り替えられません。変更するときは、「データを切り替える」で入れ直します。' });
+  await act('cell', { row: 1, column: 0, text: 'CELL-1b' });
+  await act('cell', { row: 5, column: 0, text: 'CELL-5b' });
+  await act('click', 'webBack');
+  for (let i = 0; i < 5 && !(await act()).values.startsWith('CELL-1b'); i++) await act('click', 'webRowPrev');
+  assert.match(await run('all'), /実行した後に値を変えた行：1件（1行目）/);
+  await says('最後の行まで終わりました。実行済み（未確認）4件。');
+  await page.waitForTimeout(500);
+  assert.deepEqual(cases(), ['CELL-1', 'CELL-2', 'CELL-3', 'CELL-4', 'CELL-5b'], 'each row once, with the value that was settled last');
+  // The rows that were run are deleted, and their results with them: the table was run all the same.
+  await act('click', 'webTable');
+  for (let i = 0; i < 4; i++) await tableAct(scope, 'delete');
+  assert.match((await act()).heading.why, /^実行した後は/);
+  await act('back');
+  console.log('COMBO_WEB_CELLS_PASS: cells rewritten in four ways, a refused value, the heading switched; each row sent once with its last value');
+}
+
 export async function verifyCombinedMark(scope) {
   const { page, act, choose, until, sendFixture } = scope, { says, run, prepare } = tools(scope);
   const before = sendFixture.accepted().length, cases = () => sendFixture.accepted().slice(before);
@@ -1595,10 +1645,10 @@ export async function verifyCombinedRepeatedClicks(scope) {
       guide: $('about').textContent.includes('使い方：同梱の README.txt と くわしい説明.txt') && $('about').textContent.includes('最新版：github.com/rma-mylab/csvbroin') && !$('about').querySelector('a'),
       trial: /検証版|技術検証|正式版ではありません/.test(side.document.body.textContent) };
   }, panelUrl());
-  assert.deepEqual(about, { title: 'このアプリについて', shown: true, version: '0.12.0', manifest: '0.12.0',
+  assert.deepEqual(about, { title: 'このアプリについて', shown: true, version: '0.12.1', manifest: '0.12.1',
     icon: ['author-icon.webp', 48, 96], guide: true, trial: false });
   await look(scope, '13-about-version');
-  console.log('COMBO_WEB_VERSION_PASS: このアプリについて shows 0.12.0 in the ordinary Web panel');
+  console.log('COMBO_WEB_VERSION_PASS: このアプリについて shows 0.12.1 in the ordinary Web panel');
 }
 
 export async function verifyCombinedSaved(scope) {

@@ -1,4 +1,4 @@
-import { focusWebDataCell, scenarioTableView, setWebNote, setWebReplace, webMoveRow, webRetry, webRowIds, webRowInfo, webRunRows, webShowRow } from './data.mjs';
+import { focusWebDataCell, scenarioTableView, setWebNote, webMarkRun, setWebReplace, webMoveRow, webRetry, webRowIds, webRowInfo, webRunRows, webShowRow } from './data.mjs';
 import { mountSource } from './web-table.mjs';
 import { compareTables } from './web-reload.mjs';
 import { locateWebPreflightIssue, webCellReturnPosition } from './web-preflight.mjs';
@@ -137,7 +137,7 @@ function offerResumeAt(s, id) {
 }
 // Whether there are results that were not saved as a file yet.
 let unsaved=false;
-const noteResult=(id,result)=>{ results.record(id,result); unsaved=true; };
+const noteResult=(id,result)=>{ webMarkRun(); results.record(id,result); unsaved=true; };
 const maxReviews=3; // In a row.
 const again='もう一度実行すると、二重に入力・送信されることがあります。';
 let live=null, nextSlot=1, preflightProblem=null, pickFeedback=null;
@@ -1739,7 +1739,7 @@ function startRow(s, position, resumed=false) {
   halted=null;
   report=null; // Of the row before, or of another run: never told of this one.
   showResult=true;
-  if (row.id!==null) webShowRow(row.id);
+  if (row.id!==null) { webMarkRun(); webShowRow(row.id); }
   say(row.id===null ? '実行しています。' : row.number+'／'+webRowInfo()?.rows+'行目を実行しています。');
   state();
   // The worker may pass over this row if it ends on the way, unless it is the last of three or of all.
@@ -1810,10 +1810,14 @@ if (globalThis.ResizeObserver) {
     asked=true;
     requestAnimationFrame(()=>{
       asked=false;
-      for (const [name,id] of [['--web-bar','webBar'],['--web-guide','webGuide']]) document.documentElement.style.setProperty(name,$(id).offsetHeight+'px');
+      // At the bottom is the bar, or on the table screen the box to rewrite a cell.
+      for (const [name,...ids] of [['--web-bar','webBar','webCellBar'],['--web-guide','webGuide']])
+        document.documentElement.style.setProperty(name,Math.max(...ids.map(id=>$(id)?.offsetHeight ?? 0))+'px');
+      // The cell that was pressed may be under the box that opened for it.
+      if ($('webCellBox') && !$('webCellBox').hidden) $('grid').querySelector('td.current')?.scrollIntoView({ block:'nearest', inline:'nearest' });
     });
   });
-  for (const id of ['webBar','webGuide']) sizes.observe($(id));
+  for (const id of ['webBar','webCellBar','webGuide']) if ($(id)) sizes.observe($(id));
 }
 async function permissionText() {
   try {
