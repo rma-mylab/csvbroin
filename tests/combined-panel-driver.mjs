@@ -190,6 +190,16 @@ export const panelAct = (viewer, url, op = 'state', value) => viewer.evaluate(({
       clipboardData.setData('text/plain', value);
       el('pasteArea').dispatchEvent(new panel.ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
     },
+    // A cell of the table by its place on screen (row 0 is the heading, if there is one), and what is typed for it. enter: with the key.
+    cell() {
+      usable(el('grid').querySelectorAll('tr')[value.row + 1]?.querySelectorAll('td')[value.column]?.querySelector('button'), 'cell').click();
+      if (value.text === undefined) return;
+      const box = usable(el('webCell'), 'the box to rewrite a cell');
+      if (panel.document.activeElement !== box) throw Error('the box to rewrite a cell has no focus');
+      box.value = value.text;
+      box.dispatchEvent(new panel.Event('input', { bubbles: true }));
+      if (value.enter) box.dispatchEvent(new panel.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    },
     // The answer to the question before a table goes: a button of either dialog by its name in the page.
     ask: () => click(value),
     'read-again': () => click(pane.hidden ? 'webRetryTable' : 'webRetry'),
@@ -271,6 +281,8 @@ export const panelAct = (viewer, url, op = 'state', value) => viewer.evaluate(({
     wait: el('webWait').hidden ? '' : el('webWaitText').textContent + el('webWaitLeft').textContent,
     start: !el('webStart').disabled, next: !el('webNext').disabled,
     // The table screen.
+    heading: { on: el('hasHeader').checked, locked: el('hasHeader').disabled, why: el('webHeaderNote').textContent },
+    editing: el('webCellBox').hidden ? null : { at: el('webCellAt').textContent, text: el('webCell').value, error: el('webCellError').textContent },
     dataAbsent: el('workspace')?.hidden === true, table: !el('dataPane').hidden, grid: el('grid').textContent,
     cell: cell && { row: cell.dataset.row, column: cell.dataset.column, name: cell.querySelector('button')?.getAttribute('aria-label') ?? '',
       focused: cell.querySelector('button') === panel.document.activeElement } };
@@ -328,9 +340,15 @@ export const tableAct = ({ view, panelUrl }, work, value) => view.evaluate(async
   const first = () => { while (!$('previous').disabled) press($('previous')); };
   if (['delete'].includes(work)) $('webTableMore').open = true;
   if (work === 'delete') { first(); cell(2); press($('delRow')); press($('accept')); }
-  if (work === 'edit') { cell(2); press($('edit')); $('cell').value = 'EDITED'; press($('commitCell')); }
+  // Pressing a cell opens the box below the table with the focus in it.
+  const type = text => {
+    if (side.document.activeElement !== $('webCell')) throw Error('the box to rewrite a cell has no focus');
+    $('webCell').value = text;
+    $('webCell').dispatchEvent(new side.Event('input', { bubbles: true }));
+  };
+  if (work === 'edit') { cell(2); type('EDITED'); press($('webCellSettle')); }
   if (work === 'add') {
-    press($('addRow')); press($('edit')); $('cell').value = 'STAY-26'; press($('commitCell'));
+    press($('addRow')); press($('webCell')); $('webCell').focus(); type('STAY-26'); press($('webCellSettle'));
     first(); cell(2);
   }
   if (['delete', 'edit', 'add'].includes(work)) return $('summary').textContent;

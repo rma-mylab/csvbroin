@@ -28,6 +28,7 @@ export const webRunRows = all => table().list.slice(table().at, all ? undefined 
   ({ id, number: table().at + i + 1, revision, columns: table().columns.slice(), values: values.slice() }));
 export const webRowIds = () => (table()?.list ?? []).map(row => row.id);
 export const focusWebDataCell = () => true;
+export const webMarkRun = () => { globalThis.csvbroinTestRan = true; };
 export const webRetry = { possible: () => Boolean(globalThis.csvbroinTestRetry), run() { globalThis.csvbroinTestRetry(); } };
 export const webRowInfo = () => table() && ({ id: table().list[table().at].id, row: table().at + 1, rows: table().list.length, values: table().list[table().at].values.slice() });
 export const webMoveRow = by => show(table().at + by);
@@ -2892,7 +2893,7 @@ test('sizes are taken over in the next frame, never while they are reported', as
     document.documentElement = { style: { setProperty: (...args) => set.push(args) } };
     Object.assign(ui.$('webBar'), { offsetHeight: 120 });
     Object.assign(ui.$('webGuide'), { offsetHeight: 0 });
-    assert.deepEqual(watched[0].seen, [ui.$('webBar'), ui.$('webGuide')]);
+    assert.deepEqual(watched[0].seen, [ui.$('webBar'), ui.$('webCellBar'), ui.$('webGuide')]);
     watched[0].fn(); watched[0].fn();
     assert.deepEqual([set.length, frames.length], [0, 1]);
     frames.shift()();
@@ -2952,6 +2953,7 @@ const confirmed = (ui, name) => {
 const PASS = '登録しないまま、次の行へ進む／この行は「要確認」のまま残る', FIX = '手順を修正する', BACK = '手順の画面に戻る';
 
 test('the screens follow what is under way: edit, confirm, run, result, and back only on purpose', async () => {
+  globalThis.csvbroinTestRan = false;
   const ui = await inputAndSend(letters(3)), current = () => ['edit', 'confirm', 'run', 'result'].filter(id => ui.$('webStage-' + id).attrs['aria-current'] === 'step');
   assert.deepEqual([onScreen(), current(), ui.$('webTotalRow').hidden], ['edit', ['edit'], true]);
   ui.press('最後まで実行');
@@ -2959,8 +2961,9 @@ test('the screens follow what is under way: edit, confirm, run, result, and back
   ui.reply({ kind: 'checked', overwrite: 0 });
   assert.deepEqual([onScreen(), current()], ['confirm', ['confirm']]);
   ui.press('戻って修正する');
-  assert.equal(onScreen(), 'edit');
+  assert.deepEqual([onScreen(), globalThis.csvbroinTestRan], ['edit', false]);
   runAll(ui);
+  assert.equal(globalThis.csvbroinTestRan, true, 'the table is told as soon as its first row runs: its heading stays');
   assert.deepEqual([onScreen(), current(), ui.$('webRun').hidden], ['run', ['run'], false]);
   done(ui); done(ui); done(ui);
   assert.deepEqual([onScreen(), current(), ui.$('webRun').hidden], ['result', ['result'], true]);
