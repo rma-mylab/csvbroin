@@ -168,7 +168,7 @@ export async function verifyCombinedWorkflowUi({ viewer, panelUrl, page, until, 
   await until(async () => !(await get())?.waiting, 'choosing did not end');
   assert.equal((await get()).spoken[0], first);
   await click('run');
-  await until(async () => (await get())?.bar.join() === '戻って直す', 'configured steps did not reach explicit review');
+  await until(async () => (await get())?.bar.join() === '戻って修正する', 'configured steps did not reach explicit review');
   assert.deepEqual(await readEffects(), [], 'review without an explicit start must not operate the page');
   console.log('COMBO_FINAL_WORKFLOW_PASS: native ZIP panel, click and scroll require no CSV column, cancel keeps another step, review applies no effects');
 }
@@ -257,7 +257,7 @@ export async function verifyCombinedReselection({ act, ...scope }) {
   await selectTarget(scope, '#removed');
   await expectPageMarks(page, until, { '#case': '1', '#other': '2', '#removed': '3' }, 'marks after the third target');
   await click('one');
-  await until(async () => (await get())?.bar.join() === '戻って直す' && (await act()).start, 'selected again but could not review');
+  await until(async () => (await get())?.bar.join() === '戻って修正する' && (await act()).start, 'selected again but could not review');
   await click('leave');
   assert.equal((await act()).start, false);
   assert((await get()).canReview, 'going back to the settings lost a target');

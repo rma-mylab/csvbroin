@@ -532,12 +532,12 @@ export async function verifyCombinedSlowScreens(scope) {
   await begin('post', '備考\nP1\n');
   await entry();
   await run('one');
-  await says('手順3で止まりました：前の画面のまま変わらないため、押していません。登録が済んでいないか、ページを確かめてください。');
+  await says('手順3で止まりました：前の画面のまま変わらないため、押していません。登録が済んでいないか、ページを確認してください。');
   assert.equal(await log(), 'e.m=P1 e.t');
   // What happened and what to look at first are seen; how to mend it is folded in, on the result and on the edit screen (#94).
   const stopped = await act(), [mend] = stopped.mend;
   assert.match(stopped.outcome.text, /理由：前の画面のまま変わらないため、押していません。\n/);
-  assert.match(stopped.outcome.title, /登録されたか、ページで確かめてください$/, 'what to look at first is the title');
+  assert.match(stopped.outcome.title, /登録されたか、ページで確認してください$/, 'what to look at first is the title');
   assert(!stopped.outcome.text.includes('0.9.4以前'), 'the ways to mend it are folded in');
   assert.deepEqual([stopped.mend.length, mend.open, mend.lines.length], [1, false, 3]);
   await act('mend');
@@ -957,9 +957,9 @@ export async function verifyCombinedAnswers(scope) {
     await at.run('all');
     await at.says('2行目の手順1で止まりました');
     const { outcome, told } = await act();
-    assert.deepEqual([outcome.title, outcome.ask, told], ['2行目「BAD-2」が登録されたか、ページで確かめてください', '「BAD-2」は、ページで登録されていましたか', true]);
+    assert.deepEqual([outcome.title, outcome.ask, told], ['2行目「BAD-2」が登録されたか、ページで確認してください', '「BAD-2」は、ページで登録されていましたか', true]);
     assert.match(outcome.text, /「架空登録」は、まだ押していません。/);
-    assert.deepEqual(outcome.answers, ['登録されていた／次の行から続ける', '登録されていない／2行目からやり直す', '登録しないまま、次の行へ進む／この行は「要確認」のまま残る', '手順を直す']);
+    assert.deepEqual(outcome.answers, ['登録されていた／次の行から続ける', '登録されていない／2行目からやり直す', '登録しないまま、次の行へ進む／この行は「要確認」のまま残る', '手順を修正する']);
     if (name === 'pass') await look(scope, '14-result-asks');
     await at.page.evaluate(() => { window.refuse = false; });
     assert((await answer(name)).includes(preview));
@@ -990,7 +990,7 @@ export async function verifyCombinedAnswers(scope) {
   await act('click', 'webStart');
   await sentOnce.says('最後の行まで終わりました');
   await rests(sentOnce, ['A-1', 'NG-2', 'A-3']);
-  assert.equal((await act()).outcome.title, '2行目が登録されたか、ページで確かめてください', 'the answer is not kept as a result');
+  assert.equal((await act()).outcome.title, '2行目が登録されたか、ページで確認してください', 'the answer is not kept as a result');
 
   // One row after another, the second first. The next one is never the row in view that is done.
   const one = await begin(['A-1', 'A-2', 'A-3', 'A-4']);
@@ -1004,7 +1004,7 @@ export async function verifyCombinedAnswers(scope) {
   await one.says('次の行へ進みました');
   await until(async () => (await act()).outcome.answers.length, 'nothing is offered');
   const tried = (await act()).outcome;
-  assert.deepEqual([tried.title, tried.answers], ['1行目「A-1」を実行しました', ['最後まで実行（3行目から）', '次の1行を試す', '手順を直す']]);
+  assert.deepEqual([tried.title, tried.answers], ['1行目「A-1」を実行しました', ['最後まで実行（3行目から）', '次の1行を試す', '手順を修正する']]);
   await look(scope, '16-result-one-row');
   assert((await answer('another')).includes('実行する行：3行目だけ'));
   await act('click', 'webStart');
@@ -1022,14 +1022,14 @@ export async function verifyCombinedAnswers(scope) {
   await last.run('all');
   await last.says('2行目の'); // 10 seconds without the field.
   assert.match((await act()).outcome.text, /何も入力していません。/);
-  assert.deepEqual((await act()).outcome.answers, ['2行目から続ける', '手順を直す']);
+  assert.deepEqual((await act()).outcome.answers, ['2行目から続ける', '手順を修正する']);
   await look(scope, '18-result-nothing-entered');
   await last.page.evaluate(() => { document.getElementById('case').disabled = false; });
   assert((await answer('goOn', 2)).includes('実行する行：1件（2行目から）'));
   const starts = await look(scope, '20-confirm-last-row');
   await act('click', 'webStart');
   await last.says('2行目の手順1で止まりました');
-  assert.deepEqual((await act()).outcome.answers, ['登録されていた／終わる', '登録されていない／この行をやり直す', '手順を直す']);
+  assert.deepEqual((await act()).outcome.answers, ['登録されていた／終わる', '登録されていない／この行をやり直す', '手順を修正する']);
   apart(starts, await look(scope, '21-result-last-row'), '登録されていない');
   await act('answer', { name: 'registered' });
   assert.equal((await act()).screen, 'edit');
@@ -1124,7 +1124,7 @@ export async function verifyCombinedFields(scope) {
     'チェックボックス「連絡を受け取る」', 'ラジオボタン「配送」', 'ラジオボタン「地域」', '選択肢「部署」']) assert(list.includes(name), name + ' / ' + list);
   await act('configure', { webMark: '受付番号', webMarkSeconds: '20' });
   const shown = await prepare('all');
-  for (const line of ['数量：1000（「1,000」を欄の形に直します）', '希望日：2026-01-05（「2026/1/5」を欄の形に直します）', '同意する：オンにする', '配送：急ぎ（表示文字で選びます）',
+  for (const line of ['数量：1000（「1,000」を欄の形式に変換します）', '希望日：2026-01-05（「2026/1/5」を欄の形式に変換します）', '同意する：オンにする', '配送：急ぎ（表示文字で選びます）',
     '部署：営業（表示文字で選びます）', '最大20秒待ちます', '値が欄に合わない行：1件（3行目）']) assert(shown.includes(line), line + ' / ' + shown);
   await look(scope, '7-confirm-fields');
   await act('click', 'webStart');
@@ -1487,7 +1487,7 @@ export async function verifyCombinedRepeatedClicks(scope) {
   const list = (await act()).spoken;
 
   // The mark of the button lies over the field above it. What is typed there shows through.
-  await page.locator('#item').fill('架空の長い品名が欄の右の端まで続く場合の見え方を確かめる値');
+  await page.locator('#item').fill('架空の長い品名が欄の右の端まで続く場合の見え方を確認する値');
   // The picking layer stays a moment after a choice.
   await until(() => page.evaluate(() => {
     const r = document.getElementById('item').getBoundingClientRect();
@@ -1576,7 +1576,7 @@ export async function verifyCombinedSaved(scope) {
   await says('対象はすべて見つかりました。表を読み込むと、実行できます。');
   const begin = await act();
   assert.deepEqual(begin.spoken, withoutTable(list), 'the same steps with the same names and marks');
-  assert.deepEqual([begin.screen, begin.told, begin.begin.filled, begin.begin.buttons.at(-1)], ['start', true, ['CSVを読み込む'], '手順を見る・直す']);
+  assert.deepEqual([begin.screen, begin.told, begin.begin.filled, begin.begin.buttons.at(-1)], ['start', true, ['CSVを読み込む'], '手順を確認・修正する']);
   assert.match(begin.begin.text, /手順1（9手順）\s+対象はすべて見つかりました。CSVを読み込むと、実行できます。/);
   await look({ ...scope, page }, '10a-begin-with-saved-steps');
   await page.waitForTimeout(1000);
@@ -1587,7 +1587,7 @@ export async function verifyCombinedSaved(scope) {
   // Two more of this site, so that the picture shows the frames of the others as well.
   await scope.view.evaluate(() => {
     const [key, text] = Object.entries(localStorage).find(([key]) => key.startsWith('csvbroin.web-plan.')), { plan } = JSON.parse(text);
-    for (const [i, name] of ['架空の住所の変更', 'とても長い名前の架空の手順でも枠からはみ出さないことを確かめる'].entries())
+    for (const [i, name] of ['架空の住所の変更', 'とても長い名前の架空の手順でも枠からはみ出さないことを確認する'].entries())
       localStorage.setItem(key + i, JSON.stringify({ used: i + 1, plan: { ...plan, name, path: '/other' } }));
   });
   await savedAct(saved, 'press', 'savedExport');

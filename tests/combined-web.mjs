@@ -273,7 +273,7 @@ async function verifyStart(kit) {
   await b.waitForTimeout(1000);
   assert.deepEqual(await values(b), ['', '', ''], 'nothing more may be written on the next page');
   assert.equal((await act()).next, false);
-  assert.deepEqual((await act()).outcome.answers, ['入力されていた／終わる', '入力されていない／この行をやり直す', '手順を直す'], 'after the last row there is no next one');
+  assert.deepEqual((await act()).outcome.answers, ['入力されていた／終わる', '入力されていない／この行をやり直す', '手順を修正する'], 'after the last row there is no next one');
   await act('press', 'again');
   await until(async () => (await act()).start, 'the row could not be prepared again');
   assert.match((await act()).preview, /この行は要確認です。もう一度実行すると、二重に/);
@@ -632,7 +632,7 @@ async function verifyStops(kit) {
       assert.match((await act()).result, /要確認1/);
       assert.deepEqual(await c.evaluate(() => window.pauseWrites), [first]);
       assert.deepEqual(received(), [first]);
-      assert.deepEqual((await act()).outcome.answers, ['登録されていた／次の行から続ける', '登録されていない／1行目からやり直す', '登録しないまま、次の行へ進む／この行は「要確認」のまま残る', '手順を直す']);
+      assert.deepEqual((await act()).outcome.answers, ['登録されていた／次の行から続ける', '登録されていない／1行目からやり直す', '登録しないまま、次の行へ進む／この行は「要確認」のまま残る', '手順を修正する']);
       await startPacedRun({ name: 'registered' }, 'fast'); // It arrived above.
     } else {
       if (condition === 'ambiguous') await c.evaluate(() => {
@@ -760,7 +760,7 @@ async function verifyStops(kit) {
   assert.deepEqual(afterTimeout(), ['TIMEOUT-1']);
   await c.evaluate(() => document.body.append('中止試験の続行の合図'));
   const lost = (await act()).outcome;
-  assert.deepEqual([lost.title, lost.answers], ['1行目「TIMEOUT-1」が登録されたか、ページで確かめてください', ['2行目から続ける', '手順を直す']]);
+  assert.deepEqual([lost.title, lost.answers], ['1行目「TIMEOUT-1」が登録されたか、ページで確認してください', ['2行目から続ける', '手順を修正する']]);
   assert.match(lost.text, /「架空登録」は、押しました。/);
   await act('answer', { name: 'goOn', row: 2 });
   await until(async () => (await act()).start, 'the next row did not pass preflight on the new port');

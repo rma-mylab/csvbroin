@@ -23,7 +23,7 @@ const web = '<section id="webPane" hidden aria-label="通常Web転記">' +
   '<div id="webGrantRow"><p id="webGrantNote" hidden>はじめに、Webページで使う許可が要ります（初回だけ）。</p><button id="webGrant">ChromeでHTTP(S)を許可</button></div>' +
   // Before there is a table (#94): what the work is, or the steps that were opened. The buttons to begin with are those of the edit screen.
   '<section id="webBegin" aria-labelledby="webBeginTitle" hidden><h2 id="webBeginTitle" class="workflow-sr" tabindex="-1">はじめに</h2><ol id="webBeginFlow">' +
-  [['CSVを読み込む', '表の1行が、1件の登録になります。'], ['入れる欄を選ぶ', 'ページの欄を順にクリックします。'], ['1行だけ試す', '確かめてから、残りの行を実行します。']].map(([what, how]) =>
+  [['CSVを読み込む', '表の1行が、1件の登録になります。'], ['入れる欄を選ぶ', 'ページの欄を順にクリックします。'], ['1行だけ試す', '確認してから、残りの行を実行します。']].map(([what, how]) =>
     '<li><strong>' + what + '</strong><span>' + how + '</span></li>').join('') + '</ol>' +
   '<div id="webBeginSet" hidden><p>手順セットを開きました</p><p><strong id="webBeginName"></strong></p><p id="webBeginText"></p><button id="webBeginAgain" hidden>開き直す</button></div></section>' +
   '<div id="webTop"><h2 id="webEditTitle" class="workflow-sr" tabindex="-1">データと手順</h2><div class="web-row" id="webSource"><button id="webLoad">CSVを読み込む</button> <button id="webTable">表を開く</button> ' +
@@ -36,7 +36,7 @@ const web = '<section id="webPane" hidden aria-label="通常Web転記">' +
   '<p id="webCsvStatus" role="status"></p></div>' +
   // What is about to be written, shown after the check.
   '<section id="webSheet" tabindex="-1" aria-labelledby="webSheetTitle" hidden><h2 id="webSheetTitle">実行する内容</h2><div id="webPreview" hidden></div><p id="webOverwriteNote" class="web-small">入力欄に元の値があっても、入れる値で上書きします。</p>' +
-  '<div id="webOptions" role="group" aria-labelledby="webOptionsTitle" aria-describedby="webOptionsNote" hidden><h2 id="webOptionsTitle">実行のしかた</h2>' +
+  '<div id="webOptions" role="group" aria-labelledby="webOptionsTitle" aria-describedby="webOptionsNote" hidden><h2 id="webOptionsTitle">実行方法</h2>' +
   '<p id="webOptionsNote" class="web-small">選ばなくても、そのまま「開始」できます。</p>' +
   '<div id="webSpeedRow" class="web-option web-options-line" hidden><label for="webSpeed">実行速度</label>' +
   '<select id="webSpeed"><option value="fast">速い</option><option value="normal">普通</option><option value="slow">遅い</option></select>' +
@@ -83,7 +83,7 @@ const web = '<section id="webPane" hidden aria-label="通常Web転記">' +
   '<label>最後の手順の後に、ページに出る文字（任意）<input id="webMark" type="text" autocomplete="off"></label>' +
   '<label>待つ秒数<input id="webMarkSeconds" type="number" min="1" max="300" value="30" autocomplete="off"></label></details>' +
   '<div data-workflow-tail></div>' +
-  '<details id="webRules"><summary>許可と注意</summary><ul><li>使用を許可された画面だけで使います。</li><li>初めての画面では「1行だけ試す」で1件だけ登録し、業務システムで確かめます。</li>' +
+  '<details id="webRules"><summary>許可と注意</summary><ul><li>使用を許可された画面だけで使います。</li><li>初めての画面では「1行だけ試す」で1件だけ登録し、業務システムで確認します。</li>' +
   '<li>クリックや入力で、ページが処理を始めることがあります。</li></ul>' +
   '<div class="web-rule"><h3>選んだ対象をすべて外す</h3><p>手順は残ります。ページの欄を選び直すときに使います。</p><button id="webRelease" disabled>すべて外す</button></div>' +
   '<div class="web-rule"><h3>サイトの許可</h3><p id="webPermission" role="status"></p><button id="webRevoke">許可を取り消す</button></div></details>' +
@@ -92,7 +92,7 @@ const web = '<section id="webPane" hidden aria-label="通常Web転記">' +
   '<div id="webWait" hidden><p id="webWaitText"></p><p id="webWaitLeft"></p></div>' +
   '<p id="webStatus" role="status">CSVを読み込み、「連続で選ぶ」でページの欄を順にクリックします。</p><details id="webStatusFix" class="web-fix" hidden></details>' +
   '<div id="webBarSave" hidden></div>' +
-  // 「開始」 is above 「戻って直す」, away from where the buttons that lead to it are at the bottom of the other screens.
+  // 「開始」 is above 「戻って修正する」, away from where the buttons that lead to it are at the bottom of the other screens.
   '<div class="web-run"><button id="webStart" hidden disabled>開始</button> <button id="webNext" hidden disabled>次の行へ</button> ' +
   '<button id="webPauseRun" hidden disabled>一時停止</button> <button id="webResumeRun" hidden disabled>再開</button> ' +
   '<button id="webCancel" hidden disabled>中止</button></div><div data-workflow-bar></div></div></section>\n';
@@ -243,7 +243,7 @@ export async function buildCombinedCheck(root) {
   data = swap(data, "error instanceof DataError ? error.message :", "error instanceof DataError ? (onWeb && plain[error.message]) || error.message :");
   data = swap(data, "value.includes('\\r') ?", "value.includes('\\r') && !onWeb ?");
   data = swap(data, "message('保存を依頼しました。閉じる前にダウンロードの完了と内容を確認してください。');",
-    "message(onWeb ? 'ダウンロードを始めました。終わったか確かめてください。' : '保存を依頼しました。閉じる前にダウンロードの完了と内容を確認してください。');");
+    "message(onWeb ? 'ダウンロードを始めました。終わったか確認してください。' : '保存を依頼しました。閉じる前にダウンロードの完了と内容を確認してください。');");
   data = swap(data, "confirmAction('Excelなどで数式と解釈される", "confirmAction(onWeb ? '「=」などで始まる値があり、Excelで開くと数式として扱われることがあります。このまま保存しますか？' : 'Excelなどで数式と解釈される");
   // On the ordinary Web screen, loading over a table is decided together with the steps.
   data = swap(data, "let generation = 0, pending = null;\n",

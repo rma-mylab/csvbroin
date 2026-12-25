@@ -11,7 +11,7 @@ export function screenOf(stage, showResult, begin = false) {
   return showResult ? 'result' : begin ? 'start' : 'edit';
 }
 
-const back = { name: 'edit', text: '手順の画面に戻る', small: true }, correct = { name: 'edit', text: '手順を直す', small: true };
+const back = { name: 'edit', text: '手順の画面に戻る', small: true }, correct = { name: 'edit', text: '手順を修正する', small: true };
 const only = { ask: '', note: '', actions: [back] };
 // What can be done after a run ended. Every action that runs something is checked and confirmed once more.
 // report: what happened: { kind, id, mode, words: whether it was entered or registered, name: of the row, halts: a row to
@@ -26,7 +26,7 @@ export function choicesFor(report, halted, about) {
   if (!report || report.id === null) return only;
   const { settled, nextAfter, number } = about, one = report.mode === 'one';
   if (report.kind === 'finished') return { ask: '', note: '', actions: [back] };
-  if (report.kind === 'skipped') return { ask: '', note: '', actions: [{ name: 'edit', text: '手順を直す' }, { name: 'table', text: '表を開く' }] };
+  if (report.kind === 'skipped') return { ask: '', note: '', actions: [{ name: 'edit', text: '手順を修正する' }, { name: 'table', text: '表を開く' }] };
   if (!about.connected) return only;
   const goOn = (id, rest) => ({ ask: '', note: report.kind !== 'review' ? '' :
     number(report.id) + '行目が' + report.words + 'されていなければ、手順の画面でその行を選んで実行します。',
@@ -35,9 +35,9 @@ export function choicesFor(report, halted, about) {
   if (report.kind === 'tried') {
     // Told by the row that ran, not by the row in view: that may be one that is done already.
     const next = nextAfter(report.id);
-    return next === null ? only : { ask: '', note: '確かめたら、次へ進みます。', actions: [
+    return next === null ? only : { ask: '', note: '確認したら、次へ進みます。', actions: [
       { name: 'all', text: '最後まで実行（' + number(next) + '行目から）', primary: true, id: next, mode: 'all' },
-      { name: 'one', text: '次の1行を試す', id: next, mode: 'one' }, { name: 'edit', text: '手順を直す' }] };
+      { name: 'one', text: '次の1行を試す', id: next, mode: 'one' }, { name: 'edit', text: '手順を修正する' }] };
   }
   if (report.halts) {
     // Another row was chosen: what was asked about the row that stopped is over.

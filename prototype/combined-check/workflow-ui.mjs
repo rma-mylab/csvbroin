@@ -439,7 +439,7 @@ export function mountWorkflowUI(root, actions = {}, bar = null, tail = null) {
     barHost.replaceChildren();
     barHost.className = 'workflow-ui workflow-actions';
     if (model.stage === 'ready') {
-      if (actions.onEdit) barHost.append(button('戻って直す', () => actions.onEdit()));
+      if (actions.onEdit) barHost.append(button('戻って修正する', () => actions.onEdit()));
       return;
     }
     if (!idle()) return; // Selecting, checking or running: only stop.
@@ -492,8 +492,8 @@ export function mountWorkflowUI(root, actions = {}, bar = null, tail = null) {
       const head = el('div', undefined, 'workflow-guide-head');
       const close = button('×', () => { adding = null; update(); }, false, 'workflow-close');
       close.setAttribute('aria-label', '追加を取り消す');
-      head.append(el('p', adding === steps.length ? '足す操作を選んでください。' :
-        '手順' + adding + 'の後に足す操作を選んでください。'), close);
+      head.append(el('p', adding === steps.length ? '追加する操作を選んでください。' :
+        '手順' + adding + 'の後に追加する操作を選んでください。'), close);
       box.append(head);
       const buttons = el('div', undefined, 'workflow-buttons');
       for (const [kind, label] of Object.entries(kinds)) {

@@ -46,11 +46,11 @@ test('a long reason is told in short, and nothing of it is lost: the rest is fol
     assert.equal(wholeOf(reason), [briefOf(reason), ...fixOf(reason)].join('。'));
     assert.doesNotMatch(wholeOf(reason), /[,"\r\n]|。。|。$/, 'the file puts it into one cell as it is');
   }
-  for (const reason of long) assert(briefOf(reason).includes('ページ') && briefOf(reason).endsWith('確かめてください'), 'what to look at first is always seen');
+  for (const reason of long) assert(briefOf(reason).includes('ページ') && briefOf(reason).endsWith('確認してください'), 'what to look at first is always seen');
   assert.deepEqual(Object.keys(reasonTexts), Object.keys(reasons));
   assert(Object.values(reasonTexts).every(text => typeof text === 'string'));
   // The conditions that keep a row from being sent twice, or for somebody else.
-  for (const code of ['former-last-click', 'former-last-input']) assert.match(reasonTexts[code], /登録などが済んでいないか.*選び直さず、その行だけ手で処理.*同じ状態の画面/);
-  for (const code of ['former-click', 'former-input']) assert.match(reasonTexts[code], /ページを確かめてください.*「待機」.*0.9.4以前/);
+  for (const code of ['former-last-click', 'former-last-input']) assert.match(reasonTexts[code], /登録などが済んでいないか.*選び直さず、その行だけ手作業で処理.*同じ状態の画面/);
+  for (const code of ['former-click', 'former-input']) assert.match(reasonTexts[code], /ページを確認してください.*「待機」.*0.9.4以前/);
   assert.match(wholeOf(homeProblems['former-back']), /登録できていないおそれ.*登録できていれば.*どちらも使えず/);
 });

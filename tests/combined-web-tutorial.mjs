@@ -44,7 +44,7 @@ test('on the result screen each state points at what is there', () => {
   // The third row, which the page refuses, is left out: it was not registered, and that is what the button says.
   const planned = { results: count(2, 2), halted: { next: true, code: 'reverted' }, offered: ['next', 'again', 'pass', 'edit'] };
   assert.deepEqual(at(planned), [5, 'pass', 'received', false]);
-  assert.match(text(planned), /この行がないことを確かめます。やり直しても同じ所で止まるので、ここでは「登録しないまま、次の行へ進む」を押します/);
+  assert.match(text(planned), /この行がないことを確認します。やり直しても同じ所で止まるので、ここでは「登録しないまま、次の行へ進む」を押します/);
   // Done again and stopped before anything was entered: only the way to go on with that row is there.
   assert.deepEqual(at({ ...planned, offered: ['continue', 'edit'] }), [5, 'continue', 'received', false]);
   // Any other stop: the user answers what is asked.

@@ -43,21 +43,21 @@ const waits = Object.freeze({
   gone: '待っていた列の値が、もう一度出るのを待っています。',
   mark: '目印の文字が出るのを待っています。',
   stale: '目印の文字が新しく出るのを待っています。',
-  reload: 'ページが読み込み直されたため、入力した値が残っているか確かめています。',
+  reload: 'ページが読み込み直されたため、入力した値が残っているか確認しています。',
   load: 'ページの読み込みを待っています。',
   confirm: 'Chrome の確認への応答を待っています。対象ページで OK またはキャンセルを選んでください。中止するときは、確認画面でもキャンセルしてください。',
-  page: 'ページの応答を待っています。確認の画面が出ていれば、答えてください。',
+  page: 'ページの応答を待っています。確認画面が出ていれば、答えてください。',
 });
 // Found by the check before the run. Nothing was written and every target is still set.
 const problems = Object.freeze({
   target: '対象が見つからないか、複数あります。この手順の「選び直す」を押すか、対象のあるページを開いてください。',
-  value: '文字数・改行・選択肢・日付や数値の形などが対象の欄に合いません。値を直すか、対象を選び直してください。',
+  value: '文字数・改行・選択肢・日付や数値の形などが対象の欄に合いません。値を修正するか、対象を選び直してください。',
 });
 const emptyWait = '待つ列の値が空です。値を入れるか、待つ列を選び直してください。';
 const labels = { text: '入力欄', textarea: '複数行入力欄', select: '選択肢', email: 'メール欄', tel: '電話番号欄', number: '数値欄', date: '日付欄',
   search: '検索欄', url: 'URL欄', checkbox: 'チェックボックス', radio: 'ラジオボタン', click:'クリック', scroll:'スクロール' };
 // The checks of panel-scope.js. What to do is the same for all; the number tells which of them failed.
-const unsure = number => 'パネルを確かめられませんでした。Chromeのツールバーのcsvbroinアイコンから開き直してください。（確認番号 '+number+'）';
+const unsure = number => 'パネルを確認できませんでした。Chromeのツールバーのcsvbroinアイコンから開き直してください。（確認番号 '+number+'）';
 const pickNotices = Object.freeze({
   checking: '対象のタブ・ページを確認しています。',
   selecting: 'このパネルを開いたタブのページで、青い枠が出る欄やボタンをクリックしてください。',
@@ -419,10 +419,10 @@ function lock(on) {
 }
 const names = Object.freeze({ success:'成功', done:'実行済み（未確認）', skipped:'飛ばした', review:'要確認', pending:'未実行' });
 // What the two that are easily taken for each other mean, under their numbers.
-const meanings = Object.freeze({ done:'最後まで終わりました。登録できたかは見ていません。', review:'途中で止まったか、目印の文字が出ませんでした。' });
+const meanings = Object.freeze({ done:'最後まで終わりました。登録できたかは確認していません。', review:'途中で止まったか、目印の文字が出ませんでした。' });
 const clock = at => new Date(at).toLocaleTimeString('ja-JP', { hour:'2-digit', minute:'2-digit' });
 // How to mend what stopped a row, folded in. Built anew only when it says something else: opened, it stays open.
-const fixTitle='直し方を見る', fixes=new Map();
+const fixTitle='修正方法を見る', fixes=new Map();
 const fixList = fix => { const list=node('ul'); list.append(...fix.map(text=>node('li',text+'。'))); return list; };
 function fixBox(fix) {
   const box=node('details',undefined,'web-fix');
@@ -478,8 +478,8 @@ function showSave(busy) {
   if ($('webSaveRow').parentNode!==host) host.append($('webSaveRow'));
   $('webSave').className=last && unsaved ? 'primary' : '';
   $('webSave').disabled=busy;
-  $('webSaveNote').textContent=unsaved ? '結果はまだ保存していません。パネルを閉じるか、別の表に替えると消えます。' :
-    'ダウンロードを始めました。終わったか確かめてください。';
+  $('webSaveNote').textContent=unsaved ? '結果はまだ保存していません。パネルを閉じるか、別の表に切り替えると消えます。' :
+    'ダウンロードを始めました。終わったか確認してください。';
 }
 function saveResults() {
   if (!results.size() || (live && live.stage!=='mapping')) return;
@@ -566,7 +566,7 @@ function written(field, text, worded) {
   if (text.trim()==='') return { value:'', note:'（空白だけの値）' };
   if (field==='radio' || (field==='select' && worded)) return { value:foldText(text), note:'（表示文字で選びます）' };
   const value=fitValue(field,text);
-  return value===null || value===text ? { value:text, note:'' } : { value, note:'（「'+text+'」を欄の形に直します）' };
+  return value===null || value===text ? { value:text, note:'' } : { value, note:'（「'+text+'」を欄の形式に変換します）' };
 }
 // The first earlier click step that looks for the same element, or 0. What the buttons around it
 // say is left out: the page may show other ones by the time it is chosen again.
@@ -595,7 +595,7 @@ function sameScreenClicks(s) {
   }
   if (!groups.length) return [];
   return ['手順'+groups.map(steps=>steps.join('・')).join('、')+'は同じ文字のボタンを続けて押します。'+(older ? '以前に選んだ手順のため、' : '画面の違いを見分けられないため、')+
-    '切り替わりが遅いと前の画面のボタンをもう一度押し、二重に登録することがあります。別の画面のボタンなら、間に「待機」（次の画面だけに出る文字）を足してください。'+
+    '切り替わりが遅いと前の画面のボタンをもう一度押し、二重に登録することがあります。別の画面のボタンなら、間に「待機」（次の画面だけに出る文字）を追加してください。'+
     (older ? '選び直すと見分けやすくなります。' : '')+'同じ画面で続けて押すだけなら、このままで大丈夫です。'];
 }
 // One step on one line, as in the list: "A列 氏名 → 氏名：値". at: the place of the row.
@@ -668,8 +668,8 @@ function preview(s) {
       ...(overwrite ? ['すでに値が入っている欄が'+overwrite+'件あります。上書きします。'] : []),
       ...(s.later?.length ? [places('あとのページの欄：',s.later)+'。開始前には、すでに値が入っているか調べられません。入っていても上書きします。'] : []),
       ...group('実行した後に値を変えた行',s.rows.filter(x=>results.settled(x.id) && results.get(x.id).revision!==x.revision)),
-      ...(s.placedSteps?.length ? [places('位置だけで探す対象：',s.placedSteps)+'。ID・名前・見出しでは決められない欄です。ページの印の場所が正しいか確かめてください。欄の数や並びが変わると止まります。'] : []),
-      ...(guessedSteps().length ? [places('表の見出し名が合わず、列の番号で合わせました：',guessedSteps())+'。入る値が正しいか確かめてください。'] : []),
+      ...(s.placedSteps?.length ? [places('位置だけで探す対象：',s.placedSteps)+'。ID・名前・見出しでは決められない欄です。ページの印の場所が正しいか確認してください。欄の数や並びが変わると止まります。'] : []),
+      ...(guessedSteps().length ? [places('表の見出し名が合わず、列の番号で合わせました：',guessedSteps())+'。入る値が正しいか確認してください。'] : []),
       ...sameScreenClicks(s),
       ...(s.shown ? ['目印の文字は、今のページにも出ています。最後の手順の後に新しく出たときだけ「成功」にします。'] : []),
     ],'web-facts web-facts-warn'),
@@ -681,7 +681,7 @@ function preview(s) {
     which ? node('p','実行する行：'+which,'web-plan-rows') : node('p','実行する行がありません。','web-plan-rows'),
     ...details,
     ...(row && row.id!==null && all ? [node('p',row.number+'行目の手順と、入力する値','web-plan-caption')] : []),plan,
-    ...factList('進み方',[
+    ...factList('実行の流れ',[
       ...(s.away ? ['開始すると、先に最初のページへ戻ります（'+homeText(s)+'）。'] : []),
       ...(s.blocked?.length ? [places('まだ操作できない対象（使えるまで待ちます）：',s.blocked)] : []),
       ...(s.mark ? ['成功の目印：「'+s.mark+'」（最後の手順の後、最大'+s.markSeconds+'秒待ちます）'] : []),
@@ -777,7 +777,7 @@ function showBegin() {
   $('webBeginSet').hidden=!set;
   $('webSkip').hidden=!on;
   $('webSkip').disabled=Boolean(s && s.stage!=='mapping');
-  $('webSkip').textContent=set ? '手順を見る・直す' : 'CSVを使わずに手順を作る';
+  $('webSkip').textContent=set ? '手順を確認・修正する' : 'CSVを使わずに手順を作る';
   $('webTable').textContent=on ? '貼り付け・新しい表で始める' : '表を開く';
   // One button is filled. Without the permission of Chrome nothing of a page can be chosen: that comes first.
   // Allowed for this site alone, the page can be used: then it does not.
@@ -791,9 +791,9 @@ function showBegin() {
   const gone=s ? goneSteps(s) : [], load='CSVを読み込むと、実行できます。';
   $('webBeginName').textContent=own.name+'（'+listedSteps.length+'手順）';
   $('webBeginText').textContent=lost ? 'ページにつながっていません。'+(grant ? '先に、上のボタンで許可してください。' : 'ページの読み込みが終わってから、「開き直す」を押してください。') :
-    !chosen ? '対象がまだありません。「手順を見る・直す」を押して、選んでください。' :
+    !chosen ? '対象がまだありません。「手順を確認・修正する」を押して、選んでください。' :
     s.elsewhere ? reasons[s.elsewhere]+'。' : s.stage!=='mapping' || !s.looked ? '対象を探しています。' :
-    gone.length ? '手順'+gone.join('、')+'の対象は、このページにありません。ほかのページの対象なら、そのままで使えます。'+load+'そうでなければ、「手順を見る・直す」を押し、その手順だけ選び直してください。' :
+    gone.length ? '手順'+gone.join('、')+'の対象は、このページにありません。ほかのページの対象なら、そのままで使えます。'+load+'そうでなければ、「手順を確認・修正する」を押し、その手順だけ選び直してください。' :
     '対象はすべて見つかりました。'+load;
 }
 const headings = { start:'webBeginTitle', edit:'webEditTitle', confirm:'webSheet', run:'webRunTitle', result:'webOutcomeTitle' };
@@ -852,13 +852,13 @@ const ranges = numbers => numbers.reduce((all,n)=>{ if (all.at(-1)?.[1]===n-1) a
 // The top of the result: what to look at, or what came of the run. reviews: the rows that need a look.
 function outcome(reviews) {
   const r=report, calm=(title,...lines)=>({ look:'calm', title, lines }), check=(title,...lines)=>({ look:'check', title, lines });
-  if (!r) return calm('実行が終わりました。記録を確かめてください');
+  if (!r) return calm('実行が終わりました。記録を確認してください');
   const at=id=>{ const n=rowNumber(id); return n ? n+'行目' : '前の行'; }, of=(row=r)=>at(row.id)+row.name;
-  const ask=(row=r)=>row.id===null ? 'ページで確かめてください' : of(row)+'が'+r.words+'されたか、ページで確かめてください';
+  const ask=(row=r)=>row.id===null ? 'ページで確認してください' : of(row)+'が'+r.words+'されたか、ページで確認してください';
   const told=r.reason && !(r.kind==='still' && r.byUser), asked=r.kind==='review' || (r.check && r.moved),
     // The title asks to look at the page: that is not told twice, unless the reason says more about it.
     why=told ? ['理由：'+(asked && r.reason!==homeProblems['former-back'] && r.reason.what || briefOf(r.reason))+'。'] : [], fix=told ? [fixOf(r.reason)] : [], where=r.where ? ['止まった所：'+r.where] : [];
-  const ended=r.mark ? '目印の文字「'+shorten(r.mark)+'」が出ました。' : '手順は最後まで終わりました。'+(r.words==='登録' ? '登録の成功までは確かめていません。' : '送信や登録はしていません。');
+  const ended=r.mark ? '目印の文字「'+shorten(r.mark)+'」が出ました。' : '手順は最後まで終わりました。'+(r.words==='登録' ? '登録の成功までは確認していません。' : '送信や登録はしていません。');
   const stopped=r.byUser ? '中止しました' : '止まりました', nothing='何も入力していません。';
   const prior=!r.prior ? [] : [r.before && r.byUser ? at(r.id)+'は、前の結果「'+names[r.prior]+'」のまま残ります。' :
     '今回は何も入力していません。前の結果は「'+names[r.prior]+'」のままです。'];
@@ -869,11 +869,11 @@ function outcome(reviews) {
     return r.check && r.moved ? check(ask(r.moved),title+'。この行には、'+nothing,...why,...prior,...fix) :
       calm(title,(r.before ? 'この行には、' : '')+nothing,...where,...why,...prior,...fix);
   }
-  if (r.kind==='tried' || r.id===null) return r.id===null ? calm('実行しました','ページで確かめてください。',ended) :
-    calm(of()+'を実行しました',r.words+'されたか、ページで確かめてください。',ended);
+  if (r.kind==='tried' || r.id===null) return r.id===null ? calm('実行しました','ページで確認してください。',ended) :
+    calm(of()+'を実行しました',r.words+'されたか、ページで確認してください。',ended);
   if (r.kind==='between') return calm(r.state==='skipped' ? of()+'は、値が欄に合わないため飛ばしました' : at(r.id)+'まで済みました','残りの行は入力していません。');
   if (r.kind==='skipped') return calm(of()+'は、値が欄に合わないため実行しませんでした',...where);
-  if (reviews.length) return check(ranges(reviews)+'が'+r.words+'されたか、ページで確かめてください','最後の行まで終わりました。');
+  if (reviews.length) return check(ranges(reviews)+'が'+r.words+'されたか、ページで確認してください','最後の行まで終わりました。');
   return { look:'good', title:'最後の行まで終わりました', lines:r.words==='入力' ? ['送信や登録はしていません。'] : [] };
 }
 let outcomeShown='';
@@ -922,7 +922,7 @@ function showOutcome() {
       see.append(item);
     }
     if (more) see.append(node('p','ほか'+more+'件は、表で見られます。','web-small'));
-    if (fix) see.append(node('p','飛ばした行は、表で値を直し、その行を選んで実行します。','web-small'));
+    if (fix) see.append(node('p','飛ばした行は、表で値を修正し、その行を選んで実行します。','web-small'));
     if (more || fix) {
       const open=node('button','表を開く');
       open.type='button';
@@ -981,7 +981,7 @@ function state() {
   lock(Boolean(s && stage !== 'mapping'));
   showRow(Boolean(s && stage !== 'mapping'));
   // Stop is offered while something is under way. Buttons that cannot be used are not shown.
-  // Before the start, going back is the one way out ("戻って直す" in the bar), so there is no second button.
+  // Before the start, going back is the one way out ("戻って修正する" in the bar), so there is no second button.
   $('webCancel').disabled = !s || stage === 'mapping' || stage === 'resetting' || stage === 'stopping' || stage === 'ready';
   const screen = document.body.dataset.screen = screenNow();
   for (const name of Object.keys(screens)) $('webStage-'+name).setAttribute('aria-current', name === screen ? 'step' : 'false');
@@ -1257,7 +1257,7 @@ const codeOf = code => Object.hasOwn(reasons,code) ? code : 'unknown';
 // Why a row ended, in words. A wait step tells its text; in the results it is a fixed word.
 function reasonOf(s, { code, step }) {
   const op=s.plan[step-1], value=op?.mode==='value' ? shorten(cellOf(op,s.rows[s.position-1])) : '';
-  if (value && code==='text') return '「'+value+'」が、'+op.seconds+'秒以内に出ませんでした。次の手順はしていません。検索の結果を確かめてください';
+  if (value && code==='text') return '「'+value+'」が、'+op.seconds+'秒以内に出ませんでした。次の手順はしていません。検索の結果を確認してください';
   if (value && code==='same') return reasonWith(reasons.same,'待つ列の値','「'+value+'」');
   return code==='text' && op?.kind==='wait' ?
     '「'+op.text+'」が、'+op.seconds+'秒以内に'+(op.mode==='appear' ? '出ません' : '消えません')+'でした' : reasons[codeOf(code)];
@@ -1384,7 +1384,7 @@ function progress(s, { step, waiting, left }) {
   const row=s.rows[s.position-1], at=row.id===null ? '' : row.number+'／'+webRowInfo()?.rows+'行目・';
   const op=s.plan[step-1];
   if (op) waitFor(s,op,{ step, waiting, left });
-  if (step===0) return status(at+'最初の対象のあるページを確かめています。'+(waiting==='missing' ? '' : waits[waiting] ?? ''));
+  if (step===0) return status(at+'最初の対象のあるページを確認しています。'+(waiting==='missing' ? '' : waits[waiting] ?? ''));
   if (!op) return;
   if (waiting==='pace-input' || waiting==='pace-click') return status(at+stepName(step)+'／'+s.plan.length+'：'+
     (waiting==='pace-input' ? '入力・選択を反映しました。' : 'まもなくクリックします。'));
@@ -1523,7 +1523,7 @@ function connect(s, command) {
 function review(steps, mode='one', force=null){
   const s=live;
   const refuse=text=>{ if (!s || s.stage==='mapping') showResult=false; reviewNotice=text; say(text); state(); };
-  if (!s) return refuse(listedSteps.every(x=>x.kind==='wait') ? '待機だけの手順は実行できません。入力・クリック・スクロールの手順を足してください。' :
+  if (!s) return refuse(listedSteps.every(x=>x.kind==='wait') ? '待機だけの手順は実行できません。入力・クリック・スクロールの手順を追加してください。' :
     '対象がまだ選ばれていません。各手順の「選ぶ」を押してください。');
   if (s.stage!=='mapping') return refuse(['binding','selecting'].includes(s.stage) ?
     '対象の選択を終えてから、もう一度押してください。' : '確認または実行の途中です。やめる場合は「中止」を押してください。');
