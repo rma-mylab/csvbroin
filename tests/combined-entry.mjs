@@ -259,13 +259,62 @@ async function verifyTableScreen({ page, origin, shots }) {
   await page.locator('#find').fill('100');
   await button('次を探す').click();
   assert.deepEqual([await at(), await focus()], ['2行目・B列 個数', 'findNext']);
-  // The heading is switched and back: the same cell stays in the box, and nothing is written.
+  assert.equal(await text('dataStatus'), '', 'what the search said before is gone');
+  // The heading is switched and back: what was typed is settled, and the box closes, so that it never names another cell than the table marks.
+  const marked = () => page.evaluate(() => document.querySelector('#grid td.current button').getAttribute('aria-label'));
+  for (const [r, c, on, name] of [[2, 1, false, '3行目・B列 '], [3, 1, true, '3行目・B列 '], [1, 0, false, '1行目・A列 '], [0, 0, true, '1行目・A列 '], [0, 2, false, '1行目・C列 '], [1, 2, true, '1行目・C列 ']]) {
+    // The first rows by their place on screen: the heading is the first when there is one.
+    await cell(r, c).click();
+    now[r][c] = '値' + r + c + on;
+    await box.fill(now[r][c]);
+    await heading.click();
+    assert.deepEqual([await heading.isChecked(), await seen('webCellBox'), await values()], [on, false, now]);
+    assert((await marked()).startsWith(name), await marked());
+    await page.locator('#grid td.current button').click();
+    assert.equal((await at()).split(' ')[0], name.trim(), 'the box opens for the marked cell');
+  }
+  // What was told by the number of a row is void once the rows are counted otherwise. A run gets nothing while something is typed.
+  const inside = work => page.evaluate(async work => {
+    const data = await import('./data.mjs');
+    if (work === 'ran') data.webMarkRun();
+    if (work === 'rows') try { return data.webRunRows(true).length; } catch (error) { return error.message; }
+    return data.scenarioTableView().generation;
+  }, work);
+  let generation = await inside();
+  const counted = async () => { const former = generation; generation = await inside(); return generation !== former; };
   await heading.uncheck();
-  assert.deepEqual([await at(), await box.inputValue(), await values()], ['3行目・B列', '100', now]);
+  assert(await counted(), 'the heading was switched');
   await heading.check();
-  assert.deepEqual([await at(), await values()], ['2行目・B列 個数', now]);
+  assert(await counted());
+  await cell(1, 1).click();
+  await box.fill('7');
+  assert.equal(await inside('rows'), 'ROW_INVALID');
+  await button('元に戻す').click();
+  assert.equal(await inside('rows'), 4);
+  assert.equal(await counted(), false);
+  await cell(4, 0).click();
+  await button('4行目を削除').click();
+  await page.locator('#accept').click();
+  now.pop();
+  assert(await counted(), 'a row was deleted');
+  // A file does not go over a value that cannot be put in.
+  await cell(1, 0).click();
+  await box.fill('悪い\u0001値');
+  await page.locator('#sourceFile').setInputFiles({ name: 'next.csv', mimeType: 'text/csv', buffer: Buffer.from('a,b,c\n1,2,3\n') });
+  await page.waitForTimeout(300);
+  assert.deepEqual([await values(), await box.inputValue(), await page.locator('#dataControls').isDisabled(), await seen('confirm')], [now, '悪い\u0001値', false, false]);
+  await button('元に戻す').click();
+  // The heading is fixed for the table that was run, not for the next one.
+  await inside('ran');
+  assert.equal(await heading.isDisabled(), true);
+  await page.locator('#pasteArea').focus(); // Still open from before.
+  await paste(excel(cells));
+  await page.locator('#accept').click();
+  now.splice(0, now.length, ...cells.map(row => row.slice()));
+  assert.deepEqual([await heading.isDisabled(), await values()], [false, now]);
+  await cell(2, 1).click();
   await button('＋行').click();
-  assert.equal(await at(), '5行目・B列 個数');
+  assert.equal(await at(), '6行目・B列 数量');
   await box.fill('最後');
   await button('手順に戻る').click();
   await button('表を開く').click();

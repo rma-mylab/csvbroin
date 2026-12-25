@@ -358,7 +358,7 @@ export async function buildCombinedCheck(root) {
     "    below(at) { const [r, c] = place(at); return r + 1 < table.rows.length ? spot(r + 1, c) : null; },\n" +
     "    show(at, pressed) {\n      const found = place(at);\n      if (!found) return;\n      if (pressed && $('dataStatus').textContent) message('');\n      choose(...found);\n    },\n" +
     "    why: describe,\n  });\n" +
-    "  $('hasHeader').onchange = () => {\n    if (!table || headingLock({ rows: table.rows.length, ran })) return render();\n    const first = row === Number(table.header);\n" +
+    "  $('hasHeader').onchange = () => {\n    if (!table || headingLock({ rows: table.rows.length, ran })) return render();\n    const first = row === Number(table.header);\n    cellBox.close(); // Settled by the press. The row in view may be another one now: the box never stays at a cell that is not marked.\n" +
     "    table.header = !table.header;\n    if (first || row < Number(table.header)) row = Number(table.header); // The first row to run stays the one in view.\n" +
     "    ++generation; // A place that was told by its number is another one now.\n    render();\n" +
     "    message(table.header ? '1行目を見出しにしました。' : '1行目も、登録する行にしました。');\n  };\n}\n" +
@@ -368,7 +368,8 @@ export async function buildCombinedCheck(root) {
   for (const by of ["choose(Math.max(0, row - pageRows), column)", "choose(Math.min(table.rows.length - 1, row + pageRows), column)"])
     data = swap(data, "= () => " + by + ";", "= () => { cellBox?.close(); " + by + "; };");
   for (const said of ['末尾に行を追加しました。', '右端に列を追加しました。']) data = swap(data, "  changed('" + said + "');\n", "  changed('" + said + "');\n  if (onWeb) cellBox.open(spot());\n");
-  data = swap(data, "      choose(r, c);\n      return message(", "      if (onWeb) return cellBox.open(spot(r, c));\n      choose(r, c);\n      return message(");
+  data = swap(data, "      choose(r, c);\n      return message(", "      if (onWeb) {\n        message('');\n        return cellBox.open(spot(r, c));\n      }\n      choose(r, c);\n      return message(");
+  data = swap(data, "  deleteRow(table, row);\n", "  deleteRow(table, row);\n  if (onWeb) ++generation; // The rows below have other numbers now.\n");
   // What is not settled never stays behind: not on another screen, not under another table, not in a run.
   data = swap(data, "  const leavingRun = ", "  if (cellBox && next !== 'data') {\n    if (!cellBox.settle()) return;\n    cellBox.close();\n  }\n  const leavingRun = ");
   data = swap(data, "  function install() {\n", "  if (cellBox && !cellBox.settle()) return;\n  function install() {\n");
