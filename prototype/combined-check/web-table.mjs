@@ -138,7 +138,9 @@ export function mountSource(doc, { table, retry, changed }) {
       const view = table(), now = view?.columns[0] ?? null;
       there = Boolean(view);
       busy = state.busy;
-      if (now !== known && swapping && onTable() && $('webSwapBox').contains(doc.activeElement)) $('summary').focus({ preventScroll: true });
+      // The keyboard goes on from the new table, if it was where the way to it is: that is gone, or was locked while a file was read.
+      const at = doc.activeElement;
+      if (now && now !== known && onTable() && at && (at === doc.body || $('webSwapBox').contains(at))) $('summary').focus({ preventScroll: true });
       if (now !== known || busy) pasting = swapping = false; // Another table is there.
       known = now;
       $('webRetry').hidden = $('webRetryTable').hidden = !retry.possible();

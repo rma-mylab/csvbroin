@@ -110,6 +110,13 @@ async function verifyTableScreen({ page, origin, shots }) {
   await page.locator('#accept').click();
   assert.deepEqual([await text('summary'), await text('dataStatus'), await seen('webSwapBox')], ['表：1行・1列', '1行・1列を貼り付けました。列がずれていないか確認してください。', false]);
 
+  // The same with a file: the screen stays, and the keyboard goes on from the new table.
+  await button('データを切り替える').click();
+  await page.locator('#webSwapLoad').focus();
+  await page.locator('#sourceFile').setInputFiles({ name: 'next.csv', mimeType: 'text/csv', buffer: Buffer.from('a,b,c\n1,2,3\n') });
+  await until(async () => (await text('summary')) === '表：1行・3列', 'the file did not replace the table');
+  assert.deepEqual([await page.evaluate(() => document.activeElement.id), await seen('dataPane'), await seen('webSwapBox')], ['summary', true, false]);
+
   // A file in Shift_JIS: never read as such by itself.
   const file = bytes => page.locator('#sourceFile').setInputFiles({ name: 'excel.csv', mimeType: 'text/csv', buffer: Buffer.from(bytes) });
   const shiftJis = [0x8e, 0x81, 0x96, 0xbc, 0x0d, 0x0a, 0x89, 0xcb, 0x8b, 0xf3, 0x0d, 0x0a]; // 氏名, 架空
