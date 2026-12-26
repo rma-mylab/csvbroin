@@ -1065,6 +1065,7 @@ function finish(code, message) {
     conclude(s, { ...s.last, kind: before ? 'still' : 'review', before: before && !s.step, prior: before ? prior : null });
   }
   try { s?.port?.disconnect(); } catch {}
+  try { s?.workerPort?.disconnect(); } catch {}
   const selecting = s?.pickingId != null;
   if (!selecting) pickFeedback = null;
   const pickText = selecting ? pickNotice(s.pickingId, code) : null;
@@ -1521,19 +1522,31 @@ async function pick(pickRole,id,columnId) {
   connect(s,{ action: 'bind', target, role:pickRole, mark });
 }
 const connection = rest => ({ stage:'binding', position:1, entries:[], missing:[], placed:[], elsewhere:null, home:null, port:null, ...rest });
+function disconnected(s) {
+  void chrome.runtime.lastError;
+  if (live !== s) return;
+  if (s.stopTimer!==undefined) return lostStop(s);
+  finish(inFlight(s) ? 'unknown' : s.pickingId != null ? 'connection' : 'context');
+}
+// A practice tab can also receive the panel's port. Even then, a port opened by the
+// worker closes when the worker goes away. It carries no commands or data.
+function watchWorker(port) {
+  const s=live;
+  if (!s || port.name!==s.workerPortName || s.workerPort || port.sender?.id!==chrome.runtime.id ||
+      port.sender.url!==chrome.runtime.getURL('worker.js') || port.sender.tab) return;
+  s.workerPort=port;
+  port.onDisconnect.addListener(() => disconnected(s));
+  try { port.postMessage('ready'); } catch { disconnected(s); }
+}
 function connect(s, command) {
   try {
+    s.workerPortName='combo-web-worker:'+crypto.randomUUID();
     s.port = chrome.runtime.connect({ name: 'combo-web-panel' });
-    s.port.onDisconnect.addListener(() => {
-      void chrome.runtime.lastError;
-      if (live !== s) return;
-      if (s.stopTimer!==undefined) return lostStop(s);
-      finish(inFlight(s) ? 'unknown' : s.pickingId != null ? 'connection' : 'context');
-    });
+    s.port.onDisconnect.addListener(() => disconnected(s));
     s.port.onMessage.addListener(message => read(s, message));
     const numbers=numbersNow(s);
     s.numbered=JSON.stringify(numbers);
-    post(s,{...command,numbers});
+    post(s,{...command,numbers,workerPort:s.workerPortName});
   } catch { if (live === s) finish('connection'); }
 }
 // The one check before a run: of the steps and settings here, then of every field and
@@ -1856,6 +1869,7 @@ $('webRevoke').onclick = async () => {
   try { await chrome.permissions.remove(scheme); } catch {}
   await permissionText();
 };
+chrome.runtime.onConnect.addListener(watchWorker);
 chrome.permissions.onRemoved.addListener(() => {
   if (live) finish(inFlight(live) ? 'unknown' : 'permission');
   void permissionText();

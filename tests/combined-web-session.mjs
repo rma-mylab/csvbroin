@@ -26,7 +26,7 @@ function world() {
   const panels = new Map([[1, { windowId: 5, documentId: 'panel-1', tabId: 1 }], [2, { windowId: 6, documentId: 'panel-2', tabId: 2 }]]);
   const timers = new Map(), pages = new Map();
   const beats = new Map();
-  const w = { tabs, docs, panels, pages, beats, opened: [], everyPage: [], awake: 0, asked: [], contexts: [], shown: [], scripts: 0, injected: [], linked: [], demo: false, allowed: true, now: 0, gate: null };
+  const w = { tabs, docs, panels, pages, beats, opened: [], everyPage: [], awake: 0, asked: [], contexts: [], shown: [], scripts: 0, injected: [], linked: [], monitors: [], autoMonitor: true, demo: false, allowed: true, now: 0, gate: null };
   let serial = 0;
   const port = (name, sender) => {
     const p = { name, sender, sent: [], handlers: [], gone: [], closed: false };
@@ -46,6 +46,12 @@ function world() {
     setInterval: (fn, ms) => { beats.set(++serial, { fn, ms }); return serial; }, clearInterval: id => beats.delete(id),
     chrome: {
       runtime: { id: 'ext', getURL: path => 'chrome-extension://ext/' + path,
+        connect: ({ name }) => {
+          const monitor = port(name);
+          w.monitors.push(monitor);
+          if (w.autoMonitor) queueMicrotask(() => monitor.post('ready'));
+          return monitor;
+        },
         // What the tabs of the extension's own pages show; Chrome does not tell their address otherwise.
         getContexts: async query => { w.contexts.push(query); return w.shown.filter(x => query.tabIds.includes(x.tabId) && query.documentUrls.includes(x.documentUrl)); },
         getPlatformInfo: async () => { w.awake++; } },
@@ -91,6 +97,8 @@ function world() {
     connect(tab = 1) {
       const panel = port('combo-web-panel', { id: 'ext', url: 'chrome-extension://ext/panel-tab.html', tab1: tab });
       assert.equal(router.connect(panel), true);
+      const { post } = panel;
+      panel.post = m => post(['bind', 'restore'].includes(m.action) ? { workerPort: 'combo-web-worker:' + crypto.randomUUID(), ...m } : m);
       const page = () => pages.get(tab);
       return { panel, page, answer: message => page().say({ id: page().sent.findLast(x => x.id)?.id, ...message }),
         told: kind => panel.sent.filter(x => x.kind === kind), last: () => panel.sent.at(-1), codes: () => panel.sent.filter(x => x.kind === 'end').map(x => x.code) };
@@ -410,6 +418,25 @@ test('another site gets nothing: the row stops, the targets stay, and they work 
   await w.pass(400);
   assert.deepEqual(kit.last(), { kind: 'place', at: 'elsewhere' });
   assert.deepEqual(kit.codes(), []);
+});
+
+test('the worker waits for the matching panel to acknowledge its port before attaching', async () => {
+  const w = world(), kit = w.connect();
+  w.autoMonitor = false;
+  const workerPort = 'combo-web-worker:' + crypto.randomUUID();
+  await kit.panel.say({ action: 'bind', target: '1', role: 'click', mark: 1, numbers: [[1, 1]], workerPort });
+  const [monitor] = w.monitors;
+  assert.equal(monitor.name, workerPort);
+  assert.deepEqual([kit.panel.sent, w.scripts, w.linked], [[], 0, []]);
+  await monitor.say('unrelated');
+  assert.deepEqual(kit.panel.sent, []);
+  await monitor.say('ready');
+  assert.equal(kit.last().kind, 'bound');
+  await w.fire('permission');
+  assert.deepEqual(kit.codes(), ['permission']);
+  assert.equal(monitor.closed, false, 'the end tells the panel to close its ports');
+  await kit.panel.drop();
+  assert.equal(monitor.closed, true);
 });
 
 test('a site change between checking the tab and probing its document prevents injection', async () => {

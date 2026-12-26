@@ -50,7 +50,7 @@ class Element {
   close() { this.open = false; }
 }
 // An event of Chrome. fire: Chrome tells everyone who listens.
-const event = () => { const heard = []; return { addListener(fn) { heard.push(fn); }, fire() { for (const fn of heard) fn(); } }; };
+const event = () => { const heard = []; return { addListener(fn) { heard.push(fn); }, fire(...args) { for (const fn of heard) fn(...args); } }; };
 // What the confirmation shows: one line for each step, sentence and heading.
 const textOf = node => node.className === 'workflow-number' ? '' : node.children.length ? node.children.map(textOf).join(['li', 'p', 'span'].includes(node.tagName) ? '' : '\n') : node.textContent;
 const sheet = ui => textOf(ui.$('webPreview'));
@@ -118,7 +118,8 @@ async function open(data = [['SAMPLE-A', 'SAMPLE-B']], { storage = memory(), url
       // As in Chrome, a permission that is taken back is told to the panel also when the panel did it.
       permissions: { contains: async () => allowed, request: async () => true, onRemoved: event(),
         remove: async () => { allowed = false; chrome.permissions.onRemoved.fire(); return true; } },
-      runtime: { connect: () => page.port = ({
+      runtime: { id: 'ext', getURL: path => 'chrome-extension://ext/' + path, onConnect: event(),
+        connect: () => page.port = ({
         onDisconnect: event(), onMessage: { addListener(fn) { page.receive = fn; } }, disconnect() { page.closed = true; },
         postMessage(message) {
           page.sent.push(message);
@@ -135,7 +136,13 @@ async function open(data = [['SAMPLE-A', 'SAMPLE-B']], { storage = memory(), url
             slots(role).set(target, 'saved-' + (clue.id || clue.name));
             page.marks.set((role === 'input' ? 'inputs' : 'actions') + ':' + target, { element: clue.id, mark });
           }
-          if (['bind', 'restore'].includes(message.action) && !page.silent) reply({ kind: 'bound', origin: page.origin ?? 'https://combo-b.csvbroin.invalid', path: '/entry' });
+          if (['bind', 'restore'].includes(message.action) && !page.silent) {
+            const port = page.workerPort = { name: message.workerPort, sender: { id: 'ext', url: 'chrome-extension://ext/worker.js' },
+              onDisconnect: event(), sent: [], postMessage(value) { this.sent.push(value); }, disconnect() { this.closed = true; } };
+            chrome.runtime.onConnect.fire(port);
+            assert.deepEqual(port.sent, ['ready']);
+            reply({ kind: 'bound', origin: page.origin ?? 'https://combo-b.csvbroin.invalid', path: '/entry' });
+          }
           if (message.action === 'cancel-pick') { page.pending = null; reply({ kind: 'pick-cancelled' }); }
           if (message.action === 'reset') reply({ kind: 'reset' });
           if (message.action === 'halt' && page.halted) reply({ kind: 'stopped', ...page.halted });
@@ -217,6 +224,7 @@ async function open(data = [['SAMPLE-A', 'SAMPLE-B']], { storage = memory(), url
     // back in Chrome, or with the button of the panel.
     lose: {
       port() { page.port.onDisconnect.fire(); },
+      worker() { page.workerPort.onDisconnect.fire(); },
       async permission() { await chrome.permissions.remove(); await new Promise(done => setImmediate(done)); },
       revoke: () => $('webRevoke').onclick(),
     },
@@ -2568,7 +2576,7 @@ test('steps are saved with every change, without values or the names shown on sc
 });
 test('the steps used last open with the panel, before any table; nothing runs, and only what is missing needs a choice', async () => {
   const { storage } = await build(), ui = await open(undefined, { storage, url: site + '/entry?key=SECRET', table: false });
-  assert.deepEqual(ui.page.sent, [{ action: 'restore', origin: site, path: '/entry', targets: ui.page.sent[0].targets, numbers: [[1, 1], [2, 2], [3, 3]] }]);
+  assert.deepEqual(ui.page.sent, [{ action: 'restore', origin: site, path: '/entry', targets: ui.page.sent[0].targets, numbers: [[1, 1], [2, 2], [3, 3]], workerPort: ui.page.workerPort.name }]);
   assert.deepEqual(ui.page.sent[0].targets.map(({ role, mark, clue }) => [role, mark, clue.id]), [['input', 1, 'a'], ['input', 2, 'b'], ['click', 3, 'go']]);
   ui.reply({ kind: 'place', at: 'page', missing: [2], named: [{ mark: 1, shape: 'input', name: '氏名' }, { mark: 3, shape: 'button', name: '登録する' }] });
   assert.match(ui.status(), /^保存した手順セット「手順1」を開きました。手順2の対象は、このページにありません。.*表を読み込むと、実行できます。$/);
@@ -3703,7 +3711,7 @@ const underWay = {
   'being stopped': ui => { ui.$('webCancel').onclick(); assert.match(ui.status(), /^中止しています/); },
 };
 const LOOK = '入力結果を確認できない';
-for (const [how, name] of [['port', 'the connection is lost'], ['permission', 'the permission is taken back in Chrome'], ['revoke', 'the permission is taken back in the panel']])
+for (const [how, name] of [['port', 'the connection is lost'], ['worker', 'the worker port disconnects'], ['permission', 'the permission is taken back in Chrome'], ['revoke', 'the permission is taken back in the panel']])
   test(name + ' in the middle of a row: the row needs a look, the rest was not run, and the next run of all rows leaves it out', async () => {
     for (const [when, go] of Object.entries(underWay)) {
       const ui = await inputAndSend(letters(4)), rows = ['', '実行済み（未確認）', '要確認', '未実行', '未実行'];
@@ -3714,7 +3722,7 @@ for (const [how, name] of [['port', 'the connection is lost'], ['permission', 't
       await ui.lose[how]();
       assert.deepEqual([badges(ui), counts(ui)], [rows, '実行済み（未確認）1・要確認1・未実行2'], when);
       assert.equal(result(ui).title, '2行目「v2」が登録されたか、ページで確認してください', when);
-      assert.match(ui.status(), when === 'being stopped' && how === 'port' ? /実行中だった行は「要確認」です/ : new RegExp(LOOK), when);
+      assert.match(ui.status(), when === 'being stopped' && ['port', 'worker'].includes(how) ? /実行中だった行は「要確認」です/ : new RegExp(LOOK), when);
       for (const late of [{ kind: 'filled', position: 2, changed: 0 }, { kind: 'end', code: 'permission' }]) ui.reply(late);
       assert.deepEqual([badges(ui), ui.page.sent.length], [rows, sent], when + ': a late answer changes nothing, and nothing is sent');
 
@@ -3750,7 +3758,7 @@ test('a connection or a permission that is lost while no row runs changes no res
     'paused before the next row': [ui => { begin(ui); ui.$('webPauseRun').onclick(); done(ui); assert.match(ui.status(), /一時停止中です/); }, one],
     'after the last row': [ui => { begin(ui); done(ui); done(ui); }, [ran, '要確認', ran, ran]],
   };
-  for (const how of ['port', 'permission', 'revoke']) {
+  for (const how of ['port', 'worker', 'permission', 'revoke']) {
     for (const [when, [go, rows]] of Object.entries(moments)) {
       const ui = await inputAndSend(letters(4)), at = how + ', ' + when;
       runAll(ui);
@@ -3767,7 +3775,7 @@ test('a connection or a permission that is lost while no row runs changes no res
     // Nothing was run yet, or nothing is connected.
     for (const connected of [true, false]) {
       const ui = connected ? await inputAndSend(letters(4)) : await open(letters(4));
-      if (connected || how !== 'port') await ui.lose[how]();
+      if (connected || !['port', 'worker'].includes(how)) await ui.lose[how]();
       assert.deepEqual([badges(ui), ui.$('webTotal').textContent], [Array(5).fill(''), ''], how);
     }
   }

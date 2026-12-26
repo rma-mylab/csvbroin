@@ -25,9 +25,24 @@ async function stopWorker({ context, view, until }) {
   } finally { await cdp.detach(); }
 }
 
-export async function verifyCombinedWorkerStop({ context, view, until, act, choose, waitStatus, newScope, sendFixture, site }) {
+export async function verifyCombinedWorkerStop(kit) {
+  await verifyWorkerStop(kit, 'LOST');
+  const tutorial = await kit.context.newPage();
+  try {
+    // The packaged practice page receives extension-wide connections too. Leave it open
+    // under this same extension ID until the entire stop and recovery scenario is checked.
+    await tutorial.goto(new URL('tutorial.html', kit.view.url()).href);
+    assert(await tutorial.evaluate(() => chrome.runtime.onConnect.hasListeners()));
+    await verifyWorkerStop(kit, 'OPEN-TUTORIAL');
+    assert(!tutorial.isClosed());
+    console.log('COMBO_WEB_WORKER_STOP_OPEN_TUTORIAL_PASS: same extension practice tab stayed open; the stopped row was not resent');
+  } finally { await tutorial.close(); }
+}
+
+async function verifyWorkerStop({ context, view, until, act, choose, waitStatus, newScope, sendFixture, site }, prefix) {
   const from = sendFixture.accepted().length, received = () => sendFixture.accepted().slice(from);
-  const page = await newScope(null, site + '/fictional-demo', '依頼番号,照合番号\nLOST-1,CHECK-1\nLOST-2,CHECK-2\nLOST-3,CHECK-3\n');
+  const ids = [1, 2, 3].map(i => prefix + '-' + i);
+  const page = await newScope(null, site + '/fictional-demo', '依頼番号,照合番号\n' + ids.map((id, i) => id + ',CHECK-' + (i + 1)).join('\n') + '\n');
   // Again after each stop: the targets are gone with the connection, the steps stay.
   const targets = async (first = false) => {
     await choose(page, { index: 0, kind: 'fill', column: 'A' }, '#case', 1);
@@ -58,12 +73,12 @@ export async function verifyCombinedWorkerStop({ context, view, until, act, choo
   await waitStatus('入力結果を確認できないため停止しました');
   now = await act();
   assert.match(now.result, /要確認1・未実行2/);
-  assert.equal(now.outcome.title, '1行目「LOST-1」が登録されたか、ページで確認してください');
+  assert.equal(now.outcome.title, '1行目「' + ids[0] + '」が登録されたか、ページで確認してください');
   await page.evaluate(() => document.body.append('続行の合図')); // What still waited for it would go on now.
 
   // All rows once more from the first one, through a worker that was started again: that row stays out.
   await targets();
-  assert.deepEqual([await page.locator('#attempt').inputValue(), received()], ['', ['LOST-1']], 'nothing went on after the stop');
+  assert.deepEqual([await page.locator('#attempt').inputValue(), received()], ['', [ids[0]]], 'nothing went on after the stop');
   await act('click', 'webRowNext'); // While the row that stopped is in view, other buttons are offered.
   await act('click', 'webRowPrev');
   await ready();
@@ -72,7 +87,7 @@ export async function verifyCombinedWorkerStop({ context, view, until, act, choo
   assert.match(now.preview, /要確認の行：1件（1行目）/);
   await act('click', 'webStart');
   await waitStatus('最後の行まで終わりました');
-  assert.deepEqual(received(), ['LOST-1', 'LOST-2', 'LOST-3']);
+  assert.deepEqual(received(), ids);
   assert.match((await act()).result, /実行済み（未確認）2・要確認1/);
   await page.close();
   console.log('COMBO_WEB_WORKER_STOP_PASS: before the start nothing changed; the row under way is kept for review; each row received once');

@@ -78,7 +78,8 @@ async function run({ screens, steps, order = steps.flatMap((step, i) => step.mod
     draw(mine, name);
   };
   const sandbox = { structuredClone, URL, Event, crypto, ...clock, setInterval: () => 1, clearInterval() {}, chrome: {
-    runtime: { id: 'ext', getURL: path => 'chrome-extension://ext/' + path, getContexts: async () => [], getPlatformInfo: async () => {} },
+    runtime: { id: 'ext', getURL: path => 'chrome-extension://ext/' + path, getContexts: async () => [], getPlatformInfo: async () => {},
+      connect: () => ({ disconnect() {}, onDisconnect: event(), onMessage: { addListener: fn => queueMicrotask(() => fn('ready')) } }) },
     tabs: { get: async id => ({ id, status: 'complete', url: origin + '/' }), update: async () => { log.push('open'); clock.setTimeout(() => page.leave(start), 50); }, onUpdated: updated, onDetached: event(), onRemoved: event(),
       connect() {
         const mine = page, heard = event();
@@ -110,7 +111,7 @@ async function run({ screens, steps, order = steps.flatMap((step, i) => step.mod
   };
   load(start);
   const slot = i => kindOf(i) === 'input' ? i + 1 : String(i + 1);
-  assert.equal((await say({ action: 'restore', origin, path: '/', numbers: [], targets: clues.flatMap((clue, i) => ({ role: kindOf(i), target: slot(i), mark: i + 1, clue })) }, 'bound')).kind, 'bound');
+  assert.equal((await say({ action: 'restore', origin, path: '/', numbers: [], workerPort: 'combo-web-worker:' + crypto.randomUUID(), targets: clues.flatMap((clue, i) => ({ role: kindOf(i), target: slot(i), mark: i + 1, clue })) }, 'bound')).kind, 'bound');
   const result = {}, gaps = []; // How long each row took to do something, by that clock.
   const ends = [];
   for (const [first, last] of parts) {
