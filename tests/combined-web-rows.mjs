@@ -720,6 +720,7 @@ export async function verifyCombinedManyRows(scope) {
 
 // ---- The text that tells a success, going on, saving, and a page loaded again (#51 B-2b) ----
 // The page stays and writes the same words again for each row, without taking them away first.
+const formerRows = /\n注意\n前の表で実行した行が、この表にもないか確認してください。もう一度実行すると、二重に入力・送信されることがあります。\n/;
 // A table from Excel, then one row, then the rest: every row is sent once, with its quotes. Another paste asks what a file asks (#94).
 export async function verifyCombinedPaste(scope) {
   const { page, act, choose, until, sendFixture } = scope, { says, run } = tools(scope);
@@ -731,7 +732,7 @@ export async function verifyCombinedPaste(scope) {
   await act('back');
   await choose(page, { index: 0, kind: 'fill', column: 'A' }, '#case', 1);
   await choose(page, { index: 1, kind: 'click' }, '#submit', 2);
-  await run('one');
+  assert.doesNotMatch(await run('one'), /前の表/);
   await says('次の行へ進みました');
   await page.waitForTimeout(500);
   assert.deepEqual(cases(), ['PASTE-1']);
@@ -753,7 +754,7 @@ export async function verifyCombinedPaste(scope) {
   await act('back');
   await says('列を選び直す手順：1。');
   await act('column', { index: 0, column: 'A' });
-  await run('all');
+  assert.match(await run('all'), formerRows, 'the rows of the former table may be in this one'); // #138
   await says('最後の行まで終わりました。実行済み（未確認）1件。');
   await page.waitForTimeout(500);
   assert.deepEqual(cases().slice(3), ['PASTE-4']);
@@ -762,7 +763,7 @@ export async function verifyCombinedPaste(scope) {
 
 // Cells that are rewritten, each settled in another way, then one row, then the rest: every value goes once to its own row and field (#94).
 export async function verifyCombinedCells(scope) {
-  const { page, act, choose, until, sendFixture } = scope, { says, run } = tools(scope);
+  const { page, act, choose, until, sendFixture } = scope, { says, run, prepare } = tools(scope);
   const before = sendFixture.accepted().length, cases = () => sendFixture.accepted().slice(before);
   await act('paste', '番号\r\nOLD-1\r\nOLD-2\r\nOLD-3\r\nCELL-4\r\nCELL-5\r\n');
   await act('back');
@@ -806,8 +807,57 @@ export async function verifyCombinedCells(scope) {
   await act('click', 'webTable');
   for (let i = 0; i < 4; i++) await tableAct(scope, 'delete');
   assert.match((await act()).heading.why, /^実行した後は/);
+  // The table is removed, and what it came from is put in again, with one more row: the first row was run, and that is told (#138).
+  await act('click', 'discard');
+  await act('ask', 'accept');
   await act('back');
-  console.log('COMBO_WEB_CELLS_PASS: cells rewritten in four ways, a refused value, the heading switched; each row sent once with its last value');
+  await act('paste', '番号\r\nCELL-1\r\nCELL-6\r\n');
+  await act('back');
+  await act('column', { index: 0, column: 'A' });
+  assert.match(await prepare('all'), formerRows);
+  await act('press', 'leave');
+  await act('click', 'webRowNext');
+  assert.match(await run('all'), formerRows, 'going back is no start');
+  await says('最後の行まで終わりました。実行済み（未確認）1件。');
+  await page.waitForTimeout(500);
+  assert.deepEqual(cases().slice(5), ['CELL-6']);
+  console.log('COMBO_WEB_CELLS_PASS: cells rewritten in four ways, a refused value, the heading switched; each row sent once with its last value; the next table is told of');
+}
+
+// The same table is read again after rows in the middle were run. What the manual says then (4 of くわしい説明.txt): the numbers are
+// taken from the saved file, those rows are deleted from the lowest one up, and the rest is run from the first row (#138).
+export async function verifyCombinedSameTable(scope) {
+  const { page, act, choose, sendFixture } = scope, { says, run } = tools(scope);
+  const before = sendFixture.accepted().length, cases = () => sendFixture.accepted().slice(before);
+  const table = '番号\r\n' + [1, 2, 3, 4, 5, 6].map(n => 'SAME-' + n + '\r\n').join('');
+  const view = async name => { for (let i = 0; i < 6 && (await act()).values !== name; i++) await act('click', 'webRowNext'); assert.equal((await act()).values, name); };
+  await act('paste', table);
+  await act('back');
+  await choose(page, { index: 0, kind: 'fill', column: 'A' }, '#case', 1);
+  await choose(page, { index: 1, kind: 'click' }, '#submit', 2);
+  for (const name of ['SAME-2', 'SAME-4']) {
+    await act('steps');
+    await view(name);
+    await run('one');
+    await says('次の行へ進みました');
+  }
+  const { bytes } = await tableAct(scope, 'save'), lines = new TextDecoder().decode(new Uint8Array(bytes)).split('\r\n').slice(1, -1).map(line => line.split(','));
+  const settled = lines.filter(([, state]) => state !== '未実行').map(([number]) => Number(number));
+  assert.deepEqual(settled, [2, 4]);
+  await act('paste', table); // Saved, and the same layout: nothing is asked.
+  assert.deepEqual([(await act()).ask, (await act()).asked, (await act()).table], ['', '', true]);
+  for (const number of settled.toReversed()) {
+    await act('cell', { row: number, column: 0 });
+    await act('delete-row', number + '行目を削除');
+  }
+  assert.equal((await act()).grid.match(/SAME-\d/g).join(), 'SAME-1,SAME-3,SAME-5,SAME-6', 'only the rows that were run are gone');
+  await act('cell', { row: 1, column: 0 });
+  await act('click', 'webBack');
+  assert.match(await run('all'), /実行する行：4件（1行目から）\n注意\n前の表で実行した行が、/);
+  await says('最後の行まで終わりました。実行済み（未確認）4件。');
+  await page.waitForTimeout(500);
+  assert.deepEqual(cases(), ['SAME-2', 'SAME-4', 'SAME-1', 'SAME-3', 'SAME-5', 'SAME-6'], 'every row once');
+  console.log('COMBO_WEB_SAME_TABLE_PASS: the same table again; the rows that were run are deleted as the manual says, and each row is sent once');
 }
 
 export async function verifyCombinedMark(scope) {
@@ -1645,10 +1695,10 @@ export async function verifyCombinedRepeatedClicks(scope) {
       guide: $('about').textContent.includes('使い方：同梱の README.txt と くわしい説明.txt') && $('about').textContent.includes('最新版：github.com/rma-mylab/csvbroin') && !$('about').querySelector('a'),
       trial: /検証版|技術検証|正式版ではありません/.test(side.document.body.textContent) };
   }, panelUrl());
-  assert.deepEqual(about, { title: 'このアプリについて', shown: true, version: '0.12.1', manifest: '0.12.1',
+  assert.deepEqual(about, { title: 'このアプリについて', shown: true, version: '0.12.2', manifest: '0.12.2',
     icon: ['author-icon.webp', 48, 96], guide: true, trial: false });
   await look(scope, '13-about-version');
-  console.log('COMBO_WEB_VERSION_PASS: このアプリについて shows 0.12.1 in the ordinary Web panel');
+  console.log('COMBO_WEB_VERSION_PASS: このアプリについて shows 0.12.2 in the ordinary Web panel');
 }
 
 export async function verifyCombinedSaved(scope) {

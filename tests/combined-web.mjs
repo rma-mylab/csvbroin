@@ -3,7 +3,7 @@ import { verifyCombinedToolbarEntry } from './combined-entry.mjs';
 import { openCombinedToolbar } from './combined-toolbar-scope.mjs';
 import { verifyCombinedPages } from './combined-web-pages.mjs';
 import { verifyCombinedCompletionDialog } from './combined-web-dialog.mjs';
-import { verifyCombinedNewTab, verifyCombinedRows, verifyCombinedReopen, verifyCombinedManyRows, verifyCombinedPaste, verifyCombinedCells, verifyCombinedMark, verifyCombinedMarkMoves,
+import { verifyCombinedNewTab, verifyCombinedRows, verifyCombinedReopen, verifyCombinedManyRows, verifyCombinedPaste, verifyCombinedCells, verifyCombinedSameTable, verifyCombinedMark, verifyCombinedMarkMoves,
   verifyCombinedSelfReload, verifyCombinedAnswers, verifyCombinedLook, verifyCombinedLongTable, verifyCombinedBlankCells,
   verifyCombinedFields, fieldsCsv, keepCombinedShots, look,
   verifyCombinedOldForm, oldCsv, verifyCombinedShiftingIds, shiftCsv, verifyCombinedSaved, verifyCombinedSharedColumns,
@@ -385,6 +385,8 @@ async function verifyRows(kit) {
   await verifyCombinedPaste({...panelTools,page:c});
   c=await newScope(c,comboSites[0]+'/fictional-demo',null);
   await verifyCombinedCells({...panelTools,page:c});
+  c=await newScope(c,comboSites[0]+'/fictional-demo',null);
+  await verifyCombinedSameTable({...panelTools,page:c});
   c=await newScope(c,comboSites[0]+'/fictional-demo','依頼番号\nM-1\nM-2\nOLD-3\nNG-4\nM-5\nM-6\n');
   await verifyCombinedMark({...panelTools,page:c});
   for (const how of ['open','button']) {
