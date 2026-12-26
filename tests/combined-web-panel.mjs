@@ -2482,6 +2482,34 @@ test('targets looked for by place are marked in the list and in the confirmation
   assert.doesNotMatch(sheet(ui), /位置だけで/);
 });
 
+test('fields whose id is on another one, or that are called otherwise now, are told, and only the first stops (#138)', async () => {
+  const ui = await open([['A', 'B']]);
+  ui.add('fill', 0);
+  ui.choose('field');
+  ui.add('fill', 1);
+  ui.choose('other');
+  // Of the first step: refused before anything is done, at the step.
+  ui.press(ui.runName());
+  ui.reply({ kind: 'refused', code: 'target', step: 1, why: 'shifted' });
+  const why = '欄の名前が選んだときと違い、選んだときの名前の欄がほかにあります。ページの欄が増えたり、並びが変わったりしていないか確認してください。';
+  assert(ui.text().includes('手順1：' + why), ui.text());
+  assert.equal(ui.page.sent.filter(x => x.action === 'fill').length, 0);
+  // Of a later step: told in the confirmation, which asks nothing more.
+  ui.press(ui.runName());
+  ui.reply({ kind: 'checked', overwrite: 0, renamed: [1], shifted: [2] });
+  assert.match(sheet(ui), /注意\nこのページでは欄がずれている手順：手順2。このページの欄なら、その手順で止まるので、選び直してください。あとのページの欄なら、そのままで使えます。\n欄の名前が、選んだ時と違う手順：手順1。ページの印の場所が正しいか確認し、このページの違う欄なら、選び直してください。/);
+  assert.equal(ui.$('webStart').disabled, false);
+  ui.$('webStart').onclick();
+  ui.reply({ kind: 'progress', step: 2, waiting: 'shifted' });
+  assert.match(ui.status(), /欄の名前が、選んだときと同じになるのを待っています。$/);
+  ui.reply({ kind: 'stopped', code: 'shifted', position: 1, step: 2, done: 1, touched: true, unsure: false });
+  assert(ui.status().includes('手順2で止まりました：' + why), ui.status());
+  // The next check begins anew.
+  bar(ui).find(x => x.dataset.action === 'edit').onclick();
+  review(ui);
+  assert.doesNotMatch(sheet(ui), /ずれている|選んだ時と違う/);
+});
+
 test('a double is refused with its reason', async () => {
   const ui = await open([['A']]);
   ui.add('fill');

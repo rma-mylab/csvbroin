@@ -6,7 +6,7 @@ import { verifyCombinedCompletionDialog } from './combined-web-dialog.mjs';
 import { verifyCombinedNewTab, verifyCombinedRows, verifyCombinedReopen, verifyCombinedManyRows, verifyCombinedPaste, verifyCombinedCells, verifyCombinedSameTable, verifyCombinedMark, verifyCombinedMarkMoves,
   verifyCombinedSelfReload, verifyCombinedAnswers, verifyCombinedLook, verifyCombinedLongTable, verifyCombinedBlankCells,
   verifyCombinedFields, fieldsCsv, keepCombinedShots, look,
-  verifyCombinedOldForm, oldCsv, verifyCombinedShiftingIds, shiftCsv, verifyCombinedSaved, verifyCombinedSharedColumns,
+  verifyCombinedOldForm, oldCsv, verifyCombinedShiftingIds, shiftCsv, verifyCombinedPassedOnIds, verifyCombinedSaved, verifyCombinedSharedColumns,
   verifyCombinedNumbers, verifyCombinedRepeatedClicks, verifyCombinedSameWords, verifyCombinedSameButtons, verifyCombinedSameFields, verifyCombinedSlowScreens, verifyCombinedValueWait,
   verifyCombinedForgottenWayBack, verifyCombinedUnansweredStop } from './combined-web-rows.mjs';
 import { verifyCombinedWorkerStop } from './combined-web-worker-stop.mjs';
@@ -409,6 +409,8 @@ async function verifyScreens(kit) {
   await verifyCombinedOldForm({...pictures,page:c});
   c=await newScope(c,comboSites[0]+'/shift',shiftCsv);
   await verifyCombinedShiftingIds({...rowTools,page:c});
+  c=await newScope(c,comboSites[0]+'/without-receipt','氏名,住所\nNAME-1,PLACE-1\nNAME-2,PLACE-2\nNAME-3,PLACE-3\n');
+  await verifyCombinedPassedOnIds({...rowTools,page:c});
   c=await newScope(c,comboSites[0]+'/old',oldCsv);
   await verifyCombinedSaved({...pictures,page:c,reopen:async(path,seed)=>(c=await newScope(c,comboSites[0]+path,seed,true))});
   await verifyCombinedSharedColumns({...panelTools,reopen:async(seed,keep)=>

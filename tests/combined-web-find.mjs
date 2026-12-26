@@ -259,9 +259,10 @@ test('what the page writes beside a field while it is filled does not matter for
 });
 
 // ---- Ids that change ----
-test('with an id the id decides alone; when it is gone, name, kind, heading and buttons must agree', async () => {
+test('with an id the id decides unless its heading is another field now; when it is gone, name, kind, heading and buttons must agree', async () => {
   const one = (id, name = ' name=n', words = '氏名', type = 'text', button = '登録') => form(words + ' <input me id=' + id + name + ' type=' + type + '>', button);
-  assert.equal(await moved(one('a1'), '氏名 <input name=n><br>' + one('a1', '', '別名', 'text', '検索')), 1, 'the id alone, whatever else changed');
+  assert.equal(await moved(one('a1'), '品名 <input name=n><br>' + one('a1', '', '別名', 'text', '検索')), 1, 'the id, though its name, heading and buttons are others');
+  assert.equal(await moved(one('a1'), '氏名 <input name=n><br>' + one('a1', '', '別名', 'text', '検索')), 'shifted', 'the heading is on another field (#138)');
   assert.equal(await moved(one('a1'), one('b7')), 0);
   assert.equal(await moved(one('a1'), form('氏名 <input id=b1 name=x><br>氏名 <input id=b2 name=n>')), 1, 'the name decides, not the heading');
   for (const [second, why] of [[one('b7', ' name=n', '住所'), 'missing'], [one('b7', ' name=n', '氏名', 'tel'), 'missing'], [one('b7', ' name=m'), 'missing'],
@@ -556,6 +557,125 @@ test('between two rows and inside a row, a field whose id changed is not told by
   own(page, 'y').effect = () => { own(page, 'x').attrs.id = 'i2'; };
   assert.equal(await page.step(2, 'W'), 'reverted');
   assert.deepEqual([own(page, 'x').value, own(page, 'y').value], ['V', 'W']);
+});
+
+// ---- The id is on another field now (#138) ----
+const line = (cls, id, words, more = '') => '<p><label for=' + id + '>' + words + '</label><input class=' + cls + ' id=' + id + ' ' + more + '></p>';
+// Chooses x, and y where there is one, on the first page, and looks at the second one: with the steps as chosen and as
+// saved. What the check says, and for each step the class of the field that was written, or why it stopped.
+async function numbered(before, after, value = 'V') {
+  const page = openPage(code), marks = [], ends = [];
+  page.show(form(before));
+  for (const cls of ['x', 'y']) {
+    const el = page.find('input,select,textarea').find(field => field.getAttribute('class') === cls);
+    if (el) assert.equal(page.choose(marks.push(marks.length + 1), el).kind, 'mapped', before);
+  }
+  for (const at of [reopen(page, marks), page]) {
+    at.show(form(after));
+    const { kind, why, step, shifted, renamed, later } = at.check(marks, marks.map(() => value)), did = [];
+    for (const mark of marks) {
+      const known = new Map(fieldsOf(at).map(el => [el, el.events.length + el.clicks]));
+      const end = await at.step(mark, value), hit = fieldsOf(at).filter(el => el.events.length + el.clicks > known.get(el)).map(el => el.getAttribute('class'));
+      assert.equal(hit.length, end === 'done' ? 1 : 0, after);
+      did.push(end === 'done' ? hit[0] : end);
+    }
+    ends.push([kind === 'refused' ? [why, step] : { ...(shifted ? { shifted } : {}), ...(renamed ? { renamed } : {}), later }, did.join()]);
+  }
+  assert.deepEqual(ends[0], ends[1], 'saved and opened again: ' + after);
+  return ends[0];
+}
+const refused = ['shifted', 1], fine = { later: [] }, called = { renamed: [1], later: [] };
+
+test('a field that got the id of the chosen one is not written while that one is elsewhere on the page (#138)', async () => {
+  const cell = (cls, id, words) => '<tr><td>' + words + '</td><td><input class=' + cls + ' id=' + id + '></td></tr>', rows = (...all) => '<table><tbody>' + all.join('') + '</tbody></table>';
+  const area = (cls, id, words) => '<p><label for=' + id + '>' + words + '</label><textarea class=' + cls + ' id=' + id + '></textarea></p>';
+  for (const [name, before, after, check, did, value] of [
+    ['one more before it', line('x', 'f1', '氏名') + line('y', 'f2', '住所'), line('n', 'f1', '会員番号') + line('x', 'f2', '氏名') + line('y', 'f3', '住所'), refused, 'shifted,shifted'],
+    ['names go along with the ids', line('x', 'f1', '氏名', 'name=f1'), line('n', 'f1', '会員番号', 'name=f1') + line('x', 'f2', '氏名', 'name=f2'), refused, 'shifted'],
+    ['two changed places', line('x', 'f1', '氏名') + line('y', 'f2', '住所'), line('y', 'f1', '住所') + line('x', 'f2', '氏名'), refused, 'shifted,shifted'],
+    ['only a later one', line('x', 'f1', '氏名') + line('y', 'f2', '住所'), line('x', 'f1', '氏名') + line('n', 'f2', '電話') + line('y', 'f3', '住所'), { shifted: [2], later: [] }, 'x,shifted'],
+    ['checkboxes', line('x', 'f1', '会員', 'type=checkbox'), line('n', 'f1', '法人', 'type=checkbox') + line('x', 'f2', '会員', 'type=checkbox'), refused, 'shifted', '1'],
+    ['longer texts', area('x', 'f1', '備考'), area('n', 'f1', '理由') + area('x', 'f2', '備考'), refused, 'shifted'],
+    ['a row more in a table', rows(cell('x', 'q1', '甲'), cell('n', 'q2', '乙')), rows(cell('n', 'q1', '丙'), cell('x', 'q2', '甲'), cell('n', 'q3', '乙')), refused, 'shifted'],
+    ['it is not shown', line('x', 'f1', '氏名'), line('n', 'f1', '会員番号') + '<div hidden>' + line('x', 'f2', '氏名') + '</div>', refused, 'shifted'],
+  ]) assert.deepEqual(await numbered(before, after, value), [check, did], name);
+});
+
+test('a field whose words changed is written as before, and told (#138)', async () => {
+  const x = line('x', 'f1', '氏名'), y = line('n', 'f2', '住所');
+  for (const [name, before, after, check, did = 'x'] of [
+    ['nothing changed', x + y, x + y, fine],
+    ['must be filled now', x + y, line('x', 'f1', '氏名（必須）') + y, called],
+    ['other words', x + y, line('x', 'f1', 'お名前') + y, called],
+    ['no words any more', x + y, '<p><input class=x id=f1></p>' + y, called],
+    ['how many letters are left', line('x', 'f1', '備考（残り200文字）') + y, line('x', 'f1', '備考（残り150文字）') + y, called],
+    ['the words are on a field of another kind', x + y, line('x', 'f1', 'お名前') + '<p><label for=s1>氏名</label><textarea id=s1></textarea></p>', called],
+    // It is gone, and nothing on the page tells that: known, and only told.
+    ['the next one moved up', x + y, line('n', 'f1', '住所'), called, 'n'],
+    // Two of one name, and none that is told by its name.
+    ['two that are called the same', x + line('n', 'f2', '氏名'), x + line('n', 'f2', '氏名'), fine],
+    ['no heading when it was chosen', '<p>電話 <input class=x id=f1>-<input id=f2></p>', '<p>内線 <input class=x id=f1></p>', fine],
+    ['a new id', x + y, line('x', 'g1', '氏名') + y, fine],
+  ]) assert.deepEqual(await numbered(before, after), [check, did], name);
+});
+
+test('a target whose id is on a field of the former screen is waited for (#138)', async () => {
+  const page = openPage(code), next = form(line('x', 'f1', '住所')), former = form(line('n', 'f1', '氏名') + line('n', 'f2', '住所'));
+  page.show(next);
+  page.choose(1, page.find('input')[0]);
+  page.show(former);
+  const old = page.find('input');
+  assert.equal(page.look().missing.length, 1, 'no mark on the wrong one');
+  setTimeout(() => page.show(next), 300);
+  assert.equal((await page.ask('ready', 1, { value: 'V', limit: 10000 })).kind, 'ready');
+  assert.equal((await page.ask('act', 1, { value: 'V' })).kind, 'done');
+  assert(old.every(el => !el.events.length));
+  assert.deepEqual(touched(page).map(el => el.id), ['f1']);
+});
+
+test('a value that was written is still looked after when the words or the ids change (#138)', async () => {
+  const x = line('x', 'f1', '電話'), y = line('y', 'f2', '電話'), send = '<button type=button>次へ</button>';
+  const open = () => {
+    const page = openPage(code);
+    page.show(form(x + y) + send);
+    page.choose(1, page.find('input')[0]);
+    page.choose(2, page.find('button').at(-1), 'click');
+    return page;
+  };
+  // The same field is called otherwise: it holds the value, so that the click is done.
+  const page = open(), [first] = page.find('input');
+  assert.equal(await page.step(1, 'V'), 'done');
+  page.find('label')[0].textContent = '電話（自宅）';
+  assert.equal(await page.step(2), 'done');
+  assert.equal(first.value, 'V');
+  // Also when it is called so while it is written.
+  const other = open();
+  other.find('input')[0].effect = () => { other.find('label')[0].textContent = '電話（自宅）'; };
+  assert.equal(await other.step(1, 'V'), 'done');
+  // The page was built again with other ids, without the value: nothing is sent.
+  const third = open();
+  assert.equal(await third.step(1, 'V'), 'done');
+  third.show(form(line('n', 'f1', '会員番号') + line('x', 'f2', '電話')) + send);
+  assert.equal(await third.step(2), 'reverted');
+  // Nor where the field that has the id now happens to hold the same.
+  third.find('input')[0].value = 'V';
+  assert.equal(await third.step(2), 'reverted');
+  assert.equal(third.find('button').at(-1).clicks, 0);
+});
+
+test('after the ids have shifted every step can be chosen again, one after the other (#138)', async () => {
+  const page = openPage(code), at = id => page.find('input').find(el => el.id === id);
+  page.show(form(line('x', 'f1', '氏名') + line('y', 'f2', '住所')));
+  page.choose(1, at('f1'));
+  page.choose(2, at('f2'));
+  page.show(form(line('y', 'f1', '住所') + line('x', 'f2', '氏名')));
+  assert.equal(page.choose(3, at('f1')).kind, 'rejected', 'a new step does not get the field of another one');
+  assert.equal(page.choose(1, at('f2')).kind, 'mapped');
+  assert.equal(page.choose(2, at('f2')).kind, 'rejected', 'it is that of the first step now');
+  assert.equal(page.choose(2, at('f1')).kind, 'mapped');
+  assert.deepEqual(page.look().missing, []);
+  assert.deepEqual([await page.step(1, 'A'), await page.step(2, 'B')], ['done', 'done']);
+  assert.deepEqual([at('f1').value, at('f2').value], ['B', 'A']);
 });
 
 // ---- What was beside the chosen one, and the chosen one is gone (#115) ----

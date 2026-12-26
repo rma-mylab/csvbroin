@@ -34,6 +34,7 @@ const waits = Object.freeze({
   missing: '対象が見つかるのを待っています。',
   many: '対象が1つに決まるのを待っています。',
   changed: 'ボタンの文字などが、選んだときと同じになるのを待っています。',
+  shifted: '欄の名前が、選んだときと同じになるのを待っています。',
   blocked: '対象が操作できるようになるのを待っています。',
   value: '選択肢が出るのを待っています。',
   'former-click': '画面が変わるのを待っています。',
@@ -683,6 +684,8 @@ function preview(s) {
       ...(overwrite ? ['すでに値が入っている欄が'+overwrite+'件あります。上書きします。'] : []),
       ...(s.later?.length ? [places('あとのページの欄：',s.later)+'。開始前には、すでに値が入っているか調べられません。入っていても上書きします。'] : []),
       ...group('実行した後に値を変えた行',s.rows.filter(x=>results.settled(x.id) && results.get(x.id).revision!==x.revision)),
+      ...(s.shifted?.length ? [places('このページでは欄がずれている手順：',s.shifted)+'。このページの欄なら、その手順で止まるので、選び直してください。あとのページの欄なら、そのままで使えます。'] : []),
+      ...(s.renamed?.length ? [places('欄の名前が、選んだ時と違う手順：',s.renamed)+'。ページの印の場所が正しいか確認し、このページの違う欄なら、選び直してください。'] : []),
       ...(s.placedSteps?.length ? [places('位置だけで探す対象：',s.placedSteps)+'。ID・名前・見出しでは決められない欄です。ページの印の場所が正しいか確認してください。欄の数や並びが変わると止まります。'] : []),
       ...(guessedSteps().length ? [places('表の見出し名が合わず、列の番号で合わせました：',guessedSteps())+'。入る値が正しいか確認してください。'] : []),
       ...sameScreenClicks(s),
@@ -1251,6 +1254,7 @@ function read(s, message) {
     s.bad = new Map((message.bad ?? []).map(({ position, step, filled=step })=>[position,{ step, filled }]));
     s.holds = message.holds ?? [];
     s.placedSteps = message.placed ?? [];
+    s.renamed = message.renamed ?? []; s.shifted = message.shifted ?? [];
     s.worded = new Map((message.worded ?? []).map(({ step, rows })=>[step,new Set(rows)]));
     s.away = message.away === true;
     s.shown = message.shown === true;

@@ -487,7 +487,7 @@ test('a stop between steps, while waiting or in a step says how far the row came
 });
 
 test('what the page says about a step that cannot be done is passed on as a fixed word', async () => {
-  for (const [found, code] of [[{ kind: 'stuck', why: 'many' }, 'many'], [{ kind: 'stuck', why: 'changed' }, 'changed'], [{ kind: 'stuck', why: 'page words' }, 'blocked'], [{ kind: 'failed' }, 'blocked']]) {
+  for (const [found, code] of [[{ kind: 'stuck', why: 'many' }, 'many'], [{ kind: 'stuck', why: 'changed' }, 'changed'], [{ kind: 'stuck', why: 'shifted' }, 'shifted'], [{ kind: 'stuck', why: 'page words' }, 'blocked'], [{ kind: 'failed' }, 'blocked']]) {
     const w = world(), kit = await ready(w);
     await kit.panel.say(start);
     const asked = await go(kit, at('go', 'ready'));
@@ -1505,6 +1505,11 @@ test('a double is told as such, and which targets are looked for by place', asyn
   await kit.panel.say(plan);
   await kit.answer({ kind: 'checked', placed: [1, 99, 'x'] });
   assert.deepEqual(kit.last().placed, [1]);
+  // And whose id is on a field that is called otherwise (#138).
+  await kit.panel.say({ action: 'reset' });
+  await kit.panel.say(plan);
+  await kit.answer({ kind: 'checked', renamed: [1, 99, 'x'], shifted: [2, 0, '氏名'] });
+  assert.deepEqual([kit.last().renamed, kit.last().shifted], [[1], [2]]);
 });
 
 // ---- Saved steps (#51 C-2) ----

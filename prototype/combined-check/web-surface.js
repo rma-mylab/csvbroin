@@ -216,8 +216,16 @@
     if (found.el && beside && (beside.length >= besideMost || (found.el.id ? wasBeside(beside, found.el.id) : beside.includes(0)))) return { why: 'missing' };
     return found.why === 'many' ? { ...found, loose: true } : found; // They may be on another page than the target.
   }
+  // Whether a field that is found by its id is still called as it was when it was chosen (#138): 'renamed' if it is not,
+  // 'shifted' if another field of its kind is called so now. Then its number has passed on to a neighbour, or the page
+  // changed its words: the id and the heading mean two fields, and nothing tells which.
+  function calledNow(el, { type, heading }, view) {
+    if (!heading || wordsNumber(view.reader().headingOf(el)) === heading) return null;
+    return sameFields({ type, name: '', heading }, view).some(other => other !== el) ? 'shifted' : 'renamed';
+  }
   // One element, or why there is none. Never a guess by likeness. For a group of radio buttons
   // also its options and their words. moved: it has another id now. placed: by its place only.
+  // renamed: found by its id, but called otherwise now. That is only told.
   function resolve(clue, view = pageView()) {
     const { role, type, id, name, label } = clue, others = live?.targets.filter(other => other.mark !== clue.mark) ?? [];
     if (clue.dialog !== undefined) return dialogButton(clue);
@@ -235,11 +243,17 @@
     if (found.length !== 1) return { why: found.length ? 'many' : 'missing' };
     const el = found[0];
     if (typeOf(el, role) !== type || (role === 'click' && wordsNumber(captionOf(el)) !== label)) return { why: 'changed' };
+    if (role === 'input' && id && !extra.moved && !clue.loosely) {
+      const now = calledNow(el, clue, view);
+      if (now === 'shifted') return { why: now, loose: true }; // It may be a field of another page.
+      if (now) extra.renamed = true;
+    }
     return usable(el, role) ? { el, ...extra } : { el, ...extra, why: 'blocked' };
   }
-  // The same without what was beside the target (#115). That only stops what would be written or pressed. Whatever looks
-  // after values and former screens must see what is left over too: for it, nothing there would mean that all is well.
-  const leftOver = (clue, view = pageView()) => resolve(clue.beside ? { ...clue, beside: undefined } : clue, view);
+  // The same without what was beside the target (#115) and how it was called (#138). Those only stop what would be
+  // written or pressed. Whatever looks after values and former screens must see what is left over too: for it, nothing
+  // there would mean that all is well.
+  const leftOver = (clue, view = pageView()) => resolve(clue.beside || clue.heading ? { ...clue, beside: undefined, loosely: true } : clue, view);
   // ---- The screen of a former step (#108) ----
   const screenMost = 256; // As web-plans.mjs takes them in.
   // What only the first of two screens had. Of a long list only the lowest numbers were kept: whether it had a
@@ -299,7 +313,7 @@
   // The target of the step to do now. What is still that of a former step does not count as found.
   // last: the step that was clicked last, if its page had this target too. Its same: see sameScreen in the worker.
   function due(target, { after, last } = {}, view = pageView()) {
-    const found = leftOver(target, view), sure = () => target.beside ? resolve(target, view) : found;
+    const found = leftOver(target, view), sure = () => target.beside || target.heading ? resolve(target, view) : found;
     if (found.why || target.role === 'scroll') return found.el ? sure() : found; // Blocked: it may be the other one too.
     if (target.role === 'click' ? formerButton(target, found, after, view) : formerField(target, found, view)) return { why: 'former-' + target.role };
     // The same thing twice (#121): all that was shown when this step was done for the row before is there again, and
@@ -327,6 +341,10 @@
   // beside it may be different now. It is still the same one as long as it is in the page.
   function again(clue, el, find = resolve) {
     const found = find(clue);
+    if (found.why === 'shifted') { // It was written as the right one. What the page calls it since then does not matter.
+      const own = leftOver(clue);
+      if (own.el === el) return own;
+    }
     return found.why === 'missing' && clue.place && el?.isConnected && typeOf(el, 'input') === clue.type ? { el } : found;
   }
   // Whether a target is looked for by its place only, here or wherever it is.
@@ -581,8 +599,11 @@
         const apart = other => m.role === 'input' || m.alone || (m.role === 'click' && other.mark === m.back);
         const rivals = chosen?.el ? s.targets.filter(other => other.mark !== m.mark && other.role !== 'scroll' && apart(other)) : [];
         const sameWords = rivals.some(other => other.role === 'click' && m.role === 'click' && chosen.clue.label && other.label === chosen.clue.label);
+        const anew = s.targets.some(other => other.mark === m.mark);
         const taken = sameWords || rivals.some(other => {
-          const { el, moved } = resolve(other, view);
+          // Where the numbers have shifted, every step is chosen again, one after the other: one that still waits for
+          // that does not keep its old field from the next one (#138).
+          const { el, moved } = (anew ? resolve : leftOver)(other, view);
           return el === chosen.el && !moved;
         });
         if (!chosen?.el || taken) return answer(s, m, 'rejected', chosen?.why ? { why: chosen.why } : sameWords ? { why: 'words' } : {});
@@ -752,19 +773,20 @@
   // told: filled is the step that does not fit when they are (0: none), if it differs.
   // worded: the rows for which a choice of a list is found by its words, by place only.
   function check(s, m) {
-    const later = [], blocked = [], here = [], bad = [], holds = [], placed = [], view = pageView();
+    const later = [], blocked = [], here = [], bad = [], holds = [], placed = [], renamed = [], shifted = [], view = pageView();
     let first = true, away = false;
     for (const [index, op] of m.steps.entries()) {
       if (!op.target) continue;
       const step = index + 1, { target: { type } } = op, found = resolve(op.target, view), { why } = found;
       const absent = why === 'missing' || why === 'changed' || (Boolean(found.loose) && !first);
       if (byPlace(op.target, found)) placed.push(step);
+      if (found.renamed) renamed.push(step);
       const needsFirst = first && absent && op.target.dialog === undefined;
-      if ((why === 'many' && !absent) || (needsFirst && !m.home)) return answer(s, m, 'refused', { code: 'target', step, why });
+      if ((['many', 'shifted'].includes(why) && !absent) || (needsFirst && !m.home)) return answer(s, m, 'refused', { code: 'target', step, why });
       away ||= needsFirst;
       first = false;
       if (why === 'blocked') blocked.push(step);
-      else if (why) later.push(step);
+      else if (why) (why === 'shifted' ? shifted : later).push(step);
       else if (op.values) {
         const find = finderOf(found, type);
         here.push({ step, found, type, values: op.values, find, rows: [], choices: [] });
@@ -793,7 +815,7 @@
     const worded = here.filter(({ rows }) => rows.length).map(({ step, rows }) => ({ step, rows }));
     const choices = here.filter(x => x.choices.length).map(({ step, choices }) => ({ step, choices }));
     answer(s, m, 'checked', { overwrite: holds.length, ...(holds.length ? { holds } : {}), later, blocked, ...(bad.length ? { bad } : {}), ...(away ? { away } : {}), ...(worded.length ? { worded } : {}), ...(placed.length ? { placed } : {}),
-      ...(choices.length ? { choices } : {}),
+      ...(renamed.length ? { renamed } : {}), ...(shifted.length ? { shifted } : {}), ...(choices.length ? { choices } : {}),
       ...(m.mark && showsText(m.mark) ? { shown: true } : {}) });
   }
   // The choices of one row as they are now, to compare them with the check before the run. A

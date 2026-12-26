@@ -1368,6 +1368,50 @@ export async function verifyCombinedShiftingIds(scope) {
   console.log('COMBO_WEB_SHIFTING_IDS_PASS: every id is new with each load; three rows, each sent once with the right values');
 }
 
+// Ids that are numbers, and a field more before the chosen ones (#138): what is typed goes into no other field.
+export async function verifyCombinedPassedOnIds(scope) {
+  const { page, act, choose } = scope, { says, run } = tools(scope);
+  const show = names => page.evaluate(names => {
+    document.getElementById('numbered')?.remove();
+    const form = document.body.appendChild(document.createElement('form'));
+    form.id = 'numbered';
+    for (const [at, name] of names.entries()) {
+      const line = form.appendChild(document.createElement('p')), label = line.appendChild(document.createElement('label')), field = line.appendChild(document.createElement('input'));
+      [label.textContent, label.htmlFor, field.id] = [name, 'f' + (at + 1), 'f' + (at + 1)];
+    }
+    document.getElementById('f1').scrollIntoView({ block: 'center' });
+  }, names);
+  const typed = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll('#numbered p')].map(line => [line.firstChild.textContent, line.lastChild.value])));
+  await show(['氏名', '住所']);
+  await choose(page, { index: 0, kind: 'fill', column: 'A' }, '#f1', 1);
+  await choose(page, { index: 1, kind: 'fill', column: 'B' }, '#f2', 2);
+  // Other words only: it is told, and typed into the same fields.
+  await show(['氏名（必須）', '住所']);
+  assert.match(await run('one'), /欄の名前が、選んだ時と違う手順：手順1。/);
+  await says('次の行へ進みました');
+  assert.deepEqual(await typed(), { '氏名（必須）': 'NAME-1', 住所: 'PLACE-1' });
+  // Only the later one is another field now: the row stops at it.
+  await show(['氏名', '電話', '住所']);
+  assert.match(await run('one'), /このページでは欄がずれている手順：手順2。/);
+  await says('手順2で止まりました：欄の名前が選んだときと違い');
+  assert.deepEqual(await typed(), { 氏名: 'NAME-2', 電話: '', 住所: '' });
+  // The first one too: refused before anything is typed.
+  await show(['会員番号', '氏名', '住所']);
+  await act('press', 'again');
+  await says('不備が見つかりました');
+  assert.match((await act()).problem, /欄の名前が選んだときと違い、選んだときの名前の欄がほかにあります/);
+  assert.deepEqual(await typed(), { 会員番号: '', 氏名: '', 住所: '' });
+  // Each step is chosen again, from the first one on.
+  await choose(page, { index: 0 }, '#f2', 2);
+  await choose(page, { index: 1 }, '#f3', 2);
+  await run('again');
+  await says('次の行へ進みました');
+  const values = await typed();
+  assert.equal(values.会員番号, '');
+  assert.match([values.氏名, values.住所].join(), /^NAME-(\d),PLACE-\1$/);
+  console.log('COMBO_WEB_PASSED_ON_IDS_PASS: other words are told, a field that got the id of a chosen one is never typed into, and the steps can be chosen again');
+}
+
 // Saved steps (#51 C-2): they open with the panel, with another order of the columns, and from a file.
 const savedPlans = ({ view }) => view.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('csvbroin.web-plan.')).map(key => JSON.parse(localStorage.getItem(key)).plan));
 export async function verifyCombinedSharedColumns(scope) {
@@ -1695,10 +1739,10 @@ export async function verifyCombinedRepeatedClicks(scope) {
       guide: $('about').textContent.includes('使い方：同梱の README.txt と くわしい説明.txt') && $('about').textContent.includes('最新版：github.com/rma-mylab/csvbroin') && !$('about').querySelector('a'),
       trial: /検証版|技術検証|正式版ではありません/.test(side.document.body.textContent) };
   }, panelUrl());
-  assert.deepEqual(about, { title: 'このアプリについて', shown: true, version: '0.12.2', manifest: '0.12.2',
+  assert.deepEqual(about, { title: 'このアプリについて', shown: true, version: '0.12.3', manifest: '0.12.3',
     icon: ['author-icon.webp', 48, 96], guide: true, trial: false });
   await look(scope, '13-about-version');
-  console.log('COMBO_WEB_VERSION_PASS: このアプリについて shows 0.12.2 in the ordinary Web panel');
+  console.log('COMBO_WEB_VERSION_PASS: このアプリについて shows 0.12.3 in the ordinary Web panel');
 }
 
 export async function verifyCombinedSaved(scope) {
