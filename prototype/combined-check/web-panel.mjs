@@ -685,7 +685,7 @@ function preview(s) {
       ...(s.later?.length ? [places('あとのページの欄：',s.later)+'。開始前には、すでに値が入っているか調べられません。入っていても上書きします。'] : []),
       ...group('実行した後に値を変えた行',s.rows.filter(x=>results.settled(x.id) && results.get(x.id).revision!==x.revision)),
       ...(s.shifted?.length ? [places('このページでは欄がずれている手順：',s.shifted)+'。このページの欄なら、その手順で止まるので、選び直してください。あとのページの欄なら、そのままで使えます。'] : []),
-      ...(s.renamed?.length ? [places('欄の名前が、選んだ時と違う手順：',s.renamed)+'。ページの印の場所が正しいか確認し、このページの違う欄なら、選び直してください。'] : []),
+      ...(s.renamed?.length ? [places('欄の名前が、選んだ時と違う手順：',s.renamed)+'。ページの印の場所が正しいか確認し、このページの違う欄なら、選び直してください。あとのページの欄なら、そのままで使えます。'] : []),
       ...(s.placedSteps?.length ? [places('位置だけで探す対象：',s.placedSteps)+'。ID・名前・見出しでは決められない欄です。ページの印の場所が正しいか確認してください。欄の数や並びが変わると止まります。'] : []),
       ...(guessedSteps().length ? [places('表の見出し名が合わず、列の番号で合わせました：',guessedSteps())+'。入る値が正しいか確認してください。'] : []),
       ...sameScreenClicks(s),

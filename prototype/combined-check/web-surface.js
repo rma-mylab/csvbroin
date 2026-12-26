@@ -3,7 +3,7 @@
   globalThis.csvbroinComboWebSurface = true;
   /* COMBO_PURE_MODULES */
   // ---- Finding a target by its clues ----
-  // The worker keeps the clues { role, type, id, name, label, form, heading, buttons, place, dialog, screen, beside } and
+  // The worker keeps the clues { role, type, id, name, label, form, heading, buttons, place, dialog, screen, beside, kin } and
   // sends them with every command, so an element that was built again, or is on the next page, is
   // found again. label and heading are numbers made from the words (wordsNumber), 0 for none.
   // DESIGN.md tells what each one means, in which order they count, and what stops.
@@ -217,11 +217,14 @@
     return found.why === 'many' ? { ...found, loose: true } : found; // They may be on another page than the target.
   }
   // Whether a field that is found by its id is still called as it was when it was chosen (#138): 'renamed' if it is not,
-  // 'shifted' if another field of its kind is called so now. Then its number has passed on to a neighbour, or the page
-  // changed its words: the id and the heading mean two fields, and nothing tells which.
-  function calledNow(el, { type, heading }, view) {
+  // 'shifted' if another field of its kind is called so now that was not when it was chosen. Then its number has passed on
+  // to a neighbour, or the page changed its words: the id and the heading mean two fields, and nothing tells which.
+  // One that was called the same all along tells nothing: in a table with a row for each article, the words of a row
+  // change what its own fields are called, and those of the next row are called as before.
+  function calledNow(el, { type, name, heading, beside, kin }, view) {
     if (!heading || wordsNumber(view.reader().headingOf(el)) === heading) return null;
-    return sameFields({ type, name: '', heading }, view).some(other => other !== el) ? 'shifted' : 'renamed';
+    const known = (name ? kin : beside) ?? [], all = known.length >= besideMost; // Beyond those nobody knows.
+    return !all && sameFields({ type, name: '', heading }, view).some(other => other !== el && !(other.id ? wasBeside(known, other.id) : known.includes(0))) ? 'shifted' : 'renamed';
   }
   // One element, or why there is none. Never a guess by likeness. For a group of radio buttons
   // also its options and their words. moved: it has another id now. placed: by its place only.
@@ -341,10 +344,8 @@
   // beside it may be different now. It is still the same one as long as it is in the page.
   function again(clue, el, find = resolve) {
     const found = find(clue);
-    if (found.why === 'shifted') { // It was written as the right one. What the page calls it since then does not matter.
-      const own = leftOver(clue);
-      if (own.el === el) return own;
-    }
+    // It was written as the right one. What the page calls it since then does not matter, only whether the value is there.
+    if (found.why === 'shifted') return leftOver(clue);
     return found.why === 'missing' && clue.place && el?.isConnected && typeOf(el, 'input') === clue.type ? { el } : found;
   }
   // Whether a target is looked for by its place only, here or wherever it is.
@@ -381,6 +382,9 @@
     }
     const others = besides(el, clue, view);
     if (others.length) clue.beside = besideOf(others);
+    // With a name those are the fields of that name. Which ones have its heading is kept too (#138).
+    const kin = id && name && clue.heading ? sameFields({ type, name: '', heading: clue.heading }, view).filter(other => other !== el) : [];
+    if (kin.length) clue.kin = besideOf(kin.map(other => other.id));
     const now = resolve(clue, view);
     if (now.why === 'many') return { why: 'many' };
     if (now.why || (radio ? !now.options.includes(el) || !now.options.some(now.words) : now.el !== el)) return null;
@@ -599,10 +603,10 @@
         const apart = other => m.role === 'input' || m.alone || (m.role === 'click' && other.mark === m.back);
         const rivals = chosen?.el ? s.targets.filter(other => other.mark !== m.mark && other.role !== 'scroll' && apart(other)) : [];
         const sameWords = rivals.some(other => other.role === 'click' && m.role === 'click' && chosen.clue.label && other.label === chosen.clue.label);
-        const anew = s.targets.some(other => other.mark === m.mark);
+        const own = s.targets.find(other => other.mark === m.mark), anew = Boolean(own) && !resolve(own, view).el;
         const taken = sameWords || rivals.some(other => {
           // Where the numbers have shifted, every step is chosen again, one after the other: one that still waits for
-          // that does not keep its old field from the next one (#138).
+          // that does not keep its old field from another one that is not found either (#138).
           const { el, moved } = (anew ? resolve : leftOver)(other, view);
           return el === chosen.el && !moved;
         });

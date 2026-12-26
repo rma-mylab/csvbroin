@@ -2497,7 +2497,7 @@ test('fields whose id is on another one, or that are called otherwise now, are t
   // Of a later step: told in the confirmation, which asks nothing more.
   ui.press(ui.runName());
   ui.reply({ kind: 'checked', overwrite: 0, renamed: [1], shifted: [2] });
-  assert.match(sheet(ui), /注意\nこのページでは欄がずれている手順：手順2。このページの欄なら、その手順で止まるので、選び直してください。あとのページの欄なら、そのままで使えます。\n欄の名前が、選んだ時と違う手順：手順1。ページの印の場所が正しいか確認し、このページの違う欄なら、選び直してください。/);
+  assert.match(sheet(ui), /注意\nこのページでは欄がずれている手順：手順2。このページの欄なら、その手順で止まるので、選び直してください。あとのページの欄なら、そのままで使えます。\n欄の名前が、選んだ時と違う手順：手順1。ページの印の場所が正しいか確認し、このページの違う欄なら、選び直してください。あとのページの欄なら、そのままで使えます。/);
   assert.equal(ui.$('webStart').disabled, false);
   ui.$('webStart').onclick();
   ui.reply({ kind: 'progress', step: 2, waiting: 'shifted' });

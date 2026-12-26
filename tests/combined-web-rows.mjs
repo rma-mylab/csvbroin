@@ -1409,7 +1409,19 @@ export async function verifyCombinedPassedOnIds(scope) {
   const values = await typed();
   assert.equal(values.会員番号, '');
   assert.match([values.氏名, values.住所].join(), /^NAME-(\d),PLACE-\1$/);
-  console.log('COMBO_WEB_PASSED_ON_IDS_PASS: other words are told, a field that got the id of a chosen one is never typed into, and the steps can be chosen again');
+  // A table where the name of the article comes once its code is typed: the next row is not taken for the one that was chosen.
+  await page.evaluate(() => {
+    document.getElementById('numbered').innerHTML = '<table><tr><td>コード</td><td>商品名</td><td>数量</td></tr>' + [1, 2].map(n =>
+      '<tr><td><input id="c' + n + '" name="c' + n + '"></td><td></td><td><input id="q' + n + '" name="q' + n + '"></td></tr>').join('') + '</table>';
+    document.getElementById('c1').addEventListener('change', event => { event.target.closest('tr').cells[1].textContent = '架空の品'; });
+  });
+  await choose(page, { index: 0 }, '#c1', 2);
+  await choose(page, { index: 1 }, '#q1', 2);
+  await run('one');
+  await says('最後の行まで終わりました');
+  const cells = await page.evaluate(() => [...document.querySelectorAll('#numbered td')].slice(3).map(cell => cell.querySelector('input')?.value ?? cell.textContent));
+  assert.match(cells.join(), /^NAME-(\d),架空の品,PLACE-\1,,,$/);
+  console.log('COMBO_WEB_PASSED_ON_IDS_PASS: other words are told, a field that got the id of a chosen one is never typed into, the steps can be chosen again, and a row whose words come while it is filled goes on');
 }
 
 // Saved steps (#51 C-2): they open with the panel, with another order of the columns, and from a file.

@@ -657,9 +657,6 @@ test('a value that was written is still looked after when the words or the ids c
   assert.equal(await third.step(1, 'V'), 'done');
   third.show(form(line('n', 'f1', '会員番号') + line('x', 'f2', '電話')) + send);
   assert.equal(await third.step(2), 'reverted');
-  // Nor where the field that has the id now happens to hold the same.
-  third.find('input')[0].value = 'V';
-  assert.equal(await third.step(2), 'reverted');
   assert.equal(third.find('button').at(-1).clicks, 0);
 });
 
@@ -676,6 +673,66 @@ test('after the ids have shifted every step can be chosen again, one after the o
   assert.deepEqual(page.look().missing, []);
   assert.deepEqual([await page.step(1, 'A'), await page.step(2, 'B')], ['done', 'done']);
   assert.deepEqual([at('f1').value, at('f2').value], ['B', 'A']);
+});
+
+test('choosing a step again on another page does not get it the field of a former step (#138)', () => {
+  const page = openPage(code), at = id => page.find('input').find(el => el.id === id);
+  page.show(form(line('x', 'f1', '氏名')));
+  page.choose(1, at('f1'));
+  page.show(form(line('y', 'f1', '電話') + line('n', 'f2', '氏名')));
+  assert.equal(page.choose(3, at('f1')).kind, 'rejected');
+  assert.equal(page.choose(3, at('f2')).kind, 'mapped');
+  assert.equal(page.choose(3, at('f1')).kind, 'rejected', 'its own field is here: nothing has shifted for it');
+});
+
+// A table with a row for each article: its name comes once the code is typed, and the words of the row change what its
+// fields are called. rebuilt: the page builds the table anew for that. left: a first cell that gets words too.
+const articles = ({ tag, named, left }, rows, name = '') => '<table><tbody><tr>' + [...(left ? ['区分'] : []), 'コード', '商品名', '数量'].map(words => '<' + tag + '>' + words + '</' + tag + '>').join('') + '</tr>' +
+  Array.from({ length: rows }, (_, i) => '<tr>' + (left ? '<td class=says' + i + '>' + (i ? '' : name) + '</td>' : '') + ['c', 'q'].map(key => '<td><input id=' + key + i + (named ? ' name=' + key + i : '') + '></td>')
+    .join('<td class=says' + i + '>' + (i ? '' : name) + '</td>') + '</tr>').join('') + '</tbody></table>';
+async function fillArticles(make, { chosen, now, rebuilt, old }) {
+  const page = openPage(code), at = id => page.find('input').find(el => el.id === id), show = (rows, name) => page.show(form(articles(make, rows, name)));
+  show(chosen);
+  for (const [i, id] of ['c0', 'q0'].entries()) assert.equal(page.choose(i + 1, at(id)).kind, 'mapped');
+  page.choose(3, page.find('button')[0], 'click');
+  if (old) for (const target of page.targets.values()) delete target.kin;
+  const run = reopen(page, [1, 2, 3]), of = id => run.find('input').find(el => el.id === id);
+  run.show(form(articles(make, now)));
+  of('c0').effect = type => {
+    if (type !== 'change') return;
+    const { value } = of('c0');
+    if (rebuilt) { run.show(form(articles(make, now, '商品甲'))); of('c0').value = value; }
+    else for (const cell of run.find('td')) if (cell.getAttribute('class') === 'says0') cell.textContent = '商品甲';
+  };
+  const ends = [];
+  for (const [mark, value] of [[1, 'A'], [2, '5'], [3]]) ends.push(await run.step(mark, value));
+  return [ends.join(), run.find('input').map(el => el.value).join()];
+}
+
+test('a row whose words come while it is filled is not taken for one that has shifted (#138)', async () => {
+  for (const tag of ['td', 'th']) for (const left of [false, true]) for (const named of [false, true]) for (const rebuilt of [false, true]) {
+    const make = { tag, left, named }, what = JSON.stringify({ ...make, rebuilt });
+    assert.deepEqual(await fillArticles(make, { chosen: 2, now: 2, rebuilt }), ['done,done,done', 'A,5,,'], what);
+    if (tag === 'th' && !left) continue; // The head stays: nothing changes.
+    // More rows than when it was chosen: those are new. What was typed stays, and nothing is typed elsewhere.
+    assert.deepEqual(await fillArticles(make, { chosen: 1, now: 2, rebuilt }), ['done,shifted,done', 'A,,,'], what);
+    // Chosen by an older version, which kept nothing of the others where there is a name.
+    if (named) assert.deepEqual(await fillArticles(make, { chosen: 2, now: 2, rebuilt, old: true }), ['done,shifted,done', 'A,,,'], what);
+  }
+});
+
+test('the fields that were called the same all along, and a new one (#138)', async () => {
+  const two = (first, second, more = '') => line('x', 'f1', first, 'name=a') + line('n', 'f2', second, 'name=b') + more;
+  for (const [name, before, after, check, did] of [
+    ['only the chosen one is called otherwise', two('電話', '電話'), two('電話（自宅）', '電話'), called, 'x'],
+    ['one more before both', two('電話', '電話'), line('n', 'f1', '会員番号', 'name=a') + line('x', 'f2', '電話', 'name=b') + line('n', 'f3', '電話', 'name=c'), refused, 'shifted'],
+    // All have one name: those of that name are not those of that heading.
+    ['one name for all', line('x', 'f1', '氏名', 'name=v') + line('n', 'f2', '住所', 'name=v'), line('n', 'f1', '会員番号', 'name=v') + line('x', 'f2', '氏名', 'name=v') + line('n', 'f3', '住所', 'name=v'), refused, 'shifted'],
+    ['the id is on one without a heading', two('氏名', '住所'), '<p>電話 <input class=n id=f1 name=a>-<input id=f9></p>' + line('x', 'f2', '氏名', 'name=b'), refused, 'shifted'],
+    ['others without an id', line('x', 'f1', '電話', 'name=a') + '<p>電話 <input></p>', line('x', 'f1', '電話（自宅）', 'name=a') + '<p>電話 <input></p>', called, 'x'],
+    ['one more of them than can be kept', line('x', 'f1', '電話', 'name=a') + Array.from({ length: 256 }, (_, i) => line('n', 'g' + i, '電話')).join(''),
+      line('x', 'f1', '電話（自宅）', 'name=a') + line('n', 'new', '電話'), called, 'x'],
+  ]) assert.deepEqual(await numbered(before, after), [check, did], name);
 });
 
 // ---- What was beside the chosen one, and the chosen one is gone (#115) ----
