@@ -53,8 +53,12 @@ function world() {
         update: async (id, { url }) => { w.opened.push([id, url]); },
         onDetached: events.detached, onRemoved: events.removed,
         connect: (id, options) => { w.linked.push([id, options.documentId]); const page = port('combo-web-top'); pages.set(id, page); w.everyPage.push(page); return page; } },
-      scripting: { executeScript: async ({ target, files }) => { w.scripts++; return [{ frameId: 0, documentId: docs.get(target.tabId),
-        ...(files ? {} : { result: new URL(tabs.get(target.tabId).url).origin }) }]; } },
+      scripting: { executeScript: async ({ target, files }) => {
+        w.scripts++;
+        if (target.frameIds) w.beforeProbe?.(target.tabId);
+        return [{ frameId: 0, documentId: docs.get(target.tabId),
+          ...(files ? {} : { result: new URL(tabs.get(target.tabId).url).origin }) }];
+      } },
       permissions: { contains: async () => w.allowed, onRemoved: events.permission },
     },
   };
@@ -280,6 +284,20 @@ test('the first row cannot start after the checked document or URL has changed',
   }
 });
 
+test('a same-document URL change after starting stops the first operation', async () => {
+  const w = world(), kit = await ready(w);
+  await kit.panel.say(start);
+  assert.equal(kit.page().sent.at(-1).action, 'ready');
+  assert.deepEqual(acts(w), []);
+  const url = w.tabs.get(1).url + '#different';
+  w.tabs.get(1).url = url;
+  await w.fire('updated', 1, { url });
+  await kit.answer({ kind: 'ready' });
+  assert.deepEqual(acts(w), []);
+  assert.deepEqual(kit.last(), { kind: 'stopped', code: 'page-changed', position: 1, step: 1, done: 0, touched: false, unsure: false });
+  assert.equal(w.everyPage.length, 1);
+});
+
 test('the lists are compared with the check once, before the first step that operates the page', async () => {
   const list = { role: 'input', type: 'select', id: 'list', name: '', label: 0 };
   const listed = async () => {
@@ -386,6 +404,18 @@ test('another site gets nothing: the row stops, the targets stay, and they work 
   await w.pass(400);
   assert.deepEqual(kit.last(), { kind: 'place', at: 'elsewhere' });
   assert.deepEqual(kit.codes(), []);
+});
+
+test('a site change between checking the tab and probing its document prevents injection', async () => {
+  const w = world(), kit = w.connect();
+  w.beforeProbe = tab => {
+    w.tabs.get(tab).url = 'https://b.invalid/p';
+    w.docs.set(tab, 'doc-away');
+  };
+  await kit.panel.say({ action: 'bind', target: '1', role: 'click', mark: 1, numbers: [[1, 1]] });
+  assert.equal(w.scripts, 1, 'only the origin probe runs');
+  assert.deepEqual(w.linked, []);
+  assert.deepEqual(kit.panel.sent, [{ kind: 'end', code: 'connection' }]);
 });
 
 test('a page that does not finish loading stops the row after a minute', async () => {

@@ -57,6 +57,9 @@ class Field extends Node {
   }
   getAttribute(name) { return super.getAttribute(name); }
   dispatchEvent(event) { this.events.push(event.type); this.effect?.(event.type); return true; }
+  matches(selector) {
+    return this.hasAttribute('readonly') && selector.split(',').some(part => part.trim() === '[readonly]');
+  }
   scrollIntoView() { this.scrolls++; const by = this.rect.top - 290; for (const field of onPage) field.rect = { ...field.rect, top: field.rect.top - by }; }
   closest(selector) { return this.hiddenBy && selector.includes(this.hiddenBy) ? this : null; }
 }
@@ -480,6 +483,20 @@ test('a field that is not shown is never written; a step waits for it and then s
   }
 });
 
+test('a field made read-only after selection is never written', async () => {
+  const field = input('item'), port = fields(field);
+  const step = { target: port.targets.get(1), value: '架空品' };
+  field.value = '変更前';
+  field.setAttribute('readonly', '');
+  const ready = await port.ask('ready', step);
+  const acted = await port.ask('act', step);
+  assert.equal(field.value, '変更前');
+  assert.deepEqual(field.events, []);
+  assert.deepEqual(ready, { kind: 'stuck', why: 'blocked' });
+  assert.equal(acted.kind, 'notyet');
+  close(port);
+});
+
 test('an element that was built again is found by its id or name, also with another heading; a second one is not', async () => {
   for (const attrs of [{ id: 'again' }, { name: 'again' }]) {
     const first = input('first'), old = new HTMLInputElement({ ...attrs, 'aria-label': '旧' }), port = fields(first, old);
@@ -661,6 +678,23 @@ test('a step waits for a field that comes late, at most for its limit', async ()
   short.maxLength = 2;
   assert.deepEqual(await limited.ask('ready', { target: limited.targets.get(1), value: 'long', limit: 10000 }), { kind: 'stuck', why: 'value' });
   close(limited);
+});
+
+test('a suspended page consumes at most two seconds of the wait when it resumes', async t => {
+  const late = input('late'), port = fields(late);
+  const now = performance.now;
+  let paused = 0;
+  t.mock.method(performance, 'now', () => now() + paused);
+  onPage = [];
+  const answer = port.ask('ready', { target: port.targets.get(1), value: '架空品', limit: 3000 });
+  // Jump the reported time without advancing the queued work on the page.
+  setTimeout(() => { paused = 10000; }, 1);
+  const appear = setTimeout(() => { onPage = [late]; }, 500);
+  const result = await answer;
+  clearTimeout(appear);
+  assert.deepEqual(result, { kind: 'ready' });
+  assert.deepEqual(port.sent.filter(x => x.kind === 'waiting').map(x => x.left), [3000, 1000]);
+  close(port);
 });
 
 test('a stop while waiting, or one that overtakes a command, gets no further input', async () => {
@@ -1427,6 +1461,22 @@ test('radio buttons of one name are one target, chosen by the words beside them'
   close(port);
 });
 
+test('a radio choice changed by the page after input stops the following click', async () => {
+  const options = group('plan', ['標準', '急ぎ', '保留']);
+  const send = new Button('登録', { id: 'send' }), port = connect();
+  onPage = [...options, send];
+  options[0].checked = true;
+  assert.equal(port.choose(1, 'input', options[0]).kind, 'mapped');
+  assert.equal(port.choose(2, 'click', send).kind, 'mapped');
+  assert.deepEqual(await port.run([1], ['急ぎ']), { kind: 'filled', changed: 0 });
+  assert.deepEqual(options.map(option => option.checked), [false, true, false]);
+  options[1].checked = false;
+  options[2].checked = true;
+  assert.deepEqual(await port.run([2]), { kind: 'reverted' });
+  assert.equal(send.clicks, 0);
+  close(port);
+});
+
 test('words that are missing, double or only near a radio button are never guessed', async () => {
   const options = group('plan', ['標準', '標準', '急ぎ', '']), port = connect();
   onPage = options;
@@ -1490,6 +1540,18 @@ test('a list that another field fills again is waited for, also when the same wo
     close(port);
   }
 });
+
+test('a list emptied by its input handler receives no change event', async () => {
+  const list = listOf(['', '選択してください'], ['standard', '標準'], ['priority', '急ぎ']), port = fields(list);
+  list.value = 'standard';
+  list.effect = type => { if (type === 'input') list.value = ''; };
+  const result = await port.run([1], ['急ぎ']);
+  assert.deepEqual(list.events, ['input']);
+  assert.equal(list.value, '');
+  assert.deepEqual(result, { kind: 'reverted' });
+  close(port);
+});
+
 test('a list is chosen from by the value inside, then by the words shown; two that are the same are none', async () => {
   const list = listOf(['', '選択してください'], ['10', '営業'], ['20', '総務\u3000部'], ['30', '10'], ['40', '経理'], ['41', '経理'], ['50', '休止', true]), port = fields(list);
   assert.deepEqual(port.check([1], [['10'], ['営業'], ['総務 部'], ['経理'], ['休止'], ['なし'], ['']]), { kind: 'checked', overwrite: 0, later: [], blocked: [],
