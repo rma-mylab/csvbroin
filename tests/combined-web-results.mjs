@@ -24,7 +24,7 @@ test('only numbers and fixed words are kept, never a value', () => {
   for (const bad of [{ state: 'ok' }, { code: '山田' }, { step: 0 }, { step: 'a' }, { at: undefined }, { at: 'now' }, { revision: -1 }])
     assert.throws(() => results.record(1, { ...good, ...bad }), /RESULT_INVALID/, JSON.stringify(bad));
   for (const id of [0, null, 'a']) assert.throws(() => results.record(id, good), /RESULT_INVALID/);
-  for (const code of ['former-click', 'former-input', 'former-last-click', 'former-last-input']) results.record(2, { ...good, code });
+  for (const code of ['former-click', 'former-input', 'former-last-click', 'former-last-input', 'shifted']) results.record(2, { ...good, code });
   results.record(1, { ...good, value: 'SECRET' });
   assert.deepEqual(Object.keys(results.get(1)), ['state', 'step', 'code', 'at', 'revision']);
 });

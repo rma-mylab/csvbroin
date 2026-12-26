@@ -36,6 +36,22 @@ test('what was beside a target is numbers in their order, is not needed, and mak
   for (const bad of [null, 'SECRET', {}, [], ['1'], [1.5], [-1], [2, 1], [...most, 999]]) assert.equal(acceptPlan(of(bad)).why, 'format', JSON.stringify(bad));
   for (const [a, b, equal] of [[of(), of([1]), true], [of([1]), of(), true], [of([1]), of([1]), true], [of([1]), of([2]), false]]) assert.equal(samePlan(a, b), equal);
 });
+test('the others with the heading of a field are kept in the same way, only where they tell something (#138)', () => {
+  const of = (kin, more = {}) => {
+    const plan = whole();
+    Object.assign(plan.steps[0].target, { id: 'i', name: 'n', heading: 7, ...more });
+    delete plan.steps[0].target.place;
+    if (kin !== undefined) plan.steps[0].target.kin = kin;
+    return plan;
+  };
+  for (const good of [[0], [0, 0, 7, 7]]) assert.deepEqual(acceptPlan(JSON.parse(JSON.stringify(of(good)))).plan, of(good));
+  for (const bad of [null, 'SECRET', {}, [], ['1'], [1.5], [-1], [2, 1], Array(257).fill(1)]) assert.equal(acceptPlan(of(bad)).why, 'format', JSON.stringify(bad));
+  for (const more of [{ id: '' }, { name: '' }, { heading: undefined }]) assert.equal(acceptPlan(of([1], more)).why, 'format', JSON.stringify(more));
+  const click = whole();
+  click.steps[2].target.kin = [1];
+  assert.equal(acceptPlan(click).why, 'format');
+  for (const [a, b, equal] of [[of(), of([1]), true], [of([1]), of(), true], [of([1]), of([1]), true], [of([1]), of([2]), false]]) assert.equal(samePlan(a, b), equal);
+});
 test('the screen of a step is numbers in their order, is not needed, and makes no other steps (#108)', () => {
   const screen = Array.from({ length: 256 }, (_, i) => i * 2), of = (...screens) => {
     const plan = whole();

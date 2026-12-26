@@ -20,10 +20,12 @@ const planRoles = { fill: 'input', click: 'click', scroll: 'scroll' };
 
 // The make of the clues (DESIGN.md). form only for radio buttons; heading only for other
 // fields; place only where there is no heading; screen only for steps that were chosen since 0.9.5;
-// beside only where others were called the same, since 0.9.9.
+// beside only where others were called the same, since 0.9.9; kin only for a field with an id, a name and a heading,
+// where others had that heading, since 0.12.3 (#138).
 export function clueValid(c, role) {
   const field = role === 'input', radio = field && c?.type === 'radio', whole = n => Number.isSafeInteger(n) && n >= 0;
-  const { heading, place, screen, beside } = c ?? {};
+  const { heading, place, screen, beside, kin } = c ?? {};
+  const others = list => Array.isArray(list) && list.length > 0 && list.length <= planBeside && list.every((n, i) => whole(n) && (i === 0 || n >= list[i - 1]));
   return c?.role === role && typeof c.type === 'string' &&
     (field ? isFieldType(c.type) : role === 'click' ? /^(A|(BUTTON|INPUT):(button|submit))$/.test(c.type) : c.type !== '' && c.type.length <= 40) &&
     ['id', 'name'].every(key => typeof c[key] === 'string' && c[key].length <= 5000) && whole(c.label) &&
@@ -33,18 +35,18 @@ export function clueValid(c, role) {
     (c.buttons === undefined || whole(c.buttons)) &&
     (c.dialog === undefined || (role === 'click' && whole(c.dialog) && c.dialog > 0 && (c.id || c.label) && c.buttons === undefined)) &&
     (place === undefined || (heading === 0 && [place?.at, place?.of, place?.page].every(whole) && place.at >= 1 && place.at <= place.of)) &&
-    (beside === undefined || (role !== 'scroll' && Array.isArray(beside) && beside.length > 0 && beside.length <= planBeside &&
-      beside.every((n, i) => whole(n) && (i === 0 || n >= beside[i - 1])))) &&
+    (beside === undefined || (role !== 'scroll' && others(beside))) &&
+    (kin === undefined || (Boolean(field && c.id && c.name && heading) && others(kin))) &&
     (screen === undefined || (role !== 'scroll' && Array.isArray(screen) && screen.length <= planScreen &&
       screen.every((n, i) => whole(n) && (i === 0 || n > screen[i - 1]))));
 }
 // Only what is known of the clues is kept.
-export function clueOf({ role, type, id, name, label, form, heading, buttons, place, dialog, screen, beside }) {
+export function clueOf({ role, type, id, name, label, form, heading, buttons, place, dialog, screen, beside, kin }) {
   return { role, type, id, name, label, ...(form === undefined ? {} : { form }),
     ...(heading === undefined ? {} : { heading }), ...(buttons === undefined ? {} : { buttons }),
     ...(place === undefined ? {} : { place: { at: place.at, of: place.of, page: place.page } }),
     ...(dialog === undefined ? {} : { dialog }), ...(screen === undefined ? {} : { screen: [...screen] }),
-    ...(beside === undefined ? {} : { beside: [...beside] }) };
+    ...(beside === undefined ? {} : { beside: [...beside] }), ...(kin === undefined ? {} : { kin: [...kin] }) };
 }
 // The address of the first page, without "?" and what follows. Null if it is not one of this site.
 export function pageAddress(origin, path) {
@@ -127,10 +129,10 @@ export function acceptPlansFile(raw) {
   return bad ?? { plans: found.map(({ plan }) => plan) };
 }
 // Whether two are the same steps. A number that freePlanName gave to the name makes no difference,
-// nor does a screen (#108) or what was beside a target (#115) that only one of them has: an older version chose it.
+// nor does a screen (#108) or what was beside a target (#115, #138) that only one of them has: an older version chose it.
 export function samePlan(a, b) {
-  const text = plan => JSON.stringify({ ...plan, name: plan.name.replace(/（\d+）$/, '') }, (key, value) => ['screen', 'beside'].includes(key) ? undefined : value);
-  const kept = plan => [...plan.steps, plan.home].flatMap(x => [x?.target?.screen?.join(), x?.target?.beside?.join()]);
+  const text = plan => JSON.stringify({ ...plan, name: plan.name.replace(/（\d+）$/, '') }, (key, value) => ['screen', 'beside', 'kin'].includes(key) ? undefined : value);
+  const kept = plan => [...plan.steps, plan.home].flatMap(x => [x?.target?.screen?.join(), x?.target?.beside?.join(), x?.target?.kin?.join()]);
   const theirs = kept(b);
   return text(a) === text(b) && kept(a).every((x, i) => x === undefined || theirs[i] === undefined || x === theirs[i]);
 }

@@ -7,7 +7,7 @@
 //   review:  ended on the way after something was typed or clicked, or without that text
 //   pending: not run; with a reason if it stopped before anything was done
 export const rowStates = Object.freeze(['success', 'done', 'skipped', 'review', 'pending']);
-const codes = new Set(['missing', 'many', 'changed', 'pace-changed', 'page-changed', 'choice-changed', 'blocked', 'value', 'text', 'reverted',
+const codes = new Set(['missing', 'many', 'changed', 'shifted', 'pace-changed', 'page-changed', 'choice-changed', 'blocked', 'value', 'text', 'reverted',
   'elsewhere', 'loading', 'unknown', 'cancel', 'context', 'mark', 'stale', 'reload', 'confirm-dismissed', 'former-click', 'former-input',
   'former-last-click', 'former-last-input', 'same', 'gone', 'empty']);
 const whole = (n, least) => Number.isSafeInteger(n) && n >= least;

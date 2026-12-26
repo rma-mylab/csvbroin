@@ -229,7 +229,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     s.noted = key;
     tell(s, { kind: 'progress', step, waiting, ...(left === undefined ? {} : { left }) });
   }
-  const hindrances = ['missing', 'many', 'changed', 'blocked', 'value', 'text', 'mark', 'stale', 'reload', 'former-click', 'former-input',
+  const hindrances = ['missing', 'many', 'changed', 'shifted', 'blocked', 'value', 'text', 'mark', 'stale', 'reload', 'former-click', 'former-input',
     'former-last-click', 'former-last-input', 'former-back', 'same', 'gone'];
   // Where the text that tells a success was shown before, as numbers. Never the text itself.
   const keepLines = (s, { lines }) => { if (s.run && Array.isArray(lines)) s.run.lines = lines.filter(Number.isSafeInteger); };
@@ -482,7 +482,8 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     const path = url === practicePage.href ? practicePage.pathname : new URL(url).pathname;
     tell(s, { kind: 'checked', ...(away ? {} : { path, ...(pageAddress(s.origin, path) === url ? {} : { canReopen: false }) }),
       overwrite: count(found.overwrite, 30), ...(found.holds ? { holds: places(found.holds) } : {}), later: places(found.later), blocked: places(found.blocked),
-      ...(bad.length ? { bad } : {}), ...(worded.length ? { worded } : {}), ...(found.placed ? { placed: places(found.placed) } : {}), ...(away ? { away } : {}), ...(found.shown === true ? { shown: true } : {}) });
+      ...(bad.length ? { bad } : {}), ...(worded.length ? { worded } : {}), ...(found.placed ? { placed: places(found.placed) } : {}),
+      ...(found.renamed ? { renamed: places(found.renamed) } : {}), ...(found.shifted ? { shifted: places(found.shifted) } : {}), ...(away ? { away } : {}), ...(found.shown === true ? { shown: true } : {}) });
   }
   // Another document is shown than the one that was typed into. What was typed since the last
   // click must still be there before anything else is done; it is never typed again. must: the

@@ -3,7 +3,7 @@
 // value, column header, selector, DOM identity or URL belongs here.
 const codes = new Set(['target','value']);
 // Why a target was not accepted. A fixed word, never page text.
-const whys = new Set(['missing','many','changed','blocked']);
+const whys = new Set(['missing','many','changed','shifted','blocked']);
 const positive = n => Number.isSafeInteger(n) && n > 0;
 const revision = n => Number.isSafeInteger(n) && n >= 0;
 
