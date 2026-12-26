@@ -2218,6 +2218,86 @@ test('a row that was passed over in a run with the notice in view is told of whe
   assert.equal(toldFormer(ui), false);
 });
 
+test('a row that was to run, and was passed over when its turn came, is told of when it is run at last (#138)', async () => {
+  const skipped = ui => ui.reply({ kind: 'skipped', position: fills(ui).at(-1), step: 1 });
+  const first = ui => { while (!ui.$('webRowPrev').disabled) ui.$('webRowPrev').onclick(); };
+  const correct = (ui, at) => { Object.assign(ui.table().list[at], { values: ['corrected', 'w'], revision: 1 }); globalThis.csvbroinTestChanged(); };
+  // The value was corrected in the former table, and the row sent. The file still has the old one: it does not fit again.
+  const ui = await ranOnce();
+  swap(ui, nextTable(3));
+  checkAll(ui);
+  assert.equal(toldFormer(ui), true);
+  ui.$('webStart').onclick();
+  done(ui);
+  skipped(ui);
+  done(ui);
+  assert.deepEqual([fills(ui).slice(1), counts(ui)], [[1, 2, 3], '実行済み（未確認）2・飛ばした1']);
+  first(ui);
+  correct(ui, 1);
+  checkAll(ui);
+  assert.match(sheet(ui), /1件（2行目から）/);
+  assert.equal(toldFormer(ui), true);
+  // The same with one row alone.
+  const one = await ranOnce();
+  swap(one, nextTable(2));
+  review(one);
+  one.$('webStart').onclick();
+  skipped(one);
+  correct(one, 0);
+  review(one);
+  assert.equal(toldFormer(one), true);
+  // To run at first, and stopped before anything was put in. The next time its value does not fit before the start.
+  const later = await ranOnce();
+  swap(later, nextTable(2));
+  checkAll(later);
+  later.$('webStart').onclick();
+  later.reply({ kind: 'stopped', code: 'missing', position: 1, step: 1, done: 0, touched: false, unsure: false });
+  const again = found => { later.press('この行をやり直す'); later.reply({ kind: 'checked', overwrite: 0, ...found }); };
+  again();
+  assert.match(sheet(later), /2件（1行目から）/);
+  assert.equal(toldFormer(later), false, 'started with the notice, and not passed over');
+  goBack(later);
+  again({ bad: [{ position: 1, step: 1 }] });
+  later.$('webStart').onclick();
+  done(later);
+  assert.equal(counts(later), '実行済み（未確認）1・飛ばした1');
+  first(later);
+  correct(later, 0);
+  checkAll(later);
+  assert.match(sheet(later), /1件（1行目から）/);
+  assert.equal(toldFormer(later), true);
+  // The run stopped before the turn of a row that did not fit: it was not to run.
+  const short = await ranOnce();
+  swap(short, nextTable(3));
+  checkAll(short, { bad: [{ position: 3, step: 1 }] });
+  assert.match(sheet(short), /2件（1行目から）/);
+  short.$('webStart').onclick();
+  halt(short);
+  correct(short, 2);
+  short.press('次の行から続ける');
+  short.reply({ kind: 'checked', overwrite: 0 });
+  assert.match(sheet(short), /2件（2行目から）/);
+  assert.equal(toldFormer(short), true);
+  // Rows that were run are passed over in the next run, also one that did not fit when it was to be run again: nothing is told of them.
+  const twice = await ranOnce();
+  swap(twice, nextTable(2));
+  checkAll(twice);
+  twice.$('webStart').onclick();
+  done(twice);
+  done(twice);
+  first(twice);
+  checkAll(twice, { bad: [{ position: 1, step: 1 }] });
+  twice.$('webAgain').checked = true;
+  twice.$('webAgain').onchange();
+  assert.match(sheet(twice), /1件（2行目から）/);
+  twice.$('webStart').onclick();
+  done(twice);
+  first(twice);
+  checkAll(twice);
+  assert.match(sheet(twice), /実行する行がありません。/);
+  assert.equal(toldFormer(twice), false);
+});
+
 test('a page that was loaded again without the values needs a look', async () => {
   const ui = await inputAndSend();
   review(ui);

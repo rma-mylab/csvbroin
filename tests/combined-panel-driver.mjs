@@ -200,6 +200,13 @@ export const panelAct = (viewer, url, op = 'state', value) => viewer.evaluate(({
       box.dispatchEvent(new panel.Event('input', { bubbles: true }));
       if (value.enter) box.dispatchEvent(new panel.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
     },
+    // Deletes the row in view on the table screen. value: what the button has to say.
+    'delete-row'() {
+      el('webTableMore').open = true;
+      if (el('delRow').textContent !== value) throw Error('another row would be deleted: ' + el('delRow').textContent);
+      click('delRow');
+      click('accept');
+    },
     // The answer to the question before a table goes: a button of either dialog by its name in the page.
     ask: () => click(value),
     'read-again': () => click(pane.hidden ? 'webRetryTable' : 'webRetry'),

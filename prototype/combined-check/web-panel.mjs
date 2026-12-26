@@ -140,7 +140,7 @@ let unsaved=false;
 const noteResult=(id,result)=>{ webMarkRun(); results.record(id,result); unsaved=true; ranHere||=results.settled(id); };
 // The results go with their table, but its rows may be in the next one too (#138). In memory only, and never a value.
 // ranHere: whether a row of this table was run. ranBefore: the same of any table before it. noticed: the rows of this
-// table that were to run when a run was started with the notice in view.
+// table that were to run when a run was started with the notice in view. A row that is passed over leaves it again.
 let ranHere=false, ranBefore=false;
 const noticed=new Set();
 const otherTable=()=>{ ranBefore||=ranHere; ranHere=false; noticed.clear(); };
@@ -557,6 +557,7 @@ function nextPlace(s, from, note) {
 }
 function skip(s, row, step) {
   ++s.sum.skipped;
+  noticed.delete(row.id); // Its value may have been corrected in the table before this one, too, and sent then.
   if (row.id!==null && !results.settled(row.id)) noteResult(row.id,{state:'skipped',step,code:s.plan[step-1]?.kind==='wait' ? 'empty' : 'value',at:Date.now(),revision:row.revision});
 }
 // What is about to happen, for the user to look at before the start. Everything from the page
