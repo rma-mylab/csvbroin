@@ -675,6 +675,41 @@ test('after the ids have shifted every step can be chosen again, one after the o
   assert.deepEqual([at('f1').value, at('f2').value], ['B', 'A']);
 });
 
+test('the field that has the id now does not count for the value of the written one with a value of its own (#138)', async () => {
+  const send = '<button type=button>登録</button>';
+  // While it is written the page puts another field before it, which gets its id.
+  for (const [kind, value, first, moved, end] of [['type=number', '5', '1', '', 'reverted'], ['type=tel', '0312345678', '119', '', 'reverted'], ['type=date', '2026-01-02', '2025-12-31', '', 'reverted'],
+    ['type=number', '5', '1', '5', 'reverted'], ['', '5', '1', '', 'reverted'],
+    // The same value, or the same in the form of the site.
+    ['type=number', '5', '5', '', 'done'], ['type=tel', '0312345678', '03-1234-5678', '', 'done']]) {
+    const page = openPage(code), what = [kind, value, first, moved].join();
+    page.show(form(line('x', 'f1', '数量', kind)) + send);
+    page.choose(1, page.find('input')[0]);
+    page.find('input')[0].effect = type => {
+      if (type === 'change') page.show(form(line('n', 'f1', '箱数', kind + ' value=' + first) + line('x', 'f2', '数量', kind + (moved && ' value=' + moved))) + send);
+    };
+    assert.equal(await page.step(1, value), end, what);
+  }
+  // The same element: whatever the site made of the value, as before.
+  const page = openPage(code), x = line('x', 'f1', '数量', 'type=number'), y = line('n', 'f2', '重さ', 'type=number');
+  page.show(form(x + y));
+  page.choose(1, page.find('input')[0]);
+  const [own] = page.find('input');
+  own.effect = type => { if (type === 'change') { own.value = '10'; [page.find('label')[0].textContent, page.find('label')[1].textContent] = ['箱数', '数量']; } };
+  assert.equal(await page.step(1, '5'), 'done');
+});
+
+test('steps can be chosen again where the fields changed places and one is called otherwise (#138)', () => {
+  const page = openPage(code), at = id => page.find('input').find(el => el.id === id);
+  page.show(form(line('x', 'f1', '氏名') + line('y', 'f2', '住所')));
+  page.choose(1, at('f1'));
+  page.choose(2, at('f2'));
+  page.show(form(line('y', 'f1', 'ご住所') + line('x', 'f2', '氏名')));
+  assert.equal(page.choose(1, at('f2')).kind, 'rejected', 'that of the second step, which is found by its id');
+  assert.equal(page.choose(2, at('f1')).kind, 'mapped');
+  assert.equal(page.choose(1, at('f2')).kind, 'mapped');
+});
+
 test('choosing a step again on another page does not get it the field of a former step (#138)', () => {
   const page = openPage(code), at = id => page.find('input').find(el => el.id === id);
   page.show(form(line('x', 'f1', '氏名')));

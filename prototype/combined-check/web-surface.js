@@ -345,7 +345,11 @@
   function again(clue, el, find = resolve) {
     const found = find(clue);
     // It was written as the right one. What the page calls it since then does not matter, only whether the value is there.
-    if (found.why === 'shifted') return leftOver(clue);
+    // instead: another element has the id now. It may be another field, with a value of its own (see lost).
+    if (found.why === 'shifted') {
+      const own = leftOver(clue);
+      return own.el && own.el !== el ? { ...own, instead: true } : own;
+    }
     return found.why === 'missing' && clue.place && el?.isConnected && typeOf(el, 'input') === clue.type ? { el } : found;
   }
   // Whether a target is looked for by its place only, here or wherever it is.
@@ -603,10 +607,10 @@
         const apart = other => m.role === 'input' || m.alone || (m.role === 'click' && other.mark === m.back);
         const rivals = chosen?.el ? s.targets.filter(other => other.mark !== m.mark && other.role !== 'scroll' && apart(other)) : [];
         const sameWords = rivals.some(other => other.role === 'click' && m.role === 'click' && chosen.clue.label && other.label === chosen.clue.label);
-        const own = s.targets.find(other => other.mark === m.mark), anew = Boolean(own) && !resolve(own, view).el;
+        const own = s.targets.find(other => other.mark === m.mark), was = own && resolve(own, view), anew = Boolean(was && (!was.el || was.renamed));
         const taken = sameWords || rivals.some(other => {
           // Where the numbers have shifted, every step is chosen again, one after the other: one that still waits for
-          // that does not keep its old field from another one that is not found either (#138).
+          // that does not keep its old field from another one that is not found either, or is called otherwise now (#138).
           const { el, moved } = (anew ? resolve : leftOver)(other, view);
           return el === chosen.el && !moved;
         });
@@ -740,7 +744,8 @@
     const now = stateOf(found, type);
     if (now === value) return false;
     if (isPressed(type) || now === '') return true;
-    if (now !== before) return false;
+    // A value that is neither is one that the site has put into its form, but not in a field that may be another one (#138).
+    if (now !== before && !found.instead) return false;
     return checkLength ? !sameFocusValue(found.el, type, value, now, numericMode) : unformatted(now) !== unformatted(value);
   }
   // Fields written on this document must still be identifiable until the next click.
