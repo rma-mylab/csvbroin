@@ -1751,10 +1751,10 @@ export async function verifyCombinedRepeatedClicks(scope) {
       guide: $('about').textContent.includes('使い方：同梱の README.txt と くわしい説明.txt') && $('about').textContent.includes('最新版：github.com/rma-mylab/csvbroin') && !$('about').querySelector('a'),
       trial: /検証版|技術検証|正式版ではありません/.test(side.document.body.textContent) };
   }, panelUrl());
-  assert.deepEqual(about, { title: 'このアプリについて', shown: true, version: '0.12.3', manifest: '0.12.3',
+  assert.deepEqual(about, { title: 'このアプリについて', shown: true, version: '0.12.4', manifest: '0.12.4',
     icon: ['author-icon.webp', 48, 96], guide: true, trial: false });
   await look(scope, '13-about-version');
-  console.log('COMBO_WEB_VERSION_PASS: このアプリについて shows 0.12.3 in the ordinary Web panel');
+  console.log('COMBO_WEB_VERSION_PASS: このアプリについて shows 0.12.4 in the ordinary Web panel');
 }
 
 export async function verifyCombinedSaved(scope) {

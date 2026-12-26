@@ -3700,6 +3700,23 @@ test('a connection that ends tells of this run only, and offers nothing without 
   assert.equal(result(await fails(1, 'reset')).title, '✓ 最後の行まで終わりました');
 });
 
+test('startup times out if the worker stops before opening its port and the panel port stays open', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const ui = await open(letters(2));
+  ui.page.silent = true;
+  ui.add('click');
+  assert.deepEqual(ui.page.sent.map(message => message.action), ['bind']);
+  assert.notEqual(ui.page.closed, true, ui.status());
+  t.mock.timers.tick(9000);
+  assert.notEqual(ui.page.closed, true, ui.status());
+  t.mock.timers.tick(1000);
+  assert.equal(ui.page.closed, true);
+  assert.match(ui.status(), /応答がないため中止しました/);
+  const status = ui.status();
+  ui.reply({ kind: 'bound', origin: site, path: '/entry' });
+  assert.deepEqual([badges(ui), ui.page.sent.map(message => message.action), ui.status()], [['', '', ''], ['bind'], status]);
+});
+
 // Lost without a word from the worker (#138): the worker was stopped, or the permission was taken back. The row that was
 // under way may have been registered. Noted as one that was not run, the next run would register it a second time.
 const underWay = {

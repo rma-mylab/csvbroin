@@ -1055,6 +1055,7 @@ function state() {
 function finish(code, message) {
   const s = live;
   clearTimeout(s?.stopTimer);
+  clearTimeout(s?.workerPortTimer);
   live = null; nextSlot = nextMark = 1; marks.clear(); reviewNotice = ''; preflightProblem = null;
   if (inFlight(s)) {
     const before = Object.hasOwn(notices, code) && code !== 'unknown';
@@ -1535,12 +1536,16 @@ function watchWorker(port) {
   if (!s || port.name!==s.workerPortName || s.workerPort || port.sender?.id!==chrome.runtime.id ||
       port.sender.url!==chrome.runtime.getURL('worker.js') || port.sender.tab) return;
   s.workerPort=port;
+  clearTimeout(s.workerPortTimer);
+  s.workerPortTimer=undefined;
   port.onDisconnect.addListener(() => disconnected(s));
   try { port.postMessage('ready'); } catch { disconnected(s); }
 }
 function connect(s, command) {
   try {
     s.workerPortName='combo-web-worker:'+crypto.randomUUID();
+    // The worker's initial deadline cannot run if it stops before opening its port.
+    s.workerPortTimer=setTimeout(() => { if (live===s && !s.workerPort) finish('timeout'); },10000);
     s.port = chrome.runtime.connect({ name: 'combo-web-panel' });
     s.port.onDisconnect.addListener(() => disconnected(s));
     s.port.onMessage.addListener(message => read(s, message));
