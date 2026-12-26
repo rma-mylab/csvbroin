@@ -686,13 +686,15 @@ test('a suspended page consumes at most two seconds of the wait when it resumes'
   let paused = 0;
   t.mock.method(performance, 'now', () => now() + paused);
   onPage = [];
+  const { postMessage } = port;
+  port.postMessage = message => {
+    postMessage(message);
+    if (message.kind === 'waiting' && message.left < 3000) onPage = [late];
+  };
   const answer = port.ask('ready', { target: port.targets.get(1), value: '架空品', limit: 3000 });
   // Jump the reported time without advancing the queued work on the page.
   setTimeout(() => { paused = 10000; }, 1);
-  const appear = setTimeout(() => { onPage = [late]; }, 500);
-  const result = await answer;
-  clearTimeout(appear);
-  assert.deepEqual(result, { kind: 'ready' });
+  assert.deepEqual(await answer, { kind: 'ready' });
   assert.deepEqual(port.sent.filter(x => x.kind === 'waiting').map(x => x.left), [3000, 1000]);
   close(port);
 });

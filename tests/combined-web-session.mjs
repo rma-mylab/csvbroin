@@ -26,7 +26,7 @@ function world() {
   const panels = new Map([[1, { windowId: 5, documentId: 'panel-1', tabId: 1 }], [2, { windowId: 6, documentId: 'panel-2', tabId: 2 }]]);
   const timers = new Map(), pages = new Map();
   const beats = new Map();
-  const w = { tabs, docs, panels, pages, beats, opened: [], everyPage: [], awake: 0, asked: [], contexts: [], shown: [], scripts: 0, linked: [], demo: false, allowed: true, now: 0, gate: null };
+  const w = { tabs, docs, panels, pages, beats, opened: [], everyPage: [], awake: 0, asked: [], contexts: [], shown: [], scripts: 0, injected: [], linked: [], demo: false, allowed: true, now: 0, gate: null };
   let serial = 0;
   const port = (name, sender) => {
     const p = { name, sender, sent: [], handlers: [], gone: [], closed: false };
@@ -53,11 +53,17 @@ function world() {
         update: async (id, { url }) => { w.opened.push([id, url]); },
         onDetached: events.detached, onRemoved: events.removed,
         connect: (id, options) => { w.linked.push([id, options.documentId]); const page = port('combo-web-top'); pages.set(id, page); w.everyPage.push(page); return page; } },
-      scripting: { executeScript: async ({ target, files }) => {
+      scripting: { executeScript: async ({ target: { tabId, frameIds }, files, func, args = [] }) => {
         w.scripts++;
-        if (target.frameIds) w.beforeProbe?.(target.tabId);
-        return [{ frameId: 0, documentId: docs.get(target.tabId),
-          ...(files ? {} : { result: new URL(tabs.get(target.tabId).url).origin }) }];
+        let result;
+        if (frameIds) {
+          w.beforeProbe?.(tabId);
+          const location = new URL(tabs.get(tabId).url);
+          const probe = vm.runInNewContext('(' + func + ')', { location });
+          result = probe(...args);
+        }
+        if (files) w.injected.push(...files);
+        return [{ frameId: 0, documentId: docs.get(tabId), ...(files ? {} : { result }) }];
       } },
       permissions: { contains: async () => w.allowed, onRemoved: events.permission },
     },
@@ -413,6 +419,8 @@ test('a site change between checking the tab and probing its document prevents i
     w.docs.set(tab, 'doc-away');
   };
   await kit.panel.say({ action: 'bind', target: '1', role: 'click', mark: 1, numbers: [[1, 1]] });
+  assert.equal(w.tabs.get(1).url, 'https://b.invalid/p');
+  assert.deepEqual(w.injected, []);
   assert.equal(w.scripts, 1, 'only the origin probe runs');
   assert.deepEqual(w.linked, []);
   assert.deepEqual(kit.panel.sent, [{ kind: 'end', code: 'connection' }]);
