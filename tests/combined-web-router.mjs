@@ -20,7 +20,12 @@ function port(name = 'combo-web-panel') {
   p.onMessage = { addListener: fn => p.handlers.push(fn) };
   p.onDisconnect = { addListener() {} };
   p.disconnect = () => { p.closed = true; };
-  p.say = async message => { for (const fn of p.handlers) void fn(message); await settle(); };
+  p.say = async message => {
+    if (name === 'combo-web-panel' && ['bind', 'restore'].includes(message.action))
+      message = { workerPort: 'combo-web-worker:' + crypto.randomUUID(), ...message };
+    for (const fn of p.handlers) void fn(message);
+    await settle();
+  };
   return p;
 }
 function open(url = 'https://a.invalid/p') {
@@ -29,7 +34,8 @@ function open(url = 'https://a.invalid/p') {
   const sandbox = {
     setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {}, structuredClone, Error, Array, Object, Number, Set, Map, URL, Promise, Date,
     chrome: {
-      runtime: { id: 'ext', getURL: path => 'chrome-extension://ext/' + path },
+      runtime: { id: 'ext', getURL: path => 'chrome-extension://ext/' + path,
+        connect: ({ name }) => { const monitor = port(name); queueMicrotask(() => void monitor.say('ready')); return monitor; } },
       tabs: { get: async id => ({ id, status: 'complete', url }), connect: () => page,
         onUpdated: event(), onDetached: event(), onRemoved: event() },
       scripting: { executeScript: async ({ files }) => files ?

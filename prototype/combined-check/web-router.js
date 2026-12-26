@@ -61,17 +61,30 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
   function post(s, message) {
     try { s.page?.postMessage(message); } catch {}
   }
+  function closeWorkerPort(s) {
+    const port = s.workerPort;
+    s.workerPort = null;
+    try { port?.disconnect(); } catch {}
+  }
   function finish(s, code, notify = true) {
-    if (!live.delete(s)) return;
+    if (!live.delete(s)) {
+      if (!notify) closeWorkerPort(s);
+      return;
+    }
     keepAwake();
     clearTimeout(s.timer);
+    s.workerPortReady?.(false);
+    s.workerPortReady = null;
     const touched = s.run?.progress.state().touched;
     settle(s, 'stale');
     releasePause(s);
     try { s.page?.disconnect(); } catch {}
     s.page = s.run = s.plan = s.start = null;
     s.targets.clear();
-    if (notify) try { s.port.postMessage({ kind: 'end', code: touched ? 'unknown' : code }); } catch {}
+    // Let the panel read the result before it closes both ports. A disconnect on
+    // the other port before that result could turn a known outcome into 'unknown'.
+    if (notify) try { s.port.postMessage({ kind: 'end', code: touched ? 'unknown' : code }); return; } catch {}
+    closeWorkerPort(s);
   }
   const stopCode = err => ['permission', 'panel', 'tab', 'connection', ...panelCodes].includes(err?.message) ? err.message : 'context';
 
@@ -936,6 +949,26 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     s.start = pageAddress(origin, path);
     return true;
   }
+  function openWorkerPort(s, name) {
+    if (typeof name !== 'string' || !/^combo-web-worker:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(name)) throw Error('connection');
+    const port = s.workerPort = chrome.runtime.connect({ name });
+    // The panel proves it received the matching worker port before any target is
+    // offered. The existing initial connection deadline covers this exchange.
+    return new Promise(ready => {
+      s.workerPortReady = ready;
+      port.onMessage.addListener(message => {
+        if (message !== 'ready' || s.workerPort !== port || !s.workerPortReady) return;
+        s.workerPortReady = null;
+        ready(true);
+      });
+      port.onDisconnect.addListener(() => {
+        void chrome.runtime.lastError;
+        if (s.workerPort !== port) return;
+        s.workerPort = null;
+        finish(s, 'connection');
+      });
+    });
+  }
   async function bind(s, m) {
     const { target: slot, mark } = m, role = m.role ?? 'input', again = m.action === 'restore';
     if (isDemoBusy() || !(again ? takeIn(s, m) : pickValid(slot, role))) throw Error('context');
@@ -950,6 +983,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
     if (!live.has(s) || [...live].some(other => other !== s && other.tabId === s.tabId)) throw Error('context');
     if (again && origin !== m.origin) throw Error('tab');
     s.origin = origin;
+    if (!await openWorkerPort(s, m.workerPort) || !live.has(s)) return;
     await attach(s).catch(() => { throw Error('connection'); });
     if (!live.has(s)) return;
     clearTimeout(s.timer);
