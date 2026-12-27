@@ -8,6 +8,7 @@ import { briefOf, fixOf, formerRow, homeProblems, reasonTexts, reasonWith, reaso
 import { createOutcomeView, names } from './web-outcome-view.mjs';
 import { createStepView, cellOf, kindWords, shorten, waitText } from './web-step-view.mjs';
 import { createPreview } from './web-preview.mjs';
+import { createRunView } from './web-run-view.mjs';
 import { clueValid, freePlanName, makePlan, matchColumns } from './web-plans.mjs';
 import { createPlanStore } from './web-store.mjs';
 import { mountSavedPlans, newPlanId } from './web-saved.mjs';
@@ -702,43 +703,15 @@ function answer(steps, name) {
   if (action.resume) return resume(steps,action.resume);
   if (webShowRow(action.id) && !results.settled(action.id)) review(steps,action.mode);
 }
-// The row that runs. The list is built once for a row; then only the look of its lines changes.
-let runLines=null;
-const doing = { input:'入力しています', click:'クリックしています', scroll:'移動しています', wait:'待っています' };
+const runView = createRunView({ $, node, planLine, leftAlone, waits, names });
 function paintRun(s) {
-  const on=screenNow()==='run';
-  $('webRun').hidden=!on;
-  if (!on) { runLines=null; return; }
-  const put=(node,text)=>{ if (node.textContent!==text) node.textContent=text; };
-  const row=s.rows[s.position-1], called=row.id===null ? '' : row.number+'行目'+rowName(s,row), paused=s.stage==='paused-next' || s.pauseState==='paused';
-  put($('webRunTitle'),s.stage==='stopping' ? '中止しています' : s.stage==='next' ? '次は'+called :
-    paused ? '一時停止中'+(called && '：'+(s.stage==='paused-next' ? '次は' : '')+called) : called ? called+'を実行中' : '実行中');
-  const { success, done, skipped, review }=s.sum, over=success+done+skipped+review, all=s.mode==='all';
-  $('webRunBar').hidden=!all;
-  $('webRunBar').max=s.total;
-  $('webRunBar').value=over;
-  put($('webRunCount'),!all ? '' : s.total+'件中'+over+'件まで済み'+(over ? '（'+Object.entries(names).filter(([key])=>s.sum[key]).map(([key,text])=>text+s.sum[key]).join('・')+'）' : ''));
-  if (runLines?.s!==s || runLines.position!==s.position) {
-    const view=stepData(s);
-    runLines={ s, position:s.position, step:null, lines:s.plan.map((op,i)=>{
-      const line=planLine(view,op,row,i+1,s.position,true), how=node('small');
-      line.append(how);
-      return { line, how, badge:line.children[0] };
-    }) };
-    $('webRunSteps').replaceChildren(...runLines.lines.map(x=>x.line));
-  }
-  // Every step before the one the worker told of is done.
-  runLines.lines.forEach(({ line, how, badge },i)=>{
-    const op=s.plan[i], now=i+1===s.step, over=i+1<s.step, blank=leftAlone(op,row);
-    line.dataset.run=over ? 'done' : now ? 'now' : 'todo';
-    line.setAttribute('aria-current',now ? 'step' : 'false');
-    put(badge,!over ? String(i+1) : blank ? '－' : '✓');
-    put(how,now && paused ? '一時停止中' : now && ['mark','stale'].includes(s.waiting) ? '登録の結果を待っています' : blank ? '入力なし' :
-      now ? (waits[s.waiting] ?? doing[op.kind]).split('。')[0] : '');
+  if (screenNow()!=='run') return runView.paintRun(null);
+  const { position, stage, pauseState, mode, total, sum, step, waiting }=s;
+  const row=s.rows[position-1];
+  runView.paintRun({
+    key:s.viewKey, position, stage, pauseState, mode, total, sum, step, waiting,
+    view:stepData(s), row, rowName:row.id===null ? '' : rowName(s,row),
   });
-  if (runLines.step===s.step) return;
-  runLines.step=s.step;
-  if (s.step) runLines.lines[s.step-1]?.line.scrollIntoView?.({ block:'nearest' });
 }
 let shownStage = null, shownScreen = null;
 function state() {
@@ -1127,8 +1100,7 @@ const { showResults, paintRows, showOutcome, showStatusFix } = createOutcomeView
 // time is counted. While a page loads or does not answer they stand still.
 function showWait(s) {
   const box=inFlight(s) && s.stage!=='stopping' ? s.wait : null;
-  $('webWait').hidden=!box;
-  for (const [id,text] of [['webWaitText',box?.text ?? ''],['webWaitLeft',box?.left ?? '']]) if ($(id).textContent!==text) $(id).textContent=text;
+  runView.showWait(box);
 }
 function waitFor(s, op, { step, waiting, left }) {
   if (['load','page'].includes(waiting) && s.wait?.step===step) {
@@ -1271,7 +1243,7 @@ async function pick(pickRole,id,columnId) {
   state();
   connect(s,{ action: 'bind', target, role:pickRole, mark });
 }
-const connection = rest => ({ stage:'binding', position:1, entries:[], missing:[], placed:[], elsewhere:null, home:null, port:null, ...rest });
+const connection = rest => ({ viewKey:Symbol(), stage:'binding', position:1, entries:[], missing:[], placed:[], elsewhere:null, home:null, port:null, ...rest });
 function disconnected(s) {
   void chrome.runtime.lastError;
   if (live !== s) return;
