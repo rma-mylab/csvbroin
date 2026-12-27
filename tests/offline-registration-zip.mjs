@@ -80,7 +80,7 @@ async function main() {
       'author-icon.webp', 'combo-panel-scope.js', 'combo-web-panel.mjs', 'combo-web-router.js',
       'combo-web-surface.js', 'combo-workflow-entry.mjs', 'data.mjs', 'icons', 'manifest.json',
       'panel-tab.html', 'panel.css', 'table.mjs', 'tutorial.css', 'tutorial.html', 'tutorial.js',
-      'web-plans.mjs', 'web-preflight.mjs', 'web-reasons.mjs', 'web-reload.mjs', 'web-results.mjs',
+      'web-outcome-view.mjs', 'web-plans.mjs', 'web-preflight.mjs', 'web-reasons.mjs', 'web-reload.mjs', 'web-results.mjs',
       'web-saved.mjs', 'web-screen.mjs', 'web-store.mjs', 'web-table.mjs', 'web-target-name.mjs',
       'web-tutorial.mjs', 'web-values.mjs', 'web-workflow.mjs', 'worker.js', 'workflow-adapter.mjs',
       'workflow-ui.css', 'workflow-ui.mjs',
