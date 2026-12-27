@@ -1,0 +1,36 @@
+{
+  "manifest_version": 3,
+  "minimum_chrome_version": "116",
+  "name": "csvbroin",
+  "description": "表のデータを、通常のWebページの欄へ入れる閉域向けの道具。練習ページ付き。",
+  "version": "0.12.4",
+  "permissions": [
+    "sidePanel",
+    "scripting"
+  ],
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_title": "csvbroin を開く",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "24": "icons/icon-24.png",
+      "32": "icons/icon-32.png"
+    }
+  },
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "content_security_policy": {
+    "extension_pages": "default-src 'self'; object-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'"
+  },
+  "optional_host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyEmq81MIBcmN4l2fI3lMaFQBg2lYVIN/SXR1Y5PfjrcbRx79RmhfJ4AHVPk9RTZSpYQ/gUYNwYucBVN/W1Lr3pX5JWxKyuJ5xToxEmNDYIrSjLOSbRPZ2/7bGI+otPkjE5WS7bcT7JEY2uwM2MklxXl0JNSZr/bWaNu24SYlfkecq305/D42Hnfsm01NOdBD8fWROWL4MmKX1q1Z2MUmqJGvvmrI3/BMDA+RjZk0Ku2hjqz95Im5ltsurof++6eTMtE7sEZ61uFILtK3j9LhjdWyFsuWGkwD+yg7PG5rObJhsbaIzCdhQRHlTnVRCs2PxbHtyp5BFwmnZdVkwD6KKwIDAQAB"
+}

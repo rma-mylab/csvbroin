@@ -1,4 +1,4 @@
-// Issue #51: the ordinary Web panel and the tutorial (bundled demo) panel must not be mistaken for each other.
+// Issue #51: the ordinary Web panel must not expose legacy controls.
 import assert from 'node:assert/strict';
 import { buttons, kindButton, parts as places } from './combined-panel-driver.mjs';
 
@@ -514,36 +514,9 @@ export async function verifyCombinedEntry({ context, origin, shots }) {
     assert(!(await page.locator('#webRowValues').textContent()).includes('SAMPLE-009'));
 
     await verifyTableScreen({ page, origin, shots });
+    console.log('COMBO_ENTRY_PASS: ordinary Web screen, no legacy controls, narrow layout');
 
     assert.deepEqual(errors, []);
-  } finally { await page.close(); }
-}
-
-export async function verifyLegacyEntry({ context, origin }) {
-  const page = await context.newPage();
-  const errors = [];
-  page.on('pageerror', error => errors.push(error.message));
-  try {
-    await page.setViewportSize(narrow);
-    const button = name => page.getByRole('button', { name, exact: true });
-    await page.goto(origin + 'panel.html');
-    const banner = page.getByRole('region', { name: 'チュートリアル（架空デモ）' });
-    assert(await banner.isVisible());
-    const guide = await banner.textContent();
-    for (const text of ['チュートリアル（架空デモ）', '通常のWebページには作用しません', 'アイコンを押してください'])
-      assert(guide.includes(text), 'tutorial guide is missing: ' + text);
-    assert(await page.evaluate(() => Boolean(document.getElementById('tutorialBanner').compareDocumentPosition(
-      document.querySelector('nav')) & Node.DOCUMENT_POSITION_FOLLOWING)), 'the tutorial guide must be at the top');
-    assert.deepEqual(await page.locator('nav button:visible').allTextContents(),
-      ['データ', 'デモの操作設定', 'デモの受付']);
-    assert.equal(await button('通常Web転記').count(), 0);
-    for (const name of ['データ', 'デモの操作設定', 'デモの受付']) {
-      await button(name).click();
-      await tabStops(page, '#webTab, #webPane');
-      await fits(page, 'tutorial panel, ' + name);
-    }
-    assert.deepEqual(errors, []);
-    console.log('COMBO_ENTRY_PASS: one Web screen, demo screens unreachable, tutorial labelled, narrow layout');
   } finally { await page.close(); }
 }
 

@@ -9,10 +9,10 @@ import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
-import { buildOfflineRegistrationCheck, readRegistrationFixtures } from './offline-registration-kit.mjs';
+import { buildOfflineRegistrationCheck } from './offline-registration-kit.mjs';
 import { buildCombinedCheck } from './combined-check-kit.mjs';
 import { comboSites, comboFixture, comboParts, openViewer, verifyComboWeb } from './combined-web.mjs';
-import { verifyCombinedEntry, verifyLegacyEntry } from './combined-entry.mjs';
+import { verifyCombinedEntry } from './combined-entry.mjs';
 import { verifyCombinedToolbarScope } from './combined-toolbar-scope.mjs';
 import { verifyCombinedTutorial } from './combined-tutorial.mjs';
 import {createSendFixture,sendPaths} from './combined-web-send-fixture.mjs';
@@ -74,6 +74,23 @@ async function main() {
   const runtimeFiles = (await readdir(extension)).sort();
   assert(!runtimeFiles.some(name => /playwright|fixture-client\.js|content\.js$|test|node_modules/.test(name) &&
     !['run-content.js', 'terminal-content.js', 'offline-fixture-client.js'].includes(name)));
+  if (combined) {
+    // Independent inventory of the extracted ZIP, including nested directories.
+    const expected = [
+      'author-icon.webp', 'combo-panel-scope.js', 'combo-web-panel.mjs', 'combo-web-router.js',
+      'combo-web-surface.js', 'combo-workflow-entry.mjs', 'data.mjs', 'icons', 'manifest.json',
+      'panel-tab.html', 'panel.css', 'table.mjs', 'tutorial.css', 'tutorial.html', 'tutorial.js',
+      'web-plans.mjs', 'web-preflight.mjs', 'web-reasons.mjs', 'web-reload.mjs', 'web-results.mjs',
+      'web-saved.mjs', 'web-screen.mjs', 'web-store.mjs', 'web-table.mjs', 'web-target-name.mjs',
+      'web-tutorial.mjs', 'web-values.mjs', 'web-workflow.mjs', 'worker.js', 'workflow-adapter.mjs',
+      'workflow-ui.css', 'workflow-ui.mjs',
+    ];
+    assert.deepEqual(runtimeFiles, expected.sort());
+    assert.deepEqual((await readdir(join(extension, 'icons'))).sort(),
+      [16, 24, 32, 48, 128].map(size => 'icon-' + size + '.png').sort());
+    for (const name of expected.filter(name => name !== 'icons')) await readFile(join(extension, name));
+    checked('COMBO_FILES_PASS: exact Web and practice inventory, no legacy assets');
+  }
   for (const dir of ['', 'extension']) {
     const actual = await readdir(join(root, dir), { withFileTypes: true });
     for (const file of actual.filter(entry => entry.isFile()))
@@ -116,7 +133,9 @@ async function main() {
     }
     return;
   }
-  const { csv, plan } = combined ? await readRegistrationFixtures() : {
+  const { csv, plan } = combined ? {
+    csv: (await readFile(new URL('./fixtures/run/valid.csv', import.meta.url), 'utf8')).replace(/\r\n/g, '\n'),
+  } : {
     csv: await readFile(join(root, 'demo-data.csv'), 'utf8'),
     plan: await readFile(join(root, 'trial-plan.json'), 'utf8'),
   };
@@ -124,7 +143,7 @@ async function main() {
   let extensionArgs = extension;
   if (combined) {
     // Only the disposable test copy is granted the two intercepted fake
-    // hosts. The exact ZIP handles the ungranted and built-in demo paths.
+    // hosts. The exact ZIP handles the ungranted and practice paths.
     const mock = join(tmp, 'mock-hosts');
     await cp(extension, mock, { recursive: true });
     await writeFile(join(mock, 'manifest.json'), JSON.stringify({ ...manifest, key: undefined, host_permissions: comboSites.map(s => s + '/*') }));
@@ -186,10 +205,7 @@ async function main() {
   }
   await verifyComboWeb({ part, context, ungrantedViewer:viewer, grantedOrigin, csv, until, sendFixture, shots });
   console.log('COMBO_WEB_VIEWER_PASS: ' + part + ' without the legacy panel');
-  if (part === 'start') {
-    await verifyLegacyEntry({ context, origin });
-    await verifyLegacyPanel(legacy);
-  }
+  if (part === 'start') await verifyLegacyRejection({ context, viewer });
   assert.deepEqual(outside, []);
   assert.deepEqual(errors, []);
   console.log('COMBO_PART_DONE: ' + part + ' zip=' + sha256(archive));
@@ -202,9 +218,6 @@ async function verifyLegacyPanel(kit) {
   await viewer.goto(origin + 'panel.html');
   await viewer.bringToFront();
   const openDefault = () => viewer.evaluate(async () => chrome.sidePanel.open({ windowId: (await chrome.windows.getCurrent()).id }));
-  if (combined) {
-    await viewer.evaluate(() => chrome.sidePanel.setOptions({ path: 'panel.html', enabled: true }));
-  }
   await openDefault();
 
   const act = (action = 'state', payload) => viewer.evaluate(({ action, payload }) => {
@@ -246,10 +259,9 @@ async function verifyLegacyPanel(kit) {
 
   await until(async () => Boolean(await act()), 'native packaged panel unavailable');
   await demoScenarios({ ...kit, viewer, act });
-  if (combined) await verifyLegacyRejection({ context, viewer });
 }
 
-// The bundled demo, in the default panel. In the combined kit this belongs to the part 'start'.
+// Only the standalone registration ZIP contains this panel and demo.
 async function demoScenarios({ context, viewer, origin, act, csv, plan, outside, errors }) {
   const panelSettings = await act();
   assert.equal(panelSettings.spellcheck, 'false');
@@ -264,11 +276,6 @@ async function demoScenarios({ context, viewer, origin, act, csv, plan, outside,
   const ready = async () => until(async () => (await page.locator('#offlineReady').textContent()).includes('試験できます'),
     'owned demo tab did not bind');
   await ready();
-  if (combined) {
-    assert.match(await page.title(), /チュートリアル（架空デモ）/);
-    assert.match(await page.locator('h1').textContent(), /チュートリアル（架空デモ）/);
-  }
-
   async function loadTableAndPlan() {
     await act('csv', csv);
     await until(async () => (await act())?.data.includes('表を作成'), 'bundled CSV did not load');
@@ -296,44 +303,14 @@ async function demoScenarios({ context, viewer, origin, act, csv, plan, outside,
   assert.equal(await page.locator('body').getAttribute('spellcheck'), 'false');
   assert.equal(await page.locator('body').getAttribute('translate'), 'no');
 
-  if (combined) {
-    // Ordinary use often has several windows, each possibly with its own pane.
-    const other = await viewer.evaluate(async () => {
-      const { id } = await chrome.windows.create({ url: 'about:blank', focused: false });
-      return id;
-    });
-    try {
-      assert(await viewer.evaluate(async () => (await chrome.windows.getAll({ windowTypes: ['normal'] })).length >= 2));
-      await page.bringToFront();
-      assert.equal(await page.locator('#offlineReady').isVisible(), false);
-      assert.match(await page.locator('body').innerText(), /旧デモの受付は実行できません/);
-      await act('click', 'runPrepare');
-      await until(async () => (await act())?.runStatus.includes('接続が終了しました'), 'legacy row accepted');
-      assert.equal((await act()).runStart, false);
-      await act('click', 'batchPrepare');
-      await until(async () => (await act())?.status.includes('接続が終了しました'), 'legacy batch accepted');
-      assert.equal((await act()).start, false);
-      assert.equal(await item(), '');
-      assert.equal(await receipt(), '0');
-    } finally {
-      await viewer.evaluate(id => chrome.windows.remove(id), other);
-    }
-    console.log('COMBO_LEGACY_REJECT_PASS: two windows, no row or batch start, no input or receipt');
-  }
-
   const unapproved = await context.newPage(); // about:blank, not the bundled extension document.
   await unapproved.bringToFront();
-  const preparing = await act('click', 'batchPrepare');
-  if (combined) {
-    assert.match(preparing.status, /照合中/);
-    await until(async () => (await act())?.status.includes('接続が終了しました'), 'legacy batch on another tab');
-    assert((await act()).rows.every(row => !/受付を照合済み/.test(row)));
-  } else await wait('未実行で停止');
+  await act('click', 'batchPrepare');
+  await wait('未実行で停止');
   assert.equal(await item(), '');
   assert.equal(await receipt(), '0');
   assert(!(await act()).start);
   await unapproved.close();
-  if (combined) return;
   console.log('OFFLINE_REG_TARGET_PASS: no input or receipt from a non-demo active tab');
 
   await prepare();
@@ -354,7 +331,7 @@ async function demoScenarios({ context, viewer, origin, act, csv, plan, outside,
   await submit.click();
   await wait('全行の架空受付');
   assert.equal(await receipt(), '2');
-  console.log('OFFLINE_REG_MANUAL_PASS: ' + (combined ? 'test CSV' : 'bundled CSV') + ', receipt then explicit next row, two local simulated receipts');
+  console.log('OFFLINE_REG_MANUAL_PASS: bundled CSV, receipt then explicit next row, two local simulated receipts');
 
   await page.reload(); await ready();
   await prepare(true);
@@ -400,21 +377,31 @@ async function demoScenarios({ context, viewer, origin, act, csv, plan, outside,
   console.log('OFFLINE_REG_UNKNOWN_PASS: withheld receipt, no next/retry, no observed HTTP(S)/WS');
 }
 
-// The default pane cannot start a Web selection; the toolbar opens a pane for one tab only.
+// Use a real default side panel without a tab binding or any legacy scripts.
 async function verifyLegacyRejection({ context, viewer }) {
+  await viewer.bringToFront();
+  await viewer.evaluate(async () => chrome.sidePanel.setOptions({ path: 'manifest.json', enabled: true }));
+  await viewer.evaluate(async () => chrome.sidePanel.open({ windowId: (await chrome.windows.getCurrent()).id }));
   const legacy = await context.newPage();
   await legacy.goto(comboSites[0]+'/legacy-panel-negative');
   await legacy.bringToFront();
-  const legacyResult=await viewer.evaluate(()=>new Promise((done,reject)=>{
-    const panel=chrome.extension.getViews().find(v=>v!==window&&v.location.href===location.href);
-    if(!panel || !panel.document.getElementById('webTab').hidden) return reject(Error('default Web control is unexpectedly present'));
-    const port=panel.chrome.runtime.connect({name:'combo-web-panel'});
-    const timer=setTimeout(()=>{port.disconnect();reject(Error('default pane did not disconnect'));},4000);
-    port.onDisconnect.addListener(()=>{void panel.chrome.runtime.lastError;clearTimeout(timer);done('disconnected');});
-    port.onMessage.addListener(msg=>{if(msg.kind==='bound'){clearTimeout(timer);port.disconnect();done('bound');}});
-    port.postMessage({action:'bind',target:'1',role:'scroll',mark:1});
-  }));
-  assert.equal(legacyResult,'disconnected');
+  await until(() => viewer.evaluate(() => chrome.extension.getViews().some(v =>
+    v !== window && v.location.href === location.href && v.document.readyState === 'complete')), 'default panel missing');
+  await viewer.evaluate(async () => {
+    const panel = chrome.extension.getViews().find(v => v !== window && v.location.href === location.href);
+    const { id: windowId } = await panel.chrome.windows.getCurrent();
+    for (const name of ['run-panel', 'batch-panel', 'combo-web-panel']) {
+      await new Promise((resolve, reject) => {
+        const port = panel.chrome.runtime.connect({ name });
+        const timer = setTimeout(() => { port.disconnect(); reject(Error(name + ' still connected')); }, 4000);
+        port.onDisconnect.addListener(() => { void panel.chrome.runtime.lastError; clearTimeout(timer); resolve(); });
+        port.onMessage.addListener(() => { clearTimeout(timer); reject(Error(name + ' unexpectedly answered')); });
+        port.postMessage(name === 'combo-web-panel' ? { action: 'bind', target: '1', role: 'scroll', mark: 1 }
+          : { action: 'prepare', windowId, ordinal: 1, steps: [] });
+      });
+    }
+  });
+  console.log('COMBO_LEGACY_REJECT_PASS: default panel cannot connect to either legacy port');
   assert.deepEqual(await legacy.evaluate(()=>window.comboEvents),[]);
   assert.equal(await legacy.evaluate(()=>[...document.documentElement.children].some(node=>node.style?.cursor==='crosshair')),false);
   console.log('COMBO_TOOLBAR_DEFAULT_REJECT_PASS: default pane cannot start a Web selection');
