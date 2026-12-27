@@ -484,6 +484,17 @@ export async function verifyCombinedEntry({ context, origin, shots }) {
 
     await verifyTableScreen({ page, origin, shots });
 
+    assert.deepEqual(errors, []);
+  } finally { await page.close(); }
+}
+
+export async function verifyLegacyEntry({ context, origin }) {
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  try {
+    await page.setViewportSize(narrow);
+    const button = name => page.getByRole('button', { name, exact: true });
     await page.goto(origin + 'panel.html');
     const banner = page.getByRole('region', { name: 'チュートリアル（架空デモ）' });
     assert(await banner.isVisible());
