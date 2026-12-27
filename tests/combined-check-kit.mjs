@@ -130,7 +130,7 @@ const tableScreen = '<fieldset id="dataControls"><div id="webSwapBox" hidden><bu
   '</section></fieldset>\n';
 
 export async function buildCombinedCheck(root) {
-  const { extension } = await buildOfflineRegistrationCheck(root);
+  const { extension } = await buildOfflineRegistrationCheck(root, { includeTrialFiles: false });
   const read = async name => (await readFile(join(extension, name), 'utf8')).replace(/\r\n/g, '\n');
   const write = (name, text) => writeFile(join(extension, name), text);
   const manifest = JSON.parse(await read('manifest.json'));

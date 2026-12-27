@@ -10,7 +10,17 @@ function swap(text, before, after) {
   return text.replace(before, () => after);
 }
 
-export async function buildOfflineRegistrationCheck(root) {
+export async function readRegistrationFixtures() {
+  const columns = ['item', 'note', 'region'].map((headingKey, i) => ({ slot: 'c' + (i + 1), headingKey }));
+  const steps = columns.map(({ slot, headingKey }) => ({
+    type: headingKey === 'region' ? 'select' : 'fill', targetKey: headingKey, source: { kind: 'column', slot },
+  }));
+  const plan = JSON.stringify({ version: 1, scope: 'issue-3-demo', columns, steps }, null, 2) + '\n';
+  const csv = (await readFile(new URL('./fixtures/run/valid.csv', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
+  return { csv, plan };
+}
+
+export async function buildOfflineRegistrationCheck(root, { includeTrialFiles = true } = {}) {
   const { extension, html, client } = await buildRegistrationCheck(root);
   const read = async name => (await readFile(join(extension, name), 'utf8')).replace(/\r\n/g, '\n');
   const write = (name, text) => writeFile(join(extension, name), text);
@@ -98,13 +108,11 @@ export async function buildOfflineRegistrationCheck(root) {
     '<p>確認手順は同梱の README.txt をお読みください。この版に外部リンクはありません。</p>');
   await write('panel.html', panel);
   await write('offline-panel.css', '#opsTab, #planPick, #planUseTarget { display: none !important; }\n');
-  const columns = ['item', 'note', 'region'].map((headingKey, i) => ({ slot: 'c' + (i + 1), headingKey }));
-  const steps = columns.map(({ slot, headingKey }) => ({
-    type: headingKey === 'region' ? 'select' : 'fill', targetKey: headingKey, source: { kind: 'column', slot },
-  }));
-  await writeFile(join(root, 'trial-plan.json'),
-    JSON.stringify({ version: 1, scope: 'issue-3-demo', columns, steps }, null, 2) + '\n');
-  await copyFile(new URL('./fixtures/run/valid.csv', import.meta.url), join(root, 'demo-data.csv'));
+  if (includeTrialFiles) {
+    const { csv, plan } = await readRegistrationFixtures();
+    await writeFile(join(root, 'trial-plan.json'), plan);
+    await writeFile(join(root, 'demo-data.csv'), csv);
+  }
   await copyFile(new URL('OFFLINE-README.txt', source), join(root, 'README.txt'));
   await copyFile(new URL('../LICENSE', import.meta.url), join(root, 'LICENSE'));
   // Stable package bytes regardless of checkout line endings.
