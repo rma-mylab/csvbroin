@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>csvbroin | データと操作の確認</title>
+  <link rel="stylesheet" href="panel.css">
+  <link rel="stylesheet" href="workflow-ui.css">
+  <script type="module" src="combo-workflow-entry.mjs"></script>
+</head>
+<body class="web-screen" spellcheck="false" translate="no">
+  <h1>csvbroin</h1>
+  <section id="dataPane" aria-label="表データ" hidden>
+    <div class="web-row web-table-top">
+      <button id="webBack" class="primary">手順に戻る</button>
+      <button id="webSwap" aria-expanded="false" aria-controls="webSwapBox">データを切り替える</button>
+    </div>
+    <!-- table -->
+  </section>
+  <!-- guide and workflow -->
+  <p id="tutorialEntry" class="note">
+    <a id="openTutorial" href="tutorial.html" target="_blank" rel="noopener">チュートリアル（練習ページ）を開く</a>
+    <br>架空のデータで、この画面の使い方を練習できます。どこにも送信しません。
+  </p>
+  <dialog id="confirm" aria-labelledby="question">
+    <p id="question"></p>
+    <div class="row">
+      <button id="reject" autofocus>取消</button>
+      <button id="accept">続ける</button>
+    </div>
+  </dialog>
+  <dialog id="webReplace" aria-labelledby="webReplaceText">
+    <p id="webReplaceText"></p>
+    <div class="web-answers">
+      <button id="webReplaceKeep">残す</button>
+      <button id="webReplaceClear">すべて消す</button>
+      <button id="webReplaceCancel" autofocus>読み込みをやめる</button>
+    </div>
+  </dialog>
+  <footer>
+    <details class="about" id="about">
+      <summary>このアプリについて</summary>
+      <img id="aboutIcon" src="author-icon.webp" width="48" height="48" alt="">
+      <p><strong>csvbroin</strong><br>バージョン <span id="aboutVersion">不明</span><br>
+        <span id="aboutCopyright">© 2026 R.Matsu (MIT License)</span></p>
+      <p>使い方：同梱の README.txt と くわしい説明.txt<br>最新版：github.com/rma-mylab/csvbroin</p>
+    </details>
+  </footer>
+</body>
+</html>

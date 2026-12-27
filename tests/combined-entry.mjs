@@ -237,7 +237,7 @@ async function verifyTableScreen({ page, origin, shots }) {
   }
   await picture('T10 a value that cannot be put in', [760, 400]);
   // The screen itself does not go away either, without any click to hear of.
-  await page.evaluate(() => document.getElementById('webTab').onclick());
+  await page.evaluate(() => document.getElementById('webBack').onclick());
   assert.deepEqual([await seen('dataPane'), await seen('webPane'), await box.inputValue(), await values()], [true, false, '悪い\u0001値', now]);
   await button('元に戻す').click();
   assert.deepEqual([await box.inputValue(), await text('webCellError'), await focus()], ['5"', '', 'webCell']);
@@ -339,8 +339,39 @@ export async function verifyCombinedEntry({ context, origin, shots }) {
     await page.setViewportSize(narrow);
     const button = name => page.getByRole('button', { name, exact: true });
 
-    await page.goto(origin + 'panel-tab.html');
-    assert.equal(await page.locator('nav button:visible').count(), 0, 'the ordinary Web panel has no tabs to switch');
+    // Extension module loads do not appear reliably in Resource Timing. Observe parsed scripts instead.
+    const cdp = await context.newCDPSession(page);
+    const resources = [];
+    cdp.on('Debugger.scriptParsed', ({ url }) => {
+      if (url.startsWith(origin)) resources.push(new URL(url).pathname);
+    });
+    try {
+      await cdp.send('Debugger.enable');
+      await page.goto(origin + 'panel-tab.html');
+    } finally { await cdp.detach(); }
+    assert.equal(await page.locator('nav, #dataTab, #webTab, #pick, #planPick, ' + demoOnly).count(), 0,
+      'the ordinary panel must not contain even hidden demo controls');
+    assert(resources.includes('/combo-web-panel.mjs'), 'the ordinary panel module was not observed');
+    const legacyScripts = resources.filter(path =>
+        /^\/(panel\.js|record-contract\.js|(?:plan|scenario|record-plan|run-panel|batch-panel|diagnostics-panel)\.mjs)$/.test(path));
+    assert.deepEqual(legacyScripts, [], 'the ordinary panel loaded demo scripts');
+    assert(await page.evaluate(() => document.getElementById('aboutVersion').textContent === chrome.runtime.getManifest().version));
+    // Bypass disabled buttons: the table itself must still reject a switch during a run or a read.
+    assert.deepEqual(await page.evaluate(async url => {
+      const data = await import(url);
+      const controls = document.getElementById('dataControls');
+      const attempt = () => {
+        data.openWebTable();
+        return document.getElementById('dataPane').hidden && !document.getElementById('webPane').hidden;
+      };
+      data.setWebTableLocked(true);
+      const locked = attempt();
+      data.setWebTableLocked(false);
+      controls.disabled = true;
+      const reading = attempt();
+      controls.disabled = false;
+      return [locked, reading];
+    }, origin + 'data.mjs'), [true, true]);
     for (const name of firstButtons) assert(await button(name).isVisible(), name + ' is missing');
     for (const name of [buttons.add, buttons.one, buttons.all]) assert.equal(await button(name).count(), 0, name + ' before there is a table');
     // Without the permission of Chrome that comes first; then the file. One button is filled.
@@ -525,7 +556,7 @@ export async function verifyCombinedToolbarEntry({ viewer, panelUrl }) {
       buttons: [...d.querySelectorAll('nav button, #webPane button')].filter(el => el.getClientRects().length &&
         !el.closest('details:not([open])') && // Closed: not on screen, though it has a box.
         !['webGrant', 'webRevoke', 'webRelease'].includes(el.id)).map(el => el.textContent),
-      demo: [...d.querySelectorAll(demoOnly)].filter(el => el.getClientRects().length).map(el => el.id),
+      demo: [...d.querySelectorAll(demoOnly)].map(el => el.id),
     };
   }, { url: panelUrl, demoOnly });
   assert.deepEqual(seen, { buttons: firstButtons, demo: [] });

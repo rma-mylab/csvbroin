@@ -326,3 +326,4 @@ body.web-screen #webGuide button{font-size:12px;padding:3px 8px}
 body.web-screen #webGuideAt{margin-right:.6em;color:var(--guide)}
 body.web-screen .web-guide-here{position:relative;outline:4px solid var(--guide);outline-offset:1px}
 body.web-screen .web-guide-here::after{content:'ここ' / '';position:absolute;top:-14px;left:4px;padding:0 6px;border-radius:6px;background:var(--guide);color:#fff;font-size:12px;font-weight:bold;line-height:17px;pointer-events:none}
+#tutorialEntry { margin-top: 20px; }

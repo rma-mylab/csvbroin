@@ -1,4 +1,4 @@
-import { focusWebDataCell, scenarioTableView, setWebNote, webMarkRun, setWebReplace, webMoveRow, webRetry, webRowIds, webRowInfo, webRunRows, webShowRow } from './data.mjs';
+import { openWebTable, setWebTableLocked, focusWebDataCell, scenarioTableView, setWebNote, webMarkRun, setWebReplace, webMoveRow, webRetry, webRowIds, webRowInfo, webRunRows, webShowRow } from './data.mjs';
 import { mountSource } from './web-table.mjs';
 import { compareTables } from './web-reload.mjs';
 import { locateWebPreflightIssue, webCellReturnPosition } from './web-preflight.mjs';
@@ -16,7 +16,6 @@ import { acceptTargetName, acceptTargetShape, targetNameAllowed } from './web-ta
 
 const $ = id => document.getElementById(id);
 const scheme = { origins: ['http://*/*', 'https://*/*'] };
-const tabs = ['dataTab', 'planTab', 'runTab'].map($);
 // The connection ended: the targets are gone.
 const notices = Object.freeze({
   permission: '対象のHTTP(S)の画面とChromeのサイト許可を確認してください。操作は停止しました。',
@@ -424,7 +423,7 @@ let locked = false;
 function lock(on) {
   if (locked === on) return;
   locked = on;
-  for (const tab of tabs) tab.disabled = on;
+  setWebTableLocked(on);
 }
 const names = Object.freeze({ success:'成功', done:'実行済み（未確認）', skipped:'飛ばした', review:'要確認', pending:'未実行' });
 // What the two that are easily taken for each other mean, under their numbers.
@@ -861,7 +860,7 @@ function answer(steps, name) {
   const action=showResult && (!live || live.stage==='mapping') ? choices().actions.find(x=>x.name===name) : null;
   if (!action) return;
   if (name==='edit' || name==='end') { showResult=false; return state(); }
-  if (name==='table') return $('dataTab').onclick?.();
+  if (name==='table') return openWebTable();
   if (action.resume) return resume(steps,action.resume);
   if (webShowRow(action.id) && !results.settled(action.id)) review(steps,action.mode);
 }
@@ -944,7 +943,7 @@ function showOutcome() {
     if (more || fix) {
       const open=node('button','表を開く');
       open.type='button';
-      open.onclick=()=>$('dataTab').onclick?.();
+      open.onclick=openWebTable;
       see.append(open);
     }
     parts.push(see);
@@ -1824,7 +1823,7 @@ $('webCancel').onclick=stop;
 $('webSeeResult').onclick=()=>{ if (!live || live.stage==='mapping') { showResult=true; state(); } };
 $('webRelease').onclick=()=>{ if (live?.stage==='mapping') finish('cancel'); };
 $('webLoad').onclick=()=>$('sourceFile').click();
-$('webTable').onclick=()=>$('dataTab').onclick?.();
+$('webTable').onclick=openWebTable;
 $('webSkip').onclick=()=>{ if (!live || live.stage==='mapping') { begun=true; state(); } };
 $('webBeginAgain').onclick=()=>$('webSavedAgain').onclick();
 $('webRowPrev').onclick=()=>{ freshTable=false; if (!live || live.stage==='mapping') webMoveRow(-1); };
