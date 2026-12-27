@@ -9,7 +9,7 @@ import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
-import { buildOfflineRegistrationCheck } from './offline-registration-kit.mjs';
+import { buildOfflineRegistrationCheck, readRegistrationFixtures } from './offline-registration-kit.mjs';
 import { buildCombinedCheck } from './combined-check-kit.mjs';
 import { comboSites, comboFixture, comboParts, verifyComboWeb } from './combined-web.mjs';
 import { verifyCombinedEntry } from './combined-entry.mjs';
@@ -69,7 +69,8 @@ async function main() {
   if (!packed) execFileSync('python', [archiver, 'pack', source, zip], { stdio: 'inherit' });
   execFileSync('python', [archiver, 'extract', extract, zip], { stdio: 'inherit' });
   const root = join(extract, 'csvbroin-registration-check'), extension = join(root, 'extension');
-  assert.deepEqual((await readdir(root)).sort(), ['LICENSE', 'README.txt', 'demo-data.csv', 'extension', 'trial-plan.json', ...(combined ? ['tutorial-data.csv', 'くわしい説明.txt'] : [])]);
+  const modeFiles = combined ? ['tutorial-data.csv', 'くわしい説明.txt'] : ['demo-data.csv', 'trial-plan.json'];
+  assert.deepEqual((await readdir(root)).sort(), ['LICENSE', 'README.txt', 'extension', ...modeFiles].sort());
   const runtimeFiles = (await readdir(extension)).sort();
   assert(!runtimeFiles.some(name => /playwright|fixture-client\.js|content\.js$|test|node_modules/.test(name) &&
     !['run-content.js', 'terminal-content.js', 'offline-fixture-client.js'].includes(name)));
@@ -115,8 +116,10 @@ async function main() {
     }
     return;
   }
-  const csv = await readFile(join(root, 'demo-data.csv'), 'utf8');
-  const plan = await readFile(join(root, 'trial-plan.json'), 'utf8');
+  const { csv, plan } = combined ? await readRegistrationFixtures() : {
+    csv: await readFile(join(root, 'demo-data.csv'), 'utf8'),
+    plan: await readFile(join(root, 'trial-plan.json'), 'utf8'),
+  };
 
   let extensionArgs = extension;
   if (combined) {
@@ -340,7 +343,7 @@ async function demoScenarios({ context, viewer, worker, origin, act, csv, plan, 
   await submit.click();
   await wait('全行の架空受付');
   assert.equal(await receipt(), '2');
-  console.log('OFFLINE_REG_MANUAL_PASS: bundled CSV, receipt then explicit next row, two local simulated receipts');
+  console.log('OFFLINE_REG_MANUAL_PASS: ' + (combined ? 'test CSV' : 'bundled CSV') + ', receipt then explicit next row, two local simulated receipts');
 
   await page.reload(); await ready();
   await prepare(true);
