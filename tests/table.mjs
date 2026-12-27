@@ -1,8 +1,23 @@
 import assert from 'node:assert/strict';
 import {
   DataError, limits, decode, parse, tableFrom, serialize, headerWarning, formulaRisk,
-  addRow, addColumn, deleteRow, deleteColumn, setCell, replacement,
+  addRow, addColumn, deleteRow, deleteColumn, setCell, replacement, selectedRecord,
 } from '../src/table.mjs';
+
+// Selecting a row needs only the table, including when the first row is data.
+const first = { id: 3, values: ['000123', ''] };
+const noHeader = { header: false, columns: [1, 2], rows: [first] };
+assert.equal(selectedRecord(noHeader, 0), first);
+for (const invalid of [
+  { header: true }, { header: 0 }, { columns: [1, 1] }, { columns: [1, 0] },
+  { columns: [], rows: [{ id: 3, values: [] }] },
+  { rows: [first, { ...first }] }, { rows: [{ ...first, id: 0 }] },
+  { rows: [{ ...first, values: ['only one'] }] },
+  { rows: [{ ...first, values: ['x', 1] }] },
+  { rows: [{ ...first, values: new Array(2) }] },
+]) {
+  assert.throws(() => selectedRecord({ ...noHeader, ...invalid }, 0), { message: 'ROW_INVALID' });
+}
 
 const sample = [
   ['識別', 'カンマ,と"引用"', '日付', '絵文字😀', '末尾'],

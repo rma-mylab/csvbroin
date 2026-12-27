@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { runInThisContext } from 'node:vm';
-import { compileRecord, inspectRecordCells, selectedRecord } from '../src/record-plan.mjs';
+import { compileRecord, inspectRecordCells } from '../src/record-plan.mjs';
+import { selectedRecord } from '../src/table.mjs';
 
 runInThisContext(readFileSync(new URL('../src/record-contract.js', import.meta.url), 'utf8'));
 const fill = { type: 'fill', targetKey: 'item', value: '000123' };

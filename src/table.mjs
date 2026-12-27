@@ -94,6 +94,18 @@ export function tableFrom(values, header) {
   return { header, columns: values[0].map(() => nextId++), rows: values.map(makeRow) };
 }
 
+export function selectedRecord(table, index) {
+  const row = table?.rows?.[index];
+  if (!Number.isSafeInteger(index) || index < 0 || typeof table?.header !== 'boolean' ||
+    (index === 0 && table.header) || !Number.isSafeInteger(row?.id) || row.id <= 0 ||
+    table.rows.filter(r => r?.id === row.id).length !== 1 ||
+    !Array.isArray(table.columns) || table.columns.length === 0 || new Set(table.columns).size !== table.columns.length ||
+    !table.columns.every(id => Number.isSafeInteger(id) && id > 0) ||
+    !Array.isArray(row.values) || row.values.length !== table.columns.length ||
+    !Array.from(row.values).every(value => typeof value === 'string')) throw Error('ROW_INVALID');
+  return row;
+}
+
 export function serialize(table, separator, bom) {
   if (separator !== ',' && separator !== '\t') fail('出力形式が不正です。');
   const quote = value => '"' + value.replaceAll('"', '""') + '"';
