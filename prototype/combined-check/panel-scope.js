@@ -1,7 +1,7 @@
 // Private integrated kit only. A Chrome-owned tab-specific path ties the native
 // side panel to the toolbar action even when ExtensionContext.windowId is absent.
 // Neither a URL in page content nor a caller-provided hint can choose the tab.
-function createComboPanelScope({browser, demoUrl}) {
+function createComboPanelScope({browser}) {
   const panelUrl = browser.runtime.getURL('panel-tab.html');
   const validId = id => Number.isSafeInteger(id) && id >= 0;
   const pathFor = (tabId,windowId) => 'panel-tab.html?webTab='+tabId+'&webWindow='+windowId;
@@ -16,10 +16,6 @@ function createComboPanelScope({browser, demoUrl}) {
   }
   function openFromAction(tab) {
     if (!validId(tab?.id) || !validId(tab?.windowId) || tab.active !== true) return false;
-    if (tab.url === demoUrl) {
-      void browser.sidePanel.open({windowId:tab.windowId}).catch(()=>{});
-      return true;
-    }
     const path = pathFor(tab.id,tab.windowId);
     // Chromium dispatches extension API calls in order; do not await here,
     // because only this action callback holds the toolbar's user gesture.

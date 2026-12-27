@@ -24,12 +24,13 @@ function fake() {
       async getOptions({tabId}){return opts.get(tabId)??{path:'panel.html',enabled:true};},
       async open(target){log.push(['open',target.tabId??target.windowId]);}},
   };
-  const init = () => { const scope=create({browser,demoUrl:origin+'offline-demo.html'});scope.install();return scope; };
+  const init = () => { const scope=create({browser});scope.install();return scope; };
   return {scope:init(),init,docs,opts,tabs,log,handlers};
 }
 test('verified toolbar paths resolve separate native panes when Chrome omits both context IDs', async () => {
   const {scope,docs,opts,tabs,log,handlers}=fake();
   const a=tab(1,10), b=tab(2,20);
+  a.url=origin+'offline-demo.html';
   tabs.set(1,a); tabs.set(2,b);
   docs.push(context('a',1,10),context('b',2,20));
   await assert.rejects(scope.verify(sender('a',1,10)),/panel-/);
