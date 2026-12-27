@@ -175,7 +175,7 @@ export async function buildCombinedCheck(root) {
   assert(plain, 'the plainer words of data.mjs changed');
   for (const text of Object.keys(JSON.parse(plain))) assert(tableText.includes("'" + text + "'"), 'table.mjs says something else than ' + text);
   await write('combo-web-panel.mjs', await readText(new URL('web-panel.mjs', local)));
-  for (const name of ['workflow-ui.css', 'workflow-ui.mjs', 'workflow-adapter.mjs', 'combo-workflow-entry.mjs', 'data.mjs', 'web-preflight.mjs', 'web-preview.mjs', 'web-target-name.mjs', 'web-reload.mjs', 'web-workflow.mjs', 'web-outcome-view.mjs', 'web-results.mjs', 'web-reasons.mjs', 'web-values.mjs', 'web-plans.mjs', 'web-store.mjs', 'web-saved.mjs', 'web-screen.mjs', 'web-step-view.mjs', 'web-table.mjs', 'web-tutorial.mjs',
+  for (const name of ['workflow-ui.css', 'workflow-ui.mjs', 'workflow-adapter.mjs', 'combo-workflow-entry.mjs', 'data.mjs', 'web-preflight.mjs', 'web-preview.mjs', 'web-target-name.mjs', 'web-reload.mjs', 'web-workflow.mjs', 'web-outcome-view.mjs', 'web-results.mjs', 'web-run-view.mjs', 'web-reasons.mjs', 'web-values.mjs', 'web-plans.mjs', 'web-store.mjs', 'web-saved.mjs', 'web-screen.mjs', 'web-step-view.mjs', 'web-table.mjs', 'web-tutorial.mjs',
     'tutorial.html', 'tutorial.js', 'tutorial.css']) {
     await write(name, await readText(new URL(name, local)));
   }

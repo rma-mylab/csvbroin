@@ -13,7 +13,7 @@ import { acceptPlansFile, plansFile } from '../prototype/combined-check/web-plan
 const kit = await mkdtemp(join(tmpdir(), 'csvbroin-web-panel-'));
 after(() => rm(kit, { recursive: true, force: true }));
 const prototype = new URL('../prototype/combined-check/', import.meta.url);
-for (const name of ['web-panel.mjs', 'web-preflight.mjs', 'web-preview.mjs', 'web-target-name.mjs', 'web-reload.mjs', 'web-workflow.mjs', 'web-outcome-view.mjs', 'web-results.mjs',
+for (const name of ['web-panel.mjs', 'web-preflight.mjs', 'web-preview.mjs', 'web-target-name.mjs', 'web-reload.mjs', 'web-workflow.mjs', 'web-outcome-view.mjs', 'web-results.mjs', 'web-run-view.mjs',
   'web-values.mjs', 'web-plans.mjs', 'web-store.mjs', 'web-saved.mjs', 'web-screen.mjs', 'web-step-view.mjs', 'web-reasons.mjs', 'web-table.mjs', 'web-tutorial.mjs', 'workflow-adapter.mjs', 'workflow-ui.mjs'])
   await copyFile(new URL(name, prototype), join(kit, name));
 await writeFile(join(kit, 'data.mjs'), `
@@ -3895,25 +3895,49 @@ test('while a row runs its steps show how far it is; the list is not built again
   runAll(ui, { webBlank: true });
   assert.equal(ui.$('webRunTitle').textContent, '1行目「v1」を実行中');
   assert.equal(ui.$('webRunCount').textContent, '3件中0件まで済み');
+  const lines = ui.$('webRunSteps').children, scrolls = [];
+  const current = () => ui.$('webRunSteps').children.map(line => line.attrs['aria-current']);
+  lines.forEach((line, i) => { line.scrollIntoView = () => scrolls.push(i + 1); });
+  assert.deepEqual(current(), ['false', 'false']);
   const states = () => runs(ui).map(line => line.split(' ')[0]);
   assert.deepEqual(states(), ['todo', 'todo']);
   ui.reply({ kind: 'progress', step: 1, waiting: null });
   assert.deepEqual(states(), ['now', 'todo']);
+  assert.deepEqual(current(), ['step', 'false']);
   ui.$('webPauseRun').onclick();
   ui.reply({ kind: 'progress', step: 2, waiting: null });
   ui.reply({ kind: 'paused', position: 1 });
   assert.equal(ui.$('webRunTitle').textContent, '一時停止中：1行目「v1」');
   assert.match(runs(ui)[1], /^now .*一時停止中$/);
   ui.$('webResumeRun').onclick();
-  const lines = ui.$('webRunSteps').children;
   for (const left of [30, 29, 28]) ui.reply({ kind: 'progress', step: 2, waiting: 'mark', left });
   assert.equal(ui.$('webRunSteps').children, lines);
+  assert.deepEqual(current(), ['false', 'step']);
+  assert.deepEqual(scrolls, [1, 2], 'scroll only when the step changes');
   assert.match(runs(ui)[1], /^now .*登録の結果を待っています$/);
   assert.equal(states()[0], 'done');
   done(ui);
+  assert.notEqual(ui.$('webRunSteps').children, lines);
+  assert.deepEqual(current(), ['false', 'false']);
+  assert.equal(waiting(ui), '');
   assert.deepEqual([states(), ui.$('webRunTitle').textContent], [['todo', 'todo'], '2行目を実行中'], 'the next row starts at its first step');
   assert.match(runs(ui)[0], /入力なし$/, 'an empty cell that is left alone');
   assert.equal(ui.$('webRunCount').textContent, '3件中1件まで済み（実行済み（未確認）1）');
+});
+
+test('the run list is rebuilt at the same position after leaving the run screen (#138)', async () => {
+  const ui = await inputAndSend([['first', 'w']]);
+  tryOne(ui);
+  const line = ui.$('webRunSteps').children[0];
+  assert.match(textOf(line), /first/);
+  done(ui);
+  push(ui, 'edit');
+  ui.table().list[0].values[0] = 'second';
+  globalThis.csvbroinTestChanged();
+  tryOne(ui);
+  assert.notEqual(ui.$('webRunSteps').children[0], line);
+  assert.match(runs(ui)[0], /second/);
+  assert.doesNotMatch(runs(ui)[0], /first/);
 });
 
 test('the second press of a double click starts nothing; the keyboard does', async () => {
