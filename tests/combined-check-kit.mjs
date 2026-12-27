@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { copyFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { buildOfflineRegistrationCheck } from './offline-registration-kit.mjs';
 
 const local = new URL('../prototype/combined-check/', import.meta.url);
-const ordinaryWeb = new URL('../prototype/http-check/', import.meta.url);
+const shared = new URL('../src/', import.meta.url);
+const readText = async url => (await readFile(url, 'utf8')).replace(/\r\n/g, '\n');
 function swap(text, before, after) {
   assert.equal(text.split(before).length, 2, 'combined source changed near ' + before.slice(0, 50));
   return text.replace(before, () => after);
@@ -100,7 +100,7 @@ const web = '<section id="webPane" hidden aria-label="通常Web転記">' +
   '<button id="webPauseRun" hidden disabled>一時停止</button> <button id="webResumeRun" hidden disabled>再開</button> ' +
   '<button id="webCancel" hidden disabled>中止</button></div><div data-workflow-bar></div></div></section>\n';
 
-// One box to paste into and one set of settings, moved to the screen that is shown (web-table.mjs). The demo has its own.
+// One box to paste into and one set of settings, moved to the screen that is shown (web-table.mjs).
 const pasteBox = '<div id="webPasteBox" hidden><textarea id="pasteArea" rows="3" autocomplete="off" aria-label="Excelの範囲を貼り付ける所" aria-describedby="webPasteNote" ' +
   'placeholder="Excelで範囲をコピーし、&#10;ここで Ctrl+V を押します"></textarea><p id="webPasteNote" class="web-small">Excelの画面に見えている文字のまま入ります。日付や、「####」と出ているセルに注意してください。</p>' +
   '<p class="web-links"><button id="webPasteStop">貼り付けをやめる</button></p></div>';
@@ -130,122 +130,59 @@ const tableScreen = '<fieldset id="dataControls"><div id="webSwapBox" hidden><bu
   '</section></fieldset>\n';
 
 export async function buildCombinedCheck(root) {
-  const { extension } = await buildOfflineRegistrationCheck(root, { includeTrialFiles: false });
-  const read = async name => (await readFile(join(extension, name), 'utf8')).replace(/\r\n/g, '\n');
+  const extension = join(root, 'extension');
+  await mkdir(extension);
   const write = (name, text) => writeFile(join(extension, name), text);
-  const manifest = JSON.parse(await read('manifest.json'));
-  const fixed = JSON.parse(await readFile(new URL('manifest.json', ordinaryWeb), 'utf8'));
-  assert.deepEqual(manifest.permissions, ['sidePanel']);
-  assert(!manifest.host_permissions && !manifest.optional_host_permissions && !manifest.content_scripts);
-  assert.deepEqual(fixed.permissions, ['sidePanel', 'scripting']);
-  assert.deepEqual(fixed.optional_host_permissions, ['http://*/*', 'https://*/*']);
-  manifest.permissions = fixed.permissions;
-  manifest.optional_host_permissions = fixed.optional_host_permissions;
-  manifest.version = '0.12.4'; // Distinguishes this kit in exported diagnostics.
-  // A fixed public key: the same extension, whatever folder it is loaded from, so that the saved
-  // steps are still there with the next version. Nobody holds the private one; nothing is signed.
-  manifest.key = 'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyEmq81MIBcmN4l2fI3lMaFQBg2lYVIN/SXR1Y5PfjrcbRx79RmhfJ4AHVPk9RTZSpYQ/gUYNwYucBVN/W1Lr3pX5JWxKyuJ5xToxEmNDYIrSjLOSbRPZ2/7bGI+otPkjE5WS7bcT7JEY2uwM2MklxXl0JNSZr/bWaNu24SYlfkecq305/D42Hnfsm01NOdBD8fWROWL4MmKX1q1Z2MUmqJGvvmrI3/BMDA+RjZk0Ku2hjqz95Im5ltsurof++6eTMtE7sEZ61uFILtK3j9LhjdWyFsuWGkwD+yg7PG5rObJhsbaIzCdhQRHlTnVRCs2PxbHtyp5BFwmnZdVkwD6KKwIDAQAB';
-  manifest.name = 'csvbroin';
-  // No panel for tabs where none was opened. The default one was that of the former demo, which then
-  // appeared on any other tab, the practice page included (#72). Only the tests still open it.
-  assert.equal(manifest.side_panel.default_path, 'panel.html');
-  delete manifest.side_panel;
-  manifest.description = '表のデータを、通常のWebページの欄へ入れる閉域向けの道具。練習ページ付き。';
-  await write('manifest.json', JSON.stringify(manifest, null, 2) + '\n');
+  await writeFile(join(root, 'LICENSE'), await readText(new URL('../LICENSE', import.meta.url)));
+  await mkdir(join(extension, 'icons'));
+  for (const size of [16, 24, 32, 48, 128]) {
+    const path = 'icons/icon-' + size + '.png';
+    await copyFile(new URL(path, shared), join(extension, path));
+  }
+  const tableText = await readText(new URL('table.mjs', shared));
+  await write('table.mjs', tableText);
+  await write('panel.css', await readText(new URL('panel.css', shared)));
+  await write('manifest.json', await readText(new URL('manifest.json', local)));
 
   for (const [input, output] of [['web-router.js', 'combo-web-router.js'], ['web-surface.js', 'combo-web-surface.js']]) {
-    const source = (await readFile(new URL(input, local), 'utf8')).replace(/\r\n/g, '\n');
+    const source = await readText(new URL(input, local));
     // The router and the page script check and describe targets with the same pure module as the panel.
     const pure = (await Promise.all(['web-workflow.mjs','web-target-name.mjs','web-values.mjs',
       ...(input==='web-router.js' ? ['web-steps.mjs','web-plans.mjs'] : ['web-headings.mjs'])].map(async name =>
-      (await readFile(new URL(name,local),'utf8')).replace(/\r\n/g,'\n').replace(/^export (?=function )/gm,'').replace(/^import .*\n/gm,'')))).join('\n');
+      (await readText(new URL(name, local))).replace(/^export (?=function )/gm,'').replace(/^import .*\n/gm,'')))).join('\n');
     // Source checkouts may use CRLF on Windows. Normalize the inlined pure modules too.
     const compiled = swap(source, '/* COMBO_PURE_MODULES */', pure).replace(/\r\n/g, '\n');
     // Validate the generated classic script, not just the source template.
     assert.doesNotThrow(() => new Function(compiled), output + ' must parse');
     await write(output, compiled);
   }
-  const panelScope = (await readFile(new URL('panel-scope.js', local), 'utf8')).replace(/\r\n/g, '\n');
+  const panelScope = await readText(new URL('panel-scope.js', local));
   assert.doesNotThrow(() => new Function(panelScope), 'combo-panel-scope.js must parse');
   await write('combo-panel-scope.js', panelScope);
-  const worker = (await readFile(new URL('web-worker.js', local), 'utf8')).replace(/\r\n/g, '\n');
+  const worker = await readText(new URL('web-worker.js', local));
   assert.doesNotThrow(() => new Function(worker), 'worker.js must parse');
   await write('worker.js', worker);
 
-  let html = await read('panel.html');
-  html = swap(html, '<button id="runTab" aria-controls="runPane" aria-pressed="false">試験実行</button>',
-    '<button id="runTab" aria-controls="runPane" aria-pressed="false">デモの受付</button>' +
-    '<button id="webTab" aria-controls="webPane" aria-pressed="false">通常Web転記</button>');
-  html = swap(html, '</head>', '<link rel="stylesheet" href="workflow-ui.css"><script type="module" src="combo-workflow-entry.mjs"></script></head>');
-  html = swap(html, '  <footer>', '  ' + guide + web + '  <footer>');
-  html = swap(html, '<h1>csvbroin <small>技術検証</small></h1>', '<h1>csvbroin</h1>');
-  // The name of the extension, the mark of its author from the package (no request leaves it), and where to read more.
-  const about = '<p><strong>csvbroin</strong><br>バージョン <span id="aboutVersion">不明</span><br>\n        <span id="aboutCopyright">© 2026 R.Matsu (MIT License)</span></p>\n' +
-    '      <p>確認手順は同梱の README.txt をお読みください。この版に外部リンクはありません。</p>';
-  html = swap(html, about, '<img id="aboutIcon" src="author-icon.webp" width="48" height="48" alt="">\n      ' +
-    '<p><strong>csvbroin</strong><br>バージョン <span id="aboutVersion">不明</span><br>\n        <span id="aboutCopyright">© 2026 R.Matsu (MIT License)</span></p>\n' +
-    '      <p>使い方：同梱の README.txt と くわしい説明.txt<br>最新版：github.com/rma-mylab/csvbroin</p>');
-  // Only the tutorial (bundled demo) pane shows these names, so they cannot be taken for Web controls.
-  html = swap(html, 'aria-pressed="false">操作設定</button>', 'aria-pressed="false">デモの操作設定</button>');
-  html = swap(html, '<section id="planPane" aria-label="操作設定" hidden>',
-    '<section id="planPane" aria-label="デモの操作設定" hidden>');
-  html = swap(html, '操作設定で手順を用意してください。', 'デモの操作設定で手順を用意してください。');
-  html = swap(html, '<summary>試験実行の診断ログ</summary>', '<summary>デモの受付の診断ログ</summary>');
-  const demoLink = '<a id="openOfflineDemo" href="offline-demo.html" target="_blank" rel="noopener">';
-  html = swap(html, '<p>' + demoLink + '架空デモを開く</a>（同梱画面だけで試験）</p>', '');
-  const link = demoLink + 'チュートリアル（架空デモ）を開く</a>';
-
-  let tutorial = swap(html, '<title>csvbroin | データと操作の確認</title>',
-    '<title>csvbroin | チュートリアル（架空デモ）</title>');
-  tutorial = swap(tutorial, '</h1>', '</h1>\n  <section id="tutorialBanner" aria-label="チュートリアル（架空デモ）">' +
-    '<p><strong>チュートリアル（架空デモ）</strong></p>' +
-    '<p class="note">この版では旧デモの受付は実行できません。ここでの操作は通常のWebページには作用しません。通常のWebページで使うときは、' +
-    'そのページを表示して、Chromeのツールバーのcsvbroinアイコンを押してください。</p>' +
-    '<p class="note">' + link + '</p></section>');
-  await write('panel.html', swap(tutorial, '<button id="webTab" aria-controls="webPane" aria-pressed="false">',
-    '<button id="webTab" aria-controls="webPane" aria-pressed="false" hidden>'));
-
-  // Only the guide and workflow are shared with the old panel. Its shell is never a Web input.
-  const template = (await readFile(new URL('panel-tab.html', local), 'utf8')).replace(/\r\n/g, '\n');
+  const template = await readText(new URL('panel-tab.html', local));
   let workflow = swap(web, '<section id="webPane" hidden ', '<section id="webPane" ');
   workflow = swap(workflow, '<div id="webSourceHost">', '<div id="webSourceHost">' + pasteBox);
   workflow = swap(workflow, '<div id="webSourceSettings">', '<div id="webSourceSettings">' + readSettings);
   const webPage = swap(template, '<!-- table -->', tableScreen.trimEnd());
   await write('panel-tab.html', swap(webPage, '<!-- guide and workflow -->', guide + workflow.trimEnd()));
-  await write('offline-panel.css', await read('offline-panel.css') +
-    '#tutorialBanner { margin: 8px 0; padding: 0 10px; border: 2px solid var(--accent); border-radius: var(--radius); ' +
-    'background: var(--accent-weak); }\n');
 
-  let demo = await read('offline-demo.html');
-  demo = swap(demo, '<title>架空フォーム | csvbroin</title>', '<title>チュートリアル（架空デモ） | csvbroin</title>');
-  demo = swap(demo, '<h1>閉域確認用の架空受付</h1>', '<h1>チュートリアル（架空デモ）の架空受付</h1>' +
-    '<p>この版では旧デモの受付は実行できません。通常のWebページには作用しません。</p>');
-  demo = swap(demo, 'id="offlineReady"', 'id="offlineReady" hidden');
-  await write('offline-demo.html', demo);
-
-  // The table of both panels is a file of its own, no longer made out of src/data.mjs (#138). It says some errors of table.mjs
-  // in plainer words, found by their text: that text changing in src/ would not be seen otherwise.
-  const plain = /^const plain = (\{.*\});$/m.exec((await readFile(new URL('data.mjs', local), 'utf8')).replace(/\r\n/g, '\n'))?.[1];
+  // Keep the clearer table error messages in sync with the shared module.
+  const plain = /^const plain = (\{.*\});$/m.exec(await readText(new URL('data.mjs', local)))?.[1];
   assert(plain, 'the plainer words of data.mjs changed');
-  const tableText = await read('table.mjs');
   for (const text of Object.keys(JSON.parse(plain))) assert(tableText.includes("'" + text + "'"), 'table.mjs says something else than ' + text);
-  for (const [file, mentions] of [['run-panel.mjs', 3], ['batch-panel.mjs', 1]]) {
-    let source = await read(file);
-    // Their messages name the demo's setup screen.
-    assert.equal(source.split('操作設定で').length + source.split('操作設定の').length - 2, mentions, file);
-    source = source.replaceAll('操作設定で', 'デモの操作設定で').replaceAll('操作設定の', 'デモの操作設定の');
-    await write(file, swap(source, "['dataTab', 'opsTab', 'planTab', 'runTab'].map($)",
-      "['dataTab', 'opsTab', 'planTab', 'runTab', 'webTab'].map($)"));
-  }
-  await write('combo-web-panel.mjs', (await readFile(new URL('web-panel.mjs', local), 'utf8')).replace(/\r\n/g, '\n'));
+  await write('combo-web-panel.mjs', await readText(new URL('web-panel.mjs', local)));
   for (const name of ['workflow-ui.css', 'workflow-ui.mjs', 'workflow-adapter.mjs', 'combo-workflow-entry.mjs', 'data.mjs', 'web-preflight.mjs', 'web-target-name.mjs', 'web-reload.mjs', 'web-workflow.mjs', 'web-results.mjs', 'web-reasons.mjs', 'web-values.mjs', 'web-plans.mjs', 'web-store.mjs', 'web-saved.mjs', 'web-screen.mjs', 'web-table.mjs', 'web-tutorial.mjs',
     'tutorial.html', 'tutorial.js', 'tutorial.css']) {
-    await write(name, (await readFile(new URL(name, local), 'utf8')).replace(/\r\n/g, '\n'));
+    await write(name, await readText(new URL(name, local)));
   }
   await copyFile(new URL('author-icon.webp', local), join(extension, 'author-icon.webp')); // Not a text.
-  await writeFile(join(root, 'tutorial-data.csv'), (await readFile(new URL('tutorial-data.csv', local), 'utf8')).replace(/\r\n/g, '\n'));
+  await writeFile(join(root, 'tutorial-data.csv'), await readText(new URL('tutorial-data.csv', local)));
   for (const name of ['README.txt', 'くわしい説明.txt'])
-    await writeFile(join(root, name), (await readFile(new URL(name, local), 'utf8')).replace(/\r\n/g, '\n'));
+    await writeFile(join(root, name), await readText(new URL(name, local)));
   return { root, extension };
 }
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
