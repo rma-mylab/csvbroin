@@ -7,6 +7,7 @@ import { createRowResults, resultsFile } from './web-results.mjs';
 import { briefOf, fixOf, formerRow, homeProblems, reasonTexts, reasonWith, reasons } from './web-reasons.mjs';
 import { createOutcomeView, names } from './web-outcome-view.mjs';
 import { createStepView, cellOf, kindWords, shorten, waitText } from './web-step-view.mjs';
+import { createPreview } from './web-preview.mjs';
 import { clueValid, freePlanName, makePlan, matchColumns } from './web-plans.mjs';
 import { createPlanStore } from './web-store.mjs';
 import { mountSavedPlans, newPlanId } from './web-saved.mjs';
@@ -140,7 +141,6 @@ let ranHere=false, ranBefore=false;
 const noticed=new Set();
 const otherTable=()=>{ ranBefore||=ranHere; ranHere=false; noticed.clear(); };
 const maxReviews=3; // In a row.
-const again='もう一度実行すると、二重に入力・送信されることがあります。';
 let live=null, nextSlot=1, preflightProblem=null, pickFeedback=null;
 // Steps shown in the workflow list. Their targets live in live.entries, their clues in own.
 let listedSteps=[], reviewNotice='';
@@ -481,7 +481,6 @@ function showRow(busy) {
 }
 let lastData='', freshTable=false;
 const firstData=$('dataStatus').textContent; // How to begin.
-const places = (text, steps) => steps?.length ? text+'手順'+steps.join('、') : '';
 const rowList = rows => rows.length+'件（'+rows.slice(0,5).map(row=>row.number).join('、')+'行目'+(rows.length>5 ? 'ほか' : '')+'）';
 // Empty cells write nothing, if the user chose so after the check.
 const keepBlank = () => $('webBlank').checked;
@@ -512,84 +511,37 @@ function node(tag, text, cls) {
   if (cls) made.className=cls;
   return made;
 }
-// Clicks with the same words, one right after the other, where nothing tells the page that the next screen is
-// there (#108): the screens look the same, or an older version chose a step and kept no screen.
-function sameScreenClicks(s) {
-  const clues=s.plan.map(op=>op.kind==='click' ? own.clues.get(s.entries.find(x=>x.target===op.target)?.id) : null);
-  const groups=[];
-  let older=false;
-  for (let i=1;i<clues.length;i++) {
-    const [one,two]=[clues[i-1],clues[i]];
-    if (!one || !two?.label || one.label!==two.label || two.dialog!==undefined) continue;
-    const known=one.screen && two.screen;
-    if (known && one.screen.join()!==two.screen.join()) continue;
-    older||=!known;
-    if (groups.at(-1)?.at(-1)===i) groups.at(-1).push(i+1); else groups.push([i,i+1]);
-  }
-  if (!groups.length) return [];
-  return ['手順'+groups.map(steps=>steps.join('・')).join('、')+'は同じ文字のボタンを続けて押します。'+(older ? '以前に選んだ手順のため、' : '画面の違いを見分けられないため、')+
-    '切り替わりが遅いと前の画面のボタンをもう一度押し、二重に登録することがあります。別の画面のボタンなら、間に「待機」（次の画面だけに出る文字）を追加してください。'+
-    (older ? '選び直すと見分けやすくなります。' : '')+'同じ画面で続けて押すだけなら、このままで大丈夫です。'];
-}
 const stepData = ({ plan, entries, worded }) => ({ plan, entries, worded });
 const columnName = op => workflowColumns(scenarioTableView(),webRowInfo()).find(item=>item.id===op.column)?.label ?? '列';
 const { planLine, stepWords, leftAlone } = createStepView({
   node, targetKind, columnName, keepBlank, clueFor:id=>own.clues.get(id),
 });
-function factList(title, facts, cls) {
-  if (!facts.length) return [];
-  const box=node('div',undefined,cls), list=node('ul');
-  list.append(...facts.map(text=>node('li',text)));
-  box.append(node('h3',title),list);
-  return [box];
-}
 // The rows of the table that a start would run. One whose value does not fit is not among them, until it is corrected.
 const toRun = s => s.rows.filter((row,i)=>row.id!==null && !badStep(s,i+1) && !passed(s,row));
 // Whether one of them may have been run with a table before this one. The panel cannot tell: it only says so.
 const mayRepeat = s => ranBefore && toRun(s).some(row=>!noticed.has(row.id));
+const renderPreview = createPreview({ node, planLine, rowList });
 function preview(s) {
   const all=s.mode==='all', at=nextPlace(s,1), row=s.rows[at-1];
-  const empty=(x,i)=>s.plan[badStep(s,i+1)-1]?.kind==='wait';
+  const emptyWait=x=>s.plan[badStep(s,s.rows.indexOf(x)+1)-1]?.kind==='wait';
   const bad=s.rows.filter((x,i)=>badStep(s,i+1) && !passed(s,x)), left=s.rows.filter(x=>passed(s,x));
-  const own=row && (!all || row.id===s.force) ? results.get(row.id) : null;
+  const prior=row && (!all || row.id===s.force) ? results.get(row.id) : null;
   // Fields that hold something and that a row to run writes.
   const overwrite=!keepBlank() ? s.overwrite : s.holds.filter(step=>s.rows.some((x,i)=>!badStep(s,i+1) && !passed(s,x) &&
     x.cells.find(([col])=>col===s.plan[step-1]?.column)?.[1]!=='')).length;
-  const group=(text,rows,why='')=>rows.length ? [text+'：'+rowList(rows)+(why ? '。'+why+'。' : '')] : [];
   const inState=state=>left.filter(x=>results.get(x.id).state===state);
-  const which=!row ? '' : row.id===null ? '1回（表は使いません）' :
-    all ? s.rows.length-bad.length-left.length+'件（'+row.number+'行目から）' : row.number+'行目だけ';
-  const plan=node('ol',undefined,'web-plan'), view=stepData(s);
-  plan.setAttribute('aria-label','実行する手順');
-  plan.append(...s.plan.map((op,i)=>planLine(view,op,row,i+1,at)));
-  const details=[
-    ...factList('注意',[
-      ...(mayRepeat(s) ? ['前の表で実行した行が、この表にもないか確認してください。'+again] : []),
-      ...(own && results.settled(row.id) ? ['この行は'+names[own.state]+'です。'+again] : []),
-      ...(overwrite ? ['すでに値が入っている欄が'+overwrite+'件あります。上書きします。'] : []),
-      ...(s.later?.length ? [places('あとのページの欄：',s.later)+'。開始前には、すでに値が入っているか調べられません。入っていても上書きします。'] : []),
-      ...group('実行した後に値を変えた行',s.rows.filter(x=>results.settled(x.id) && results.get(x.id).revision!==x.revision)),
-      ...(s.shifted?.length ? [places('このページでは欄がずれている手順：',s.shifted)+'。このページの欄なら、その手順で止まるので、選び直してください。あとのページの欄なら、そのままで使えます。'] : []),
-      ...(s.renamed?.length ? [places('欄の名前が、選んだ時と違う手順：',s.renamed)+'。ページの印の場所が正しいか確認し、このページの違う欄なら、選び直してください。あとのページの欄なら、そのままで使えます。'] : []),
-      ...(s.placedSteps?.length ? [places('位置だけで探す対象：',s.placedSteps)+'。ID・名前・見出しでは決められない欄です。ページの印の場所が正しいか確認してください。欄の数や並びが変わると止まります。'] : []),
-      ...(guessedSteps().length ? [places('表の見出し名が合わず、列の番号で合わせました：',guessedSteps())+'。入る値が正しいか確認してください。'] : []),
-      ...sameScreenClicks(s),
-      ...(s.shown ? ['目印の文字は、今のページにも出ています。最後の手順の後に新しく出たときだけ「成功」にします。'] : []),
-    ],'web-facts web-facts-warn'),
-    ...factList('飛ばす行',[...group('値が欄に合わない行',bad.filter(x=>!empty(x,s.rows.indexOf(x))),'文字数・改行・選択肢・日付や数値の形などが、欄に合いません'),
-      ...group('待つ列が空の行',bad.filter(x=>empty(x,s.rows.indexOf(x))),'待つ列の値が空です'),...group('成功の行',inState('success')),
-      ...group('実行済み（未確認）の行',inState('done')),...group('要確認の行',inState('review'))],'web-facts'),
-  ];
-  return [node('p','対象のサイト：'+(practice ? '練習ページ（どこにも送信しません）' : s.origin)),
-    which ? node('p','実行する行：'+which,'web-plan-rows') : node('p','実行する行がありません。','web-plan-rows'),
-    ...details,
-    ...(row && row.id!==null && all ? [node('p',row.number+'行目の手順と、入力する値','web-plan-caption')] : []),plan,
-    ...factList('実行の流れ',[
-      ...(s.away ? ['開始すると、先に最初のページへ戻ります（'+homeText(s)+'）。'] : []),
-      ...(s.blocked?.length ? [places('まだ操作できない対象（使えるまで待ちます）：',s.blocked)] : []),
-      ...(s.mark ? ['成功の目印：「'+s.mark+'」（最後の手順の後、最大'+s.markSeconds+'秒待ちます）'] : []),
-      ...(s.home && all ? ['次の行への戻り方：'+homeText(s)] : []),
-    ],'web-facts')];
+  const { later, shifted, renamed, placedSteps, origin, shown, away, blocked, mark, markSeconds, home }=s;
+  return renderPreview({
+    view:stepData(s), at, row, all, count:s.rows.length-bad.length-left.length,
+    invalid:bad.filter(x=>!emptyWait(x)), emptyWait:bad.filter(emptyWait),
+    success:inState('success'), done:inState('done'), review:inState('review'),
+    repeat:mayRepeat(s), previous:prior && results.settled(row.id) ? names[prior.state] : null, overwrite,
+    changed:s.rows.filter(x=>results.settled(x.id) && results.get(x.id).revision!==x.revision),
+    later, shifted, renamed, placedSteps, guessed:guessedSteps(),
+    clues:s.plan.map(op=>op.kind==='click' ? own.clues.get(s.entries.find(x=>x.target===op.target)?.id) : null),
+    practice, origin, shown, away, blocked, mark, markSeconds, home,
+    homeLabel:away || (home && all) ? homeText(s) : '',
+  });
 }
 // ---- The way back to the first page, for the next row ----
 const returnEntry = s => s.entries.find(x=>x.id===returnId);
