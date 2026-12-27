@@ -6,7 +6,7 @@ import { bareText, waitProblem, waitsTooSoon } from './web-workflow.mjs';
 import { createRowResults, resultsFile } from './web-results.mjs';
 import { briefOf, fixOf, formerRow, homeProblems, reasonTexts, reasonWith, reasons } from './web-reasons.mjs';
 import { createOutcomeView, names } from './web-outcome-view.mjs';
-import { fitValue, foldText, switchValue } from './web-values.mjs';
+import { createStepView, cellOf, kindWords, shorten, waitText } from './web-step-view.mjs';
 import { clueValid, freePlanName, makePlan, matchColumns } from './web-plans.mjs';
 import { createPlanStore } from './web-store.mjs';
 import { mountSavedPlans, newPlanId } from './web-saved.mjs';
@@ -94,14 +94,8 @@ const pickNotices = Object.freeze({
 // How a chosen element is named on screen: its kind, and a short name
 // only for controls. The name came from the page and is shown as text only.
 const shapeWords = { button:'ボタン', heading:'見出し', section:'区画', link:'リンク', input:'入力欄', textarea:'複数行入力欄', select:'選択肢', other:'選んだ場所' };
-const kindWords = { input:'入力', click:'クリック', scroll:'スクロール', wait:'待機' };
-// text is what the user typed into the step, value what the row has in the column of the step. Both are shown as text only.
-const waitText = ({ mode, text, seconds }, value='', verb='') => mode==='seconds' ? seconds+'秒待つ' :
-  mode==='value' && !value ? '表の値が出るまで'+verb+'（最大'+seconds+'秒）' :
-  '「'+(mode==='value' ? value : text)+'」が'+(mode==='vanish' ? '消える' : '出る')+'まで'+verb+'（最大'+seconds+'秒）';
 // Input steps write a column, and a wait may look for one (#121).
 const usesColumn = step => step.kind==='fill' || (step.kind==='wait' && step.mode==='value');
-const cellOf = (op, row) => row?.cells.find(([column])=>column===op?.column)?.[1] ?? '';
 const targetKind = (field, shape) => field==='click' ? shape==='link' ? 'リンク' : 'ボタン' : field==='scroll' ? shapeWords[shape] ?? shapeWords.other : labels[field];
 const targetText = ({ field, shape, name }) => targetKind(field, shape)+(name ? '「'+name+'」' : '');
 // A mark tells the target of one step apart for the panel, the worker and the page. It stays the same however the
@@ -518,27 +512,6 @@ function node(tag, text, cls) {
   if (cls) made.className=cls;
   return made;
 }
-// What goes into a field of this kind, as { value, note }. worded: a choice of a list that the
-// page found by its words.
-function written(field, text, worded) {
-  if (text==='') return { value:'', note:keepBlank() ? '（空欄：入力しません。元の値を残します）' : field==='checkbox' ? '（空欄：オフにします）' : '（空欄：欄を空にします）' };
-  if (field==='checkbox' && switchValue(text)!==null) return { value:switchValue(text) ? 'オンにする' : 'オフにする', note:'' };
-  if (text.trim()==='') return { value:'', note:'（空白だけの値）' };
-  if (field==='radio' || (field==='select' && worded)) return { value:foldText(text), note:'（表示文字で選びます）' };
-  const value=fitValue(field,text);
-  return value===null || value===text ? { value:text, note:'' } : { value, note:'（「'+text+'」を欄の形式に変換します）' };
-}
-// The first earlier click step that looks for the same element, or 0. What the buttons around it
-// say is left out: the page may show other ones by the time it is chosen again.
-function sameClickStep(s, step) {
-  const clueAt=i => {
-    const op=s.plan[i], entry=op.kind==='click' ? s.entries.find(x=>x.target===op.target) : null;
-    const clue=entry && own.clues.get(entry.id);
-    return clue ? JSON.stringify([clue.type,clue.id,clue.name,clue.label,clue.dialog]) : null;
-  };
-  const clue=clueAt(step-1);
-  return clue===null ? 0 : s.plan.findIndex((_,i)=>i<step-1 && clueAt(i)===clue)+1;
-}
 // Clicks with the same words, one right after the other, where nothing tells the page that the next screen is
 // there (#108): the screens look the same, or an older version chose a step and kept no screen.
 function sameScreenClicks(s) {
@@ -558,48 +531,11 @@ function sameScreenClicks(s) {
     '切り替わりが遅いと前の画面のボタンをもう一度押し、二重に登録することがあります。別の画面のボタンなら、間に「待機」（次の画面だけに出る文字）を追加してください。'+
     (older ? '選び直すと見分けやすくなります。' : '')+'同じ画面で続けて押すだけなら、このままで大丈夫です。'];
 }
-// One step on one line, as in the list: "A列 氏名 → 氏名：値". at: the place of the row.
+const stepData = ({ plan, entries, worded }) => ({ plan, entries, worded });
 const columnName = op => workflowColumns(scenarioTableView(),webRowInfo()).find(item=>item.id===op.column)?.label ?? '列';
-// What a step does, in the words of its line. row: the one whose value a wait looks for, or null.
-function stepWords(s, op, row) {
-  const entry=s.entries.find(x=>x.target===op.target), what=entry?.name ? '「'+entry.name+'」' : targetKind(entry?.field,entry?.shape);
-  if (op.kind==='wait') return op.mode==='value' && !cellOf(op,row) ? columnName(op)+' の値が出るまで待つ' : waitText(op,shorten(cellOf(op,row)),'待つ');
-  return op.kind==='click' ? what+'を押す' : op.kind==='scroll' ? what+'へ移動' : columnName(op)+' → '+(entry?.name || targetKind(entry?.field,entry?.shape));
-}
-// An empty cell that is not entered, as the user chose.
-const leftAlone = (op, row) => op.kind==='input' && keepBlank() && cellOf(op,row)==='';
-// running: the line of the run screen, where an empty cell that is left alone is told by its state.
-function planLine(s, op, row, step, at, running=false) {
-  const line=node('li',undefined,'web-plan-step'), entry=s.entries.find(x=>x.target===op.target);
-  line.dataset.kind=op.kind==='input' ? 'fill' : op.kind;
-  const badge=node('span',String(step),'workflow-number');
-  badge.setAttribute('aria-hidden','true');
-  const text=node('span',undefined,'web-plan-text');
-  text.append(node('span',step+'：'+kindWords[op.kind]+'｜','workflow-sr')); // The badge is not read aloud.
-  const column=columnName(op);
-  const named=entry?.name ? '「'+entry.name+'」' : '';
-  if (op.kind==='wait') {
-    const value=cellOf(op,row);
-    text.append(node('span',op.mode==='value' && !value ? column+' の値が出るまで待つ（最大'+op.seconds+'秒）' : waitText(op,value,'待つ')));
-    line.append(badge,text);
-    return line;
-  }
-  const what=named || targetKind(entry?.field,entry?.shape);
-  if (op.kind==='click') text.append(node('span',what+'を押す'));
-  else if (op.kind==='scroll') text.append(node('span',what+'へ移動'));
-  else text.append(node('span',column+' → '+(entry?.name || targetKind(entry?.field,entry?.shape))));
-  // Two buttons may be called the same, so a step that clicks an earlier one again says so.
-  const same=op.kind==='click' ? sameClickStep(s,step) : 0;
-  if (same) text.append(node('span','（手順'+same+'と同じ対象）','web-plan-note'));
-  if (op.kind==='input' && row) {
-    const { value, note }=written(entry.field,row.cells.find(([col])=>col===op.column)[1],s.worded.get(step)?.has(at));
-    text.append(node('span','：'));
-    if (value) text.append(node('span',value,'web-plan-value'));
-    if (note && !(running && leftAlone(op,row))) text.append(node('span',note,'web-plan-note'));
-  }
-  line.append(badge,text);
-  return line;
-}
+const { planLine, stepWords, leftAlone } = createStepView({
+  node, targetKind, columnName, keepBlank, clueFor:id=>own.clues.get(id),
+});
 function factList(title, facts, cls) {
   if (!facts.length) return [];
   const box=node('div',undefined,cls), list=node('ul');
@@ -623,9 +559,9 @@ function preview(s) {
   const inState=state=>left.filter(x=>results.get(x.id).state===state);
   const which=!row ? '' : row.id===null ? '1回（表は使いません）' :
     all ? s.rows.length-bad.length-left.length+'件（'+row.number+'行目から）' : row.number+'行目だけ';
-  const plan=node('ol',undefined,'web-plan');
+  const plan=node('ol',undefined,'web-plan'), view=stepData(s);
   plan.setAttribute('aria-label','実行する手順');
-  plan.append(...s.plan.map((op,i)=>planLine(s,op,row,i+1,at)));
+  plan.append(...s.plan.map((op,i)=>planLine(view,op,row,i+1,at)));
   const details=[
     ...factList('注意',[
       ...(mayRepeat(s) ? ['前の表で実行した行が、この表にもないか確認してください。'+again] : []),
@@ -775,7 +711,7 @@ function rowName(s, row) {
 function pressed(s, { done=0, step=0, unsure=false }, sure) {
   const clicks=s.plan.flatMap((op,i)=>op.kind==='click' ? [i+1] : []);
   if (!clicks.length) return '';
-  const name=at=>stepWords(s,s.plan[at-1],null).replace(/を押す$/,''), last=clicks.at(-1);
+  const name=at=>stepWords(s.entries,s.plan[at-1],null).replace(/を押す$/,''), last=clicks.at(-1);
   const open=unsure && clicks.includes(step) ? step : 0, made=clicks.filter(at=>at<=done).at(-1) ?? 0;
   const same=made && made!==last && name(made)===name(last), call=at=>(same ? stepName(at)+'の' : '')+name(at)+'は、';
   return (open ? call(open)+'押した結果を確認できません。' : made ? call(made)+'押しました。' : '')+
@@ -784,7 +720,7 @@ function pressed(s, { done=0, step=0, unsure=false }, sure) {
 // What came of the row in hand, kept until the next one: a stop between two rows tells of it.
 function came(s, state, at={}, sure=true) {
   const row=s.rows[s.position-1], op=s.plan[at.step-1];
-  s.last={ id:row.id, name:rowName(s,row), state, where:op ? stepName(at.step)+'：'+stepWords(s,op,row) : '',
+  s.last={ id:row.id, name:rowName(s,row), state, where:op ? stepName(at.step)+'：'+stepWords(s.entries,op,row) : '',
     reason:at.code ? reasonOf(s,at) : '', pressed:state==='review' ? pressed(s,at,sure) : '' };
   if (state!=='skipped') s.moved=s.last;
 }
@@ -831,8 +767,9 @@ function paintRun(s) {
   $('webRunBar').value=over;
   put($('webRunCount'),!all ? '' : s.total+'件中'+over+'件まで済み'+(over ? '（'+Object.entries(names).filter(([key])=>s.sum[key]).map(([key,text])=>text+s.sum[key]).join('・')+'）' : ''));
   if (runLines?.s!==s || runLines.position!==s.position) {
+    const view=stepData(s);
     runLines={ s, position:s.position, step:null, lines:s.plan.map((op,i)=>{
-      const line=planLine(s,op,row,i+1,s.position,true), how=node('small');
+      const line=planLine(view,op,row,i+1,s.position,true), how=node('small');
       line.append(how);
       return { line, how, badge:line.children[0] };
     }) };
@@ -1231,7 +1168,6 @@ function place(s, { at, missing, placed, named }) {
 const stepName = step => '手順'+step;
 // Never the same words again: they would be read aloud once more.
 const sayOnce = text => { if ($('webStatus').textContent!==text) say(text); };
-const shorten = text => Array.from(text).length>40 ? Array.from(text).slice(0,39).join('')+'…' : text;
 const { showResults, paintRows, showOutcome, showStatusFix } = createOutcomeView({
   $, node, get:results.get, count:results.count, size:results.size, rowNumber, stepName, shorten, openWebTable,
 });
