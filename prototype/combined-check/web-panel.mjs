@@ -9,7 +9,8 @@ import { createOutcomeView, names } from './web-outcome-view.mjs';
 import { createStepView, cellOf, kindWords, shorten, waitText } from './web-step-view.mjs';
 import { createPreview } from './web-preview.mjs';
 import { createRunView } from './web-run-view.mjs';
-import { clueValid, freePlanName, makePlan, matchColumns } from './web-plans.mjs';
+import { clueValid, freePlanName, makePlan } from './web-plans.mjs';
+import { columnMatches, pendingFrom, savedSteps, usesColumn } from './web-plan-columns.mjs';
 import { createPlanStore } from './web-store.mjs';
 import { mountSavedPlans, newPlanId } from './web-saved.mjs';
 import { workflowColumns } from './workflow-adapter.mjs';
@@ -96,8 +97,6 @@ const pickNotices = Object.freeze({
 // How a chosen element is named on screen: its kind, and a short name
 // only for controls. The name came from the page and is shown as text only.
 const shapeWords = { button:'ボタン', heading:'見出し', section:'区画', link:'リンク', input:'入力欄', textarea:'複数行入力欄', select:'選択肢', other:'選んだ場所' };
-// Input steps write a column, and a wait may look for one (#121).
-const usesColumn = step => step.kind==='fill' || (step.kind==='wait' && step.mode==='value');
 const targetKind = (field, shape) => field==='click' ? shape==='link' ? 'リンク' : 'ボタン' : field==='scroll' ? shapeWords[shape] ?? shapeWords.other : labels[field];
 const targetText = ({ field, shape, name }) => targetKind(field, shape)+(name ? '「'+name+'」' : '');
 // A mark tells the target of one step apart for the panel, the worker and the page. It stays the same however the
@@ -193,36 +192,13 @@ function tutorialFacts() {
 }
 const tutorial=mountTutorial(document,Number(ownTab),{ facts:tutorialFacts, restart:()=>globalThis.location.reload() });
 // Steps opened before a table is there hold a column of their own until one is loaded.
-const pendingFrom=1e12;
 let nextPending=pendingFrom, replacing=false;
-const tableShape=table=>({ width:table.columns.length, names:table.header ? table.rows[0].values : null });
+const tableShape=table=>table && ({ columns:table.columns, width:table.columns.length, names:table.header ? table.rows[0].values : null });
 function planNow() {
-  const table=scenarioTableView(), names=table?.header ? table.rows[0].values : null;
+  const table=tableShape(scenarioTableView());
   const target=id=>own.clues.get(id) ?? null;
-  const assigned=new Set(), unassigned=[];
-  const steps=listedSteps.map(step=>{
-    if (step.kind==='wait' && !usesColumn(step)) return { kind:'wait', mode:step.mode, text:step.text, seconds:step.seconds };
-    if (!usesColumn(step)) return { kind:step.kind, target:target(step.id) };
-    const at=table ? table.columns.indexOf(step.columnId) : -1;
-    const former=own.columns.get(step.id);
-    if (at>=0) {
-      // The position can move while the original heading is still awaiting confirmation.
-      const header=(own.guessed.get(step.id)===step.columnId ? former?.header : names?.[at]) ?? null;
-      own.columns.set(step.id,{ column:at+1, header });
-      assigned.add(at+1);
-    } else if (step.columnId===undefined) own.columns.delete(step.id);
-    const saved={ column:null, header:null, ...own.columns.get(step.id),
-      ...(step.kind==='fill' ? { kind:'fill', target:target(step.id) } : { kind:'wait', mode:step.mode, seconds:step.seconds }) };
-    if (table && at<0 && step.columnId!==undefined && former) unassigned.push({ id:step.id, pending:step.columnId>pendingFrom, saved });
-    return saved;
-  });
-  // With a table loaded, an obsolete column ID is unassigned. A pending
-  // saved step may keep its position only if no active step uses it.
-  for (const {id,pending,saved} of unassigned) if (!pending || assigned.has(saved.column)) {
-    saved.column=null;
-    if (names?.includes(saved.header)) saved.header=null;
-    own.columns.set(id,{ column:null, header:saved.header });
-  }
+  const { steps, columns }=savedSteps(listedSteps,table,{ columns:own.columns, guessed:own.guessed, target });
+  own.columns=columns;
   return makePlan({ name:own.name, origin:own.origin, path:own.path, steps, success:{ text:$('webMark').value, seconds:markSeconds() },
   home:own.home==='button' ? target(returnId) && { how:'button', target:target(returnId) } : own.home && { how:own.home } });
 }
@@ -300,16 +276,10 @@ function openPlan({ id, plan }) {
 // Gives the steps that wait for a table the columns of the one that is there now. Returns
 // the pairs of the former and the new column.
 function fitColumns() {
-  const table=scenarioTableView(), pending=kind=>table ? listedSteps.filter(step=>step.kind===kind && usesColumn(step) && step.columnId>pendingFrom) : [];
-  const fills=pending('fill'), reads=pending('wait'), waiting=[...fills,...reads];
-  if (!waiting.length) return [];
-  const taken=listedSteps.filter(step=>step.kind==='fill').map(step=>table.columns.indexOf(step.columnId)).filter(at=>at>=0);
-  const match=(steps,used)=>matchColumns(steps.map(step=>own.columns.get(step.id) ?? { column:null, header:null }),tableShape(table),used);
-  // A wait only reads, so that no column is taken from a field by it. Its number alone tells too little: to wait for
-  // the value of another column would let the wrong row pass (#121). Then the user chooses the column.
-  const found=[...match(fills,taken),...match(reads,[]).map(x=>x?.sure ? x : null)];
-  const moved=waiting.flatMap((step,i)=>found[i] ? [[step.columnId,table.columns[found[i].at]]] : []), to=new Map(moved);
-  waiting.forEach((step,i)=>{ if (found[i] && !found[i].sure) own.guessed.set(step.id,to.get(step.columnId)); });
+  const match=columnMatches(listedSteps,tableShape(scenarioTableView()),own.columns);
+  if (!match) return [];
+  const { moved, guesses }=match, to=new Map(moved);
+  for (const [id,columnId] of guesses) own.guessed.set(id,columnId);
   listedSteps=listedSteps.map(step=>to.has(step.columnId) ? { ...step, columnId:to.get(step.columnId) } : step);
   return moved;
 }
