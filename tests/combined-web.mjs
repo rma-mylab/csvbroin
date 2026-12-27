@@ -28,11 +28,22 @@ export const comboFixture = '<!doctype html><meta charset="utf-8"><link rel="ico
 const parts = { start: verifyStart, rows: verifyRows, screens: verifyScreens, stops: verifyStops };
 export const comboParts = Object.keys(parts);
 
+// A packaged extension document with no panel, tutorial or connection handlers.
+// Keep both copies of the extension untouched and drive native panels via getViews.
+export async function openViewer(context, origin) {
+  const view = await context.newPage();
+  await view.goto(origin + 'manifest.json');
+  assert.equal(view.url(), origin + 'manifest.json');
+  assert.deepEqual(await view.evaluate(() => [
+    chrome.runtime.id, typeof chrome.extension.getViews, chrome.runtime.onConnect.hasListeners(),
+  ]), [new URL(origin).hostname, 'function', false]);
+  return view;
+}
+
 export async function verifyComboWeb({ part, context, ungrantedViewer, grantedOrigin, csv, until, sendFixture, shots = [] }) {
   assert(Object.hasOwn(parts, part), 'unknown part: ' + part);
   assert(sendFixture, 'the fictional receiver is missing');
-  const view = await context.newPage();
-  await view.goto(grantedOrigin + 'panel.html');
+  const view = await openViewer(context, grantedOrigin);
   let panelUrl;
   const act = (op, value) => panelAct(view, panelUrl, op, value);
   const overlay = page => page.evaluate(() => [...document.documentElement.children].some(

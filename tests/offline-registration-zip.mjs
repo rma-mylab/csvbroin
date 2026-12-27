@@ -11,8 +11,8 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { buildOfflineRegistrationCheck, readRegistrationFixtures } from './offline-registration-kit.mjs';
 import { buildCombinedCheck } from './combined-check-kit.mjs';
-import { comboSites, comboFixture, comboParts, verifyComboWeb } from './combined-web.mjs';
-import { verifyCombinedEntry } from './combined-entry.mjs';
+import { comboSites, comboFixture, comboParts, openViewer, verifyComboWeb } from './combined-web.mjs';
+import { verifyCombinedEntry, verifyLegacyEntry } from './combined-entry.mjs';
 import { verifyCombinedToolbarScope } from './combined-toolbar-scope.mjs';
 import { verifyCombinedTutorial } from './combined-tutorial.mjs';
 import {createSendFixture,sendPaths} from './combined-web-send-fixture.mjs';
@@ -163,17 +163,47 @@ async function main() {
   const origin = 'chrome-extension://' + new URL(worker.url()).hostname + '/';
   // The fixed key gives the same id from any folder, so that saved steps are found again.
   if (combined) assert.equal(origin, 'chrome-extension://jdfljalbhnebhmfhncplpapndlephaab/');
+  const legacy = { context, worker, origin, csv, plan, outside, errors };
+  if (!combined) return verifyLegacyPanel(legacy);
+
   const shots = [];
   if (part === 'start') await verifyCombinedEntry({ context, origin, shots });
+  const viewer = await openViewer(context, origin);
+  viewer.on('pageerror', error => errors.push(error.message));
+  await viewer.bringToFront();
+  assert(!Object.hasOwn(manifest, 'side_panel'));
+  await assert.rejects(viewer.evaluate(async () => chrome.sidePanel.open({
+    windowId: (await chrome.windows.getCurrent()).id,
+  })), 'a tab without a panel of its own must not show the former demo');
+  if (part === 'screens') await verifyCombinedTutorial({ context, viewer, origin, csv: await readFile(join(root, 'tutorial-data.csv'), 'utf8'), until, shots });
+  const granted = workers.find(entry => entry.granted)?.worker;
+  assert(granted);
+  const grantedOrigin = 'chrome-extension://' + new URL(granted.url()).hostname + '/';
+  if (part === 'start') {
+    const grantedViewer = await openViewer(context, grantedOrigin);
+    await verifyCombinedToolbarScope({ context, viewer: grantedViewer, until, sites: comboSites });
+    await grantedViewer.close();
+  }
+  await verifyComboWeb({ part, context, ungrantedViewer:viewer, grantedOrigin, csv, until, sendFixture, shots });
+  console.log('COMBO_WEB_VIEWER_PASS: ' + part + ' without the legacy panel');
+  if (part === 'start') {
+    await verifyLegacyEntry({ context, origin });
+    await verifyLegacyPanel(legacy);
+  }
+  assert.deepEqual(outside, []);
+  assert.deepEqual(errors, []);
+  console.log('COMBO_PART_DONE: ' + part + ' zip=' + sha256(archive));
+}
+
+async function verifyLegacyPanel(kit) {
+  const { context, origin, errors } = kit;
   const viewer = await context.newPage();
   viewer.on('pageerror', error => errors.push(error.message));
   await viewer.goto(origin + 'panel.html');
   await viewer.bringToFront();
   const openDefault = () => viewer.evaluate(async () => chrome.sidePanel.open({ windowId: (await chrome.windows.getCurrent()).id }));
   if (combined) {
-    assert(!Object.hasOwn(manifest, 'side_panel'));
-    await assert.rejects(openDefault(), 'a tab without a panel of its own must not show the former demo');
-    await viewer.evaluate(() => chrome.sidePanel.setOptions({ path: 'panel.html', enabled: true })); // For these tests only.
+    await viewer.evaluate(() => chrome.sidePanel.setOptions({ path: 'panel.html', enabled: true }));
   }
   await openDefault();
 
@@ -215,18 +245,8 @@ async function main() {
   }, { action, payload });
 
   await until(async () => Boolean(await act()), 'native packaged panel unavailable');
-  if (!combined || part === 'start') await demoScenarios({ context, viewer, worker, origin, act, csv, plan, outside, errors });
-  if (combined) {
-    if (part === 'screens') await verifyCombinedTutorial({ context, viewer, origin, csv: await readFile(join(root, 'tutorial-data.csv'), 'utf8'), until, shots });
-    const granted = workers.find(entry => entry.granted)?.worker;
-    assert(granted);
-    const grantedOrigin = 'chrome-extension://' + new URL(granted.url()).hostname + '/';
-    if (part === 'start') await toolbarScenarios({ context, viewer, grantedOrigin });
-    await verifyComboWeb({ part, context, ungrantedViewer:viewer, grantedOrigin, csv, until, sendFixture, shots });
-    assert.deepEqual(outside, []);
-    assert.deepEqual(errors, []);
-    console.log('COMBO_PART_DONE: ' + part + ' zip=' + sha256(archive));
-  }
+  await demoScenarios({ ...kit, viewer, act });
+  if (combined) await verifyLegacyRejection({ context, viewer });
 }
 
 // The bundled demo, in the default panel. In the combined kit this belongs to the part 'start'.
@@ -390,7 +410,7 @@ async function demoScenarios({ context, viewer, worker, origin, act, csv, plan, 
 }
 
 // The default pane cannot start a Web selection; the toolbar opens a pane for one tab only.
-async function toolbarScenarios({ context, viewer, grantedOrigin }) {
+async function verifyLegacyRejection({ context, viewer }) {
   const legacy = await context.newPage();
   await legacy.goto(comboSites[0]+'/legacy-panel-negative');
   await legacy.bringToFront();
@@ -408,11 +428,6 @@ async function toolbarScenarios({ context, viewer, grantedOrigin }) {
   assert.equal(await legacy.evaluate(()=>[...document.documentElement.children].some(node=>node.style?.cursor==='crosshair')),false);
   console.log('COMBO_TOOLBAR_DEFAULT_REJECT_PASS: default pane cannot start a Web selection');
   await legacy.close();
-
-  const grantedViewer=await context.newPage();
-  await grantedViewer.goto(grantedOrigin+'panel.html');
-  await verifyCombinedToolbarScope({context,viewer:grantedViewer,until,sites:comboSites});
-  await grantedViewer.close();
 }
 
 try {
