@@ -13,7 +13,7 @@ import { acceptPlansFile, plansFile } from '../prototype/combined-check/web-plan
 const kit = await mkdtemp(join(tmpdir(), 'csvbroin-web-panel-'));
 after(() => rm(kit, { recursive: true, force: true }));
 const prototype = new URL('../prototype/combined-check/', import.meta.url);
-for (const name of ['web-panel.mjs', 'web-preflight.mjs', 'web-target-name.mjs', 'web-reload.mjs', 'web-workflow.mjs', 'web-results.mjs',
+for (const name of ['web-panel.mjs', 'web-preflight.mjs', 'web-target-name.mjs', 'web-reload.mjs', 'web-workflow.mjs', 'web-outcome-view.mjs', 'web-results.mjs',
   'web-values.mjs', 'web-plans.mjs', 'web-store.mjs', 'web-saved.mjs', 'web-screen.mjs', 'web-reasons.mjs', 'web-table.mjs', 'web-tutorial.mjs', 'workflow-adapter.mjs', 'workflow-ui.mjs'])
   await copyFile(new URL(name, prototype), join(kit, name));
 await writeFile(join(kit, 'data.mjs'), `
@@ -3601,6 +3601,30 @@ test('one row whose value does not fit is not run; a row passed over before can 
   assert.deepEqual(confirmed(ui, 'one'), ['2行目だけ', 'v2']);
 });
 
+test('outcome details survive equal redraws, follow row changes and start fresh in each panel', async () => {
+  for (let i = 0; i < 2; i++) {
+    const ui = await inputAndSend(letters(2));
+    runAll(ui);
+    done(ui); done(ui);
+    const more = ui.$('webOutcomeMore'), detail = () => more.children.find(x => x.tagName === 'details');
+    const first = detail(), sent = ui.page.sent.length;
+    assert.match(textOf(first), /実行済み（未確認）の行（2件）\n1〜2行目/);
+    assert.ok(!first.open);
+    first.open = true;
+    globalThis.csvbroinTestChanged();
+    assert.equal(detail(), first);
+    assert.equal(detail().open, true);
+    if (i) {
+      ui.table().list.splice(0, 1);
+      ui.table().at = 0;
+      globalThis.csvbroinTestChanged();
+      assert.notEqual(detail(), first);
+      assert.match(textOf(detail()), /実行済み（未確認）の行（1件）\n1行目/);
+    }
+    assert.equal(ui.page.sent.length, sent);
+  }
+});
+
 test('the end of all rows shows what needs a look first, then what was passed over; saving is filled until it is done', async () => {
   const ui = await inputAndSend(letters(4)), more = () => textOf(ui.$('webOutcomeMore'));
   ui.press('最後まで実行');
@@ -3822,6 +3846,8 @@ test('steps without a table: no numbers, no question; what was not finished is t
   start(both);
   done(both);
   assert.deepEqual([result(both).title, both.$('webSaveRow').hidden, both.$('webTotalNote').textContent], ['実行しました', false, 'まだ保存していません']);
+  assert.equal(textOf(both.$('webOutcomeMore')), '');
+  save(both);
 });
 
 test('what the end tells is kept: fields the page showed differently, three rows in a row, the text of a success', async () => {
