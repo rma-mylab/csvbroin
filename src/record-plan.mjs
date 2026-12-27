@@ -2,18 +2,6 @@
 // source metadata crosses to the worker or web page; just resolved commands.
 import { demoConstants, validateScenario } from './scenario.mjs';
 
-export function selectedRecord(table, index) {
-  const row = table?.rows?.[index];
-  if (!Number.isSafeInteger(index) || index < 0 || typeof table?.header !== 'boolean' ||
-    (index === 0 && table.header) || !Number.isSafeInteger(row?.id) || row.id <= 0 ||
-    table.rows.filter(r => r?.id === row.id).length !== 1 ||
-    !Array.isArray(table.columns) || table.columns.length === 0 || new Set(table.columns).size !== table.columns.length ||
-    !table.columns.every(id => Number.isSafeInteger(id) && id > 0) ||
-    !Array.isArray(row.values) || row.values.length !== table.columns.length ||
-    !Array.from(row.values).every(value => typeof value === 'string')) throw Error('ROW_INVALID');
-  return row;
-}
-
 export function compileRecord(scenario, selection, routes) {
   const { steps } = validateScenario(scenario);
   if (!selection) throw Error('ROW_INVALID');

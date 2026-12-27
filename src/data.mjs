@@ -1,8 +1,7 @@
 import {
   limits, DataError, decode, parse, tableFrom, serialize, headerWarning, formulaRisk,
-  addRow, addColumn, deleteRow, deleteColumn, setCell, replacement,
+  addRow, addColumn, deleteRow, deleteColumn, setCell, replacement, selectedRecord,
 } from './table.mjs';
-import { selectedRecord } from './record-plan.mjs';
 
 const $ = id => document.getElementById(id);
 const pageRows = 12;

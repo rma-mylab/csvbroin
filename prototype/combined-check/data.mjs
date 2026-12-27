@@ -3,9 +3,8 @@
 // It began as a copy of src/data.mjs with changes. The two are separate now (#138): a change in one does not reach the other.
 import {
   limits, DataError, decode, parse, tableFrom, serialize, headerWarning, formulaRisk,
-  addRow, addColumn, deleteRow, deleteColumn, setCell, replacement,
+  addRow, addColumn, deleteRow, deleteColumn, setCell, replacement, selectedRecord,
 } from './table.mjs';
-import { selectedRecord } from './record-plan.mjs';
 import { columnLetter, headingLock, mountCellBox, readPaste } from './web-table.mjs';
 
 const $ = id => document.getElementById(id);
