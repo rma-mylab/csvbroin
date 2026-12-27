@@ -8,11 +8,11 @@ export const waitText = ({ mode, text, seconds }, value='', verb='') => mode==='
 export const cellOf = (op, row) => row?.cells.find(([column])=>column===op?.column)?.[1] ?? '';
 export const shorten = text => Array.from(text).length>40 ? Array.from(text).slice(0,39).join('')+'…' : text;
 
-export function createStepView({ node, targetKind, columnName, keepBlank, clueFor }) {
+export function createStepView({ node, targetKind, columnName, clueFor }) {
   // What goes into a field of this kind, as { value, note }. worded: a choice of a list that the
   // page found by its words.
-  function written(field, text, worded) {
-    if (text==='') return { value:'', note:keepBlank() ? '（空欄：入力しません。元の値を残します）' : field==='checkbox' ? '（空欄：オフにします）' : '（空欄：欄を空にします）' };
+  function written(field, text, worded, keepBlank) {
+    if (text==='') return { value:'', note:keepBlank ? '（空欄：入力しません。元の値を残します）' : field==='checkbox' ? '（空欄：オフにします）' : '（空欄：欄を空にします）' };
     if (field==='checkbox' && switchValue(text)!==null) return { value:switchValue(text) ? 'オンにする' : 'オフにする', note:'' };
     if (text.trim()==='') return { value:'', note:'（空白だけの値）' };
     if (field==='radio' || (field==='select' && worded)) return { value:foldText(text), note:'（表示文字で選びます）' };
@@ -37,7 +37,7 @@ export function createStepView({ node, targetKind, columnName, keepBlank, clueFo
     return op.kind==='click' ? what+'を押す' : op.kind==='scroll' ? what+'へ移動' : columnName(op)+' → '+(entry?.name || targetKind(entry?.field,entry?.shape));
   }
   // An empty cell that is not entered, as the user chose.
-  const leftAlone = (op, row) => op.kind==='input' && keepBlank() && cellOf(op,row)==='';
+  const leftAlone = (op, row, keepBlank) => op.kind==='input' && keepBlank && cellOf(op,row)==='';
   // running: the line of the run screen, where an empty cell that is left alone is told by its state.
   function planLine(view, op, row, step, at, running=false) {
     const line=node('li',undefined,'web-plan-step'), entry=view.entries.find(x=>x.target===op.target);
@@ -62,10 +62,10 @@ export function createStepView({ node, targetKind, columnName, keepBlank, clueFo
     const same=op.kind==='click' ? sameClickStep(view,step) : 0;
     if (same) text.append(node('span','（手順'+same+'と同じ対象）','web-plan-note'));
     if (op.kind==='input' && row) {
-      const { value, note }=written(entry.field,row.cells.find(([col])=>col===op.column)[1],view.worded.get(step)?.has(at));
+      const { value, note }=written(entry.field,row.cells.find(([col])=>col===op.column)[1],view.worded.get(step)?.has(at),view.keepBlank);
       text.append(node('span','：'));
       if (value) text.append(node('span',value,'web-plan-value'));
-      if (note && !(running && leftAlone(op,row))) text.append(node('span',note,'web-plan-note'));
+      if (note && !(running && leftAlone(op,row,view.keepBlank))) text.append(node('span',note,'web-plan-note'));
     }
     line.append(badge,text);
     return line;
