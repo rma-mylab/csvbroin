@@ -14,7 +14,7 @@ const kit = await mkdtemp(join(tmpdir(), 'csvbroin-web-panel-'));
 after(() => rm(kit, { recursive: true, force: true }));
 const prototype = new URL('../prototype/combined-check/', import.meta.url);
 for (const name of ['web-panel.mjs', 'web-preflight.mjs', 'web-preview.mjs', 'web-target-name.mjs', 'web-reload.mjs', 'web-workflow.mjs', 'web-outcome-view.mjs', 'web-results.mjs', 'web-run-view.mjs',
-  'web-values.mjs', 'web-plans.mjs', 'web-store.mjs', 'web-saved.mjs', 'web-screen.mjs', 'web-step-view.mjs', 'web-reasons.mjs', 'web-table.mjs', 'web-tutorial.mjs', 'workflow-adapter.mjs', 'workflow-ui.mjs'])
+  'web-values.mjs', 'web-plan-columns.mjs', 'web-plans.mjs', 'web-store.mjs', 'web-saved.mjs', 'web-screen.mjs', 'web-step-view.mjs', 'web-reasons.mjs', 'web-table.mjs', 'web-tutorial.mjs', 'workflow-adapter.mjs', 'workflow-ui.mjs'])
   await copyFile(new URL(name, prototype), join(kit, name));
 await writeFile(join(kit, 'data.mjs'), `
 const table = () => globalThis.csvbroinTestTable;
@@ -2573,6 +2573,42 @@ async function build(storage = memory(), data) {
   ui.$('webMark').oninput();
   return ui;
 }
+test('a headerless source shared by an input and a value wait reopens on the same column (#138)', async () => {
+  const first = await valueWait([['before', 'other']]);
+  first.table().header = false;
+  globalThis.csvbroinTestChanged();
+  first.valueColumn(0);
+  const { storage } = first;
+  const saved = kept(storage)[0].plan;
+  assert.deepEqual([saved.steps[0], saved.steps[2]].map(x => [x.column, x.header]), [[1, null], [1, null]]);
+  assert.ok(!JSON.stringify(saved).includes('before'));
+  const ui = await open(undefined, { storage, url: site + '/entry', table: false });
+  ui.load([['after', 'unrelated']], { header: false });
+  ui.press('1行だけ試す');
+  const { steps, rows } = ui.page.sent.at(-1);
+  assert.equal(steps[0].column, ui.table().columns[0]);
+  assert.equal(steps[2].column, steps[0].column);
+  assert.deepEqual(rows[0], [[steps[0].column, 'after']]);
+  ui.reply({ kind: 'checked', overwrite: 0 });
+  assert.match(sheet(ui), /待機｜「after」が出るまで待つ/);
+  assert.doesNotMatch(sheet(ui), /列の番号で合わせました/);
+});
+
+test('an invalid plan candidate updates column memory without overwriting the saved plan (#138)', async () => {
+  const ui = await build(), before = kept(ui.storage);
+  const fill = { id: 'field', kind: 'fill', columnId: ui.table().columns[1] };
+  // Exercise the panel boundary with a wait mode the saved format refuses.
+  window.csvbroinComboWorkflow.syncSteps([fill, { id: 'bad', kind: 'wait', mode: 'unknown' }]);
+  assert.deepEqual(kept(ui.storage), before);
+  // The column disappears before the candidate becomes valid. Keep its last known heading only.
+  ui.table().columns.pop();
+  ui.table().names.pop();
+  ui.table().list[0].values.pop();
+  window.csvbroinComboWorkflow.syncSteps([fill]);
+  const [step] = kept(ui.storage)[0].plan.steps;
+  assert.deepEqual([step.column, step.header], [null, '地区']);
+});
+
 test('steps are saved with every change, without values or the names shown on screen', async () => {
   const ui = await open();
   ui.add('fill', 0);
