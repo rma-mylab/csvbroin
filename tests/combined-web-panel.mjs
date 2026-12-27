@@ -18,6 +18,8 @@ for (const name of ['web-panel.mjs', 'web-preflight.mjs', 'web-target-name.mjs',
   await copyFile(new URL(name, prototype), join(kit, name));
 await writeFile(join(kit, 'data.mjs'), `
 const table = () => globalThis.csvbroinTestTable;
+export const setWebTableLocked = on => { document.tableLocked = on; };
+export const openWebTable = () => { if (!document.tableLocked) document.tableOpened = (document.tableOpened ?? 0) + 1; };
 export const setWebReplace = handler => { globalThis.csvbroinTestReplace = handler; };
 export const setWebNote = note => { globalThis.csvbroinTestNote = note; };
 export const scenarioTableView = () => table() && ({ generation: table().generation, header: table().header,
@@ -95,6 +97,7 @@ async function open(data = [['SAMPLE-A', 'SAMPLE-B']], { storage = memory(), url
   globalThis.csvbroinTestChanged = () => listeners.get('csv-changed')?.();
   let nextColumn = 30;
   const document = {
+    tableLocked: false,
     createElement: tag => new Element(document, tag),
     body: new Element(null, 'body'),
     getElementById(id) {
@@ -447,13 +450,13 @@ test('two presses run one row: the check shows target, row and values at once, t
 
 test('going back to the settings after the check keeps every target; the data can be opened again', async () => {
   const ui = await inputAndSend(), shown = ui.shown(), list = ui.list();
-  assert.equal(ui.$('dataTab').disabled, false, 'the data can be opened while setting up');
+  assert.equal(document.tableLocked, false, 'the data can be opened while setting up');
   review(ui);
-  assert.equal(ui.$('dataTab').disabled, true);
+  assert.equal(document.tableLocked, true);
   ui.press('戻って修正する');
   assert.equal(ui.page.sent.at(-1).action, 'reset');
   assert.deepEqual([ui.active(), ui.list(), ui.shown()], ['操作設定', list, shown]);
-  assert.deepEqual([ui.$('dataTab').disabled, ui.$('webStart').disabled, ui.$('webPreview').hidden], [false, true, true]);
+  assert.deepEqual([document.tableLocked, ui.$('webStart').disabled, ui.$('webPreview').hidden], [false, true, true]);
   ui.select(1);
   ui.choose('other-button');
   review(ui);
@@ -3580,10 +3583,9 @@ test('one row whose value does not fit is not run; a row passed over before can 
   ui.reply({ kind: 'skipped', position: 1, step: 1 });
   assert.equal(result(ui).title, '1行目「v1」は、値が欄に合わないため実行しませんでした');
   assert.deepEqual(result(ui).buttons, [FIX, '表を開く']);
-  let opened = 0;
-  ui.$('dataTab').onclick = () => { opened++; };
+  const opened = document.tableOpened ?? 0;
   push(ui, 'table');
-  assert.equal(opened, 1);
+  assert.equal(document.tableOpened, opened + 1);
   // Row 2 is passed over in a run from there; then row 1 is tried: row 2 comes next again.
   push(ui, 'edit');
   ui.$('webRowNext').onclick();

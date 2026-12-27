@@ -55,17 +55,33 @@ export function batchDataRows(all) {
   });
 }
 
-const panes = ['data', 'ops', 'plan', 'run', 'web'];
+// A Web run locks access to the table independently of a file read.
+let webTableLocked = false;
+export function setWebTableLocked(on) {
+  webTableLocked = on;
+  if (!onWeb) for (const id of ['dataTab', 'planTab', 'runTab']) $(id).disabled = on;
+}
+export function openWebTable() { return switchPane('data'); }
+
+function setReading(on) {
+  $('dataControls').disabled = on;
+  if (!onWeb) for (const id of ['opsTab', 'planTab', 'runTab', 'webTab']) $(id).disabled = on;
+}
+
+const panes = onWeb ? ['data', 'web'] : ['data', 'ops', 'plan', 'run', 'web'];
 function switchPane(next, how) {
-  if ($(next + 'Tab').disabled || $('pick').disabled || $('planPick').disabled || $('dataControls').disabled) return;
+  if ($('dataControls').disabled) return;
+  if (onWeb) {
+    if (next === 'data' && webTableLocked) return;
+  } else if ($(next + 'Tab').disabled || $('pick').disabled || $('planPick').disabled) return;
   if (cellBox && next !== 'data') {
     if (!cellBox.settle()) return;
     cellBox.close();
   }
-  const leavingRun = next !== 'run' && !$('runPane').hidden;
+  const leavingRun = !onWeb && next !== 'run' && !$('runPane').hidden;
   for (const pane of panes) {
     $(pane + 'Pane').hidden = pane !== next;
-    $(pane + 'Tab').setAttribute('aria-pressed', String(pane === next));
+    if (!onWeb) $(pane + 'Tab').setAttribute('aria-pressed', String(pane === next));
   }
   if (leavingRun) document.dispatchEvent(new Event('run-pane-leaving'));
   if (next === 'web') document.dispatchEvent(new Event('combo-web-show'));
@@ -73,7 +89,8 @@ function switchPane(next, how) {
   if (next === 'plan') document.dispatchEvent(new Event('plan-show'));
   return true;
 }
-for (const pane of panes) $(pane + 'Tab').onclick = () => switchPane(pane);
+if (onWeb) $('webBack').onclick = () => switchPane('web');
+else for (const pane of panes) $(pane + 'Tab').onclick = () => switchPane(pane);
 
 // A file that is not UTF-8 can be read again as Shift_JIS, by a button: never by itself, as a wrong guess may pass unseen.
 // Only the file is remembered, until anything else is told.
@@ -241,7 +258,7 @@ function clearData() {
   dirty = requested = false;
   // The box of the demo to put a table in is not there on the ordinary Web screen.
   if (!onWeb) $('importBox').open = true;
-  $('dataControls').disabled = $('opsTab').disabled = $('planTab').disabled = $('runTab').disabled = $('webTab').disabled = false;
+  setReading(false);
   render();
   message((onWeb ? '表はありません。' : 'データはありません。'));
 }
@@ -291,7 +308,7 @@ async function readFile(file, known) {
   if (!file || $('dataControls').disabled) return;
   const ticket = ++generation;
   const header = headingNow(), encoding = known ?? $('encoding').value;
-  $('dataControls').disabled = $('opsTab').disabled = $('planTab').disabled = $('runTab').disabled = $('webTab').disabled = true;
+  setReading(true);
   message('読み込み中…');
   try {
     if (!/\.(csv|tsv)$/i.test(file.name)) throw new DataError('CSVまたはTSVを選んでください。');
@@ -306,7 +323,7 @@ async function readFile(file, known) {
     const other = onWeb && encoding === 'utf-8' && error instanceof DataError && error.message === '指定した文字コードで読み取れません。';
     if (ticket === generation) message(other ? 'このファイルはUTF-8では読めませんでした。Excelで保存したCSVなら、Shift_JISのことがあります。' : describe(error), true, other ? file : null);
   } finally {
-    if (ticket === generation) $('dataControls').disabled = $('opsTab').disabled = $('planTab').disabled = $('runTab').disabled = $('webTab').disabled = false;
+    if (ticket === generation) setReading(false);
   }
 }
 $('pasteArea').onbeforeinput = $('pasteArea').ondrop = event => event.preventDefault();
@@ -498,4 +515,3 @@ export function webMoveRow(by) {
   choose(next, column);
   return true;
 }
-if ($('webBack')) $('webBack').onclick = () => $('webTab').onclick();

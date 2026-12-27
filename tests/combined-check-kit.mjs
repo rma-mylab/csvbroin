@@ -224,45 +224,16 @@ export async function buildCombinedCheck(root) {
   await write('panel.html', swap(tutorial, '<button id="webTab" aria-controls="webPane" aria-pressed="false">',
     '<button id="webTab" aria-controls="webPane" aria-pressed="false" hidden>'));
 
-  // The ordinary Web pane keeps the demo elements, which shared scripts look up, but never shows them.
-  // `hidden` also takes them out of the keyboard order and the accessibility tree.
-  let webPage = swap(html, 'このパネル内でのみ保持します。閉じる前に保存してください。Web画面には送信しません。',
-    '表はこのパネルの中だけに保持します。必要なら、閉じる前に保存してください。転記を実行するまで、Web画面には入力しません。');
-  // Real data may be used here (#8, 2026-12-19). The tutorial pane keeps its own sentence.
-  webPage = swap(webPage, '<p class="note">架空データ専用です。実データは使わないでください。</p>\n', '');
-  for (const id of ['opsTab', 'planTab', 'runTab']) webPage = swap(webPage, '<button id="' + id + '" ', '<button id="' + id + '" hidden ');
-  webPage = swap(webPage, '  <footer>', '  <p id="tutorialEntry" class="note">' +
-    '<a id="openTutorial" href="tutorial.html" target="_blank" rel="noopener">チュートリアル（練習ページ）を開く</a>' +
-    '<br>架空のデータで、この画面の使い方を練習できます。どこにも送信しません。</p>\n  <footer>');
-  // The ordinary Web page is one screen. The table is opened from it and closed back to it.
-  webPage = swap(webPage, '<body spellcheck="false" translate="no">', '<body class="web-screen" spellcheck="false" translate="no">');
-  webPage = swap(webPage, '<nav ', '<nav hidden ');
-  webPage = swap(webPage, '<section id="dataPane" aria-label="表データ">',
-    '<section id="dataPane" aria-label="表データ" hidden><div class="web-row web-table-top"><button id="webBack" class="primary">手順に戻る</button> <button id="webSwap" aria-expanded="false" aria-controls="webSwapBox">データを切り替える</button></div>');
-  // What the demo has in there is laid out anew, with the same parts (#94): data.mjs finds them by their names.
-  const controls = /<p class="note">表はこのパネルの中だけに保持します[\s\S]*?<\/fieldset>\n/.exec(webPage)?.[0];
-  assert(controls, 'the data screen changed');
-  webPage = swap(webPage, controls, tableScreen);
-  webPage = swap(webPage, '<div id="webSourceHost">', '<div id="webSourceHost">' + pasteBox);
-  webPage = swap(webPage, '<div id="webSourceSettings">', '<div id="webSourceSettings">' + readSettings);
-  webPage = swap(webPage, '<section id="webPane" hidden ', '<section id="webPane" ');
-  // The question before replacing a table must show on either screen.
-  const confirm = /<dialog id="confirm"[\s\S]*?<\/dialog>/.exec(webPage)?.[0];
-  assert(confirm, 'the confirm dialog of the data screen changed');
-  webPage = swap(webPage, confirm, '');
-  // A cell is rewritten below the table, not in a window of its own (#94).
-  const editor = /<dialog id="editor"[\s\S]*?<\/dialog>/.exec(webPage)?.[0];
-  assert(editor, 'the editor of the data screen changed');
-  webPage = swap(webPage, editor, '');
-  webPage = swap(webPage, '  <footer>', '  ' + confirm + '\n  <footer>');
-  // Asked when another kind of table is loaded while there are steps.
-  webPage = swap(webPage, '  <footer>', '  <dialog id="webReplace" aria-labelledby="webReplaceText"><p id="webReplaceText"></p>' +
-    '<div class="web-answers"><button id="webReplaceKeep">残す</button> <button id="webReplaceClear">すべて消す</button> ' +
-    '<button id="webReplaceCancel" autofocus>読み込みをやめる</button></div></dialog>\n  <footer>');
-  await write('panel-tab.html', webPage);
+  // Only the guide and workflow are shared with the old panel. Its shell is never a Web input.
+  const template = (await readFile(new URL('panel-tab.html', local), 'utf8')).replace(/\r\n/g, '\n');
+  let workflow = swap(web, '<section id="webPane" hidden ', '<section id="webPane" ');
+  workflow = swap(workflow, '<div id="webSourceHost">', '<div id="webSourceHost">' + pasteBox);
+  workflow = swap(workflow, '<div id="webSourceSettings">', '<div id="webSourceSettings">' + readSettings);
+  const webPage = swap(template, '<!-- table -->', tableScreen.trimEnd());
+  await write('panel-tab.html', swap(webPage, '<!-- guide and workflow -->', guide + workflow.trimEnd()));
   await write('offline-panel.css', await read('offline-panel.css') +
     '#tutorialBanner { margin: 8px 0; padding: 0 10px; border: 2px solid var(--accent); border-radius: var(--radius); ' +
-    'background: var(--accent-weak); }\n#tutorialEntry { margin-top: 20px; }\n');
+    'background: var(--accent-weak); }\n');
 
   let demo = await read('offline-demo.html');
   demo = swap(demo, '<title>架空フォーム | csvbroin</title>', '<title>チュートリアル（架空デモ） | csvbroin</title>');
