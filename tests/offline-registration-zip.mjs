@@ -104,7 +104,7 @@ async function main() {
     ' bytes=' + archive.length + ' production permissions and CSP unchanged');
   if (combined && !part) {
     await runParts(zip, sha256(archive));
-    console.log('COMBO_ZIP_PASS: unpacked kit, shared CSV, both modes, no outside requests or non-fixture submission');
+    console.log('COMBO_ZIP_PASS: unpacked kit, shared CSV, Web transfer and legacy rejection, no outside requests or non-fixture submission');
     // Keep the very file that was unpacked and passed above, never a rebuilt one.
     if (process.env.CSVBROIN_KEEP_ZIP) {
       const kept = join(process.env.CSVBROIN_KEEP_ZIP, 'csvbroin-' + manifest.version + '.zip');
@@ -163,7 +163,7 @@ async function main() {
   const origin = 'chrome-extension://' + new URL(worker.url()).hostname + '/';
   // The fixed key gives the same id from any folder, so that saved steps are found again.
   if (combined) assert.equal(origin, 'chrome-extension://jdfljalbhnebhmfhncplpapndlephaab/');
-  const legacy = { context, worker, origin, csv, plan, outside, errors };
+  const legacy = { context, origin, csv, plan, outside, errors };
   if (!combined) return verifyLegacyPanel(legacy);
 
   const shots = [];
@@ -250,7 +250,7 @@ async function verifyLegacyPanel(kit) {
 }
 
 // The bundled demo, in the default panel. In the combined kit this belongs to the part 'start'.
-async function demoScenarios({ context, viewer, worker, origin, act, csv, plan, outside, errors }) {
+async function demoScenarios({ context, viewer, origin, act, csv, plan, outside, errors }) {
   const panelSettings = await act();
   assert.equal(panelSettings.spellcheck, 'false');
   assert.equal(panelSettings.translate, 'no');
@@ -302,47 +302,38 @@ async function demoScenarios({ context, viewer, worker, origin, act, csv, plan, 
       const { id } = await chrome.windows.create({ url: 'about:blank', focused: false });
       return id;
     });
-    // Records whether the ordinary build's single-window rule would stop here.
-    const seen = await viewer.evaluate(async () => ({
-      unknown: (await chrome.runtime.getContexts({ contextTypes: ['SIDE_PANEL'] })).some(view => !(view.windowId >= 0)),
-      windows: (await chrome.windows.getAll({ windowTypes: ['normal'] })).length,
-    }));
-    assert(seen.windows >= 2);
-    console.log('COMBO_DEMO_WINDOWS_INFO: pane window ' + (seen.unknown ? 'unknown' : 'reported') + ', normal windows ' + seen.windows);
-    await page.bringToFront();
-    await act('click', 'runPrepare');
-    try { await until(async () => (await act())?.runStart, 'single row did not prepare with two windows'); }
-    catch (error) { throw Error(error.message + ': ' + (await act())?.runStatus); }
-    assert.equal(await item(), '');
-    await act('click', 'runCancel');
-    await until(async () => !(await act())?.runStart, 'single row preparation did not cancel');
-    await prepare();
-    await act('click', 'batchStop');
-    await until(async () => !(await act())?.start, 'batch preparation did not stop');
-    assert.equal(await item(), '');
-    await viewer.evaluate(id => chrome.windows.remove(id), other);
-    console.log('COMBO_DEMO_WINDOWS_PASS: bundled demo prepares while another normal window is open');
+    try {
+      assert(await viewer.evaluate(async () => (await chrome.windows.getAll({ windowTypes: ['normal'] })).length >= 2));
+      await page.bringToFront();
+      assert.equal(await page.locator('#offlineReady').isVisible(), false);
+      assert.match(await page.locator('body').innerText(), /旧デモの受付は実行できません/);
+      await act('click', 'runPrepare');
+      await until(async () => (await act())?.runStatus.includes('接続が終了しました'), 'legacy row accepted');
+      assert.equal((await act()).runStart, false);
+      await act('click', 'batchPrepare');
+      await until(async () => (await act())?.status.includes('接続が終了しました'), 'legacy batch accepted');
+      assert.equal((await act()).start, false);
+      assert.equal(await item(), '');
+      assert.equal(await receipt(), '0');
+    } finally {
+      await viewer.evaluate(id => chrome.windows.remove(id), other);
+    }
+    console.log('COMBO_LEGACY_REJECT_PASS: two windows, no row or batch start, no input or receipt');
   }
 
   const unapproved = await context.newPage(); // about:blank, not the bundled extension document.
   await unapproved.bringToFront();
-  await act('click', 'batchPrepare');
+  const preparing = await act('click', 'batchPrepare');
   if (combined) {
-    try {
-      await until(async () => /停止|接続できませんでした/.test((await act())?.status ?? ''), 'combined demo did not stop on a non-demo tab');
-    } catch (error) {
-      const state = await act();
-      const checks = await worker.evaluate(() => ({
-        baseRouter: typeof runner, webRouter: typeof webRouter,
-      }));
-      throw Error(error.message + ': ' + state?.status + '; ' + JSON.stringify(checks));
-    }
+    assert.match(preparing.status, /照合中/);
+    await until(async () => (await act())?.status.includes('接続が終了しました'), 'legacy batch on another tab');
     assert((await act()).rows.every(row => !/受付を照合済み/.test(row)));
   } else await wait('未実行で停止');
   assert.equal(await item(), '');
   assert.equal(await receipt(), '0');
   assert(!(await act()).start);
   await unapproved.close();
+  if (combined) return;
   console.log('OFFLINE_REG_TARGET_PASS: no input or receipt from a non-demo active tab');
 
   await prepare();

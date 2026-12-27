@@ -92,7 +92,7 @@ async function run({ screens, steps, order = steps.flatMap((step, i) => step.mod
   vm.createContext(sandbox);
   vm.runInContext(router, sandbox);
   const panelScope = { isScopedUrl: () => true, verify: async () => ({ windowId: 1, documentId: 'panel', tabId: 1 }) };
-  sandbox.createComboWebRouter({ panelScope, isDemoBusy: () => false }).connect({ name: 'combo-web-panel', sender: { id: 'ext', url: 'x' }, disconnect() {},
+  sandbox.createComboWebRouter({ panelScope }).connect({ name: 'combo-web-panel', sender: { id: 'ext', url: 'x' }, disconnect() {},
     onDisconnect: event(), onMessage: { addListener: fn => hears.push(fn) }, postMessage: m => {
       told.push(structuredClone(m));
       if (pause && m.kind === 'progress' && m.waiting === during) tell('pause');

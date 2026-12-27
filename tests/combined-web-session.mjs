@@ -14,9 +14,10 @@ const root = await mkdtemp(join(tmpdir(), 'csvbroin-web-session-'));
 after(() => rm(root, { recursive: true, force: true }));
 const { extension } = await buildCombinedCheck(root);
 const code = await readFile(join(extension, 'combo-web-router.js'), 'utf8');
+const worker = await readFile(join(extension, 'worker.js'), 'utf8');
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(done => setImmediate(done)); };
 
-function world() {
+function world(useWorker = false) {
   const event = () => { const list = []; return { list, addListener: fn => list.push(fn) }; };
   const events = { updated: event(), detached: event(), removed: event(), permission: event() };
   // What Chrome reports, by tab. Each session belongs to one tab. Asking for the active
@@ -26,7 +27,7 @@ function world() {
   const panels = new Map([[1, { windowId: 5, documentId: 'panel-1', tabId: 1 }], [2, { windowId: 6, documentId: 'panel-2', tabId: 2 }]]);
   const timers = new Map(), pages = new Map();
   const beats = new Map();
-  const w = { tabs, docs, panels, pages, beats, opened: [], everyPage: [], awake: 0, asked: [], contexts: [], shown: [], scripts: 0, injected: [], linked: [], monitors: [], autoMonitor: true, demo: false, allowed: true, now: 0, gate: null };
+  const w = { tabs, docs, panels, pages, beats, opened: [], everyPage: [], awake: 0, asked: [], contexts: [], shown: [], scripts: 0, injected: [], linked: [], monitors: [], autoMonitor: true, allowed: true, now: 0, gate: null };
   let serial = 0;
   const port = (name, sender) => {
     const p = { name, sender, sent: [], handlers: [], gone: [], closed: false };
@@ -77,7 +78,25 @@ function world() {
   vm.createContext(sandbox);
   vm.runInContext(code, sandbox);
   const panelScope = { isScopedUrl: () => true, verify: async sender => { await w.gate; return panels.get(sender.tab1); } };
-  const router = vm.runInContext('createComboWebRouter', sandbox)({ panelScope, isDemoBusy: () => w.demo });
+  let router;
+  if (useWorker) {
+    // Exercise the packaged entry with the same controlled panel identities as the router tests.
+    sandbox.chrome.runtime.onConnect = { addListener: fn => { w.accept = fn; } };
+    sandbox.importScripts = (...names) => assert.deepEqual(names, ['combo-panel-scope.js', 'combo-web-router.js']);
+    sandbox.createComboPanelScope = () => ({ ...panelScope, install() {} });
+    vm.runInContext(worker, sandbox);
+    router = vm.runInContext('webRouter', sandbox);
+    w.rejectLegacy = () => {
+      const foreign = port('combo-web-panel', { id: 'other', url: 'chrome-extension://ext/panel-tab.html' });
+      w.accept(foreign);
+      assert.deepEqual([foreign.closed, foreign.handlers.length], [true, 0]);
+      for (const name of ['panel', 'demo:old', 'run-panel', 'batch-panel', 'run-demo:old', 'unknown']) {
+        const legacy = port(name, { id: 'ext', url: 'chrome-extension://ext/panel.html' });
+        w.accept(legacy);
+        assert.deepEqual([legacy.closed, legacy.handlers.length, legacy.sent], [true, 0, []], name);
+      }
+    };
+  } else router = vm.runInContext('createComboWebRouter', sandbox)({ panelScope });
   Object.assign(w, {
     router,
     fire: async (name, ...args) => { for (const fn of events[name].list) fn(...args); await settle(); },
@@ -96,7 +115,8 @@ function world() {
     },
     connect(tab = 1) {
       const panel = port('combo-web-panel', { id: 'ext', url: 'chrome-extension://ext/panel-tab.html', tab1: tab });
-      assert.equal(router.connect(panel), true);
+      if (useWorker) w.accept(panel);
+      else assert.equal(router.connect(panel), true);
       const { post } = panel;
       panel.post = m => post(['bind', 'restore'].includes(m.action) ? { workerPort: 'combo-web-worker:' + crypto.randomUUID(), ...m } : m);
       const page = () => pages.get(tab);
@@ -209,6 +229,22 @@ async function go(kit, stop = () => false) {
 const start = { action: 'fill', position: 1 };
 const acts = w => w.everyPage.flatMap(page => page.sent).filter(x => x.action === 'act').map(x => x.target.id + (x.value === undefined ? '' : '=' + x.value));
 const at = (id, action = 'act') => asked => asked.target?.id === id && asked.action === action;
+
+test('packaged worker rejects legacy ports before and during a Web row without interrupting it', async () => {
+  const w = world(true);
+  w.rejectLegacy();
+  assert.equal(w.router.active(), false);
+  const kit = await ready(w);
+  w.rejectLegacy();
+  await kit.panel.say(start);
+  w.rejectLegacy();
+  await go(kit);
+  assert.deepEqual(acts(w), ['first=x', 'go', 'last=z']);
+  assert.equal(kit.last().kind, 'filled');
+  await kit.panel.drop();
+  w.rejectLegacy();
+  assert.equal(w.router.active(), false);
+});
 
 test('one row goes step by step: wait, then do, each command once and in order', async () => {
   const w = world(), kit = await ready(w);
@@ -1239,7 +1275,6 @@ test('a tab or panel that is not the same any more stops before anything is sent
     'panel document': w => w.panels.set(1, { ...w.panels.get(1), documentId: 'panel-new' }),
     'panel of another tab': w => w.panels.set(1, { ...w.panels.get(1), tabId: 2 }),
     window: w => w.panels.set(1, { ...w.panels.get(1), windowId: 6 }),
-    demo: w => { w.demo = true; },
     permission: w => { w.allowed = false; },
   };
   for (const [name, change] of Object.entries(changes)) {
@@ -1258,7 +1293,7 @@ test('a tab or panel that is not the same any more stops before anything is sent
   }
 });
 
-test('two tabs work independently; one tab takes one session, and the demo stays out meanwhile', async () => {
+test('two tabs work independently; one tab takes one session', async () => {
   const w = world(), one = await mapping(w, 1), two = await mapping(w, 2);
   await one.panel.say(second);
   assert.equal(one.page().sent.at(-1).action, 'select');
@@ -1268,7 +1303,7 @@ test('two tabs work independently; one tab takes one session, and the demo stays
   await assert.rejects(w.open(1)); // Never bound.
   assert.deepEqual([one.codes(), two.codes()], [[], []]);
   await two.panel.drop();
-  assert.equal(w.router.active(), true); // worker.js refuses every demo connection while this is true.
+  assert.equal(w.router.active(), true);
 });
 
 // ---- The text that tells a success, going on, and a page loaded again (#51 B-2b) ----

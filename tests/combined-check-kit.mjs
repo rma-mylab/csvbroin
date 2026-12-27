@@ -168,27 +168,8 @@ export async function buildCombinedCheck(root) {
   const panelScope = (await readFile(new URL('panel-scope.js', local), 'utf8')).replace(/\r\n/g, '\n');
   assert.doesNotThrow(() => new Function(panelScope), 'combo-panel-scope.js must parse');
   await write('combo-panel-scope.js', panelScope);
-  let worker = await read('worker.js');
-  worker = swap(worker, "importScripts('record-contract.js', 'run-worker.js');",
-    "importScripts('record-contract.js', 'run-worker.js', 'combo-panel-scope.js', 'combo-web-router.js');");
-  worker = swap(worker, "  chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });",
-    "  chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false }).catch(() => {});");
-  // The default pane only drives this extension's own demo page. Its live Port
-  // already identifies the document, and activeTab plus the demo URL check
-  // identify the target, so other windows or panes need not stop it.
-  worker = swap(worker, "  if (sender.tab && !sender.documentId) return fail('PANEL_DOCUMENT_MISSING');",
-    "  if (!sender.tab) {\n" +
-    "    const host = await chrome.windows.get(id).catch(() => null);\n" +
-    "    return host?.type === 'normal' ? { id: sender.documentId || 'side-panel-port' } : fail('PANEL_WINDOW_INVALID');\n" +
-    "  }\n" +
-    "  if (!sender.documentId) return fail('PANEL_DOCUMENT_MISSING');");
-  worker = swap(worker, 'const diagnostic =',
-    'const panelScope = createComboPanelScope({ browser: chrome, demoUrl: DEMO });\n' +
-    'panelScope.install();\n' +
-    'const webRouter = createComboWebRouter({ panelScope,\n' +
-    '  isDemoBusy: () => runner.active() || sessions.size > 0 });\nconst diagnostic =');
-  worker = swap(worker, '  if (runner.connect(port)) return;',
-    '  if (webRouter.connect(port)) return;\n  if (webRouter.active()) { port.disconnect(); return; }\n  if (runner.connect(port)) return;');
+  const worker = (await readFile(new URL('web-worker.js', local), 'utf8')).replace(/\r\n/g, '\n');
+  assert.doesNotThrow(() => new Function(worker), 'worker.js must parse');
   await write('worker.js', worker);
 
   let html = await read('panel.html');
@@ -218,7 +199,7 @@ export async function buildCombinedCheck(root) {
     '<title>csvbroin | チュートリアル（架空デモ）</title>');
   tutorial = swap(tutorial, '</h1>', '</h1>\n  <section id="tutorialBanner" aria-label="チュートリアル（架空デモ）">' +
     '<p><strong>チュートリアル（架空デモ）</strong></p>' +
-    '<p class="note">ここでの操作は通常のWebページには作用しません。通常のWebページで使うときは、' +
+    '<p class="note">この版では旧デモの受付は実行できません。ここでの操作は通常のWebページには作用しません。通常のWebページで使うときは、' +
     'そのページを表示して、Chromeのツールバーのcsvbroinアイコンを押してください。</p>' +
     '<p class="note">' + link + '</p></section>');
   await write('panel.html', swap(tutorial, '<button id="webTab" aria-controls="webPane" aria-pressed="false">',
@@ -238,8 +219,8 @@ export async function buildCombinedCheck(root) {
   let demo = await read('offline-demo.html');
   demo = swap(demo, '<title>架空フォーム | csvbroin</title>', '<title>チュートリアル（架空デモ） | csvbroin</title>');
   demo = swap(demo, '<h1>閉域確認用の架空受付</h1>', '<h1>チュートリアル（架空デモ）の架空受付</h1>' +
-    '<p>練習用のページです。通常のWebページには作用しません。パネルは、このページを表示して' +
-    'Chromeのツールバーのcsvbroinアイコンを押すと使えます。</p>');
+    '<p>この版では旧デモの受付は実行できません。通常のWebページには作用しません。</p>');
+  demo = swap(demo, 'id="offlineReady"', 'id="offlineReady" hidden');
   await write('offline-demo.html', demo);
 
   // The table of both panels is a file of its own, no longer made out of src/data.mjs (#138). It says some errors of table.mjs

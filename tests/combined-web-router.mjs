@@ -47,7 +47,7 @@ function open(url = 'https://a.invalid/p') {
   vm.runInContext(code, sandbox);
   const own = { windowId: 5, documentId: 'panel', tabId: 1 };
   const panelScope = { isScopedUrl: () => true, verify: async () => own };
-  const router = vm.runInContext('createComboWebRouter', sandbox)({ panelScope, isDemoBusy: () => false });
+  const router = vm.runInContext('createComboWebRouter', sandbox)({ panelScope });
   const panel = port();
   assert.equal(router.connect(panel), true);
   return { panel, page };

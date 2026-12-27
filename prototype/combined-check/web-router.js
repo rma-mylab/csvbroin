@@ -1,5 +1,5 @@
-// Private kit; one bound top document, with the fictional receipt router separate.
-function createComboWebRouter({ panelScope, isDemoBusy }) {
+// Private kit; one bound top document per Web or practice session.
+function createComboWebRouter({ panelScope }) {
   const panelCodes = ['panel-record','panel-sender','panel-document','panel-owner','panel-options','panel-tab'];
   /* COMBO_PURE_MODULES */
   const sleep = ms => new Promise(done => setTimeout(done, ms));
@@ -92,7 +92,6 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
   // ready: the starting site is loaded; busy: not yet; away: another site is shown.
   // Anything that ends the session is thrown.
   async function standing(s) {
-    if (isDemoBusy()) throw Error('context');
     const own = await panelScope.verify(s.port.sender);
     if (own.windowId !== s.windowId || own.documentId !== s.panelDocument || own.tabId !== s.tabId) throw Error('context');
     const tab = await chrome.tabs.get(s.tabId);
@@ -971,7 +970,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
   }
   async function bind(s, m) {
     const { target: slot, mark } = m, role = m.role ?? 'input', again = m.action === 'restore';
-    if (isDemoBusy() || !(again ? takeIn(s, m) : pickValid(slot, role))) throw Error('context');
+    if (!(again ? takeIn(s, m) : pickValid(slot, role))) throw Error('context');
     const own = await panelScope.verify(s.port.sender).catch(err => {
       throw Error(panelCodes.includes(err?.message) ? err.message : 'panel');
     });
@@ -996,7 +995,7 @@ function createComboWebRouter({ panelScope, isDemoBusy }) {
   }
   function connect(port) {
     if (port.name !== 'combo-web-panel') return false;
-    if (port.sender?.id !== chrome.runtime.id || !panelScope.isScopedUrl(port.sender.url) || isDemoBusy()) {
+    if (port.sender?.id !== chrome.runtime.id || !panelScope.isScopedUrl(port.sender.url)) {
       port.disconnect();
       return true;
     }
