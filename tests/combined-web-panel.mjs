@@ -14,7 +14,7 @@ const kit = await mkdtemp(join(tmpdir(), 'csvbroin-web-panel-'));
 after(() => rm(kit, { recursive: true, force: true }));
 const prototype = new URL('../prototype/combined-check/', import.meta.url);
 for (const name of ['web-panel.mjs', 'web-preflight.mjs', 'web-target-name.mjs', 'web-reload.mjs', 'web-workflow.mjs', 'web-outcome-view.mjs', 'web-results.mjs',
-  'web-values.mjs', 'web-plans.mjs', 'web-store.mjs', 'web-saved.mjs', 'web-screen.mjs', 'web-reasons.mjs', 'web-table.mjs', 'web-tutorial.mjs', 'workflow-adapter.mjs', 'workflow-ui.mjs'])
+  'web-values.mjs', 'web-plans.mjs', 'web-store.mjs', 'web-saved.mjs', 'web-screen.mjs', 'web-step-view.mjs', 'web-reasons.mjs', 'web-table.mjs', 'web-tutorial.mjs', 'workflow-adapter.mjs', 'workflow-ui.mjs'])
   await copyFile(new URL(name, prototype), join(kit, name));
 await writeFile(join(kit, 'data.mjs'), `
 const table = () => globalThis.csvbroinTestTable;
@@ -1680,6 +1680,20 @@ test('a wait for the value of the row is sent as a column; the value is shown, a
   ui.table().at = 1;
   globalThis.csvbroinTestChanged();
   assert.match(own(ui), /飛ばした[^]*待つ列が空のため、実行していません/);
+});
+test('value wait keeps the full row text in both step lists and shortens only the result line (#138)', async () => {
+  const prefix = '<例>' + '🍎'.repeat(36), value = prefix + '末尾';
+  const ui = await valueWait([['P1', value]]);
+  ui.valueColumn(1);
+  review(ui);
+  const full = '待機｜「' + value + '」が出るまで待つ（最大30秒）';
+  assert.ok(sheet(ui).includes(full));
+  ui.$('webStart').onclick();
+  ui.reply({ kind: 'progress', step: 3, waiting: 'text', left: 12 });
+  assert.ok(textOf(ui.$('webRunSteps')).includes(full));
+  ui.reply({ kind: 'stopped', code: 'text', position: 1, step: 3, done: 2, touched: true, unsure: false });
+  assert.ok(textOf(ui.$('webOutcomeText')).includes('止まった所：手順3：「' + prefix + '…」が出るまで待つ（最大30秒）'));
+  assert.ok(!own(ui).includes(prefix));
 });
 test('why a value does not count is told with the next step; what is kept of the row holds no value (#121)', async () => {
   for (const [code, step, shown, fixed] of [
