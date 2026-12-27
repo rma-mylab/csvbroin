@@ -25,7 +25,7 @@ export function createRunView({ $, node, planLine, leftAlone, waits, names }) {
     }
     // Every step before the one the worker told of is done.
     runLines.lines.forEach(({ line, how, badge },i)=>{
-      const op=view.plan[i], now=i+1===run.step, over=i+1<run.step, blank=leftAlone(op,row);
+      const op=view.plan[i], now=i+1===run.step, over=i+1<run.step, blank=leftAlone(op,row,view.keepBlank);
       line.dataset.run=over ? 'done' : now ? 'now' : 'todo';
       line.setAttribute('aria-current',now ? 'step' : 'false');
       put(badge,!over ? String(i+1) : blank ? '－' : '✓');

@@ -3976,6 +3976,81 @@ test('the run list is rebuilt at the same position after leaving the run screen 
   assert.doesNotMatch(runs(ui)[0], /first/);
 });
 
+test('blank handling stays as confirmed through pause, resume and a new confirmation (#138)', async () => {
+  for (const keep of [true, false]) {
+    const ui = await inputAndSend([['A', ''], ['', ''], ['C', '']]);
+    checkAll(ui);
+    ui.$('webBlank').checked = keep;
+    ui.$('webBlank').onchange();
+    ui.$('webStart').onclick();
+    ui.$('webBlank').checked = !keep;
+    ui.$('webPauseRun').onclick();
+    done(ui);
+    assert.equal(runs(ui)[0].includes('入力なし'), keep);
+    assert.equal(runs(ui)[0].includes('欄を空にします'), !keep);
+    ui.$('webResumeRun').onclick();
+    assert.deepEqual(fills(ui), [1, 2]);
+    assert.equal(ui.page.sent.at(-1).keepBlank, keep || undefined);
+    done(ui);
+    done(ui);
+    push(ui, 'edit');
+    ui.$('webRowPrev').onclick();
+    review(ui, 0, '1行だけ試す');
+    assert.match(sheet(ui), /欄を空にします/);
+    ui.$('webBlank').checked = true;
+    ui.$('webBlank').onchange();
+    assert.match(sheet(ui), /元の値を残します/);
+  }
+});
+
+test('a blank that fails preflight is skipped only according to the start setting (#138)', async () => {
+  for (const keep of [true, false]) {
+    const ui = await inputAndSend([['A', ''], ['', ''], ['C', '']]);
+    checkAll(ui, { bad: [{ position: 2, step: 1, filled: 0 }] });
+    ui.$('webBlank').checked = keep;
+    ui.$('webBlank').onchange();
+    ui.$('webPause').checked = true;
+    ui.$('webStart').onclick();
+    ui.$('webBlank').checked = !keep;
+    done(ui);
+    ui.$('webNext').onclick();
+    assert.deepEqual(fills(ui), [1, keep ? 2 : 3]);
+    assert.equal(ui.page.sent.at(-1).keepBlank, keep || undefined);
+  }
+});
+
+test('only the choice at start can include a row needing review in this run (#138)', async () => {
+  for (const again of [false, true]) {
+    const ui = await inputAndSend(letters(3));
+    ui.$('webRowNext').onclick();
+    tryOne(ui);
+    stopAt(ui, 1, 2, { touched: true });
+    push(ui, 'edit');
+    ui.$('webRowPrev').onclick();
+    checkAll(ui);
+    assert.match(sheet(ui), /要確認の行：1件（2行目）/);
+    ui.$('webAgain').checked = again;
+    ui.$('webAgain').onchange();
+    ui.$('webStart').onclick();
+    ui.$('webAgain').checked = !again;
+    done(ui);
+    assert.deepEqual(fills(ui).slice(1), [1, again ? 2 : 3]);
+    assert.ok(ui.$('webRunCount').textContent.startsWith(again ? '3件中' : '2件中'));
+    done(ui);
+    if (again) done(ui);
+    push(ui, 'edit');
+    ui.$('webRowPrev').onclick();
+    ui.$('webRowPrev').onclick();
+    checkAll(ui);
+    assert.equal(ui.$('webAgain').checked, false);
+    assert.equal(ui.$('webStart').disabled, true);
+    assert.match(sheet(ui), /実行する行がありません/);
+    ui.$('webAgain').checked = true;
+    ui.$('webAgain').onchange();
+    assert.match(sheet(ui), /実行する行：3件/);
+  }
+});
+
 test('the second press of a double click starts nothing; the keyboard does', async () => {
   const ui = await inputAndSend(letters(2));
   ui.press('最後まで実行');

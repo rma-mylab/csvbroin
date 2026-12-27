@@ -454,11 +454,13 @@ let lastData='', freshTable=false;
 const firstData=$('dataStatus').textContent; // How to begin.
 const rowList = rows => rows.length+'件（'+rows.slice(0,5).map(row=>row.number).join('、')+'行目'+(rows.length>5 ? 'ほか' : '')+'）';
 // Empty cells write nothing, if the user chose so after the check.
-const keepBlank = () => $('webBlank').checked;
+// Only the confirmation reads the controls. A run keeps both choices, including false.
+const keepBlank = s => s.keepBlank ?? $('webBlank').checked;
+const includeAgain = s => s.again ?? $('webAgain').checked;
 // The step whose value does not fit in this row, or 0.
-const badStep = (s, at) => { const bad=s.bad.get(at); return !bad ? 0 : keepBlank() ? bad.filled : bad.step; };
+const badStep = (s, at) => { const bad=s.bad.get(at); return !bad ? 0 : keepBlank(s) ? bad.filled : bad.step; };
 // Rows that were run already are passed over, unless the user takes them in.
-const passed = (s,row) => s.mode==='all' && !$('webAgain').checked && row.id!==s.force && results.settled(row.id);
+const passed = (s,row) => s.mode==='all' && !includeAgain(s) && row.id!==s.force && results.settled(row.id);
 // The place of the next row to run, or 0. note: rows whose values do not fit are written down.
 function nextPlace(s, from, note) {
   for (let at=from; at<=s.rows.length; at++) {
@@ -482,10 +484,10 @@ function node(tag, text, cls) {
   if (cls) made.className=cls;
   return made;
 }
-const stepData = ({ plan, entries, worded }) => ({ plan, entries, worded });
+const stepData = s => ({ plan:s.plan, entries:s.entries, worded:s.worded, keepBlank:keepBlank(s) });
 const columnName = op => workflowColumns(scenarioTableView(),webRowInfo()).find(item=>item.id===op.column)?.label ?? '列';
 const { planLine, stepWords, leftAlone } = createStepView({
-  node, targetKind, columnName, keepBlank, clueFor:id=>own.clues.get(id),
+  node, targetKind, columnName, clueFor:id=>own.clues.get(id),
 });
 // The rows of the table that a start would run. One whose value does not fit is not among them, until it is corrected.
 const toRun = s => s.rows.filter((row,i)=>row.id!==null && !badStep(s,i+1) && !passed(s,row));
@@ -498,7 +500,7 @@ function preview(s) {
   const bad=s.rows.filter((x,i)=>badStep(s,i+1) && !passed(s,x)), left=s.rows.filter(x=>passed(s,x));
   const prior=row && (!all || row.id===s.force) ? results.get(row.id) : null;
   // Fields that hold something and that a row to run writes.
-  const overwrite=!keepBlank() ? s.overwrite : s.holds.filter(step=>s.rows.some((x,i)=>!badStep(s,i+1) && !passed(s,x) &&
+  const overwrite=!keepBlank(s) ? s.overwrite : s.holds.filter(step=>s.rows.some((x,i)=>!badStep(s,i+1) && !passed(s,x) &&
     x.cells.find(([col])=>col===s.plan[step-1]?.column)?.[1]!=='')).length;
   const inState=state=>left.filter(x=>results.get(x.id).state===state);
   const { later, shifted, renamed, placedSteps, origin, shown, away, blocked, mark, markSeconds, home }=s;
@@ -1272,7 +1274,7 @@ function review(steps, mode='one', force=null){
   $('webAgain').checked=$('webOnward').checked=$('webBlank').checked=false;
   $('webSpeed').value='fast';
   reviewNotice=''; pickFeedback=null; preflightProblem=null;
-  Object.assign(s,{result:null,homeFailed:false,mode:columns.length?mode:'one',force,bad:new Map(),away:false,sum:{success:0,done:0,skipped:0,review:0,reshaped:0},mark:bareText($('webMark').value) ? $('webMark').value.trim() : '',markSeconds:markSeconds(),worded:new Map(),shown:false,onward:false,streak:0,reviews:[],entries:back?[...updated,back]:updated,advanced:steps.some(x=>x.kind!=='fill'),generation:scenarioTableView()?.generation,
+  Object.assign(s,{keepBlank:null,again:null,result:null,homeFailed:false,mode:columns.length?mode:'one',force,bad:new Map(),away:false,sum:{success:0,done:0,skipped:0,review:0,reshaped:0},mark:bareText($('webMark').value) ? $('webMark').value.trim() : '',markSeconds:markSeconds(),worded:new Map(),shown:false,onward:false,streak:0,reviews:[],entries:back?[...updated,back]:updated,advanced:steps.some(x=>x.kind!=='fill'),generation:scenarioTableView()?.generation,
     plan:steps.map(step=>{
       if (step.kind==='wait') return { kind:'wait', mode:step.mode, ...(usesColumn(step) ? { column:step.columnId } : { text:step.text }), seconds:step.seconds };
       const x=updated.find(y=>y.id===step.id);
@@ -1456,7 +1458,6 @@ window.csvbroinComboWorkflow=Object.freeze({
 function startRow(s, position, resumed=false) {
   const row=s.rows[position-1];
   if (!row) return;
-  if (s.stage==='ready') Object.assign(s,{pause:$('webPause').checked,onward:s.mode==='all' && $('webOnward').checked,speed:$('webSpeed').value});
   s.position=position;
   s.step=0;
   s.wait=s.waiting=null;
@@ -1470,12 +1471,17 @@ function startRow(s, position, resumed=false) {
   state();
   // The worker may pass over this row if it ends on the way, unless it is the last of three or of all.
   const onward=s.onward && s.streak<maxReviews-1 && nextPlace(s,position+1)>0;
-  post(s,{action:'fill',position,...(s.speed==='normal'||s.speed==='slow'?{speed:s.speed}:{}),...(onward?{onward}:{}),...(keepBlank()?{keepBlank:true}:{}),...(resumed?{resumed:true}:{})});
+  post(s,{action:'fill',position,...(s.speed==='normal'||s.speed==='slow'?{speed:s.speed}:{}),...(onward?{onward}:{}),...(keepBlank(s)?{keepBlank:true}:{}),...(resumed?{resumed:true}:{})});
 }
 // The second press of a double click may land here from the button that led to this screen (#94). Enter, space and
 // click() count no presses.
 $('webStart').onclick = event => {
   if (event?.detail>1 || live?.stage!=='ready') return;
+  if (!nextPlace(live,1)) return;
+  Object.assign(live,{
+    keepBlank:$('webBlank').checked, again:$('webAgain').checked,
+    pause:$('webPause').checked, onward:live.mode==='all' && $('webOnward').checked, speed:$('webSpeed').value,
+  });
   live.total=live.rows.filter(row=>!passed(live,row)).length;
   for (const { id } of toRun(live)) noticed.add(id);
   own.guessed.clear(); // The columns were shown with their values: from now on they are the right ones.
