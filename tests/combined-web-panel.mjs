@@ -13,7 +13,7 @@ import { acceptPlansFile, plansFile } from '../prototype/combined-check/web-plan
 const kit = await mkdtemp(join(tmpdir(), 'csvbroin-web-panel-'));
 after(() => rm(kit, { recursive: true, force: true }));
 const prototype = new URL('../prototype/combined-check/', import.meta.url);
-for (const name of ['web-panel.mjs', 'web-preflight.mjs', 'web-target-name.mjs', 'web-reload.mjs', 'web-workflow.mjs', 'web-outcome-view.mjs', 'web-results.mjs',
+for (const name of ['web-panel.mjs', 'web-preflight.mjs', 'web-preview.mjs', 'web-target-name.mjs', 'web-reload.mjs', 'web-workflow.mjs', 'web-outcome-view.mjs', 'web-results.mjs',
   'web-values.mjs', 'web-plans.mjs', 'web-store.mjs', 'web-saved.mjs', 'web-screen.mjs', 'web-step-view.mjs', 'web-reasons.mjs', 'web-table.mjs', 'web-tutorial.mjs', 'workflow-adapter.mjs', 'workflow-ui.mjs'])
   await copyFile(new URL(name, prototype), join(kit, name));
 await writeFile(join(kit, 'data.mjs'), `
@@ -2342,14 +2342,20 @@ test('choosing to leave empty cells alone changes the rows, the numbers and the 
   ui.add('fill');
   ui.choose('list');
   const set = on => { ui.$('webBlank').checked = on; ui.$('webBlank').onchange(); }, checks = () => ui.page.sent.filter(x => x.action === 'workflow').length;
+  globalThis.csvbroinTestRan = false;
   checkAll(ui, { overwrite: 1, holds: [2], bad: [{ position: 1, step: 2, filled: 0 }, { position: 2, step: 2 }] });
+  const sent = ui.page.sent.length;
+  assert.equal(globalThis.csvbroinTestRan, false, 'preview must not record the leading skipped rows');
   assert.deepEqual([ui.$('webBlankRow').hidden, ui.$('webBlank').checked], [false, false]);
   assert.match(sheet(ui), /実行する行：1件（3行目から）\n[^]*欄が1件あります[^]*値が欄に合わない行：2件（1、2行目）[^]*\n3行目の手順と、入力する値\n1：入力｜.*：（空欄：欄を空にします）\n2：入力｜.*：w/);
   set(true);
   assert.match(sheet(ui), /実行する行：2件（1行目から）\n[^]*欄が1件あります[^]*値が欄に合わない行：1件（2行目）[^]*\n1：入力｜.*：a\n2：入力｜.*：（空欄：入力しません。元の値を残します）/);
   set(false);
   set(true);
+  assert.equal(ui.page.sent.length, sent, 'redrawing the preview sends no command');
+  assert.equal(globalThis.csvbroinTestRan, false, 'redrawing must not record a result');
   ui.$('webStart').onclick();
+  assert.equal(globalThis.csvbroinTestRan, true);
   done(ui);
   done(ui);
   assert.equal(checks(), 1);
