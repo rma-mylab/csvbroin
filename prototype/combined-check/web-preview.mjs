@@ -30,7 +30,7 @@ export function createPreview({ node, planLine, rowList }) {
     return [box];
   }
   return function preview({ view, at, row, all, count, invalid, emptyWait, success, done, review,
-    repeat, previous, overwrite, changed, later, shifted, renamed, placedSteps, guessed, clues,
+    repeat, previous, overwrite, changed, later, ambiguous, shifted, renamed, placedSteps, guessed, clues,
     practice, origin, shown, away, blocked, mark, markSeconds, home, homeLabel }) {
     const group=(text,rows,why='')=>rows.length ? [text+'：'+rowList(rows)+(why ? '。'+why+'。' : '')] : [];
     const which=!row ? '' : row.id===null ? '1回（表は使いません）' :
@@ -38,12 +38,18 @@ export function createPreview({ node, planLine, rowList }) {
     const plan=node('ol',undefined,'web-plan');
     plan.setAttribute('aria-label','実行する手順');
     plan.append(...view.plan.map((op,i)=>planLine(view,op,row,i+1,at)));
+    const undecided = later?.filter(step=>ambiguous?.includes(step));
+    const otherPage = later?.filter(step=>!ambiguous?.includes(step));
+    const unchecked = '開始前には、すでに値が入っているか調べられません。入っていても上書きします。';
     const details=[
       ...factList('注意',[
         ...(repeat ? ['前の表で実行した行が、この表にもないか確認してください。'+again] : []),
         ...(previous ? ['この行は'+previous+'です。'+again] : []),
         ...(overwrite ? ['すでに値が入っている欄が'+overwrite+'件あります。上書きします。'] : []),
-        ...(later?.length ? [places('あとのページの欄：',later)+'。開始前には、すでに値が入っているか調べられません。入っていても上書きします。'] : []),
+        ...(otherPage?.length ? [places('あとのページの欄：',otherPage)+'。'+unchecked] : []),
+        ...(undecided?.length ? [places('このページでは対象を1つに決められない手順：',undecided)+
+          '。このページの対象なら「戻って修正する」を押し、該当する手順を開いて「選び直す」を押してください。実行時にも1つに決まらないと、その手順で止まります。'+
+          (undecided.some(n=>view.plan[n-1]?.kind==='input') ? unchecked : '')] : []),
         ...group('実行した後に値を変えた行',changed),
         ...(shifted?.length ? [places('このページでは欄がずれている手順：',shifted)+'。このページの欄なら、その手順で止まるので、選び直してください。あとのページの欄なら、そのままで使えます。'] : []),
         ...(renamed?.length ? [places('欄の名前が、選んだ時と違う手順：',renamed)+'。ページの印の場所が正しいか確認し、このページの違う欄なら、選び直してください。あとのページの欄なら、そのままで使えます。'] : []),
