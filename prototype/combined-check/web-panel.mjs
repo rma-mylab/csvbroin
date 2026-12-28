@@ -292,15 +292,31 @@ function settleColumns() {
 // Steps whose column only its number told, and that still have it.
 const guessedSteps=()=>listedSteps.flatMap((step,i)=>own.guessed.has(step.id) && own.guessed.get(step.id)===step.columnId ? [i+1] : []);
 // Steps whose target is not on the page now, by their numbers.
-const goneSteps=s=>listedSteps.flatMap((step,i)=>s.entries.some(x=>x.id===step.id && s.missing.includes(x.mark)) ? [i+1] : []);
+// A live mark follows its target when steps move. Preview numbers belong to a separate check.
+function targetNotice(s, beforeTable=false) {
+  const gone=[], many=[];
+  listedSteps.forEach((step,i)=>{
+    const entry=s.entries.find(x=>x.id===step.id);
+    if (!entry) return;
+    if (s.ambiguous.includes(entry.mark)) many.push(i+1);
+    else if (s.missing.includes(entry.mark)) gone.push(i+1);
+  });
+  const missing=gone.length ? '手順'+gone.join('、')+'の対象は、このページにありません。' : '';
+  if (many.length) return missing+'手順'+many.join('、')+'は候補が複数あり、このページでは対象を1つに決められません。このページの対象なら、'+
+    (beforeTable ? '「手順を確認・修正する」を押し、' : '')+'該当する手順を開いて「選び直す」を押してください。';
+  if (!missing) return '';
+  return missing+'ほかのページの対象なら、そのままで使えます。'+(beforeTable ?
+    '表を読み込むと、実行できます。そうでなければ、「手順を確認・修正する」を押し、その手順だけ選び直してください。' :
+    'そうでなければ、その手順だけ「選び直す」を押してください。');
+}
 // The message about opening the steps. The screen before a table tells the same in its own words, as it is now.
 let openSaid=$('webStatus').textContent; // At first: how to begin.
 // What became of the targets that were looked for, said once.
 function opened(s) {
   if (!s.opened || !s.looked || s.stage!=='mapping' || s.elsewhere) return;
   s.opened=false;
-  const gone=goneSteps(s);
-  say(openSaid='保存した手順セット「'+own.name+'」を開きました。'+(gone.length ? '手順'+gone.join('、')+'の対象は、このページにありません。ほかのページの対象なら、そのままで使えます。そうでなければ、その手順だけ「選び直す」を押してください。' :
+  const notice=targetNotice(s,screenNow()==='start' && s.ambiguous.length>0);
+  say(openSaid='保存した手順セット「'+own.name+'」を開きました。'+(notice ||
     '対象はすべて見つかりました。')+(!scenarioTableView() && listedSteps.some(usesColumn) ? '表を読み込むと、実行できます。' : ''));
 }
 const shapeOf = plan => plan && JSON.stringify([plan.steps.map(({ column, header, ...step })=>step), plan.success, plan.home]);
@@ -319,7 +335,7 @@ function followPage() {
   const untouched=!s.ran && own.shape!==null && own.shape===shapeOf(planNow());
   if (item && untouched) return openPlan(item);
   if (item) say((s.result ? s.result+' ' : '')+'このページには、保存した手順セット「'+item.plan.name+'」があります。使うときは、手順セットの見出しを開き、「切り替える」を押してください。');
-  else if (untouched && !s.entries.some(here)) say('手順セット「'+own.name+'」の対象は、このページにありません。ほかのページの対象なら、そのままで使えます。このページの手順を作るときは、手順セットの見出しを開き、「新しい手順セットを作る」を押してください。');
+  else if (untouched && !s.entries.some(here)) say(s.ambiguous.length ? targetNotice(s,screenNow()==='start') : '手順セット「'+own.name+'」の対象は、このページにありません。ほかのページの対象なら、そのままで使えます。このページの手順を作るときは、手順セットの見出しを開き、「新しい手順セットを作る」を押してください。');
 }
 // The site in the tab; its address can only be read where the user allowed it. If the list is empty,
 // the steps used last on this page are opened, or else those used last on the site.
@@ -351,11 +367,13 @@ const listeners=new Set(), emitted=()=> {
   const s=live, table=scenarioTableView();
   const problem = preflightProblem && preflightProblem.generation === table?.generation ?
     { ...preflightProblem, message: (preflightProblem.why ? reasons[preflightProblem.why]+'。' : '')+
-      (preflightProblem.code==='value' && listedSteps[preflightProblem.stepNumber-1]?.kind==='wait' ? emptyWait : problems[preflightProblem.code]) } : null;
+      (preflightProblem.code==='target' && ['many','missing'].includes(preflightProblem.why) ?
+        '対象のあるページで、この手順を開いて「選び直す」を押してください。' :
+        preflightProblem.code==='value' && listedSteps[preflightProblem.stepNumber-1]?.kind==='wait' ? emptyWait : problems[preflightProblem.code]) } : null;
   const entries=s?.entries ?? halted?.recovery?.entries ?? [];
   const snapshot={mappings:entries.map(x=>({id:x.id,kind:x.kind==='input'?'fill':x.kind,
     columnId:listedSteps.find(step=>step.id===x.id)?.columnId,label:targetText(x),name:x.name ?? '',seen:Boolean(s?.looked && !s.elsewhere && !s.missing.includes(x.mark)),
-    absent:Boolean(s?.elsewhere || s?.missing.includes(x.mark)),placed:Boolean(s?.placed.includes(x.mark))})),
+    ambiguous:Boolean(s?.ambiguous.includes(x.mark)),absent:Boolean(s?.elsewhere || s?.missing.includes(x.mark)),placed:Boolean(s?.placed.includes(x.mark))})),
     settingProblem:markProblem(),
     halted:halted ? { next:halted.atNext || Boolean(nextAfter(halted.id)), again:!halted.atNext, fill:Boolean(halted.atNext && report?.kind!=='review' && !report?.check) } : null,reviewNotice,
     screen:screenNow(),outcome:showResult ? choices() : null,
@@ -510,7 +528,7 @@ function preview(s) {
     success:inState('success'), done:inState('done'), review:inState('review'),
     repeat:mayRepeat(s), previous:prior && results.settled(row.id) ? names[prior.state] : null, overwrite,
     changed:s.rows.filter(x=>results.settled(x.id) && results.get(x.id).revision!==x.revision),
-    later, shifted, renamed, placedSteps, guessed:guessedSteps(),
+    later, ambiguous:s.checkedAmbiguous, shifted, renamed, placedSteps, guessed:guessedSteps(),
     clues:s.plan.map(op=>op.kind==='click' ? own.clues.get(s.entries.find(x=>x.target===op.target)?.id) : null),
     practice, origin, shown, away, blocked, mark, markSeconds, home,
     homeLabel:away || (home && all) ? homeText(s) : '',
@@ -540,7 +558,7 @@ function showReturn(s) {
     pickFeedback?.code.startsWith('rejected') ? 'ここは使えません。' : '';
   const text=picking ? refused+
     'Webページの中の「続けて登録」「一覧へ戻る」などを、クリックしてください。このパネルの中ではありません。' : !shown ? '' : choose ?
-    '次の行の最初の対象が、このページにありません。次の行への戻り方を選んでください。選ぶと、その場で試します。' :
+    (s.ambiguous.includes(first.mark) ? '次の行の最初の対象をこのページでは1つに決められません。' : '次の行の最初の対象が、このページにありません。')+'次の行への戻り方を選んでください。選ぶと、その場で試します。' :
     '次の行への戻り方：'+homeText(s);
   if ($('webReturnText').textContent!==text) $('webReturnText').textContent=text; // Read aloud once.
   if (appears) $('webReturn').scrollIntoView?.({ block: 'nearest' });
@@ -616,12 +634,12 @@ function showBegin() {
   const chosen=listedSteps.some(step=>own.clues.has(step.id)), lost=set && !s && chosen;
   $('webBeginAgain').hidden=!lost || !planStore.get(own.id);
   if (!set) return;
-  const gone=s ? goneSteps(s) : [], load='表を読み込むと、実行できます。';
+  const load='表を読み込むと、実行できます。';
   $('webBeginName').textContent=own.name+'（'+listedSteps.length+'手順）';
   $('webBeginText').textContent=lost ? 'ページにつながっていません。'+(grant ? '先に、上のボタンで許可してください。' : 'ページの読み込みが終わってから、「開き直す」を押してください。') :
     !chosen ? '対象がまだありません。「手順を確認・修正する」を押して、選んでください。' :
     s.elsewhere ? reasons[s.elsewhere]+'。' : s.stage!=='mapping' || !s.looked ? '対象を探しています。' :
-    gone.length ? '手順'+gone.join('、')+'の対象は、このページにありません。ほかのページの対象なら、そのままで使えます。'+load+'そうでなければ、「手順を確認・修正する」を押し、その手順だけ選び直してください。' :
+    targetNotice(s,true) ||
     '対象はすべて見つかりました。'+load;
 }
 const headings = { start:'webBeginTitle', edit:'webEditTitle', confirm:'webSheet', run:'webRunTitle', result:'webOutcomeTitle' };
@@ -944,6 +962,7 @@ function read(s, message) {
       s.reopenPath=message.canReopen===false ? undefined : message.path;
     }
     s.overwrite = Number.isSafeInteger(message.overwrite) ? message.overwrite : 0;
+    s.checkedAmbiguous = message.ambiguous ?? [];
     s.later = message.later ?? []; s.blocked = message.blocked ?? [];
     s.bad = new Map((message.bad ?? []).map(({ position, step, filled=step })=>[position,{ step, filled }]));
     s.holds = message.holds ?? [];
@@ -1043,9 +1062,10 @@ function ended(s, result) {
   halted={id:row.id,mode:s.mode};
 }
 // Whether the starting site is shown, and which targets are not on the page now.
-function place(s, { at, missing, placed, named }) {
+function place(s, { at, missing, ambiguous, placed, named }) {
   const former=s.elsewhere;
   s.elsewhere=at==='page' ? null : at;
+  s.ambiguous=at==='page' && Array.isArray(ambiguous) ? ambiguous : [];
   s.missing=at==='page' && Array.isArray(missing) ? missing : [];
   if (at==='page') s.placed=Array.isArray(placed) ? placed : [];
   for (const { mark, shape, name } of Array.isArray(named) ? named : []) {
@@ -1215,7 +1235,7 @@ async function pick(pickRole,id,columnId) {
   state();
   connect(s,{ action: 'bind', target, role:pickRole, mark });
 }
-const connection = rest => ({ viewKey:Symbol(), stage:'binding', position:1, entries:[], missing:[], placed:[], elsewhere:null, home:null, port:null, ...rest });
+const connection = rest => ({ viewKey:Symbol(), stage:'binding', position:1, entries:[], missing:[], ambiguous:[], placed:[], elsewhere:null, home:null, port:null, ...rest });
 function disconnected(s) {
   void chrome.runtime.lastError;
   if (live !== s) return;

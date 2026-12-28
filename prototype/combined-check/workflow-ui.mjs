@@ -15,6 +15,7 @@ export const requiresColumn = kind => kind === 'fill';
 // Input steps write a column, and a wait may look for one (#121).
 const usesColumn = step => requiresColumn(step.kind) || (step.kind === 'wait' && step.mode === 'value');
 // What a step does, on one line, without the value of any row: "A列 氏名 → 氏名".
+const unavailable = step => step.ambiguous ? '（対象を1つに決められません）' : step.absent ? '（このページにはありません）' : '';
 const targetName = step => step.targetName || (step.targetLabel ?? '');
 export function stepSummary(step, columns = []) {
   const column = columns.find(item => item.id === step.columnId)?.label;
@@ -26,7 +27,7 @@ export function stepSummary(step, columns = []) {
   if (!Object.hasOwn(kinds, step.kind)) return '未設定';
   const name = targetName(step), label = step.targetName ? '「' + step.targetName + '」' : name;
   const target = name ? name : step.lost ? '選び直しが必要' : '対象は未選択';
-  const place = step.absent ? '（このページにはありません）' : step.placed ? '（位置で探します）' : '';
+  const place = unavailable(step) || (step.placed ? '（位置で探します）' : '');
   if (step.kind === 'click') return name ? label + 'を押す' + place : kinds.click + '：' + target;
   if (step.kind === 'scroll') return name ? label + 'へ移動' + place : kinds.scroll + '：' + target;
   return (column ?? '列を選択') + ' → ' + target + place;
@@ -77,6 +78,7 @@ export function mountWorkflowUI(root, actions = {}, bar = null, tail = null) {
       step.targetName = found?.name ?? '';
       step.seen = Boolean(found?.seen);
       step.absent = Boolean(found?.absent);
+      step.ambiguous = Boolean(found?.ambiguous);
       step.placed = Boolean(found?.placed);
     }
   }
@@ -346,7 +348,7 @@ export function mountWorkflowUI(root, actions = {}, bar = null, tail = null) {
     name.setAttribute('aria-expanded', String(isOpen));
     // The name holds what is seen, and the kind and the target of the page besides.
     const fullTarget = step.kind === 'wait' ? summary : step.targetLabel ? step.targetLabel + (step.placed ? '（位置で探します）' : '') +
-      (step.absent ? '（このページにはありません）' : '') : step.lost ? '選び直しが必要' : '対象は未選択';
+      unavailable(step) : step.lost ? '選び直しが必要' : '対象は未選択';
     name.setAttribute('aria-label', (index + 1) + '：' + summary + '（' + kinds[step.kind] + '｜' + fullTarget + '）');
     const badge = el('span', String(index + 1), 'workflow-number');
     badge.setAttribute('aria-hidden', 'true');

@@ -508,9 +508,12 @@
     const missing = marksOf(found.filter(x => x.why === 'missing' || x.why === 'changed' || x.loose)), placed = marksOf(found.filter(x => x.placed));
     // Saved targets come without a name. It is told once, when the element is here.
     const named = s.unnamed.size ? found.filter(x => x.el && s.unnamed.delete(x.mark)).map(x => ({ mark: x.mark, ...shownAs(x.el, s.targets.find(target => target.mark === x.mark).role, view) })) : [];
-    if (missing.join() + '/' + placed.join() !== s.told || named.length) {
-      s.told = missing.join() + '/' + placed.join();
-      answer(s, null, 'present', { missing, ...(placed.length ? { placed } : {}), ...(named.length ? { named } : {}) });
+    // Keep missing intact: it also drives page switching and the way back.
+    const ambiguous = marksOf(found.filter(x => x.why === 'many'));
+    const key = [missing, placed, ambiguous].join('/');
+    if (key !== s.told || named.length) {
+      s.told = key;
+      answer(s, null, 'present', { missing, ...(ambiguous.length ? { ambiguous } : {}), ...(placed.length ? { placed } : {}), ...(named.length ? { named } : {}) });
     }
     if (s.marksOff) return;
     const drawn = found.filter(x => x.el).map(x => ({ el: x.el, mark: x.mark, faces: facesOf(x) }));
@@ -782,7 +785,7 @@
   // told: filled is the step that does not fit when they are (0: none), if it differs.
   // worded: the rows for which a choice of a list is found by its words, by place only.
   function check(s, m) {
-    const later = [], blocked = [], here = [], bad = [], holds = [], placed = [], renamed = [], shifted = [], view = pageView();
+    const later = [], ambiguous = [], blocked = [], here = [], bad = [], holds = [], placed = [], renamed = [], shifted = [], view = pageView();
     let first = true, away = false;
     for (const [index, op] of m.steps.entries()) {
       if (!op.target) continue;
@@ -792,6 +795,7 @@
       if (found.renamed) renamed.push(step);
       const needsFirst = first && absent && op.target.dialog === undefined;
       if ((['many', 'shifted'].includes(why) && !absent) || (needsFirst && !m.home)) return answer(s, m, 'refused', { code: 'target', step, why });
+      if (why === 'many') ambiguous.push(step); // Display only. Still counted in later.
       away ||= needsFirst;
       first = false;
       if (why === 'blocked') blocked.push(step);
@@ -823,7 +827,7 @@
     if (bad.length === m.rows && bad.every(x => x.filled !== 0)) return answer(s, m, 'refused', { code: 'value', ...bad[0] });
     const worded = here.filter(({ rows }) => rows.length).map(({ step, rows }) => ({ step, rows }));
     const choices = here.filter(x => x.choices.length).map(({ step, choices }) => ({ step, choices }));
-    answer(s, m, 'checked', { overwrite: holds.length, ...(holds.length ? { holds } : {}), later, blocked, ...(bad.length ? { bad } : {}), ...(away ? { away } : {}), ...(worded.length ? { worded } : {}), ...(placed.length ? { placed } : {}),
+    answer(s, m, 'checked', { overwrite: holds.length, ...(holds.length ? { holds } : {}), later, blocked, ...(ambiguous.length ? { ambiguous } : {}), ...(bad.length ? { bad } : {}), ...(away ? { away } : {}), ...(worded.length ? { worded } : {}), ...(placed.length ? { placed } : {}),
       ...(renamed.length ? { renamed } : {}), ...(shifted.length ? { shifted } : {}), ...(choices.length ? { choices } : {}),
       ...(m.mark && showsText(m.mark) ? { shown: true } : {}) });
   }

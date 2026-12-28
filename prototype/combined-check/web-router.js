@@ -268,7 +268,8 @@ function createComboWebRouter({ panelScope }) {
       // How targets of saved steps are called, once for each, checked like the name of a choice.
       const named = (Array.isArray(m.named) ? m.named : []).filter(x => s.unnamed.delete(x?.mark)).map(x => ({ mark: x.mark,
         ...shownOf(x, [...s.targets.values()].find(target => target.mark === x.mark)?.role) }));
-      return tell(s, { kind: 'place', at: 'page', missing: among(m.missing), ...(m.placed ? { placed: among(m.placed) } : {}), ...(named.length ? { named } : {}) });
+      return tell(s, { kind: 'place', at: 'page', missing: among(m.missing),
+        ...(m.ambiguous ? { ambiguous: among(m.ambiguous) } : {}), ...(m.placed ? { placed: among(m.placed) } : {}), ...(named.length ? { named } : {}) });
     }
     if (s.asked && m?.id === s.asked.id) {
       if (m.kind === 'commit-request') {
@@ -493,7 +494,8 @@ function createComboWebRouter({ panelScope }) {
       thing: null, sureThen: new Map(), sureNow: new Map(), doneOn: new Map() };
     const path = url === practicePage.href ? practicePage.pathname : new URL(url).pathname;
     tell(s, { kind: 'checked', ...(away ? {} : { path, ...(pageAddress(s.origin, path) === url ? {} : { canReopen: false }) }),
-      overwrite: count(found.overwrite, 30), ...(found.holds ? { holds: places(found.holds) } : {}), later: places(found.later), blocked: places(found.blocked),
+      overwrite: count(found.overwrite, 30), ...(found.holds ? { holds: places(found.holds) } : {}), later: places(found.later),
+      ...(found.ambiguous ? { ambiguous: places(found.ambiguous) } : {}), blocked: places(found.blocked),
       ...(bad.length ? { bad } : {}), ...(worded.length ? { worded } : {}), ...(found.placed ? { placed: places(found.placed) } : {}),
       ...(found.renamed ? { renamed: places(found.renamed) } : {}), ...(found.shifted ? { shifted: places(found.shifted) } : {}), ...(away ? { away } : {}), ...(found.shown === true ? { shown: true } : {}) });
   }

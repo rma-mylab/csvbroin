@@ -287,7 +287,13 @@ export async function verifyCombinedSameButtons(scope) {
   await until(async () => (await savedAct(scope, 'state')).note.includes('1件の手順セットを読み込みました。'), 'the file was not read');
   await savedAct(scope, 'press', 'savedUse');
   await says('保存した手順セット「手順1」を開きました');
+  await says('手順1は候補が複数');
+  const ambiguous = state => [state.shown[0], state.spoken[0]].every(text => text.includes('対象を1つに決められません') && !text.includes('このページにはありません'));
+  assert(ambiguous(await act()));
   await refused('file');
+  // The same marks remain unavailable. The reason alone must refresh the list.
+  await page.evaluate(() => document.querySelector('.x').remove());
+  await until(async () => (await act()).shown[0].includes('このページにはありません'), 'ambiguity stayed after removal');
 
   // The chosen button goes, and only the other one of its words is left (#115).
   const gone = () => page.evaluate(() => document.querySelector('.x').remove());
@@ -328,6 +334,13 @@ export async function verifyCombinedSameButtons(scope) {
     assert.deepEqual(await pressed(), [], 'choosing presses nothing');
     await run();
     await until(async () => (await act()).start, 'the two clicks did not pass the check: ' + screen);
+    if (screen === 'pair') {
+      const { preview } = await act();
+      assert.match(preview, /対象を1つに決められない手順：手順2。.*戻って修正する.*選び直す/);
+      assert(!preview.includes('あとのページの欄：手順2'));
+      assert.deepEqual(await pressed(), []);
+      console.log('COMBO_WEB_AMBIGUOUS_PASS: restored, missing, and later targets are distinguished');
+    }
     await act('click', 'webStart');
     await says('クリックまで実行しました');
     await page.waitForTimeout(2500);
