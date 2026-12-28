@@ -287,7 +287,7 @@ export async function verifyCombinedSameButtons(scope) {
   await until(async () => (await savedAct(scope, 'state')).note.includes('1件の手順セットを読み込みました。'), 'the file was not read');
   await savedAct(scope, 'press', 'savedUse');
   await says('保存した手順セット「手順1」を開きました');
-  await says('手順1は候補が複数');
+  await says('手順1の対象をこのページでは1つに決められません');
   const ambiguous = state => [state.shown[0], state.spoken[0]].every(text => text.includes('対象を1つに決められません') && !text.includes('このページにはありません'));
   assert(ambiguous(await act()));
   await refused('file');
@@ -437,7 +437,9 @@ export async function verifyCombinedSameFields(scope) {
   await show('first');
   await press();
   await until(async () => (await act()).start, 'the steps of two screens did not pass the check');
-  assert.match((await act()).preview, /あとのページの欄：手順4、5/);
+  const { preview } = await act();
+  assert.match(preview, /対象を1つに決められない手順：手順4、5。.*戻って修正する.*選び直す.*上書き/);
+  assert.doesNotMatch(preview, /あとのページの欄：手順[45]/);
   await act('click', 'webStart');
   await says('最後の行まで終わりました');
   assert.deepEqual(await page.evaluate(() => [window.left, window.held()]), [{ a: 'V1', ga: '乙' }, { c: 'V2', gc: '甲' }]);

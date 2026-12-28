@@ -291,7 +291,6 @@ function settleColumns() {
 }
 // Steps whose column only its number told, and that still have it.
 const guessedSteps=()=>listedSteps.flatMap((step,i)=>own.guessed.has(step.id) && own.guessed.get(step.id)===step.columnId ? [i+1] : []);
-// Steps whose target is not on the page now, by their numbers.
 // A live mark follows its target when steps move. Preview numbers belong to a separate check.
 function targetNotice(s, beforeTable=false) {
   const gone=[], many=[];
@@ -302,8 +301,13 @@ function targetNotice(s, beforeTable=false) {
     else if (s.missing.includes(entry.mark)) gone.push(i+1);
   });
   const missing=gone.length ? '手順'+gone.join('、')+'の対象は、このページにありません。' : '';
-  if (many.length) return missing+'手順'+many.join('、')+'は候補が複数あり、このページでは対象を1つに決められません。このページの対象なら、'+
-    (beforeTable ? '「手順を確認・修正する」を押し、' : '')+'該当する手順を開いて「選び直す」を押してください。';
+  if (many.length) {
+    const needsColumn=[...gone,...many].some(n=>listedSteps[n-1].kind==='fill');
+    return missing+'手順'+many.join('、')+'の対象をこのページでは1つに決められません。このページの対象なら、'+
+      (beforeTable ? '「手順を確認・修正する」を押してください。' : '')+
+      (needsColumn ? '入力欄の場合は、表をまだ読み込んでいなければ読み込み、列が未選択なら選びます。' : '')+
+      '該当する手順を開いて「選び直す」を押してください。';
+  }
   if (!missing) return '';
   return missing+'ほかのページの対象なら、そのままで使えます。'+(beforeTable ?
     '表を読み込むと、実行できます。そうでなければ、「手順を確認・修正する」を押し、その手順だけ選び直してください。' :
@@ -311,12 +315,13 @@ function targetNotice(s, beforeTable=false) {
 }
 // The message about opening the steps. The screen before a table tells the same in its own words, as it is now.
 let openSaid=$('webStatus').textContent; // At first: how to begin.
-// What became of the targets that were looked for, said once.
+// Refresh only the opening notice, never a newer message about an operation.
 function opened(s) {
-  if (!s.opened || !s.looked || s.stage!=='mapping' || s.elsewhere) return;
+  if (!s.looked || s.stage!=='mapping' || s.elsewhere) return;
+  if (!s.opened && !(s.opened===false && $('webStatus').textContent===openSaid)) return;
   s.opened=false;
-  const notice=targetNotice(s,screenNow()==='start' && s.ambiguous.length>0);
-  say(openSaid='保存した手順セット「'+own.name+'」を開きました。'+(notice ||
+  const notice=targetNotice(s);
+  sayOnce(openSaid='保存した手順セット「'+own.name+'」を開きました。'+(notice ||
     '対象はすべて見つかりました。')+(!scenarioTableView() && listedSteps.some(usesColumn) ? '表を読み込むと、実行できます。' : ''));
 }
 const shapeOf = plan => plan && JSON.stringify([plan.steps.map(({ column, header, ...step })=>step), plan.success, plan.home]);
@@ -335,7 +340,7 @@ function followPage() {
   const untouched=!s.ran && own.shape!==null && own.shape===shapeOf(planNow());
   if (item && untouched) return openPlan(item);
   if (item) say((s.result ? s.result+' ' : '')+'このページには、保存した手順セット「'+item.plan.name+'」があります。使うときは、手順セットの見出しを開き、「切り替える」を押してください。');
-  else if (untouched && !s.entries.some(here)) say(s.ambiguous.length ? targetNotice(s,screenNow()==='start') : '手順セット「'+own.name+'」の対象は、このページにありません。ほかのページの対象なら、そのままで使えます。このページの手順を作るときは、手順セットの見出しを開き、「新しい手順セットを作る」を押してください。');
+  else if (untouched && !s.entries.some(here)) say(s.ambiguous.length ? targetNotice(s) : '手順セット「'+own.name+'」の対象は、このページにありません。ほかのページの対象なら、そのままで使えます。このページの手順を作るときは、手順セットの見出しを開き、「新しい手順セットを作る」を押してください。');
 }
 // The site in the tab; its address can only be read where the user allowed it. If the list is empty,
 // the steps used last on this page are opened, or else those used last on the site.
@@ -372,7 +377,7 @@ const listeners=new Set(), emitted=()=> {
         preflightProblem.code==='value' && listedSteps[preflightProblem.stepNumber-1]?.kind==='wait' ? emptyWait : problems[preflightProblem.code]) } : null;
   const entries=s?.entries ?? halted?.recovery?.entries ?? [];
   const snapshot={mappings:entries.map(x=>({id:x.id,kind:x.kind==='input'?'fill':x.kind,
-    columnId:listedSteps.find(step=>step.id===x.id)?.columnId,label:targetText(x),name:x.name ?? '',seen:Boolean(s?.looked && !s.elsewhere && !s.missing.includes(x.mark)),
+    columnId:listedSteps.find(step=>step.id===x.id)?.columnId,label:targetText(x),name:x.name ?? '',seen:Boolean(s?.looked && !s.elsewhere && !s.missing.includes(x.mark) && !s.ambiguous.includes(x.mark)),
     ambiguous:Boolean(s?.ambiguous.includes(x.mark)),absent:Boolean(s?.elsewhere || s?.missing.includes(x.mark)),placed:Boolean(s?.placed.includes(x.mark))})),
     settingProblem:markProblem(),
     halted:halted ? { next:halted.atNext || Boolean(nextAfter(halted.id)), again:!halted.atNext, fill:Boolean(halted.atNext && report?.kind!=='review' && !report?.check) } : null,reviewNotice,

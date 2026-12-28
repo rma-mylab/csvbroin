@@ -48,7 +48,8 @@ export function createPreview({ node, planLine, rowList }) {
         ...(overwrite ? ['すでに値が入っている欄が'+overwrite+'件あります。上書きします。'] : []),
         ...(otherPage?.length ? [places('あとのページの欄：',otherPage)+'。'+unchecked] : []),
         ...(undecided?.length ? [places('このページでは対象を1つに決められない手順：',undecided)+
-          '。このページの対象なら「戻って修正する」を押し、該当する手順を開いて「選び直す」を押してください。実行時にも1つに決まらないと、その手順で止まります。'+unchecked] : []),
+          '。このページの対象なら「戻って修正する」を押し、該当する手順を開いて「選び直す」を押してください。実行時にも1つに決まらないと、その手順で止まります。'+
+          (undecided.some(n=>view.plan[n-1]?.kind==='input') ? unchecked : '')] : []),
         ...group('実行した後に値を変えた行',changed),
         ...(shifted?.length ? [places('このページでは欄がずれている手順：',shifted)+'。このページの欄なら、その手順で止まるので、選び直してください。あとのページの欄なら、そのままで使えます。'] : []),
         ...(renamed?.length ? [places('欄の名前が、選んだ時と違う手順：',renamed)+'。ページの印の場所が正しいか確認し、このページの違う欄なら、選び直してください。あとのページの欄なら、そのままで使えます。'] : []),

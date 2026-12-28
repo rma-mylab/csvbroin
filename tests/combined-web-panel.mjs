@@ -1551,6 +1551,9 @@ test('the order of the steps can be changed in their rows', async () => {
 // ---- Pages that move on, and waiting (#51 B-1) ----
 test('ambiguous marks and checked step numbers stay separate from missing targets (#109)', async () => {
   const ui = await inputAndSend();
+  ui.reply({ kind: 'place', at: 'page', missing: [], ambiguous: [2] });
+  ui.rows()[1].pick;
+  assert.doesNotMatch(textOf(ui.rows()[1].item), /ページの「印2」/);
   ui.reply({ kind: 'place', at: 'page', missing: [1, 2], ambiguous: [2] });
   assert.match(ui.list()[0], /このページにはありません/);
   assert.match(ui.list()[1], /対象を1つに決められません/);
@@ -1558,7 +1561,7 @@ test('ambiguous marks and checked step numbers stay separate from missing target
   assert.doesNotMatch(ui.list().join(), /決められません|ありません/);
   ui.press(ui.runName());
   ui.reply({ kind: 'checked', overwrite: 0, later: [2], ambiguous: [2] });
-  assert.match(sheet(ui), /対象を1つに決められない手順：手順2。.*戻って修正する.*選び直す.*上書き/);
+  assert.match(sheet(ui), /対象を1つに決められない手順：手順2。.*戻って修正する.*選び直す.*止まります/);
   assert.doesNotMatch(sheet(ui), /あとのページの欄：手順2/);
   assert.equal(ui.$('webStart').disabled, false);
   ui.press('戻って修正する');
@@ -2653,10 +2656,13 @@ test('the saved set explains mixed missing and ambiguous targets before loading 
   const { storage } = await build(), ui = await open(undefined, { storage, url: site + '/entry', table: false });
   const before = kept(storage)[0].plan;
   ui.reply({ kind: 'place', at: 'page', missing: [2, 3], ambiguous: [3] });
-  assert.match(ui.status(), /手順2の対象は、このページにありません。手順3は候補が複数/);
-  assert.match(ui.$('webBeginText').textContent, /手順3は候補が複数.*手順を確認・修正する.*選び直す/);
+  assert.match(ui.status(), /手順2の対象は、このページにありません。手順3の対象をこのページでは1つに決められません/);
+  assert.match(ui.$('webBeginText').textContent, /手順3の対象をこのページでは1つに決められません.*手順を確認・修正する.*列が未選択なら選びます.*選び直す/);
+  ui.$('webSkip').onclick();
+  assert.doesNotMatch(ui.status(), /手順を確認・修正する/);
   ui.reply({ kind: 'place', at: 'page', missing: [2, 3] });
-  assert.doesNotMatch(ui.$('webBeginText').textContent, /候補が複数/);
+  assert.doesNotMatch(ui.status(), /決められません/);
+  assert.match(ui.status(), /手順2、3の対象は、このページにありません/);
   assert.deepEqual(kept(storage)[0].plan, before);
 });
 
