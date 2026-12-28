@@ -65,7 +65,7 @@ const web = '<section id="webPane" hidden aria-label="通常Web転記">' +
   '<div class="web-row" id="webSaveRow" hidden><button id="webSave">結果をCSVで保存</button> <span id="webSaveNote" role="status"></span></div></div>' +
   // The steps saved for this site (#51 C-2).
   '<p id="webGuideNote" class="note" hidden>練習ページの手順は保存しません。</p>' +
-  '<details id="webSaved"><summary id="webSavedTitle">手順セット</summary>' +
+  '<details id="webSaved"><summary><span id="webSavedTitle">手順セット</span><br><span class="web-small">同じ手順セットは1つのタブで編集してください。複数のタブで編集すると、前の変更が上書きされることがあります。</span></summary>' +
   // In a frame of its own: the steps in use, with their name.
   '<div id="webSavedNow" class="web-saved-card" role="group" aria-label="使用中の手順セット" hidden>' +
   '<p><strong class="web-saved-tag">使用中</strong> <span id="webSavedFacts" class="web-saved-facts"></span></p>' +
