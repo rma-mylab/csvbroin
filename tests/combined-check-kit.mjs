@@ -112,7 +112,7 @@ const tableScreen = '<fieldset id="dataControls"><div id="webSwapBox" hidden><bu
   '<input id="sourceFile" type="file" accept=".csv,.tsv" autocomplete="off" aria-label="CSV・TSVファイル" hidden>' +
   '<div class="web-read"><p id="dataStatus" role="status">CSVかExcelの表を入れます。</p><button id="webRetryTable" hidden>Shift_JISで読み直す</button></div>' +
   '<section id="workspace" hidden aria-label="表の編集と保存"><h2 id="summary" tabindex="-1"></h2>' +
-  '<label class="web-check"><input id="hasHeader" type="checkbox" autocomplete="off" aria-describedby="webHeaderNote" checked>1行目を見出しにする</label><p id="webHeaderNote" class="web-small"></p><p id="webTableResult" class="note"></p><p id="warnings" class="warning"></p>' +
+  '<label class="web-check"><input id="hasHeader" type="checkbox" autocomplete="off" aria-describedby="webHeaderNote" checked>1行目を見出しにする</label><p id="webHeaderNote" class="web-small"></p><p id="webLegend" class="web-hint"></p><p id="webTableResult" class="note"></p><p id="warnings" class="warning"></p>' +
   '<div class="grid"><table aria-label="文字列の表" id="grid"></table></div>' +
   '<div class="row tools" id="webPages"><button id="previous">前へ</button><span id="range"></span><button id="next">次へ</button></div><small id="selection" hidden></small>' +
   '<div class="row tools"><button id="addRow">＋行</button><button id="addColumn">＋列</button></div>' +
@@ -124,8 +124,8 @@ const tableScreen = '<fieldset id="dataControls"><div id="webSwapBox" hidden><bu
   '<button id="save">ファイルに保存</button></div><p class="web-small">Excelで直接開くと、先頭のゼロや日付が変わることがあります。すべて文字列として取り込んでください。</p>' +
   '<div class="web-saved-part web-row"><button id="delRow" class="web-danger"></button> <button id="delColumn" class="web-danger"></button> <button id="discard" class="web-danger">表を消す</button></div></details>' +
   // The cell that is rewritten, at the bottom of the screen.
-  '<div id="webCellBar"><p id="webCellHint" class="web-small">修正するセルを押すと、ここで書き換えられます。</p><div id="webCellBox" hidden><p id="webCellAt" role="status"></p>' +
-  '<div class="web-cell-line"><textarea id="webCell" rows="1" autocomplete="off" aria-labelledby="webCellAt" aria-describedby="webCellError webCellNote"></textarea><button id="webCellSettle">確定</button><button id="webCellUndo">元に戻す</button></div>' +
+  '<div id="webCellBar"><p id="webCellHint" class="web-small">修正するセルを押すと、ここで書き換えられます。</p><div id="webCellBox" hidden><p id="webCellReason" role="status"></p><p id="webCellAt" role="status"></p>' +
+  '<div class="web-cell-line"><textarea id="webCell" rows="1" autocomplete="off" aria-labelledby="webCellAt" aria-describedby="webCellError webCellNote webCellReason"></textarea><button id="webCellSettle">確定</button><button id="webCellUndo">元に戻す</button></div>' +
   '<p id="webCellError" role="alert"></p><p id="webCellNote" class="web-small">Enterで確定して下の行へ進みます。改行は Shift+Enter、やめるときは Esc です。</p></div></div>' +
   '</section></fieldset>\n';
 

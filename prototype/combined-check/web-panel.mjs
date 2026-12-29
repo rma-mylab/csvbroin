@@ -1,4 +1,5 @@
-import { openWebTable, setWebTableLocked, focusWebDataCell, scenarioTableView, setWebNote, webMarkRun, setWebReplace, webMoveRow, webRetry, webRowIds, webRowInfo, webRunRows, webShowRow } from './data.mjs';
+import { hintChecker, hintRule, valueForm } from './web-values.mjs';
+import { webCheckSource, openWebTable, setWebTableLocked, focusWebDataCell, scenarioTableView, setWebNote, webMarkRun, setWebReplace, webMoveRow, webRetry, webRowIds, webRowInfo, webRunRows, webShowRow } from './data.mjs';
 import { mountSource } from './web-table.mjs';
 import { compareTables } from './web-reload.mjs';
 import { locateWebPreflightIssue, webCellReturnPosition } from './web-preflight.mjs';
@@ -368,6 +369,108 @@ async function lookAtSite() {
   saved.draw();
   followPage();
 }
+// Advisory only. Nothing here is used by review(), badStep(), or the runner.
+let scan = null;
+const lastHints = new WeakMap();
+let returnStep=null;
+function openCorrection({generation,id,columnId,stepId}) {
+  if (live && live.stage!=='mapping') return false;
+  const table=scenarioTableView(), rowNumber=webRowIds().indexOf(id)+1;
+  const pos=webCellReturnPosition({generation,rowNumber,columnId},table?.generation,table?.columns);
+  if (!pos) return false;
+  showResult=false;
+  state();
+  const opened=focusWebDataCell(generation,pos.rowNumber,pos.columnNumber,true);
+  if (opened) returnStep=stepId;
+  return opened;
+}
+function markHints(hints) {
+  if (!$('grid')?.querySelectorAll) return;
+  let current='';
+  for (const td of $('grid').querySelectorAll('td[data-row][data-column]')) {
+    const reason=hints?.cells.get(td.dataset.row+':'+td.dataset.column) ?? '';
+    td.classList.toggle('web-mismatch',!!reason);
+    const button=td.querySelector('button');
+    if (!button) continue;
+    if (reason) button.setAttribute('aria-description','合わない値。'+reason);
+    else button.removeAttribute('aria-description');
+    if (td.classList.contains('current')) current=reason;
+  }
+  if ($('webCellReason')) $('webCellReason').textContent=current ? '！ '+current : '';
+  if ($('webLegend')) $('webLegend').textContent=hints?.cells.size ? '！ 合わない値。セルを押して修正できます。' : '';
+}
+function tableHints(s,entries) {
+  if (s && !['mapping','selecting','binding'].includes(s.stage)) {
+    scan=null;
+    return;
+  }
+  const source=webCheckSource();
+  if (!source?.length) { scan=null; markHints(null); return; }
+  const { generation,contentVersion,length,columns }=source;
+  const tasks=[];
+  for (const [index,step] of listedSteps.entries()) {
+    const column=columns.indexOf(step.columnId);
+    if (column<0 || !usesColumn(step)) continue;
+    const wait=step.kind==='wait', entry=entries.find(x=>x.id===step.id);
+    if (!wait && !entry) continue;
+    const rule=!s?.elsewhere && !s?.missing.includes(entry?.mark) && !s?.ambiguous.includes(entry?.mark)
+      ? s?.hints?.get(entry) : null;
+    tasks.push({index,column,entry,rule,wait,id:step.id,columnId:step.columnId});
+  }
+  const key=JSON.stringify([generation,contentVersion,length,columns,tasks.map(t=>[t.index,t.id,t.columnId,t.wait])]);
+  if (scan?.key===key && tasks.every((t,i)=>scan.tasks[i].entry===t.entry && scan.tasks[i].rule===t.rule)) {
+    markHints(scan.hints.pending ? null : scan.hints);
+    return scan.hints;
+  }
+  const hints={steps:new Map(),cells:new Map(),rows:new Set(),pending:true};
+  const job=scan={key,tasks,hints};
+  const sample=document.createElement('input');
+  const taken=(type,text,multiple)=>{
+    sample.type=type; sample.multiple=!!multiple; sample.value=text;
+    return sample.value;
+  };
+  for (const t of tasks) {
+    const {entry,rule,columnId,wait}=t;
+    const check=wait ? {reason:v=>valueForm(v) ? '' : '待つ列の値が空です。'} : hintChecker(entry.field,rule,taken);
+    const former=entry && lastHints.get(entry);
+    t.prior=check.unknown && former?.generation===generation && former.columnId===columnId ? former.errors : null;
+    t.check=check;
+    t.errors=new Map();
+    t.summary={ total:length, count:0, examples:[], wait, unknown:check.unknown, name:entry?.name,
+      choices:['radio','select'].includes(entry?.field) };
+    hints.steps.set(t.id,t.summary);
+  }
+  let at=0;
+  function chunk(later=false) {
+    if (scan!==job || !source.current()) return;
+    const end=Math.min(at+Math.max(32,Math.floor(1000/Math.max(tasks.length,1))),length);
+    for (;at<end && tasks.length;at++) {
+      const {id,values}=source.read(at);
+      for (const t of tasks) {
+        const value=values[t.column], revision=source.revision(id,t.columnId);
+        let reason=t.check.reason(value);
+        const old=t.prior?.get(id);
+        if (!reason && old && old.revision===revision) reason='前の画面で確認：'+old.reason;
+        if (!reason) continue;
+        if (t.rule) t.errors.set(id,{revision,reason});
+        const cell=id+':'+t.columnId;
+        hints.cells.set(cell,(hints.cells.get(cell) ?? '')+'手順'+(t.index+1)+'：'+reason+' ');
+        hints.rows.add(at+1);
+        ++t.summary.count;
+        if (t.summary.examples.length<4) t.summary.examples.push({ number:at+1, value:shorten(value),reason,
+          open:()=>scan===job && openCorrection({generation,id,columnId:t.columnId,stepId:t.id}) });
+      }
+    }
+    if (tasks.length && at<length) { setTimeout(()=>chunk(true),0); return; }
+    for (const t of tasks) if (t.rule) lastHints.set(t.entry,{generation,columnId:t.columnId,errors:t.errors});
+    hints.pending=false;
+    if (later) emitted();
+  }
+  chunk();
+  markHints(hints.pending ? null : hints);
+  return hints;
+}
+
 const listeners=new Set(), emitted=()=> {
   const s=live, table=scenarioTableView();
   const problem = preflightProblem && preflightProblem.generation === table?.generation ?
@@ -379,7 +482,7 @@ const listeners=new Set(), emitted=()=> {
   const snapshot={mappings:entries.map(x=>({id:x.id,kind:x.kind==='input'?'fill':x.kind,
     columnId:listedSteps.find(step=>step.id===x.id)?.columnId,label:targetText(x),name:x.name ?? '',seen:Boolean(s?.looked && !s.elsewhere && !s.missing.includes(x.mark) && !s.ambiguous.includes(x.mark)),
     ambiguous:Boolean(s?.ambiguous.includes(x.mark)),absent:Boolean(s?.elsewhere || s?.missing.includes(x.mark)),placed:Boolean(s?.placed.includes(x.mark))})),
-    settingProblem:markProblem(),
+    hints:tableHints(s,entries), settingProblem:markProblem(),
     halted:halted ? { next:halted.atNext || Boolean(nextAfter(halted.id)), again:!halted.atNext, fill:Boolean(halted.atNext && report?.kind!=='review' && !report?.check) } : null,reviewNotice,
     screen:screenNow(),outcome:showResult ? choices() : null,
     stage:s?.stage??null,pickingStepId:s?.pickingId??null,problem,pickFeedback,...listEdit};
@@ -450,7 +553,7 @@ function showRow(busy) {
   $('webRowNav').hidden = !info;
   if (!busy) {
     if (results.size()) results.keep(webRowIds());
-    if (halted && halted.id!==info?.id) halted=null; // Another row was chosen.
+    if (halted && halted.id!==info?.id && !$('webPane').hidden) halted=null; // Another row was chosen.
     if (report && report.id!==null && !webRowIds().includes(report.id)) {
       report=null; // Its row is gone.
       if (!info) showResult=false; // And so is the table.
@@ -497,7 +600,7 @@ function nextPlace(s, from, note) {
 function skip(s, row, step) {
   ++s.sum.skipped;
   noticed.delete(row.id); // Its value may have been corrected in the table before this one, too, and sent then.
-  if (row.id!==null && !results.settled(row.id)) noteResult(row.id,{state:'skipped',step,code:s.plan[step-1]?.kind==='wait' ? 'empty' : 'value',at:Date.now(),revision:row.revision});
+  if (row.id!==null && !results.settled(row.id)) noteResult(row.id,{state:'skipped',step,columnId:s.plan[step-1]?.column,code:s.plan[step-1]?.kind==='wait' ? 'empty' : 'value',at:Date.now(),revision:row.revision});
 }
 // What is about to happen, for the user to look at before the start. Everything from the page
 // or the table is set as text.
@@ -519,7 +622,8 @@ const mayRepeat = s => ranBefore && toRun(s).some(row=>!noticed.has(row.id));
 const renderPreview = createPreview({ node, planLine, rowList });
 function preview(s) {
   const all=s.mode==='all', at=nextPlace(s,1), row=s.rows[at-1];
-  const emptyWait=x=>s.plan[badStep(s,s.rows.indexOf(x)+1)-1]?.kind==='wait';
+  const invalidStep=new Map(s.rows.map((row,i)=>[row,s.plan[badStep(s,i+1)-1]]));
+  const emptyWait=x=>invalidStep.get(x)?.kind==='wait';
   const bad=s.rows.filter((x,i)=>badStep(s,i+1) && !passed(s,x)), left=s.rows.filter(x=>passed(s,x));
   const prior=row && (!all || row.id===s.force) ? results.get(row.id) : null;
   // Fields that hold something and that a row to run writes.
@@ -529,6 +633,15 @@ function preview(s) {
   const { later, shifted, renamed, placedSteps, origin, shown, away, blocked, mark, markSeconds, home }=s;
   return renderPreview({
     view:stepData(s), at, row, all, count:s.rows.length-bad.length-left.length,
+    correction:row=>{
+      const op=invalidStep.get(row);
+      const issue={id:row.id,columnId:op.column,generation:s.generation};
+      return ()=>{
+        if (live!==s || s.stage!=='ready' || !s.rows.includes(row)) return;
+        s.correction=issue;
+        edit();
+      };
+    },
     invalid:bad.filter(x=>!emptyWait(x)), emptyWait:bad.filter(emptyWait),
     success:inState('success'), done:inState('done'), review:inState('review'),
     repeat:mayRepeat(s), previous:prior && results.settled(row.id) ? names[prior.state] : null, overwrite,
@@ -746,7 +859,10 @@ function state() {
   $('webMoreToggle').hidden = ['webPauseRow','webBlankRow','webOnwardRow','webAgainRow'].every(id => $(id).hidden);
   if ($('webMoreToggle').hidden) { $('webMore').hidden = true; $('webMoreToggle').setAttribute('aria-expanded','false'); }
   settingsNow();
-  if (screenNow()==='result') showOutcome(report, webRowIds());
+  if (screenNow()==='result') {
+    const table=scenarioTableView();
+    showOutcome(report,webRowIds(),table?.generation,table?.columns);
+  }
   paintRun(s);
   // Another screen starts at its top, and the keyboard goes on from its heading. Not with every row.
   if (shownScreen !== null && shownScreen !== screen && screen !== 'confirm') {
@@ -891,7 +1007,11 @@ function read(s, message) {
     s.result = text;
     toSettings(s);
     say(text);
-    return state();
+    const issue=s.correction;
+    delete s.correction;
+    state();
+    if (issue && live===s) openCorrection(issue);
+    return;
   }
   if (s.stage === 'resetting') return;
   // Cancelled, but the page had already answered: only the confirmed cancel counts.
@@ -1067,7 +1187,15 @@ function ended(s, result) {
   halted={id:row.id,mode:s.mode};
 }
 // Whether the starting site is shown, and which targets are not on the page now.
-function place(s, { at, missing, ambiguous, placed, named }) {
+function place(s, { at, missing, ambiguous, placed, named, rules }) {
+  s.hints = new Map();
+  if (at==='page' && Array.isArray(rules)) {
+    for (const {mark,rule} of rules) {
+      const entry=s.entries.find(x=>x.mark===mark && x.kind==='input');
+      const checked=entry && hintRule(entry.field,rule);
+      if (checked) s.hints.set(entry,checked);
+    }
+  }
   const former=s.elsewhere;
   s.elsewhere=at==='page' ? null : at;
   s.ambiguous=at==='page' && Array.isArray(ambiguous) ? ambiguous : [];
@@ -1092,6 +1220,11 @@ const stepName = step => '手順'+step;
 const sayOnce = text => { if ($('webStatus').textContent!==text) say(text); };
 const { showResults, paintRows, showOutcome, showStatusFix } = createOutcomeView({
   $, node, get:results.get, count:results.count, size:results.size, rowNumber, stepName, shorten, openWebTable,
+  resultCell(id) {
+    const result=results.get(id), source=webCheckSource();
+    if (!source?.columns.includes(result?.columnId) || result.state!=='skipped') return;
+    return ()=>showResult && results.get(id)===result && openCorrection({id,generation:source.generation,columnId:result.columnId});
+  },
 });
 // What is waited for and how long still, in a place of its own. The seconds come from where the
 // time is counted. While a page loads or does not answer they stand still.
@@ -1602,7 +1735,15 @@ chrome.permissions.onRemoved.addListener(() => {
   void permissionText();
 });
 if (ownTab) chrome.tabs.onUpdated.addListener((id, change) => { if (id === Number(ownTab) && (change.status || change.url)) void lookAtSite(); });
-document.addEventListener('combo-web-show', state);
+document.addEventListener('combo-web-show', ()=>{
+  state();
+  const step=returnStep;
+  returnStep=null;
+  if (step) queueMicrotask(()=>{
+    const i=listedSteps.findIndex(x=>x.id===step);
+    if (i>=0 && !$('webPane').hidden) document.querySelectorAll('[data-workflow-selected]')[i]?.focus();
+  });
+});
 window.addEventListener('pagehide', () => { if (live) finish('cancel'); });
 state();
 void permissionText();

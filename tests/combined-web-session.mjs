@@ -530,7 +530,7 @@ test('while setting up, a page of the same site keeps every target; an open sele
   const w = world(), kit = await mapping(w);
   await w.move('https://a.invalid/other');
   await w.pass(400);
-  assert.deepEqual(kit.page().sent[0], { action: 'begin', marks: true, numbers: [[1, 1]], targets: [{ ...clue('a'), mark: 1 }] });
+  assert.deepEqual(kit.page().sent[0], { action: 'begin', hints:true, marks: true, numbers: [[1, 1]], targets: [{ ...clue('a'), mark: 1 }] });
   await kit.page().say({ kind: 'present', missing: [1, 7, 'x'] });
   assert.deepEqual(kit.last(), { kind: 'place', at: 'page', missing: [1] });
   await kit.panel.say(second);
@@ -1623,7 +1623,7 @@ test('the targets of saved steps are looked for again; nothing is chosen, writte
   const w = world(), kit = await reopen(w);
   assert.deepEqual(kit.panel.sent, [{ kind: 'bound', origin: 'https://a.invalid', path: '/p' }]);
   const targets = savedTargets().map(({ mark, clue }) => ({ ...clue, mark }));
-  assert.deepEqual(kit.page().sent, [{ action: 'begin', targets, numbers: [[1, 1], [2, 2]], marks: true, unnamed: [1, 2] }]);
+  assert.deepEqual(kit.page().sent, [{ action: 'begin', hints:true, targets, numbers: [[1, 1], [2, 2]], marks: true, unnamed: [1, 2] }]);
   await kit.page().say({ kind: 'present', missing: [2], named: [{ mark: 1, shape: 'input', name: '氏名' }, { mark: 9, shape: 'input', name: 'x' }, null] });
   assert.deepEqual(kit.last(), { kind: 'place', at: 'page', missing: [2], named: [{ mark: 1, shape: 'input', name: '氏名' }] });
   await kit.page().say({ kind: 'present', missing: [2], named: [{ mark: 1, shape: 'input', name: 'ほか' }] });

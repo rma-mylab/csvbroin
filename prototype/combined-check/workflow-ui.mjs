@@ -354,6 +354,14 @@ export function mountWorkflowUI(root, actions = {}, bar = null, tail = null) {
     badge.setAttribute('aria-hidden', 'true');
     head.append(badge, name);
     item.append(head);
+    const hint = !model.hints?.pending && model.hints?.steps.get(step.id);
+    if (hint?.count) item.append(el('p', '！ ' + (hint.wait ? '待つ列が空 ' : '合わない値 ') + hint.count + '件', 'web-hint'));
+    if (hint?.unknown) {
+      const field = hint.name ? '「' + hint.name + '」' : 'この入力欄';
+      const what = hint.choices ? '選択肢' : '文字数の上限';
+      item.append(el('p', '？ ' + field + 'の' + what + 'は未確認。転記先に' + field +
+        'が表示されたら、表の値と照らし合わせます。', 'web-unchecked'));
+    }
     if (attention) {
       const warn = el('p', '！ ' + (step.kind !== 'wait' && !step.targetLabel ? (step.lost ? '対象を選び直してください' : '対象を選んでください') :
         usesColumn(step) && !columns().some(entry => entry.id === step.columnId) ? '表の列を選んでください' : '待つ内容を入れてください'), 'workflow-step-warn');
@@ -369,6 +377,18 @@ export function mountWorkflowUI(root, actions = {}, bar = null, tail = null) {
     }
     if (!isOpen) return item;
     const body = el('div', undefined, 'workflow-step-body');
+    if (hint?.count) {
+      if (!hint.wait && hint.count === hint.total)
+        body.append(el('p','すべての行が合いません。列か欄の選び間違いかもしれません。列を確認するか「選び直す」を押してください。','web-hint'));
+      else {
+        for (const issue of hint.examples.slice(0,3)) {
+          const link=button(issue.number+'行目「'+(issue.value || '空欄')+'」',issue.open,locked,'web-correct');
+          link.append(el('span',issue.reason),el('b','表で直す ›'));
+          body.append(link);
+        }
+        if (hint.count>3) body.append(button('ほか'+(hint.count-3)+'件を表で見る',hint.examples[3].open,locked));
+      }
+    }
     if (requiresColumn(step.kind)) {
       const select = columnSelect(step, index, locked, '表の列');
       select.dataset.workflowColumn = '';
@@ -468,7 +488,19 @@ export function mountWorkflowUI(root, actions = {}, bar = null, tail = null) {
       run.append(runButton('run', '実行', steps => actions.onConfirm?.(steps, 'one'), true)); // No table is used.
     else run.append(runButton('one', '1行だけ試す', steps => actions.onConfirm?.(steps, 'one')),
       runButton('all', '最後まで実行', steps => actions.onConfirm?.(steps, 'all'), true));
-    barHost.append(why, make, run);
+    barHost.append(why, make);
+    const hints=model.hints;
+    if (hints?.pending || hints?.rows.size) {
+      const rows=[...hints.rows];
+      const problems=[...hints.steps.values()].filter(t=>t.count);
+      const label=problems.every(t=>!t.wait) ? '合わない値がある行' :
+        problems.every(t=>t.wait) ? '待つ列が空の行' : '値が合わない行・待つ列が空の行';
+      const note=el('p',hints.pending ? '表の値を確認中…' :
+        '！ '+label+'　'+rows.slice(0,3).join('、')+'行目'+(rows.length>3?' ほか'+(rows.length-3)+'件':''),'web-hint');
+      note.setAttribute('role','status');
+      barHost.append(note);
+    }
+    barHost.append(run);
   }
   let stale = false;
   const typing = () => doc.activeElement?.dataset?.workflowTyping !== undefined;

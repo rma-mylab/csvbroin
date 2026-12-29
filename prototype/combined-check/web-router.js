@@ -168,7 +168,7 @@ function createComboWebRouter({ panelScope }) {
     const page = s.page = chrome.tabs.connect(s.tabId, { documentId, name: 'combo-web-top' });
     page.onDisconnect.addListener(() => { void chrome.runtime.lastError; left(s, page); });
     page.onMessage.addListener(m => { if (s.page === page) receive(s, m); });
-    post(s, { action: 'begin', targets: [...s.targets.values()], numbers: s.numbers, marks: s.stage !== 'running',
+    post(s, { action: 'begin', hints:true, targets: [...s.targets.values()], numbers: s.numbers, marks: s.stage !== 'running',
       ...(confirmEvent ? { confirmEvent } : {}),
       ...(s.unnamed.size ? { unnamed: [...s.unnamed] } : {}) });
   }
@@ -268,7 +268,15 @@ function createComboWebRouter({ panelScope }) {
       // How targets of saved steps are called, once for each, checked like the name of a choice.
       const named = (Array.isArray(m.named) ? m.named : []).filter(x => s.unnamed.delete(x?.mark)).map(x => ({ mark: x.mark,
         ...shownOf(x, [...s.targets.values()].find(target => target.mark === x.mark)?.role) }));
-      return tell(s, { kind: 'place', at: 'page', missing: among(m.missing),
+      const rules = [];
+      if (Array.isArray(m.rules) && m.rules.length <= known.length) {
+        for (const item of m.rules) {
+          const target = [...s.targets.values()].find(t => t.mark === item?.mark && t.role === 'input');
+          const rule = target && hintRule(target.type,item.rule);
+          if (rule) rules.push({ mark:target.mark, rule });
+        }
+      }
+      return tell(s, { kind: 'place', at: 'page', missing: among(m.missing), ...(rules.length ? { rules } : {}),
         ...(m.ambiguous ? { ambiguous: among(m.ambiguous) } : {}), ...(m.placed ? { placed: among(m.placed) } : {}), ...(named.length ? { named } : {}) });
     }
     if (s.asked && m?.id === s.asked.id) {

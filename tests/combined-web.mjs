@@ -374,7 +374,7 @@ async function verifyRows(kit) {
   let c;
   const entry=comboSites[0]+'/entry';
   c=await newScope(c,entry,'name,kind\nROW-1,N\nROW-2,S\nROW-3,OUTSIDE\nROW-4,N\nROW-5,S\n');
-  await verifyCombinedRows({...rowTools,page:c});
+  await verifyCombinedRows({...panelTools,page:c,context,origin:grantedOrigin,shots});
   c=await newScope(c,entry,'name,kind\nOPEN-1,N\nOPEN-2,S\nOPEN-3,N\n');
   await verifyCombinedReopen({...rowTools,page:c});
   c=await newScope(c,comboSites[0]+'/confirm','品名\nSAME-1\nSAME-2\nSAME-3\n');

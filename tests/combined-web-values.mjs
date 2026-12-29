@@ -55,3 +55,37 @@ test('the value of a row is found on the page as a whole, never as a part of ano
   for (const none of ['', ' 　', '-', '（）', null, undefined]) assert.equal(valueForm(none), '');
   assert.equal(holdsValue('佐藤 様', ''), false);
 });
+
+import { hintRule, hintChecker, numberOf, wordsNumber } from '../prototype/combined-check/web-values.mjs';
+
+test('#94 hints distinguish unchecked constraints from invalid formats',()=>{
+  for (const [type,text] of [['date','2025/2/29'],['number','五'],['checkbox','たぶん']]) {
+    assert.ok(hintChecker(type,null).reason(text));
+  }
+  assert.equal(hintChecker('date',null).reason('2024/2/29'),'');
+  assert.equal(hintChecker('select',null).unknown,true);
+  assert.equal(hintChecker('text',null).reason('長い例'),'');
+  const field=hintChecker('text',hintRule('text',{limit:2}));
+  assert.equal(field.reason('甲乙'),'');
+  assert.match(field.reason('甲乙丙'),/2文字/);
+  assert.match(field.reason('甲\n乙'),/改行/);
+});
+
+test('#94 display-only choice numbers preserve ambiguity and reject malformed lists',()=>{
+  const one={words:wordsNumber('新規'),value:numberOf('N')};
+  const rule=items=>hintRule('select',{items});
+  assert.equal(rule([{words:'原文',value:1}]),null);
+  assert.equal(rule(Array(4097).fill(one)),null);
+  const check=hintChecker('select',rule([one]));
+  for (const value of ['新規','N',' 新規 ']) assert.equal(check.reason(value),'');
+  assert.match(check.reason('通常'),/選択肢にありません/);
+  assert.match(check.reason('新規\n'),/改行/);
+  assert.match(hintChecker('checkbox',null).reason('1\n'),/改行/);
+  assert.match(hintChecker('textarea',{limit:-1}).reason('a\u0001'),/制御文字/);
+  assert.equal(hintChecker('textarea',{limit:-1}).reason('a\nb'),'');
+  assert.ok(hintChecker('select',rule([one,one])).reason('N'));
+  assert.match(hintChecker('select',rule([one,one])).reason('新規'),/複数/);
+  const radio=hintChecker('radio',hintRule('radio',{items:[one]}));
+  assert.equal(radio.reason('新規'),'');
+  assert.ok(radio.reason('N'));
+});

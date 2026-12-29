@@ -31,10 +31,10 @@ export function createRowResults() {
   return Object.freeze({
     // step: where it ended, from 1. code: why, a fixed word. at: when, in milliseconds.
     // revision: which state of the row's values was used, as a number.
-    record(id, { state, step = null, code = null, at, revision = 0 }) {
+    record(id, { state, step = null, code = null, at, revision = 0, columnId }) {
       if (!whole(id, 1) || !rowStates.includes(state) || !whole(at, 0) || !whole(revision, 0) ||
           (step !== null && !whole(step, 1)) || (code !== null && !codes.has(code))) throw Error('RESULT_INVALID');
-      rows.set(id, Object.freeze({ state, step, code, at, revision }));
+      rows.set(id, Object.freeze({ state, step, code, at, revision, ...(state==="skipped" && whole(columnId,1) ? { columnId } : {}) }));
     },
     get: id => rows.get(id) ?? null,
     // Rows that must not be sent again unless the user says so.

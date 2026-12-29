@@ -59,7 +59,7 @@ async function selecting(role = 'click', target = '1', url) {
   const kit = open(url);
   await kit.panel.say({ action: 'bind', target, role, mark: 1, numbers: [[1, 1]] });
   assert.equal(kit.panel.sent[0]?.kind, 'bound', JSON.stringify(kit.panel.sent));
-  assert.deepEqual(kit.page.sent, [{ action: 'begin', targets: [], numbers: [[1, 1]], marks: true }, { action: 'select', id: 1, role, mark: 1 }]);
+  assert.deepEqual(kit.page.sent, [{ action: 'begin', hints:true, targets: [], numbers: [[1, 1]], marks: true }, { action: 'select', id: 1, role, mark: 1 }]);
   // Answers the last command, as the page does: with its number.
   kit.answer = (message, extra = {}) => kit.page.say({ id: kit.page.sent.findLast(x => x.id)?.id, ...message, ...extra });
   kit.map = (field = role, rest = {}) => kit.answer({ kind: 'mapped', field, shape: role === 'click' ? 'button' : 'input', clue: clue(role), ...rest });

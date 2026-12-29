@@ -327,3 +327,18 @@ body.web-screen #webGuideAt{margin-right:.6em;color:var(--guide)}
 body.web-screen .web-guide-here{position:relative;outline:4px solid var(--guide);outline-offset:1px}
 body.web-screen .web-guide-here::after{content:'ここ' / '';position:absolute;top:-14px;left:4px;padding:0 6px;border-radius:6px;background:var(--guide);color:#fff;font-size:12px;font-weight:bold;line-height:17px;pointer-events:none}
 #tutorialEntry { margin-top: 20px; }
+/* #94: warnings do not replace the row outcome or selection ring. */
+body.web-screen .web-hint,body.web-screen .web-unchecked{padding:5px 7px;margin:4px 0;border-radius:6px;font-size:13px;background:var(--warn-weak);color:var(--warn)}
+body.web-screen .web-unchecked{color:var(--guide);background:var(--guide-weak)}
+body.web-screen .web-hint:empty,body.web-screen #webCellReason:empty{display:none}
+body.web-screen button.web-correct{display:block;width:100%;box-sizing:border-box;text-align:left;white-space:normal;overflow-wrap:anywhere;margin:5px 0;padding:8px;color:var(--accent)}
+body.web-screen .web-correct span{display:block;color:var(--ink);font-weight:normal}
+body.web-screen .web-correct b{text-decoration:underline}
+body.web-screen #grid td{position:relative;padding:0}
+body.web-screen #grid td button{display:block;width:100%;min-height:36px;cursor:pointer}
+body.web-screen #grid td button::after{content:"";position:absolute;inset:0}
+body.web-screen #grid td.web-mismatch button,body.web-screen #webCellReason{background:var(--warn-weak);color:var(--warn)}
+body.web-screen #grid td.web-mismatch button::before{content:"！ ";}
+body.web-screen #grid td.current{outline:2px solid var(--accent);outline-offset:-2px}
+body.web-screen #grid td:hover button,body.web-screen button.web-correct:hover{background:var(--accent-weak)}
+body.web-screen #webCellReason{max-height:3em;overflow:auto;font-size:13px}

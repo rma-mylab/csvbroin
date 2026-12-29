@@ -30,6 +30,11 @@ export const webRunRows = all => table().list.slice(table().at, all ? undefined 
   ({ id, number: table().at + i + 1, revision, columns: table().columns.slice(), values: values.slice() }));
 export const webRowIds = () => (table()?.list ?? []).map(row => row.id);
 export const focusWebDataCell = () => true;
+export const webCheckSource = () => {
+  const original=table();
+  return !original?.list ? null : {generation:original.generation, current:()=>original===table(),
+    columns:original.columns, length:original.list.length, read:i=>original.list[i], revision:()=>0};
+};
 export const webMarkRun = () => { globalThis.csvbroinTestRan = true; };
 export const webRetry = { possible: () => Boolean(globalThis.csvbroinTestRetry), run() { globalThis.csvbroinTestRetry(); } };
 export const webRowInfo = () => table() && ({ id: table().list[table().at].id, row: table().at + 1, rows: table().list.length, values: table().list[table().at].values.slice() });
@@ -39,11 +44,12 @@ export const webShowRow = id => { const at = table().list.findIndex(row => row.i
 
 class Element {
   constructor(ownerDocument, tagName) {
-    Object.assign(this, { ownerDocument, tagName, children: [], attrs: {}, dataset: {}, classList: { add() {}, remove() {}, toggle() {} },
+    Object.assign(this, { ownerDocument, tagName, children: [], attrs: {}, dataset: {}, classList: { contains(){return false;}, add() {}, remove() {}, toggle() {} },
       textContent: '', value: '', disabled: false, hidden: false, checked: false });
   }
   append(...children) { this.children.push(...children); }
   replaceChildren(...children) { this.children = children; }
+  removeAttribute(name) { delete this.attrs[name]; }
   setAttribute(name, value) { this.attrs[name] = value; }
   addEventListener() {}
   querySelector() { return null; }
@@ -3721,7 +3727,7 @@ test('the end of all rows shows what needs a look first, then what was passed ov
   done(ui); done(ui); done(ui);
   assert.deepEqual([result(ui).title, result(ui).look, result(ui).buttons], ['✓ 最後の行まで終わりました', 'good', [BACK]]);
   assert.match(more(), /3実行済み（未確認）\n?1飛ばした/);
-  assert.match(more(), /！ 飛ばした行（1件）\n2行目　飛ばした：手順1の値が欄に合いません\n飛ばした行は、表で値を修正し、その行を選んで実行します。\n表を開く/);
+  assert.match(more(), /！ 飛ばした行（1件）\n2行目　飛ばした：手順1の値が欄に合いません\n次の実行に向けて\n表を編集しても前回の結果は変わりません。自動で再実行されることもありません。実行する前に開始行を確認してください。\n表の2行目を開く/);
   assert.match(more(), /実行済み（未確認）の行（3件）\n1、3〜4行目/);
   assert.deepEqual([ui.$('webSave').className, ui.$('webSaveRow').hidden], ['primary', false]);
   const looked = await inputAndSend(letters(3));
@@ -4110,4 +4116,29 @@ test('the report holds values: nothing of it is saved', async () => {
   assert.match(result(ui).title, /SECRET-VALUE/);
   const kept = Array.from({ length: storage.length }, (_, i) => storage.getItem(storage.key(i))).join();
   assert(kept.length > 0 && !kept.includes('SECRET-VALUE'));
+});
+
+test('#94 warnings cover earlier rows and remain advisory across page changes', async()=>{
+  const ui=await open([['長い名前','B'],['長い名前','B'],['長い名前','B'],['長い名前','B'],['短','B']]);
+  ui.$('webRowNext').onclick();
+  ui.add('fill',0);
+  ui.choose('caption','text',{shape:'input',name:'品名'});
+  const mark=Number(ui.shown()[0].split('=')[1]);
+  const limit=n=>ui.reply({kind:'place',at:'page',missing:[],rules:[{mark,rule:{limit:n}}]});
+  limit(2);
+  ui.press(ui.rows()[0].name);
+  assert.match(ui.text(),/合わない値 4件/);
+  assert.match(ui.text(),/ほか1件を表で見る/);
+  ui.reply({kind:'place',at:'page',missing:[mark]});
+  assert.match(ui.text(),/前の画面で確認/);
+  assert.match(ui.text(),/未確認/);
+  limit(0);
+  assert.match(ui.text(),/すべての行が合いません/);
+  limit(10);
+  assert.doesNotMatch(ui.text(),/合わない値|すべての行が合いません/);
+  limit(2);
+  ui.press(ui.runName());
+  ui.reply({kind:'checked',overwrite:0});
+  assert.equal(ui.$('webStart').disabled,false);
+  assert.doesNotMatch(sheet(ui),/飛ばす行/);
 });
