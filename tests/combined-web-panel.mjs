@@ -4212,3 +4212,18 @@ test('replacing a table keeps only known words and changing a column clears them
   ui.column(1);
   assert.equal(pick('あり'),'');
 });
+
+test('only a row that will turn a checked box off warns about overwriting it (#122)',async()=>{
+  for (const value of ['あり','なし']) {
+    const ui=await open([['不明','a'],[value,'b']]);
+    ui.add('fill',0);
+    ui.choose('agree','checkbox',{shape:'input',name:'同意'});
+    ui.rows()[0].select;
+    const toggle=descendants(ui.all().find(x=>x.className==='word-editor')).find(x=>x.type==='checkbox');
+    toggle.checked=true;
+    toggle.onchange();
+    ui.press('最後まで実行');
+    ui.reply({kind:'checked',overwrite:1,holds:[1]});
+    assert.equal(sheet(ui).includes('上書きします'),value==='なし');
+  }
+});

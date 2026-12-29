@@ -765,8 +765,12 @@ function preview(s) {
   const bad=s.rows.filter((x,i)=>badStep(s,i+1) && !passed(s,x)), left=s.rows.filter(x=>passed(s,x));
   const prior=row && (!all || row.id===s.force) ? results.get(row.id) : null;
   // Fields that hold something and that a row to run writes.
-  const overwrite=!keepBlank(s) && !s.plan.some(op=>op.mapping) ? s.overwrite : s.holds.filter(step=>s.rows.some((x,i)=>!badStep(s,i+1) && !passed(s,x) &&
-    (!keepBlank(s) || x.cells.find(([col])=>col===s.plan[step-1]?.column)?.[1]!==''))).length;
+  const overwrite=!keepBlank(s) && !s.plan.some(op=>op.mapping) ? s.overwrite : s.holds.filter(step=>{
+    const op=s.plan[step-1];
+    // A checkbox in holds was checked. Only an executable off changes it.
+    return op && s.rows.some(x=>!invalidStep.get(x) && !passed(s,x) &&
+      (op.mapping ? checkboxAction(op.mapping,cellOf(op,x),keepBlank(s))==='off' : !leftAlone(op,x,keepBlank(s))));
+  }).length;
   const inState=state=>left.filter(x=>results.get(x.id).state===state);
   const { later, shifted, renamed, placedSteps, origin, shown, away, blocked, mark, markSeconds, home }=s;
   return renderPreview({
