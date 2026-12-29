@@ -44,6 +44,50 @@ const path = page => new URL(page.url()).pathname;
 export async function verifyCombinedRows(scope) {
   const { page, act, until } = scope, { says, names, run, back, setup } = tools(scope);
   await setup();
+  const hints = action => scope.view.evaluate(({url,action})=>{
+    const side=chrome.extension.getViews().find(v=>v!==window && v.location.href===url);
+    const doc=side.document, get=sel=>doc.querySelector(sel);
+    if (action==='confirm') get('#webPreview .web-correct').click();
+    if (action==='back') get('#webBack').click();
+    if (action==='result') get('#webOutcomeMore .web-correct').click();
+    if (action==='step' || action==='expand') {
+      const step=doc.querySelectorAll('.workflow-step')[1];
+      if (!step.querySelector('.web-correct')) step.querySelector('[data-workflow-selected]').click();
+      if (action==='step') doc.querySelectorAll('.workflow-step')[1].querySelector('.web-correct').click();
+    }
+    if (action==='fix' || action==='restore') {
+      const input=get('#webCell');
+      input.value=action==='fix'?'N':'OUTSIDE';
+      input.dispatchEvent(new side.Event('input',{bubbles:true}));
+      input.dispatchEvent(new side.KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+    }
+    return {warn:get('.workflow-step .web-hint')?.textContent,
+      bad:doc.querySelectorAll('#grid td.web-mismatch').length, row:get('#webRowLabel').textContent,
+      editing:!get('#dataPane').hidden && get('#webCell').value};
+  },{url:scope.panelUrl(),action});
+  await until(async()=> (await hints()).warn?.includes('合わない値 1件'),'missing column warning');
+  await hints('expand');
+  await look(scope,'94-1-hints');
+  assert.equal((await hints('step')).editing,'OUTSIDE');
+  assert.equal((await hints('fix')).bad,0);
+  assert.match((await hints('back')).row,/^1行目/);
+  assert.equal((await hints()).warn,undefined);
+  await act('click','webTable');
+  await scope.view.evaluate(url=>{
+    const doc=chrome.extension.getViews().find(v=>v!==window && v.location.href===url).document;
+    [...doc.querySelectorAll('#grid td')].filter(td=>td.textContent==='N')[1].querySelector('button').click();
+  },scope.panelUrl());
+  await hints('restore');
+  await hints('back');
+  for(let n=0;n<5 && !(await hints()).row.startsWith('1行目');n++) await act('click','webRowPrev');
+  await tools(scope).prepare('all');
+  await look(scope,'94-2-confirm');
+  await hints('confirm');
+  await until(async()=> (await hints()).editing==='OUTSIDE','confirmation did not open the rejected cell');
+  assert.equal((await hints()).bad,1);
+  await hints('back');
+  assert.deepEqual(names(),[]);
+  console.log('COMBO_WEB_HINTS_PASS: all rows, correction, restored starting row, fresh confirmation, no send');
   assert.match((await act()).spoken[2], /ボタン「登録する」/);
   assert.deepEqual((await act()).back, [], 'nothing is asked before a row was run');
   await run('one');
@@ -84,6 +128,10 @@ export async function verifyCombinedRows(scope) {
   await until(async () => await marks() === '戻り方', 'the way back is not marked');
   await act('click', 'webReturnChange');
   await until(async () => await marks() === '', 'the mark of a way back that is not used stayed');
+  await look(scope,'94-3-result');
+  assert.equal((await hints('result')).editing,'OUTSIDE');
+  await hints('back');
+  assert.deepEqual(names(),sent(['ROW-1','ROW-2','ROW-4','ROW-5']));
   console.log('COMBO_WEB_ROWS_PASS: input, send, result page, back by the link, row after row; each sent once, a bad one passed over');
 }
 
@@ -1287,7 +1335,7 @@ export async function verifyCombinedFields(scope) {
   await look(scope, '8-waiting-for-the-text');
   await says('最後の行まで終わりました。成功3件・飛ばした1件。');
   await until(async () => (await act()).outcome?.answers.length, 'the result did not follow the run');
-  assert.match((await act()).outcome.more, /！ 飛ばした行（1件）\n+3行目　飛ばした：手順4の値が欄に合いません\n+[^]*表を開く\n+成功した行（3件）/);
+  assert.match((await act()).outcome.more, /！ 飛ばした行（1件）\n+3行目　飛ばした：手順4の値が欄に合いません\n+次の実行に向けて\n+[^]*表の3行目を開く ›\n+成功した行（3件）/);
   await look(scope, '19-result-end-skipped');
   assert.equal((await act()).wait, '');
   await page.waitForTimeout(1000);
@@ -1766,10 +1814,10 @@ export async function verifyCombinedRepeatedClicks(scope) {
       guide: $('about').textContent.includes('使い方：同梱の README.txt と くわしい説明.txt') && $('about').textContent.includes('最新版：github.com/rma-mylab/csvbroin') && !$('about').querySelector('a'),
       trial: /検証版|技術検証|正式版ではありません/.test(side.document.body.textContent) };
   }, panelUrl());
-  assert.deepEqual(about, { title: 'このアプリについて', shown: true, version: '0.12.4', manifest: '0.12.4',
+  assert.deepEqual(about, { title: 'このアプリについて', shown: true, version: '0.13.0', manifest: '0.13.0',
     icon: ['author-icon.webp', 48, 96], guide: true, trial: false });
   await look(scope, '13-about-version');
-  console.log('COMBO_WEB_VERSION_PASS: このアプリについて shows 0.12.4 in the ordinary Web panel');
+  console.log('COMBO_WEB_VERSION_PASS: このアプリについて shows 0.13.0 in the ordinary Web panel');
 }
 
 export async function verifyCombinedSaved(scope) {

@@ -29,7 +29,7 @@ export function createPreview({ node, planLine, rowList }) {
     box.append(node('h3',title),list);
     return [box];
   }
-  return function preview({ view, at, row, all, count, invalid, emptyWait, success, done, review,
+  return function preview({ view, at, row, all, count, correction, invalid, emptyWait, success, done, review,
     repeat, previous, overwrite, changed, later, ambiguous, shifted, renamed, placedSteps, guessed, clues,
     practice, origin, shown, away, blocked, mark, markSeconds, home, homeLabel }) {
     const group=(text,rows,why='')=>rows.length ? [text+'：'+rowList(rows)+(why ? '。'+why+'。' : '')] : [];
@@ -62,6 +62,17 @@ export function createPreview({ node, planLine, rowList }) {
         ...group('待つ列が空の行',emptyWait,'待つ列の値が空です'),...group('成功の行',success),
         ...group('実行済み（未確認）の行',done),...group('要確認の行',review)],'web-facts'),
     ];
+    if (correction && (invalid.length || emptyWait.length)) {
+      const box=details.at(-1);
+      for (const [rows,reason] of [[invalid,'値が欄に合いません'],[emptyWait,'待つ列が空です']]) {
+        for (const item of rows) {
+          const button=node('button',item.number+'行目　'+reason+'　表で直す ›','web-correct');
+          button.type='button';
+          button.onclick=correction(item);
+          box.append(button);
+        }
+      }
+    }
     return [node('p','対象のサイト：'+(practice ? '練習ページ（どこにも送信しません）' : origin)),
       which ? node('p','実行する行：'+which,'web-plan-rows') : node('p','実行する行がありません。','web-plan-rows'),
       ...details,

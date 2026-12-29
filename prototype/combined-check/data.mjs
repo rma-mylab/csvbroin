@@ -17,7 +17,12 @@ let table = null, row = 0, column = 0, dirty = false, requested = false;
 let generation = 0, pending = null;
 // Only that a row was edited is kept, as a number. The results of a run are told apart by it.
 const webRevisions = new Map();
-const webEdited = id => webRevisions.set(id, (webRevisions.get(id) ?? 0) + 1);
+const cellRevisions = new Map();
+function webEdited(id, changedColumns) {
+  const revision=(webRevisions.get(id) ?? 0)+1;
+  webRevisions.set(id,revision);
+  for (const col of changedColumns) cellRevisions.set(id+':'+col,revision);
+}
 // On the ordinary Web screen, loading over a table is decided together with the steps.
 let edited = false, webReplace = null, webNote = () => '';
 export function setWebNote(note) { webNote = note; }
@@ -25,6 +30,15 @@ export function setWebReplace(handler) { webReplace = handler; }
 const urls = new Set();
 // cellBox: where a cell is rewritten on the ordinary Web screen (#94 4b). What is not settled there never stays behind: not on
 // another screen, not under another table, not in a run. ran: whether a row of this table was run.
+// An edit opened from a warning must not change where a subsequent run starts.
+let returnRow = null, contentVersion = 0;
+export function webCheckSource() {
+  if (!table) return null;
+  const start = Number(table.header), original=table, version=contentVersion, ticket=generation;
+  return { generation, contentVersion, length:table.rows.length-start, columns:table.columns.slice(),
+    current:()=>table===original && generation===ticket && contentVersion===version,
+    read:i=>original.rows[i+start], revision:(id,col)=>cellRevisions.get(id+':'+col) ?? 0 };
+}
 let cellBox = null, ran = false;
 export function webMarkRun() {
   ran = true;
@@ -77,6 +91,14 @@ function switchPane(next, how) {
   if (cellBox && next !== 'data') {
     if (!cellBox.settle()) return;
     cellBox.close();
+    if (returnRow !== null) {
+      const id = returnRow;
+      returnRow = null;
+      if (table) {
+        const index = table.rows.findIndex(item=>item.id===id);
+        if (index >= Number(table.header)) choose(index,column);
+      }
+    }
   }
   const leavingRun = !onWeb && next !== 'run' && !$('runPane').hidden;
   for (const pane of panes) {
@@ -137,20 +159,26 @@ function choose(r, c) {
 export function focusDataCell(revision, rowNumber, columnNumber) {
   return focusScopedCell('runPane', revision, rowNumber, columnNumber);
 }
-export function focusWebDataCell(revision, rowNumber, columnNumber) {
-  return focusScopedCell('webPane', revision, rowNumber, columnNumber);
+export function focusWebDataCell(revision, rowNumber, columnNumber, edit = false) {
+  return focusScopedCell('webPane', revision, rowNumber, columnNumber, edit);
 }
-function focusScopedCell(pane, revision, rowNumber, columnNumber) {
+function focusScopedCell(pane, revision, rowNumber, columnNumber, edit) {
   if (!table || generation !== revision || $(pane).hidden ||
       !Number.isSafeInteger(rowNumber) || rowNumber < 1 ||
       !Number.isSafeInteger(columnNumber) || columnNumber < 1 ||
       rowNumber > table.rows.length - Number(table.header) || columnNumber > table.columns.length) return false;
+  const start = table.rows[row]?.id;
   if (!switchPane('data')) return false;
+  if (edit && onWeb && cellBox) {
+    returnRow = start ?? null;
+    return cellBox.open(spot(rowNumber-1+Number(table.header), columnNumber-1), true);
+  }
   choose(rowNumber - 1 + Number(table.header), columnNumber - 1);
   $('grid').querySelector('td.current button')?.focus({ preventScroll: true });
   return true;
 }
 function changed(text) {
+  ++contentVersion;
   dirty = edited = true;
   requested = false;
   render();
@@ -247,7 +275,7 @@ function revoke(url) {
 function clearData() {
   ++generation;
   edited = ran = false;
-  webRevisions.clear();
+  webRevisions.clear(); cellRevisions.clear();
   for (const url of urls) revoke(url);
   dismiss();
   closeEditor();
@@ -358,7 +386,7 @@ $('commitCell').onclick = () => {
   if (value === table.rows[row].values[column].replace(/\r\n?/g, '\n')) return closeEditor();
   try {
     setCell(table, row, column, value);
-    webEdited(table.rows[row].id);
+    webEdited(table.rows[row].id,[table.columns[column]]);
     closeEditor();
     changed('セルを変更しました。');
   } catch (error) {
@@ -378,7 +406,7 @@ $('commitCell').onclick = () => {
       const found = place(at);
       if (!found) throw Error('CELL_GONE');
       setCell(table, ...found, value);
-      webEdited(at.row);
+      webEdited(at.row,[at.column]);
       changed('');
     },
     name(at) {
@@ -457,7 +485,10 @@ $('replaceAll').onclick = () => attempt(() => {
   const { rows, count } = replacement(table, $('find').value, $('insert').value);
   if (!count) return message('一致するセルはありません。');
   confirmAction('見出しを含む全セルで ' + count + 'か所を置換しますか？', '置換する', () => {
-    rows.forEach(({ id, values }, i) => { if (values.some((text, c) => text !== table.rows[i].values[c])) webEdited(id); });
+    rows.forEach(({ id, values }, i) => {
+      const changed=table.columns.filter((_,c)=>values[c]!==table.rows[i].values[c]);
+      if (changed.length) webEdited(id,changed);
+    });
     table.rows = rows;
     changed(count + 'か所を置換しました。');
   });

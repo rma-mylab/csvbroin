@@ -510,10 +510,33 @@
     const named = s.unnamed.size ? found.filter(x => x.el && s.unnamed.delete(x.mark)).map(x => ({ mark: x.mark, ...shownAs(x.el, s.targets.find(target => target.mark === x.mark).role, view) })) : [];
     // Keep missing intact: it also drives page switching and the way back.
     const ambiguous = marksOf(found.filter(x => x.why === 'many'));
-    const key = [missing, placed, ambiguous].join('/');
+    // Reuse the identity check above. No table data goes to the page for hints.
+    const rules = [];
+    let budget = 131072;
+    found.forEach((field,i) => {
+      const { role, type, mark } = s.targets[i];
+      if (!s.hints || role !== 'input' || field.why || !field.el || field.loose) return;
+      const { el } = field;
+      let rule;
+      if (type === 'select' || type === 'radio') {
+        const options = type === 'select' ? el.options : field.options;
+        if (!options || options.length > 4096 || options.length > budget) return;
+        const items = [];
+        for (const option of options) {
+          if (option.matches(':disabled')) continue;
+          const item = type === 'select' ? { value:option.value, words:foldText(option.label) } : { words:field.words(option) };
+          budget -= 1 + item.words.length + (item.value?.length ?? 0);
+          if (budget < 0) return;
+          items.push({ words:wordsNumber(item.words), ...(type==='select' ? {value:numberOf(item.value)} : {}) });
+        }
+        rule = hintRule(type,{ items });
+      } else rule = hintRule(type,{ limit:el.maxLength ?? -1, multiple:el.multiple });
+      if (rule) rules.push({ mark, rule });
+    });
+    const key = [missing, placed, ambiguous, JSON.stringify(rules)].join('/');
     if (key !== s.told || named.length) {
       s.told = key;
-      answer(s, null, 'present', { missing, ...(ambiguous.length ? { ambiguous } : {}), ...(placed.length ? { placed } : {}), ...(named.length ? { named } : {}) });
+      answer(s, null, 'present', { missing, ...(rules.length ? { rules } : {}), ...(ambiguous.length ? { ambiguous } : {}), ...(placed.length ? { placed } : {}), ...(named.length ? { named } : {}) });
     }
     if (s.marksOff) return;
     const drawn = found.filter(x => x.el).map(x => ({ el: x.el, mark: x.mark, faces: facesOf(x) }));
@@ -670,8 +693,7 @@
   // What a cell means for a field: { text } to write, { on } for a checkbox, or { option, worded }
   // to choose; null if it does not fit. find: from finderOf, when many values are looked at.
   function aim(found, type, value, find) {
-    if (typeof value !== 'string' || value.includes('\r') || (type !== 'textarea' && value.includes('\n')) ||
-        /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\ud800-\udfff]/u.test(value)) return null;
+    if (invalidCellText(type,value)) return null;
     if (type === 'checkbox') {
       const on = switchValue(value);
       return on === null ? null : { on };
@@ -1326,6 +1348,7 @@
       try {
         switch (m?.action) {
           case 'begin':
+            s.hints = m.hints === true;
             s.marksOff = m.marks === false;
             s.confirmEvent = m.confirmEvent;
             s.targets = m.targets;
@@ -1333,7 +1356,7 @@
             s.unnamed = new Set(m.unnamed ?? []);
             if (!s.timer) s.timer = setInterval(() => refresh(s), 500);
             return refresh(s);
-          case 'targets': s.targets = m.targets; return refresh(s);
+          case 'targets': if (s.hints) s.told = null; s.targets = m.targets; return refresh(s);
           case 'numbers':
             s.numbers = new Map(m.numbers);
             return s.marksOff ? undefined : renderMarks(s); // During a run only the frame of a slow step may be there.

@@ -36,7 +36,7 @@ function outcome(r, reviews, rowNumber, shorten) {
 }
 
 // One instance per panel. Only the panel records results and decides which actions are allowed.
-export function createOutcomeView({ $, node, get, count, size, rowNumber, stepName, shorten, openWebTable }) {
+export function createOutcomeView({ $, node, get, count, size, rowNumber, stepName, shorten, openWebTable, resultCell }) {
   // How to mend what stopped a row, folded in. Built anew only when it says something else: opened, it stays open.
   const fixTitle='修正方法を見る', fixes=new Map();
   const fixList = fix => { const list=node('ul'); list.append(...fix.map(text=>node('li',text+'。'))); return list; };
@@ -86,7 +86,7 @@ export function createOutcomeView({ $, node, get, count, size, rowNumber, stepNa
     }
   }
   let outcomeShown='';
-  function showOutcome(report, ids) {
+  function showOutcome(report, ids, generation, columns) {
     const table=report?.id!==null && size()>0, stateOf=id=>get(id)?.state;
     const inState=state=>table ? ids.flatMap((id,i)=>stateOf(id)===state ? [i+1] : []) : [];
     const { look, title, lines }=outcome(report, inState('review'), rowNumber, shorten), sum=table ? count(ids) : null;
@@ -101,7 +101,8 @@ export function createOutcomeView({ $, node, get, count, size, rowNumber, stepNa
     const others=also.slice(0,5).map(line), more=also.length-others.length, skipped=also.every(id=>stateOf(id)==='skipped');
     const fix=report?.kind==='finished' && also.some(id=>stateOf(id)==='skipped');
     // Built anew only when it says something else: a part that was opened stays open.
-    const text=JSON.stringify([look,title,lines,report?.notes,sum,others,more,fix,done]);
+    const text=JSON.stringify([look,title,lines,report?.notes,sum,others,more,fix,done,generation,columns,
+      sum?.skipped ? ids.filter(id=>stateOf(id)==='skipped').map(id=>[id,get(id).columnId,get(id).at]) : []]);
     if (text===outcomeShown) return;
     outcomeShown=text;
     $('webOutcome').dataset.look=look;
@@ -130,14 +131,38 @@ export function createOutcomeView({ $, node, get, count, size, rowNumber, stepNa
         see.append(item);
       }
       if (more) see.append(node('p','ほか'+more+'件は、表で見られます。','web-small'));
-      if (fix) see.append(node('p','飛ばした行は、表で値を修正し、その行を選んで実行します。','web-small'));
-      if (more || fix) {
+      if (more) {
         const open=node('button','表を開く');
         open.type='button';
         open.onclick=openWebTable;
         see.append(open);
       }
       parts.push(see);
+    }
+    if (sum?.skipped && resultCell) {
+      const links=[];
+      for (const [i,id] of ids.entries()) {
+        if (stateOf(id)!=='skipped') continue;
+        const open=resultCell(id);
+        if (!open) continue;
+        const link=node('button','表の'+(i+1)+'行目を開く ›','web-correct');
+        link.type='button';
+        link.onclick=open;
+        links.push(link);
+        if (links.length===5) break;
+      }
+      if (links.length) {
+        const section=node('section',undefined,'web-also');
+        section.append(node('h3','次の実行に向けて'),
+          node('p','表を編集しても前回の結果は変わりません。自動で再実行されることもありません。実行する前に開始行を確認してください。'),...links);
+        if (sum.skipped>links.length) {
+          const all=node('button','表でほかの行を見る');
+          all.type='button';
+          all.onclick=openWebTable;
+          section.append(all);
+        }
+        parts.push(section);
+      }
     }
     for (const [state,rows] of done) {
       const box=node('details',undefined,'web-done');

@@ -51,7 +51,7 @@ export function switchValue(text) {
 // list: the choices on offer, each { value, words }; value is left out where only the words
 // count. Returns a function that finds the one choice a cell means, as { item, worded }, or null.
 // The value inside comes first. Two that are the same are none.
-export function choiceFinder(list) {
+export function choiceFinder(list, key = text=>text) {
   const values = new Map(), words = new Map();
   const add = (map, key, item) => map.set(key, map.has(key) ? null : item);
   for (const item of list) {
@@ -59,7 +59,7 @@ export function choiceFinder(list) {
     if (item.words) add(words, item.words, item);
   }
   return text => {
-    const worded = !values.has(text), item = worded ? words.get(foldText(text)) : values.get(text);
+    const value = key(text), worded = !values.has(value), item = worded ? words.get(key(foldText(text))) : values.get(value);
     return item ? { item, worded } : null;
   };
 }
@@ -132,4 +132,41 @@ export function numberOf(line) {
 // The same for words that may be missing: 0 only if there are none.
 export function wordsNumber(text) {
   return text ? numberOf(text) || 1 : 0;
+}
+
+// Only for the panel's hints. Never part of a saved clue or a decision to skip.
+// Discard an oversized list as a whole: truncating it could hide a duplicate.
+export function hintRule(type, rule) {
+  if (!rule || !isFieldType(type)) return null;
+  if (type !== 'radio' && type !== 'select')
+    return Number.isSafeInteger(rule.limit) && rule.limit >= -1 ? { limit:rule.limit, multiple:rule.multiple === true } : null;
+  if (!Array.isArray(rule.items) || rule.items.length > 4096) return null;
+  const items = [];
+  for (const item of rule.items) {
+    if (!Number.isSafeInteger(item?.words) || item.words<0 || (type === 'select' && (!Number.isSafeInteger(item.value) || item.value<0))) return null;
+    const { words } = item;
+    items.push(type === 'select' ? { words, value:item.value } : { words });
+  }
+  return { items };
+}
+
+export function invalidCellText(type, value) {
+  return typeof value !== 'string' || value.includes('\r') || (type !== 'textarea' && value.includes('\n')) ||
+    /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\ud800-\udfff]/u.test(value);
+}
+
+export function hintChecker(type, rule, sample) {
+  const find = rule?.items && choiceFinder(rule.items,numberOf);
+  const format = ['number','date','checkbox'].includes(type);
+  return { unknown: !rule && !format, reason(value) {
+    if (invalidCellText(type,value)) return '入力できない改行か制御文字が含まれています。';
+    if (type === 'checkbox') return switchValue(value) === null ? 'オン・オフを判別できません。' : '';
+    if (find) return find(value) ? '' : '一致する選択肢を1つに決められません。';
+    if (!rule && !format) return '';
+    let fit = fitValue(type,value);
+    if (fit !== null && sample && ['number','date','email','url'].includes(type)) fit = sample(type,fit,rule?.multiple);
+    if (fit === null || (!fit && value)) return type === 'number' ? '数値として入力できません。' :
+      type === 'date' ? '日付として入力できません。' : 'この形式では入力できません。';
+    return !format && rule?.limit >= 0 && fit.length > rule.limit ? rule.limit+'文字までの欄です。' : '';
+  }};
 }

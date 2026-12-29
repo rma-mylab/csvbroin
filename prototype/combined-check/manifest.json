@@ -3,7 +3,7 @@
   "minimum_chrome_version": "116",
   "name": "csvbroin",
   "description": "表のデータを、通常のWebページの欄へ入れる閉域向けの道具。練習ページ付き。",
-  "version": "0.12.4",
+  "version": "0.13.0",
   "permissions": [
     "sidePanel",
     "scripting"
