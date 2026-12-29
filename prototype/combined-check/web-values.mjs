@@ -51,7 +51,7 @@ export function switchValue(text) {
 // list: the choices on offer, each { value, words }; value is left out where only the words
 // count. Returns a function that finds the one choice a cell means, as { item, worded }, or null.
 // The value inside comes first. Two that are the same are none.
-export function choiceFinder(list, key = text=>text) {
+export function choiceFinder(list, key = text=>text, duplicate = null) {
   const values = new Map(), words = new Map();
   const add = (map, key, item) => map.set(key, map.has(key) ? null : item);
   for (const item of list) {
@@ -60,7 +60,7 @@ export function choiceFinder(list, key = text=>text) {
   }
   return text => {
     const value = key(text), worded = !values.has(value), item = worded ? words.get(key(foldText(text))) : values.get(value);
-    return item ? { item, worded } : null;
+    return item ? { item, worded } : item === null ? duplicate : null;
   };
 }
 // ---- The value of a row on the page (#121) ----
@@ -156,12 +156,15 @@ export function invalidCellText(type, value) {
 }
 
 export function hintChecker(type, rule, sample) {
-  const find = rule?.items && choiceFinder(rule.items,numberOf);
+  const find = rule?.items && choiceFinder(rule.items,numberOf,'duplicate');
   const format = ['number','date','checkbox'].includes(type);
   return { unknown: !rule && !format, reason(value) {
     if (invalidCellText(type,value)) return '入力できない改行か制御文字が含まれています。';
     if (type === 'checkbox') return switchValue(value) === null ? 'オン・オフを判別できません。' : '';
-    if (find) return find(value) ? '' : '一致する選択肢を1つに決められません。';
+    if (find) {
+      const choice=find(value);
+      return choice==='duplicate' ? '一致する選択肢が複数あります。' : choice ? '' : 'この値は選択肢にありません。';
+    }
     if (!rule && !format) return '';
     let fit = fitValue(type,value);
     if (fit !== null && sample && ['number','date','email','url'].includes(type)) fit = sample(type,fit,rule?.multiple);

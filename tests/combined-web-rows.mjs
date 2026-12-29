@@ -61,11 +61,12 @@ export async function verifyCombinedRows(scope) {
       input.dispatchEvent(new side.Event('input',{bubbles:true}));
       input.dispatchEvent(new side.KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
     }
-    return {warn:get('.workflow-step .web-hint')?.textContent,
+    return {warn:get('.workflow-step .web-hint')?.textContent, bar:get('[data-workflow-bar] .web-hint')?.textContent,
       bad:doc.querySelectorAll('#grid td.web-mismatch').length, row:get('#webRowLabel').textContent,
       editing:!get('#dataPane').hidden && get('#webCell').value};
   },{url:scope.panelUrl(),action});
   await until(async()=> (await hints()).warn?.includes('合わない値 1件'),'missing column warning');
+  assert.equal((await hints()).bar,'！ 合わない値がある行　3行目');
   await hints('expand');
   await look(scope,'94-1-hints');
   assert.equal((await hints('step')).editing,'OUTSIDE');

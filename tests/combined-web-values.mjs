@@ -78,13 +78,13 @@ test('#94 display-only choice numbers preserve ambiguity and reject malformed li
   assert.equal(rule(Array(4097).fill(one)),null);
   const check=hintChecker('select',rule([one]));
   for (const value of ['新規','N',' 新規 ']) assert.equal(check.reason(value),'');
-  assert.ok(check.reason('通常'));
+  assert.match(check.reason('通常'),/選択肢にありません/);
   assert.match(check.reason('新規\n'),/改行/);
   assert.match(hintChecker('checkbox',null).reason('1\n'),/改行/);
   assert.match(hintChecker('textarea',{limit:-1}).reason('a\u0001'),/制御文字/);
   assert.equal(hintChecker('textarea',{limit:-1}).reason('a\nb'),'');
   assert.ok(hintChecker('select',rule([one,one])).reason('N'));
-  assert.ok(hintChecker('select',rule([one,one])).reason('新規'));
+  assert.match(hintChecker('select',rule([one,one])).reason('新規'),/複数/);
   const radio=hintChecker('radio',hintRule('radio',{items:[one]}));
   assert.equal(radio.reason('新規'),'');
   assert.ok(radio.reason('N'));

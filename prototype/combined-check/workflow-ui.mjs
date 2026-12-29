@@ -492,8 +492,11 @@ export function mountWorkflowUI(root, actions = {}, bar = null, tail = null) {
     const hints=model.hints;
     if (hints?.pending || hints?.rows.size) {
       const rows=[...hints.rows];
+      const problems=[...hints.steps.values()].filter(t=>t.count);
+      const label=problems.every(t=>!t.wait) ? '合わない値がある行' :
+        problems.every(t=>t.wait) ? '待つ列が空の行' : '値が合わない行・待つ列が空の行';
       const note=el('p',hints.pending ? '表の値を確認中…' :
-        '！ 合わない値・空の待機列　'+rows.slice(0,3).join('、')+'行目'+(rows.length>3?' ほか'+(rows.length-3)+'件':''),'web-hint');
+        '！ '+label+'　'+rows.slice(0,3).join('、')+'行目'+(rows.length>3?' ほか'+(rows.length-3)+'件':''),'web-hint');
       note.setAttribute('role','status');
       barHost.append(note);
     }
