@@ -24,6 +24,7 @@ table{width:100%;border-collapse:collapse;text-align:left;font-size:13px}th,td{p
 .link{border:0;background:transparent;text-decoration:underline;padding:4px 0;font-size:13px}summary{cursor:pointer;font-weight:bold;color:#0b6777}
 #demo{margin:6px 0 0}#demo strong{color:#075966}.note{max-width:78ch;margin:auto;text-align:center}
 @media(max-width:650px){main{padding:15px 8px}h1{font-size:21px}article{margin-bottom:8px}}
+.blank-rule{margin-top:5px;padding:9px;border-radius:7px;background:#edf5f6}.blank-rule label{display:block;font-weight:bold}.blank-rule small{display:block;margin:4px 0}.blank-rule p{color:#075966;font-size:13px}.blank-rule input{margin-left:0}
 </style>
 <main>
 <header><div><b>csvbroin　 /　 #122　設計案</b><h1>表の言葉を、どう入力しますか？</h1><p id="demo"></p></div>
@@ -69,37 +70,46 @@ function render(focus){
   const omitted=values.filter(skip).length, pending=values.filter(v=>status(v)==='未確認').length;
   const count=v=>values.filter(x=>x===v).length;
   const reason=v=>status(v)==='行を飛ばす'?'飛ばす設定':status(v)==='選び直し'?'選択肢が変更':status(v);
+  const blankEffect=()=>{
+    const action=status('');
+    return blank?'空欄には入力せず、転記先の値を残します。ほかの手順は続けます。':
+      skip('')?(action==='未選択'?'対応が未選択のため、':'')+'空欄がある行を丸ごと飛ばします。':
+      '空欄のときは「'+action+'」にします。';
+  };
+  const blankRule=id=>{
+    return '<div class="blank-rule"><label><input type="checkbox" id="'+id+'" '+(blank?'checked':'')+' aria-describedby="'+id+'Note"> 空のセルは入力しない</label><small>今回だけ・すべての手順に共通</small><p id="'+id+'Note" role="status">'+blankEffect()+'</p></div>';
+  };
   const wordsRow=(v,i)=>{
     const selected=map.get(v),inactive=blank&&v==='',manual=auto.get(v)!==selected;
-    let tag=inactive?'今回は入力しない':!selected?'！ 未選択':status(v)==='選び直し'?'！ 選び直し':mode===5?'？ 未確認':touched.has(v)?'手動':mode===3?'保存済み':manual?'手動':'自動';
-    const options=mode===5?['','行を飛ばす']:['',...choices,'行を飛ばす'];
-    return '<div class="item"><label for="word'+i+'"><b>'+label(v)+'</b> <small>'+count(v)+'件</small><span class="'+(tag.startsWith('！')?'missing':manual?'changed':'auto')+'">'+tag+'</span></label><select id="word'+i+'" data-index="'+i+'" '+(inactive||mode===5?'disabled ':'')+'class="'+(tag.startsWith('！')?'unset':'')+'">'+options.map(x=>'<option value="'+x+'" '+(selected===x?'selected':'')+'>'+(x||(mode===5?'未確認':'未選択'))+'</option>').join('')+'</select></div>'
+    let tag=inactive?'今回のみ':!selected?'！ 未選択':status(v)==='選び直し'?'！ 選び直し':mode===5?'？ 未確認':touched.has(v)?'手動':mode===3?'保存済み':manual?'手動':'自動';
+    const options=inactive?['入力しない']:mode===5?['','行を飛ばす']:['',...choices,'行を飛ばす'];
+    return '<div class="item"><label for="word'+i+'"><b>'+label(v)+'</b> <small>'+count(v)+'件</small><span class="'+(tag.startsWith('！')?'missing':manual?'changed':'auto')+'">'+tag+'</span></label><select id="word'+i+'" data-index="'+i+'" '+(inactive||mode===5?'disabled ':'')+'class="'+(tag.startsWith('！')?'unset':'')+'">'+options.map(x=>'<option value="'+x+'" '+(selected===x?'selected':'')+'>'+(x||(mode===5?'未確認':'未選択'))+'</option>').join('')+'</select></div>'+(v===''?blankRule('blankHere'):'');
   };
   const badWords=words.filter(skip);
   const inputRows=values.map((v,i)=>'<tr class="'+(skip(v)?'skip':'ok')+'"><td>'+(i+1)+'</td><td>'+label(v)+'</td><td>'+(skip(v)?'飛ばす':status(v))+'</td></tr>').join('');
   const first=values.find(v=>!skip(v));
-  const info=mode===5?'転記先に「連絡方法」が表示されたら、選択肢を調べ直します。':mode===4?'以前の選択肢が見つかりません。今の選択肢から選び直してください。':mode===1?'新しい言葉は自動で決めません。対応を未選択。':mode===3?'今の表にない保存済みの言葉が1種類あります。':mode===2?'空欄に対する設定は、確認画面で今回だけ変更できます。':'自動で選んだ対応も変更できます。';
+  const info=mode===5?'転記先に「連絡方法」が表示されたら、選択肢を調べ直します。':mode===4?'以前の選択肢が見つかりません。今の選択肢から選び直してください。':mode===1?'新しい言葉は自動で決めません。対応を選んでください。':mode===3?'今の表にない保存済みの言葉が1種類あります。':mode===2?'手順画面で空欄の扱いを選び、確認画面で今回の動作を確認してください。':'自動で選んだ対応も変更できます。';
   $('demo').innerHTML=mode===0?'「<strong>'+(radio?'E':'済')+'</strong>」に対応する入力先を選び、実行予定の件数を確認してください。':info;
-  $('panels').innerHTML=panel(1,'手順で対応を選ぶ','<div class="title"><h3><i>2</i>'+col+' → '+field+'</h3></div><div class="box"><label><input id="enabled" type="checkbox" '+(enabled?'checked':'')+'> <b>表の言葉ごとに指定する</b></label>'+(enabled?'<div class="info">'+info+'</div>'+words.map(wordsRow).join(''):'<p class="band">これまでの入力規則で調べます。</p>')+'</div><footer><small>元の表は書き換えません。</small><button id="next" class="primary wide">実行前の確認へ</button></footer>')+
-  panel(2,'実行前に確認する','<div class="title"><h3 id="confirm" tabindex="-1">実行前の確認</h3><small>架空の受付フォーム　全6行</small></div><div class="box"><div class="row"><b>実行予定 <span class="big">'+(6-omitted-pending)+'</span> 件</b><b>飛ばす '+omitted+'件</b></div>'+(pending?'<p class="info">？ 未確認 '+pending+'件。入力先が表示されたら再確認します。</p>':'')+(mode===2?'<hr><label><input id="blank" type="checkbox" '+(blank?'checked':'')+'> 空のセルは入力しない</label><p class="muted">この欄の元の値を残し、ほかの手順は続けます。</p>':'')+'</div><div class="box"><h3>最初の対象行に入る値</h3><p class="band">'+(first===undefined?'実行できる行はありません。':field+' ← <b>'+status(first)+'</b><br>表の値　'+label(first))+'</p></div><div class="box"><h3>飛ばす行</h3>'+(badWords.length?badWords.map(v=>'<div class="warn"><b>'+values.flatMap((x,j)=>x===v?[j+1]:[]).join('、')+'行目　'+label(v)+'</b><br>'+reason(v)+'。この行には何も入力しません。<br><button class="link" data-fix="'+words.indexOf(v)+'">対応を見直す ›</button></div>').join(''):'<p class="band">ありません。</p>')+'</div><footer><button id="all" class="wide">対応と行ごとの内訳を見る</button></footer>')+
+  $('panels').innerHTML=panel(1,'手順で対応を選ぶ','<div class="title"><h3><i>2</i>'+col+' → '+field+'</h3></div><div class="box"><label><input id="enabled" type="checkbox" '+(enabled?'checked':'')+'> <b>表の言葉ごとに指定する</b></label>'+(enabled?(mode===2?'':'<div class="info">'+info+'</div>')+words.map(wordsRow).join(''):'<p class="band">これまでの入力規則で調べます。</p>'+(mode===2?blankRule('blankHere'):''))+'</div><footer><small>元の表は書き換えません。</small><button id="next" class="primary wide">実行前の確認へ</button></footer>')+
+  panel(2,'実行前に確認する','<div class="title"><h3 id="confirm" tabindex="-1">実行前の確認</h3><small>架空の受付フォーム　全6行</small></div><div class="box"><div class="row"><b>実行予定 <span class="big">'+(6-omitted-pending)+'</span> 件</b><b>飛ばす '+omitted+'件</b></div>'+(pending?'<p class="info">？ 未確認 '+pending+'件。入力先が表示されたら再確認します。</p>':'')+(mode===2?'<div class="blank-rule"><h3>空欄の扱い</h3><p id="blankSummary" role="status">'+blankEffect()+'</p><button id="returnBlank" class="link">手順に戻る</button></div>':'')+'</div><div class="box"><h3>最初の対象行に入る値</h3><p class="band">'+(first===undefined?'実行できる行はありません。':field+' ← <b>'+status(first)+'</b><br>表の値　'+label(first))+'</p></div><div class="box"><h3>飛ばす行</h3>'+(badWords.length?badWords.map(v=>'<div class="warn"><b>'+values.flatMap((x,j)=>x===v?[j+1]:[]).join('、')+'行目　'+label(v)+'</b><br>'+reason(v)+'。この行には何も入力しません。<br><button class="link" data-fix="'+words.indexOf(v)+'">対応を見直す ›</button></div>').join(''):'<p class="band">ありません。</p>')+'</div><footer><button id="all" class="wide">対応と行ごとの内訳を見る</button></footer>')+
   panel(3,'入力先と元の表を照合する','<div class="title"><h3 id="detail" tabindex="-1">'+field+'の対応一覧</h3></div><div class="box">'+words.map(v=>'<p class="'+(skip(v)?'warn':status(v)==='未確認'?'info':'band')+'"><b>'+label(v)+' → '+status(v)+'</b>　'+count(v)+'件</p>').join('')+'</div><div class="box"><h3>行ごとの内訳</h3><table><thead><tr><th>行</th><th>表の値</th><th>今回の操作</th></tr></thead><tbody>'+inputRows+'</tbody></table></div><footer><button class="wide" id="back">手順に戻る</button></footer>');
   if(focus)$(focus)?.focus({preventScroll:true});
 }
 $('panels').onchange=e=>{
   const t=e.target;
-  if(t.id==='blank')blank=t.checked;
+  if(t.id==='blankHere')blank=t.checked;
   else if(t.id==='enabled')enabled=t.checked;
   else if(t.dataset.index!=null){const word=[...new Set(values)][+t.dataset.index];map.set(word,t.value);touched.add(word)}
   render(t.id);
 };
 $('panels').onclick=e=>{
   const t=e.target.closest('button');if(!t)return;
-  const target=t.id==='next'?'confirm':t.id==='all'?'detail':t.id==='back'||!enabled?'enabled':'word'+t.dataset.fix;
+  const target=t.id==='returnBlank'?'blankHere':t.id==='next'?'confirm':t.id==='all'?'detail':t.id==='back'||!enabled?'enabled':'word'+t.dataset.fix;
   $(target)?.focus();$(target)?.scrollIntoView({block:'center'});
 };
 $('width').onchange=e=>document.documentElement.style.setProperty('--width',e.target.value);
 $('check').onclick=()=>{radio=false;mode=0;reset()};
 $('radio').onclick=()=>{radio=true;mode=0;reset()};
 $('scene').onchange=e=>{mode=+e.target.value;reset()};
-$('reset').onclick=reset;reset();
+$('reset').onclick=reset;if(location.hash==='#blank')mode=2;reset();
 </script></html>

@@ -89,3 +89,15 @@ test('#94 display-only choice numbers preserve ambiguity and reject malformed li
   assert.equal(radio.reason('新規'),'');
   assert.ok(radio.reason('N'));
 });
+
+import { checkboxAction, checkboxGroups, initialCheckbox } from '../prototype/combined-check/web-values.mjs';
+test('checkbox defaults apply only when enabled, never to new words (#122)',()=>{
+  assert.deepEqual(['あり','なし','有','無','済','×','Yes',' はい ','',' '].map(initialCheckbox),
+    ['on','off','on','off','','','','on','off','']);
+  for (const n of [0,1,10,11,100,101]) assert.equal(checkboxGroups(Array.from({length:n},(_,i)=>String(i))).length,n);
+  assert.deepEqual(checkboxGroups(['',' ','']).map(w=>[w.text,w.count]),[['',2],[' ',1]]);
+  const map={entries:[{source:numberOf(''),action:'skip'}]};
+  assert.equal(checkboxAction(map,'',true),'keep');
+  assert.equal(checkboxAction(map,''),'skip');
+  assert.equal(checkboxAction(map,'有'),'unset');
+});

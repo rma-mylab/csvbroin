@@ -204,13 +204,13 @@ test('whatever the page sent before it heard of the cancel stays void, and each 
 // Input, click, input: the click moves to the page with the last field.
 const plan = { action: 'workflow', steps: [{ kind: 'input', target: 1, column: 1 }, { kind: 'click', target: '2' }, { kind: 'input', target: 3, column: 3 }],
   rows: [[[1, 'x'], [3, 'z']], [[1, 'y'], [3, 'w']]] };
-async function ready(w, command = plan, tab = 1) {
+async function ready(w, command = plan, tab = 1, last = chosen('last', 'input')) {
   const kit = await w.open(tab, 'input', 1);
   await kit.answer(chosen('first', 'input'));
   await kit.panel.say({ ...second, keep: { inputs: [1], actions: [] } });
   await kit.answer(chosen('go'));
   await kit.panel.say({ action: 'select', target: 3, role: 'input', repick: false, keep: { inputs: [1], actions: ['2'] }, mark: 3 });
-  await kit.answer(chosen('last', 'input'));
+  await kit.answer(last);
   await kit.panel.say(command);
   await kit.answer({ kind: 'checked', later: [3] });
   assert.equal(kit.last().kind, 'checked', JSON.stringify(kit.last()));
@@ -641,8 +641,8 @@ test('steps that click one element are each sent once and in order; one without 
 
 // ---- Between two rows (#51 B-2a) ----
 // Three steps and a fourth target, which leads back to the first page.
-async function withReturn(w, command = plan) {
-  const kit = await ready(w);
+async function withReturn(w, command = plan, last) {
+  const kit = await ready(w,plan,1,last);
   await kit.panel.say({ action: 'reset' });
   await kit.panel.say({ action: 'select', target: '4', role: 'click', repick: false, keep: { inputs: [1, 3], actions: ['2'] }, mark: 4 });
   await kit.answer({ ...chosen('', 'click'), clue: { ...clue('', 'click'), type: 'A', label: 88 } });
@@ -1701,4 +1701,30 @@ test('no other page of the extension or of Chrome is taken for the practice page
   w.tabs.get(1).url = 'https://a.invalid/p';
   await kit.panel.say({ action: 'bind', target: '1', role: 'click', mark: 1, numbers: [[1, 1]] });
   assert.deepEqual([kit.codes(), w.linked], [['permission'], []]);
+});
+
+test('a later unmapped checkbox blocks even the return click, except when keeping a blank (#122)',async()=>{
+  const last={...chosen('last','input'),field:'checkbox',clue:{...clue('last','input'),type:'checkbox'}};
+  for (const keepBlank of [false,true]) {
+    const w=world(), kit=await withReturn(w,plan,last);
+    const steps=structuredClone(plan.steps);
+    steps[2].mapping={kind:'checkbox',entries:[]};
+    await kit.panel.say({...plan,steps,home:kit.home,rows:[[[1,'x'],[3,'']]]});
+    await kit.answer({kind:'checked',away:true,later:[3]});
+    await kit.panel.say({...start,keepBlank});
+    if (!keepBlank) {
+      assert.equal(kit.last().kind,'stopped');
+      assert.deepEqual(acts(w),[]);
+      assert.equal(kit.last().code,'value');
+      continue;
+    }
+    await kit.answer({kind:'ready',at:'back'});
+    await kit.answer({kind:'ready'});
+    await kit.answer({kind:'done'});
+    await kit.answer({kind:'ready',at:'first'});
+    assert.deepEqual(asks(kit).steps[2].values,['']);
+    await kit.answer({kind:'checked'});
+    await go(kit);
+    assert.deepEqual(acts(w),['','first=x','go']);
+  }
 });

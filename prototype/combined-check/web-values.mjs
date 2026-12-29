@@ -48,6 +48,30 @@ const switches = new Map([['1', true], ['はい', true], ['○', true], ['〇', 
 export function switchValue(text) {
   return text === '' ? false : switches.get(text.normalize('NFKC').trim().toUpperCase()) ?? null;
 }
+export function initialCheckbox(text) {
+  const value=switchValue(text);
+  if (value!==null) return value ? 'on' : 'off';
+  return ['あり','有'].includes(text) ? 'on' : ['なし','無'].includes(text) ? 'off' : '';
+}
+export function checkboxAction(mapping,text,keep=false) {
+  if (keep && text==='') return 'keep';
+  const source=numberOf(text);
+  return mapping.entries.find(e=>e.source===source)?.action ?? 'unset';
+}
+export function checkboxGroups(values) {
+  const words=new Map(), sources=new Map();
+  for (const text of values) {
+    if (!words.has(text)) {
+      const source=numberOf(text), prior=sources.get(source);
+      const word={text,source,count:0,ambiguous:!!prior};
+      if (prior) prior.ambiguous=true;
+      words.set(text,word);
+      sources.set(source,word);
+    }
+    words.get(text).count++;
+  }
+  return [...words.values()];
+}
 // list: the choices on offer, each { value, words }; value is left out where only the words
 // count. Returns a function that finds the one choice a cell means, as { item, worded }, or null.
 // The value inside comes first. Two that are the same are none.

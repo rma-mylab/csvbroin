@@ -333,6 +333,82 @@ export function mountWorkflowUI(root, actions = {}, bar = null, tail = null) {
     if (usesColumn(step) && !columns().some(item => item.id === step.columnId)) return true;
     return step.kind === 'wait' && Boolean(problemOf(step));
   }
+  let wordFocus;
+  function wordEditor(step,config,item,locked) {
+    const {choices,box,words,keep,change}=config;
+    const area=el('div',undefined,'word-editor');
+    const focus=model.focusWord?.id===step.id ? model.focusWord.key : null;
+    function toggle(label,on,work) {
+      const line=el('label',undefined,'web-check'), input=el('input');
+      input.type='checkbox';
+      input.checked=on;
+      input.disabled=locked;
+      input.onchange=()=>work(input);
+      line.append(input,el('span',label));
+      area.append(line);
+      return input;
+    }
+    function blank() {
+      const input=toggle('空のセルは入力しない',keep,x=>change('blank',x.checked));
+      if (focus==='blank') wordFocus=input;
+      area.append(el('small','今回だけ・すべての手順に共通'));
+    }
+    if (box) {
+      const input=toggle('表の言葉ごとに指定する',!!choices,x=>{
+        if (choices && !doc.defaultView.confirm('対応 '+choices.size+'件を削除して、従来の判定に戻しますか？')) {
+          x.checked=true;
+          return;
+        }
+        step.wordLimit=10;
+        step.onlyUnset=false;
+        change(choices?'disable':'enable');
+      });
+      if (typeof focus==='string' && focus!=='blank') wordFocus=input;
+    }
+    if (!choices) {
+      if (words.some(w=>w.text==='')) blank();
+      return area;
+    }
+    const left=w=>keep && w.text==='';
+    const unset=words.filter(w=>!left(w) && (w.ambiguous || !choices.has(w.source)));
+    if (unset.length) item.append(el('p','！ 未選択 '+unset.length+'種類・'+unset.reduce((n,w)=>n+w.count,0)+'行','web-hint'));
+    const absent=choices.size-new Set(words.filter(w=>choices.has(w.source)).map(w=>w.source)).size;
+    if (absent) area.append(button('今の表にない対応 '+absent+'種類を削除',()=>change('clean'),locked));
+    if (words.length+absent>100) area.append(el('p','種類が多いため、列の選び間違いがないか確認してください。対応は100種類までです。','web-hint'));
+    if (typeof focus==='number' || focus==='blank') {
+      const index=words.findIndex(w=>focus==='blank' ? w.text==='' : w.source===focus);
+      if (focus==='blank' || !unset.includes(words[index])) step.onlyUnset=false;
+      if (!step.onlyUnset) step.wordLimit=Math.max(step.wordLimit||10,10*Math.ceil((index+1)/10));
+    }
+    if (words.length<=10) step.onlyUnset=false;
+    // A filtered list must still let the user restore the shared blank setting.
+    if (step.onlyUnset && words.some(w=>w.text==='' && !unset.includes(w)))
+      area.append(button('空欄の設定を表示',()=>{step.onlyUnset=false;step.wordLimit=words.length;update();},locked));
+    if (words.length>10) toggle('未選択だけ表示',!!step.onlyUnset,x=>{ step.onlyUnset=x.checked; step.wordLimit=10; update(); });
+    const list=step.onlyUnset ? unset : words, limit=step.wordLimit||10;
+    for (const w of list.slice(0,limit)) {
+      const name=w.text===''?'（空欄）':w.text.trim()?w.text:'（空白のみ）';
+      const line=el('div',undefined,'word-pair'), label=el('div'), select=el('select');
+      const choice=!w.ambiguous && choices.get(w.source);
+      label.append(el('strong',name),el('small',w.count+'件・'+(left(w)?'今回のみ':choice?.origin||'未選択')));
+      select.setAttribute('aria-label',name+'の対応');
+      for (const [value,text] of left(w)?[['','入力しない']]:[['','未選択'],['on','オン'],['off','オフ'],['skip','行を飛ばす']]) {
+        const option=el('option',text);
+        option.value=value;
+        option.selected=value===(left(w)?'':choice?.action||'');
+        select.append(option);
+      }
+      select.disabled=locked || left(w) || w.ambiguous || (!choice && choices.size>=100);
+      select.onchange=()=>change(w.source,select.value);
+      if (focus===w.source) wordFocus=select;
+      line.append(label,select);
+      area.append(line);
+      if (w.ambiguous) area.append(el('p','同じ番号の言葉が複数あるため、適用できません。','web-hint'));
+      if (w.text==='') blank();
+    }
+    if (list.length>limit) area.append(button('さらに表示（残り'+(list.length-limit)+'種類）',()=>{ step.wordLimit=limit+10; update(); },locked));
+    return area;
+  }
   function row(step, index) {
     const item = el('li', undefined, 'workflow-step');
     item.dataset.kind = step.kind;
@@ -375,6 +451,12 @@ export function mountWorkflowUI(root, actions = {}, bar = null, tail = null) {
       status.dataset.workflowPickStatus = '';
       item.append(status);
     }
+    const config=model.wordOptions?.get(step.id);
+    const editor=config && wordEditor(step,config,item,locked);
+    if (config?.box && !config.choices && hint?.count) item.append(button('対応を設定する',()=>{
+      open=step.id;
+      config.change('enable');
+    },locked));
     if (!isOpen) return item;
     const body = el('div', undefined, 'workflow-step-body');
     if (hint?.count) {
@@ -393,6 +475,7 @@ export function mountWorkflowUI(root, actions = {}, bar = null, tail = null) {
       const select = columnSelect(step, index, locked, '表の列');
       select.dataset.workflowColumn = '';
       body.append(select);
+      if (editor) body.append(editor);
     }
     if (step.kind === 'wait') body.append(waitFields(step, index, locked));
     if (model.pickingStepId === step.id && !sequence)
@@ -568,6 +651,8 @@ export function mountWorkflowUI(root, actions = {}, bar = null, tail = null) {
     render(next) {
       const wasIdle = idle() && !picking();
       model = next;
+      wordFocus=null;
+      if (next.focusWord) open=next.focusWord.id;
       if (Array.isArray(next.steps)) steps = next.steps.map(step => ({ ...step }));
       // Another table was loaded: the steps move to its columns, or all go.
       if (next.clearSteps || next.replaceSteps) {
@@ -588,6 +673,8 @@ export function mountWorkflowUI(root, actions = {}, bar = null, tail = null) {
         return;
       }
       paint();
+      wordFocus?.focus?.();
+      wordFocus?.scrollIntoView?.({block:'center'});
       advance();
     },
   });

@@ -11,6 +11,7 @@ const planVersion = 1;
 const dialogPlanVersion = 2;
 // Nor do they know a wait for a column (#121). They must refuse it, not wait for nothing.
 const valuePlanVersion = 3;
+const checkboxPlanVersion = 4;
 const planSteps = 20;
 // The most numbers that tell the screen of a step. The page script (web-surface.js) keeps as many.
 const planScreen = 256;
@@ -69,7 +70,13 @@ export function freePlanName(name, taken) {
 const planSeconds = (value, other) => Number.isSafeInteger(value) && value >= 1 && value <= 300 ? value : other;
 const hasDialog = (steps, home) => steps.some(step => step?.target?.dialog !== undefined) ||
   (home?.how === 'button' && home.target?.dialog !== undefined);
-const versionOf = (steps, home) => steps.some(step => step?.kind === 'wait' && step.mode === 'value') ? valuePlanVersion :
+export function validCheckboxMap(map) {
+  return map?.kind==='checkbox' && Object.keys(map).length===2 && Array.isArray(map.entries) &&
+    map.entries.length<=100 && map.entries.every(e=>Number.isSafeInteger(e?.source) && e.source>=0 &&
+      ['on','off','skip'].includes(e.action) && Object.keys(e).length===2) &&
+    new Set(map.entries.map(e=>e.source)).size===map.entries.length;
+}
+const versionOf = (steps, home) => steps.some(s=>s?.mapping) ? checkboxPlanVersion : steps.some(step => step?.kind === 'wait' && step.mode === 'value') ? valuePlanVersion :
   hasDialog(steps, home) ? dialogPlanVersion : planVersion;
 // The column of a step: its number and the name of its header, as far as they are known.
 const columnOf = ({ column, header }) => ({ column: Number.isSafeInteger(column) && column > 0 ? column : null,
@@ -78,12 +85,14 @@ const columnOf = ({ column, header }) => ({ column: Number.isSafeInteger(column)
 export function acceptPlan(raw) {
   const bad = { why: 'format' };
   if (raw?.format !== planFormat) return bad;
-  if (![planVersion, dialogPlanVersion, valuePlanVersion].includes(raw.version)) return { why: 'version' };
+  if (![planVersion, dialogPlanVersion, valuePlanVersion, checkboxPlanVersion].includes(raw.version)) return { why: 'version' };
   const name = cleanPlanName(raw.name);
   if (!name || typeof raw.origin !== 'string' || typeof raw.path !== 'string' || !pageAddress(raw.origin, raw.path) ||
       !Array.isArray(raw.steps) || !raw.steps.length || raw.steps.length > planSteps) return bad;
   const steps = [];
   for (const step of raw.steps) {
+    if (step && Object.hasOwn(step,'mapping') && (raw.version!==checkboxPlanVersion || step.kind!=='fill' ||
+        step.target?.type!=='checkbox' || !validCheckboxMap(step.mapping))) return bad;
     if (step?.kind === 'wait') {
       if (step.mode === 'value') {
         steps.push({ kind: 'wait', mode: 'value', ...columnOf(step), seconds: planSeconds(step.seconds, 30) });
@@ -99,7 +108,9 @@ export function acceptPlan(raw) {
     if (!role || (step.target != null && !clueValid(step.target, role))) return bad;
     const target = step.target == null ? null : clueOf(step.target);
     if (role !== 'input') { steps.push({ kind: step.kind, target }); continue; }
-    steps.push({ kind: 'fill', ...columnOf(step), target });
+    steps.push({ kind: 'fill', ...columnOf(step), target, ...(step.mapping ? {
+      mapping:{kind:'checkbox',entries:step.mapping.entries.map(({source,action})=>({source,action})).sort((a,b)=>a.source-b.source)}
+    } : {}) });
   }
   const { home, success } = raw;
   if (home != null && !(home.how === 'open' || (home.how === 'button' && clueValid(home.target, 'click')))) return bad;

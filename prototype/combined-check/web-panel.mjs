@@ -1,4 +1,4 @@
-import { hintChecker, hintRule, valueForm } from './web-values.mjs';
+import { initialCheckbox, checkboxGroups, checkboxAction, numberOf, hintChecker, hintRule, valueForm } from './web-values.mjs';
 import { webCheckSource, openWebTable, setWebTableLocked, focusWebDataCell, scenarioTableView, setWebNote, webMarkRun, setWebReplace, webMoveRow, webRetry, webRowIds, webRowInfo, webRunRows, webShowRow } from './data.mjs';
 import { mountSource } from './web-table.mjs';
 import { compareTables } from './web-reload.mjs';
@@ -164,7 +164,7 @@ function refusePick(id, code) {
 // when the connection ends, so that the saved steps lose nothing. columns: the number and header
 // of the column a step had last. guessed: columns that only their number told. last: as saved.
 // shape: the steps as they were opened, without their columns. at: the page that was last decided about.
-const blankPlan = () => ({ shape:null, at:null, id:null, name:'', origin:null, path:null, home:null, clues:new Map(), columns:new Map(), guessed:new Map(), last:null, failed:false });
+const blankPlan = () => ({ shape:null, at:null, id:null, name:'', origin:null, path:null, home:null, maps:new Map(), clues:new Map(), columns:new Map(), guessed:new Map(), last:null, failed:false });
 let own=blankPlan();
 const planStore=createPlanStore((() => { try { return globalThis.localStorage; } catch { return null; } })());
 // The tab this panel was opened for, and the site it shows: { origin, path, ready }.
@@ -195,10 +195,81 @@ const tutorial=mountTutorial(document,Number(ownTab),{ facts:tutorialFacts, rest
 // Steps opened before a table is there hold a column of their own until one is loaded.
 let nextPending=pendingFrom, replacing=false;
 const tableShape=table=>table && ({ columns:table.columns, width:table.columns.length, names:table.header ? table.rows[0].values : null });
+// #122. Keep the words in the table view only. Saved steps contain numbers and actions.
+let groupCache, focusWord;
+const resultSteps=new WeakMap();
+function groupsFor(columnId) {
+  const source=webCheckSource(), col=source?.columns.indexOf(columnId);
+  if (!(col>=0)) return [];
+  const key=JSON.stringify([source.generation,source.contentVersion,source.length,source.columns]);
+  if (groupCache?.key!==key) groupCache={key,columns:new Map()};
+  if (!groupCache.columns.has(col)) {
+    function* values() {
+      for (let i=0;i<source.length;i++) yield source.read(i).values[col];
+    }
+    groupCache.columns.set(col,checkboxGroups(values()));
+  }
+  return groupCache.columns.get(col);
+}
+function mappingFor(id,words) {
+  const choices=own.maps.get(id);
+  if (!choices) return;
+  const ambiguous=new Set(words.filter(w=>w.ambiguous).map(w=>w.source));
+  return {kind:'checkbox',entries:[...choices].filter(([key])=>!ambiguous.has(key))
+    .map(([source,{action}])=>({source,action}))};
+}
+function wordOptions(entries) {
+  const options=new Map();
+  if (!entries.some(e=>e.field==='checkbox')) groupCache=null;
+  if (live && live.stage!=='mapping') return options;
+  const hasBox=entries.some(e=>e.field==='checkbox');
+  if (!hasBox) return options;
+  for (const step of listedSteps) {
+    const {id,columnId}=step, entry=entries.find(e=>e.id===id);
+    if (entry?.kind!=='input' || !columnId) continue;
+    const box=entry.field==='checkbox', words=groupsFor(columnId), choices=own.maps.get(id);
+    if (!words.length || (!box && !words.some(w=>w.text===''))) continue;
+    const plan=own, keep=$('webBlank').checked;
+    const change=(key,action)=>{
+      if (plan!==own || live?.stage!=='mapping' || !live.entries.includes(entry) ||
+          !listedSteps.some(x=>x.id===id && x.columnId===columnId) || groupsFor(columnId)!==words ||
+          choices!==own.maps.get(id)) return;
+      if (key==='blank') $('webBlank').checked=action;
+      else if (key==='enable') {
+        const map=new Map();
+        for (const w of words) {
+          if (map.size===100) break;
+          const action=initialCheckbox(w.text);
+          if (action && !w.ambiguous) map.set(w.source,{action,origin:'自動'});
+        }
+        own.maps.set(id,map);
+      } else if (key==='disable') own.maps.delete(id);
+      else if (key==='clean') {
+        const used=new Set(words.map(w=>w.source));
+        for (const k of choices.keys()) if (!used.has(k)) choices.delete(k);
+      } else if (!action) choices.delete(key);
+      else if (choices.size<100 || choices.has(key)) choices.set(key,{action,origin:'手動'});
+      focusWord={id,key};
+      scan=null;
+      state();
+    };
+    options.set(id,{words,choices,box,keep,change});
+  }
+  return options;
+}
+function revisit(id,key) {
+  showResult=false;
+  focusWord={id,key};
+  state();
+}
 function planNow() {
   const table=tableShape(scenarioTableView());
   const target=id=>own.clues.get(id) ?? null;
   const { steps, columns }=savedSteps(listedSteps,table,{ columns:own.columns, guessed:own.guessed, target });
+  steps.forEach((step,i)=>{
+    const mapping=mappingFor(listedSteps[i].id,[]);
+    if (mapping) step.mapping=mapping;
+  });
   own.columns=columns;
   return makePlan({ name:own.name, origin:own.origin, path:own.path, steps, success:{ text:$('webMark').value, seconds:markSeconds() },
   home:own.home==='button' ? target(returnId) && { how:'button', target:target(returnId) } : own.home && { how:own.home } });
@@ -231,6 +302,7 @@ const saved=mountSavedPlans(document,planStore,{
 // Puts saved steps on screen and looks for their targets. Nothing is run.
 function openPlan({ id, plan }) {
   if (live && live.stage!=='mapping') return;
+  $('webBlank').checked=false;
   const former=live;
   live=null;
   try { former?.port?.disconnect(); } catch {}
@@ -250,6 +322,7 @@ function openPlan({ id, plan }) {
   };
   listedSteps=plan.steps.map((step,i)=>{
     const stepId='saved-'+(i+1);
+    if (step.mapping) own.maps.set(stepId,new Map(step.mapping.entries.map(e=>[e.source,{action:e.action,origin:'保存済み'}])));
     const columnId=usesColumn(step) ? ++nextPending : undefined;
     if (columnId) own.columns.set(stepId,{ column:step.column, header:step.header });
     if (step.kind==='wait') return { id:stepId, kind:'wait', mode:step.mode, ...(columnId ? { columnId } : step.mode==='seconds' ? {} : { text:step.text }), seconds:step.seconds };
@@ -412,7 +485,7 @@ function tableHints(s,entries) {
     const column=columns.indexOf(step.columnId);
     if (column<0 || !usesColumn(step)) continue;
     const wait=step.kind==='wait', entry=entries.find(x=>x.id===step.id);
-    if (!wait && !entry) continue;
+    if (!wait && !entry || own.maps.has(step.id)) continue;
     const rule=!s?.elsewhere && !s?.missing.includes(entry?.mark) && !s?.ambiguous.includes(entry?.mark)
       ? s?.hints?.get(entry) : null;
     tasks.push({index,column,entry,rule,wait,id:step.id,columnId:step.columnId});
@@ -479,7 +552,7 @@ const listeners=new Set(), emitted=()=> {
         '対象のあるページで、この手順を開いて「選び直す」を押してください。' :
         preflightProblem.code==='value' && listedSteps[preflightProblem.stepNumber-1]?.kind==='wait' ? emptyWait : problems[preflightProblem.code]) } : null;
   const entries=s?.entries ?? halted?.recovery?.entries ?? [];
-  const snapshot={mappings:entries.map(x=>({id:x.id,kind:x.kind==='input'?'fill':x.kind,
+  const snapshot={wordOptions:wordOptions(entries),focusWord,mappings:entries.map(x=>({id:x.id,kind:x.kind==='input'?'fill':x.kind,
     columnId:listedSteps.find(step=>step.id===x.id)?.columnId,label:targetText(x),name:x.name ?? '',seen:Boolean(s?.looked && !s.elsewhere && !s.missing.includes(x.mark) && !s.ambiguous.includes(x.mark)),
     ambiguous:Boolean(s?.ambiguous.includes(x.mark)),absent:Boolean(s?.elsewhere || s?.missing.includes(x.mark)),placed:Boolean(s?.placed.includes(x.mark))})),
     hints:tableHints(s,entries), settingProblem:markProblem(),
@@ -487,6 +560,7 @@ const listeners=new Set(), emitted=()=> {
     screen:screenNow(),outcome:showResult ? choices() : null,
     stage:s?.stage??null,pickingStepId:s?.pickingId??null,problem,pickFeedback,...listEdit};
   if (listeners.size) listEdit=null; // Kept until the list is there to hear it.
+  focusWord=null;
   for (const fn of listeners) { try { fn(snapshot); } catch {} }
 };
 // The seconds count only together with a text.
@@ -584,7 +658,15 @@ const rowList = rows => rows.length+'件（'+rows.slice(0,5).map(row=>row.number
 const keepBlank = s => s.keepBlank ?? $('webBlank').checked;
 const includeAgain = s => s.again ?? $('webAgain').checked;
 // The step whose value does not fit in this row, or 0.
-const badStep = (s, at) => { const bad=s.bad.get(at); return !bad ? 0 : keepBlank(s) ? bad.filled : bad.step; };
+function mappingIssue(s,op,row) {
+  if (!op.mapping) return;
+  const action=checkboxAction(op.mapping,cellOf(op,row),keepBlank(s));
+  if (action==='unset' || action==='skip') return action;
+}
+const badStep = (s, at) => {
+  const mapped=s.plan.findIndex(op=>mappingIssue(s,op,s.rows[at-1]));
+  if (mapped>=0) return mapped+1;
+  const bad=s.bad.get(at); return !bad ? 0 : keepBlank(s) ? bad.filled : bad.step; };
 // Rows that were run already are passed over, unless the user takes them in.
 const passed = (s,row) => s.mode==='all' && !includeAgain(s) && row.id!==s.force && results.settled(row.id);
 // The place of the next row to run, or 0. note: rows whose values do not fit are written down.
@@ -600,7 +682,10 @@ function nextPlace(s, from, note) {
 function skip(s, row, step) {
   ++s.sum.skipped;
   noticed.delete(row.id); // Its value may have been corrected in the table before this one, too, and sent then.
-  if (row.id!==null && !results.settled(row.id)) noteResult(row.id,{state:'skipped',step,columnId:s.plan[step-1]?.column,code:s.plan[step-1]?.kind==='wait' ? 'empty' : 'value',at:Date.now(),revision:row.revision});
+  if (row.id===null || results.settled(row.id)) return;
+  const op=s.plan[step-1], code=mappingIssue(s,op,row);
+  noteResult(row.id,{state:'skipped',step,columnId:op.column,code:code || (op.kind==='wait' ? 'empty' : 'value'),at:Date.now(),revision:row.revision});
+  if (code) resultSteps.set(results.get(row.id),{entry:s.entries.find(e=>e.target===op.target),key:numberOf(cellOf(op,row))});
 }
 // What is about to happen, for the user to look at before the start. Everything from the page
 // or the table is set as text.
@@ -620,6 +705,59 @@ const toRun = s => s.rows.filter((row,i)=>row.id!==null && !badStep(s,i+1) && !p
 // Whether one of them may have been run with a table before this one. The panel cannot tell: it only says so.
 const mayRepeat = s => ranBefore && toRun(s).some(row=>!noticed.has(row.id));
 const renderPreview = createPreview({ node, planLine, rowList });
+function mappingPreview(s) {
+  const parts=[], details=node('details'), blank=node('section',undefined,'web-facts');
+  details.append(node('summary','対応一覧'));
+  let hasBlank=false, hasMapping=false;
+  const back=(id,key,label)=>{
+    const link=node('button',label,'web-correct');
+    link.type='button';
+    link.onclick=()=>{
+      if (live!==s || s.stage!=='ready') return;
+      s.correction={word:id,key};
+      edit();
+    };
+    return link;
+  };
+  const labels={on:'オン',off:'オフ',skip:'行を飛ばす',unset:'未選択（行を飛ばす）',keep:'入力しない（転記先の値を残す）'};
+  for (const [i,op] of s.plan.entries()) {
+    if (op.kind!=='input' || !s.hasBox) continue;
+    const entry=s.entries.find(e=>e.target===op.target);
+    const title='手順'+(i+1)+' '+(entry.name || columnName(op));
+    const rows=s.rows.filter(r=>!passed(s,r));
+    const groups=new Map();
+    for (const row of rows) {
+      const text=cellOf(op,row);
+      if (!groups.has(text)) groups.set(text,[]);
+      groups.get(text).push(row);
+    }
+    const words=checkboxGroups(groups.keys());
+    if (words.some(w=>w.text==='')) {
+      if (!hasBlank) blank.append(node('h3','空欄の扱い'));
+      const action=keepBlank(s)?'keep':op.mapping?checkboxAction(op.mapping,''):entry.field==='checkbox'?'off':null;
+      blank.append(node('p',title+' → '+(labels[action]||'空欄を入力')),back(entry.id,'blank','手順に戻る'));
+      hasBlank=true;
+    }
+    if (!op.mapping) continue;
+    hasMapping=true;
+    details.append(node('h3',title));
+    for (const w of words) {
+      const action=checkboxAction(op.mapping,w.text,keepBlank(s));
+      const lines=groups.get(w.text);
+      const text=(w.text===''?'（空欄）':w.text.trim()?w.text:'（空白のみ）')+' '+lines.length+'件 → '+labels[action];
+      details.append(node('p',text));
+      if (['unset','skip'].includes(action)) {
+        parts.push(node('p',title+'・'+text+'（'+rowList(lines)+'）','web-hint'),back(entry.id,w.source,'対応を見直す'));
+      }
+    }
+    details.append(back(entry.id,words[0]?.source,'対応を見直す'));
+  }
+  if (hasMapping) {
+    const skipped=s.rows.filter((row,i)=>!passed(s,row) && badStep(s,i+1));
+    parts.unshift(node('p','飛ばす行：'+(skipped.length?rowList(skipped):'0件'),'web-plan-rows'));
+  }
+  return [...(hasBlank?[blank]:[]),...parts,...(hasMapping?[details]:[])];
+}
 function preview(s) {
   const all=s.mode==='all', at=nextPlace(s,1), row=s.rows[at-1];
   const invalidStep=new Map(s.rows.map((row,i)=>[row,s.plan[badStep(s,i+1)-1]]));
@@ -627,12 +765,12 @@ function preview(s) {
   const bad=s.rows.filter((x,i)=>badStep(s,i+1) && !passed(s,x)), left=s.rows.filter(x=>passed(s,x));
   const prior=row && (!all || row.id===s.force) ? results.get(row.id) : null;
   // Fields that hold something and that a row to run writes.
-  const overwrite=!keepBlank(s) ? s.overwrite : s.holds.filter(step=>s.rows.some((x,i)=>!badStep(s,i+1) && !passed(s,x) &&
-    x.cells.find(([col])=>col===s.plan[step-1]?.column)?.[1]!=='')).length;
+  const overwrite=!keepBlank(s) && !s.plan.some(op=>op.mapping) ? s.overwrite : s.holds.filter(step=>s.rows.some((x,i)=>!badStep(s,i+1) && !passed(s,x) &&
+    (!keepBlank(s) || x.cells.find(([col])=>col===s.plan[step-1]?.column)?.[1]!==''))).length;
   const inState=state=>left.filter(x=>results.get(x.id).state===state);
   const { later, shifted, renamed, placedSteps, origin, shown, away, blocked, mark, markSeconds, home }=s;
   return renderPreview({
-    view:stepData(s), at, row, all, count:s.rows.length-bad.length-left.length,
+    mappings:mappingPreview(s), view:stepData(s), at, row, all, count:s.rows.length-bad.length-left.length,
     correction:row=>{
       const op=invalidStep.get(row);
       const issue={id:row.id,columnId:op.column,generation:s.generation};
@@ -642,7 +780,7 @@ function preview(s) {
         edit();
       };
     },
-    invalid:bad.filter(x=>!emptyWait(x)), emptyWait:bad.filter(emptyWait),
+    invalid:bad.filter(x=>!emptyWait(x) && !invalidStep.get(x)?.mapping), emptyWait:bad.filter(emptyWait),
     success:inState('success'), done:inState('done'), review:inState('review'),
     repeat:mayRepeat(s), previous:prior && results.settled(row.id) ? names[prior.state] : null, overwrite,
     changed:s.rows.filter(x=>results.settled(x.id) && results.get(x.id).revision!==x.revision),
@@ -721,7 +859,7 @@ function tried(s, code) {
 function settingsNow() {
   const speed={ fast:'速い', normal:'普通', slow:'遅い' }[$('webSpeed').value] ?? '';
   const more=[['webPause','行ごとに止める'],['webBlank','空のセルは入力しない'],['webOnward','要確認でも次の行へ進む'],['webAgain','実行済みの行も実行する']]
-    .filter(([id])=>!$(id+'Row').hidden && $(id).checked).map(([,text])=>text);
+    .filter(([id])=>(!$(id+'Row').hidden || id==='webBlank' && live?.hasBox) && $(id).checked).map(([,text])=>text);
   $('webSettingsNow').textContent='選んでいる設定：実行速度「'+speed+'」'+(more.length ? '、'+more.join('、') : '、ほかは標準');
 }
 for (const id of ['webSpeed','webPause','webOnward']) $(id).onchange=settingsNow;
@@ -847,7 +985,7 @@ function state() {
   $('webPauseRow').hidden = stage !== 'ready' || s.mode !== 'all';
   $('webAgainRow').hidden = !settled;
   $('webOnwardRow').hidden = $('webPauseRow').hidden;
-  $('webBlankRow').hidden = stage !== 'ready' || !s.rows.some(row => s.plan.some(op => op.kind === 'input' && cellOf(op, row) === ''));
+  $('webBlankRow').hidden = stage !== 'ready' || s.hasBox || !s.rows.some(row => s.plan.some(op => op.kind === 'input' && cellOf(op, row) === ''));
   $('webMarkRow').hidden = !listedSteps.length;
   $('webMark').disabled = $('webMarkSeconds').disabled = Boolean(s && stage !== 'mapping');
   $('webMarkSummary').textContent = '成功の目印：'+(bareText($('webMark').value) ? '「'+shorten($('webMark').value.trim())+'」' : 'なし');
@@ -1010,7 +1148,10 @@ function read(s, message) {
     const issue=s.correction;
     delete s.correction;
     state();
-    if (issue && live===s) openCorrection(issue);
+    if (issue && live===s) {
+      if (issue.word) revisit(issue.word,issue.key);
+      else openCorrection(issue);
+    }
     return;
   }
   if (s.stage === 'resetting') return;
@@ -1063,6 +1204,10 @@ function read(s, message) {
     marks.set(s.pickingId,s.mark);
     nextMark=Math.max(nextMark,s.mark+1);
     const entry={id:s.pickingId,kind:s.pickRole,target:message.target,...info};
+    if (own.maps.has(entry.id)) {
+      if (entry.field==='checkbox') own.maps.set(entry.id,new Map());
+      else own.maps.delete(entry.id);
+    }
     if (clueValid(message.clue,s.pickRole)) own.clues.set(entry.id,message.clue); else own.clues.delete(entry.id);
     const at=s.entries.findIndex(x=>x.id===entry.id);
     if (at<0) s.entries.push(entry); else s.entries[at]=entry;
@@ -1223,6 +1368,11 @@ const { showResults, paintRows, showOutcome, showStatusFix } = createOutcomeView
   resultCell(id) {
     const result=results.get(id), source=webCheckSource();
     if (!source?.columns.includes(result?.columnId) || result.state!=='skipped') return;
+    if (['unset','skip'].includes(result.code)) {
+      const ref=resultSteps.get(result);
+      if (!ref || !live?.entries.includes(ref.entry) || !listedSteps.some(x=>x.id===ref.entry.id && x.columnId===result.columnId)) return;
+      return ()=>showResult && results.get(id)===result && live?.entries.includes(ref.entry) && revisit(ref.entry.id,ref.key);
+    }
     return ()=>showResult && results.get(id)===result && openCorrection({id,generation:source.generation,columnId:result.columnId});
   },
 });
@@ -1429,14 +1579,17 @@ function review(steps, mode='one', force=null){
   catch { return refuse('データ行と列を確認してください。'); }
   if (rows.some(row=>columns.some(id=>!row.columns.includes(id)))) return refuse('データ行と列を確認してください。');
   const back=s.home==='button' ? returnEntry(s) : null;
-  $('webAgain').checked=$('webOnward').checked=$('webBlank').checked=false;
+  s.hasBox=updated.some(x=>x.field==='checkbox');
+  if (!s.hasBox) $('webBlank').checked=false;
+  $('webAgain').checked=$('webOnward').checked=false;
   $('webSpeed').value='fast';
   reviewNotice=''; pickFeedback=null; preflightProblem=null;
   Object.assign(s,{keepBlank:null,again:null,result:null,homeFailed:false,mode:columns.length?mode:'one',force,bad:new Map(),away:false,sum:{success:0,done:0,skipped:0,review:0,reshaped:0},mark:bareText($('webMark').value) ? $('webMark').value.trim() : '',markSeconds:markSeconds(),worded:new Map(),shown:false,onward:false,streak:0,reviews:[],entries:back?[...updated,back]:updated,advanced:steps.some(x=>x.kind!=='fill'),generation:scenarioTableView()?.generation,
     plan:steps.map(step=>{
       if (step.kind==='wait') return { kind:'wait', mode:step.mode, ...(usesColumn(step) ? { column:step.columnId } : { text:step.text }), seconds:step.seconds };
       const x=updated.find(y=>y.id===step.id);
-      return {kind:x.kind,target:x.target,...(x.kind==='input'?{column:step.columnId}:{})};
+      const mapping=own.maps.has(step.id) && mappingFor(step.id,groupsFor(step.columnId));
+      return {kind:x.kind,target:x.target,...(mapping?{mapping}:{}),...(x.kind==='input'?{column:step.columnId}:{})};
     }),
     rows:rows.map(r=>({id:r.id,number:r.number,revision:r.revision,cells:columns.map(id=>[id,r.values[r.columns.indexOf(id)]])})),stage:'preflight'});
   say('対象と値を確認しています。');
@@ -1509,6 +1662,11 @@ function syncSteps(steps) {
       own.guessed.set(id,columnId);
     } else own.guessed.delete(id);
   }
+  for (const id of own.maps.keys()) {
+    const step=steps.find(x=>x.id===id);
+    if (!step) own.maps.delete(id);
+    else if (step.columnId!==former.get(id)) own.maps.set(id,new Map());
+  }
   begun=true; // Nobody edits what is not shown.
   listedSteps=steps; preflightProblem=null; reviewNotice=''; pickFeedback=null; freshTable=false;
   if (live && ['binding','selecting','mapping'].includes(live.stage)) {
@@ -1560,6 +1718,7 @@ function carryOver(former, map, install) {
 function dropAll(install, text='手順と、選んだ対象をすべて消しました。') {
   replacing=true;
   try { install(); } finally { replacing=false; }
+  own.maps.clear(); $('webBlank').checked=false;
   listedSteps=[]; marks.clear(); nextMark=1;
   $('webMark').value='';
   $('webMarkSeconds').value='30';
@@ -1583,7 +1742,7 @@ function askReplace(text, keep, clear) {
 // The ordinary Web screen decides what happens to the steps. edited: the former
 // table has changes that are not saved. ask: the data screen's own question.
 function replaceTable({ values, header, edited, install:put, ask }) {
-  const install=()=>{ showResult=false; otherTable(); put(); };
+  const install=()=>{ groupCache=null; $('webBlank').checked=false; showResult=false; otherTable(); put(); };
   if (live && live.stage!=='mapping') return say('対象の選択中や実行中は、表を入れ替えられません。');
   const lost=lossNote(), confirm=edited || lost;
   if (!listedSteps.length) return confirm ? ask(install) : install();
@@ -1640,6 +1799,7 @@ $('webStart').onclick = event => {
     keepBlank:$('webBlank').checked, again:$('webAgain').checked,
     pause:$('webPause').checked, onward:live.mode==='all' && $('webOnward').checked, speed:$('webSpeed').value,
   });
+  $('webBlank').checked=false;
   live.total=live.rows.filter(row=>!passed(live,row)).length;
   for (const { id } of toRun(live)) noticed.add(id);
   own.guessed.clear(); // The columns were shown with their values: from now on they are the right ones.

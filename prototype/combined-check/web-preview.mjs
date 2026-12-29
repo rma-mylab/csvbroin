@@ -29,7 +29,7 @@ export function createPreview({ node, planLine, rowList }) {
     box.append(node('h3',title),list);
     return [box];
   }
-  return function preview({ view, at, row, all, count, correction, invalid, emptyWait, success, done, review,
+  return function preview({ mappings=[], view, at, row, all, count, correction, invalid, emptyWait, success, done, review,
     repeat, previous, overwrite, changed, later, ambiguous, shifted, renamed, placedSteps, guessed, clues,
     practice, origin, shown, away, blocked, mark, markSeconds, home, homeLabel }) {
     const group=(text,rows,why='')=>rows.length ? [text+'：'+rowList(rows)+(why ? '。'+why+'。' : '')] : [];
@@ -75,7 +75,7 @@ export function createPreview({ node, planLine, rowList }) {
     }
     return [node('p','対象のサイト：'+(practice ? '練習ページ（どこにも送信しません）' : origin)),
       which ? node('p','実行する行：'+which,'web-plan-rows') : node('p','実行する行がありません。','web-plan-rows'),
-      ...details,
+      ...mappings, ...details,
       ...(row && row.id!==null && all ? [node('p',row.number+'行目の手順と、入力する値','web-plan-caption')] : []),plan,
       ...factList('実行の流れ',[
         ...(away ? ['開始すると、先に最初のページへ戻ります（'+homeLabel+'）。'] : []),

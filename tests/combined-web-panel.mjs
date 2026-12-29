@@ -4142,3 +4142,73 @@ test('#94 warnings cover earlier rows and remain advisory across page changes', 
   assert.equal(ui.$('webStart').disabled,false);
   assert.doesNotMatch(sheet(ui),/飛ばす行/);
 });
+
+test('later checkbox excludes an entire row before any earlier operation (#122)',async()=>{
+  const ui=await open([['不明','a'],['あり','b'],['なし','c']]);
+  ui.add('fill',0);
+  ui.choose('search');
+  ui.add('click');
+  ui.choose('next');
+  ui.add('fill',0);
+  ui.choose('agree','checkbox',{shape:'input',name:'同意'});
+  const word=()=>ui.all().find(x=>x.attrs?.['aria-label']==='不明の対応');
+  ui.rows()[2].select;
+  const editor=ui.all().find(x=>x.className==='word-editor');
+  assert(editor);
+  const toggle=descendants(editor).find(x=>x.type==='checkbox');
+  toggle.checked=true;
+  toggle.onchange();
+  assert(word());
+  review(ui,0,'最後まで実行');
+  const command=ui.page.sent.findLast(x=>x.action==='workflow');
+  assert.equal(command.steps[0].mapping,undefined);
+  assert.equal(command.steps[2].mapping.entries.length,2);
+  assert.equal(command.rows[1][0][1],'あり');
+  ui.$('webStart').onclick();
+  assert.equal(ui.page.sent.findLast(x=>x.action==='fill').position,2);
+});
+
+test('blank override is temporary and the confirmation link returns to the same step (#122)',async()=>{
+  const ui=await open([['','a']]);
+  ui.add('fill',0);
+  ui.choose('agree','checkbox',{shape:'input',name:'同意'});
+  ui.rows()[0].select;
+  const options=()=>descendants(ui.all().find(x=>x.className==='word-editor'));
+  const toggle=i=>{
+    const input=options().filter(x=>x.type==='checkbox')[i];
+    input.checked=!input.checked;
+    input.onchange();
+  };
+  toggle(0);
+  const blank=()=>options().find(x=>x.attrs['aria-label']==='（空欄）の対応');
+  blank().value='skip';
+  blank().onchange();
+  ui.press(ui.runName());
+  ui.reply({kind:'checked'});
+  assert(ui.$('webStart').disabled && ui.$('webBlankRow').hidden);
+  const back=()=>descendants(ui.$('webPreview')).find(x=>x.textContent==='手順に戻る').onclick();
+  back();
+  toggle(1);
+  assert(blank().disabled);
+  review(ui);
+  back();
+  assert(blank().disabled);
+  toggle(1);
+  assert.equal(blank().children.find(x=>x.selected).value,'skip');
+});
+test('replacing a table keeps only known words and changing a column clears them (#122)',async()=>{
+  const ui=await open([['あり','a'],['なし','b']]);
+  ui.add('fill',0);
+  ui.choose('agree','checkbox',{shape:'input',name:'同意'});
+  ui.rows()[0].select;
+  const editor=()=>descendants(ui.all().find(x=>x.className==='word-editor'));
+  const toggle=editor().find(x=>x.type==='checkbox');
+  toggle.checked=true;
+  toggle.onchange();
+  ui.load([['品名','地区'],['あり','あり'],['有','なし']]);
+  const pick=name=>editor().find(x=>x.attrs['aria-label']===name+'の対応').children.find(x=>x.selected).value;
+  assert.equal(pick('あり'),'on');
+  assert.equal(pick('有'),'');
+  ui.column(1);
+  assert.equal(pick('あり'),'');
+});
