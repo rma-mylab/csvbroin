@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>csvbroin ｜ 表の言葉と入力先の対応</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#17232b;background:#edf3f4;font:14px/1.55 "Yu Gothic UI",Meiryo,sans-serif;overflow-wrap:anywhere}
+main{max-width:1192px;margin:auto;padding:24px 16px}h1,h2,h3,p{margin:0}h1{font-size:25px;letter-spacing:.02em}h2{font-size:17px}h3{font-size:15px}small,.sub{font-size:13px;color:#51626d}
+header,.row,nav,.buttons{display:flex;align-items:center;justify-content:space-between;gap:7px;flex-wrap:wrap}
+header{margin-bottom:16px}header b,nav b,.teal{color:#0b6777}button,select{background:white;color:#0b6777;font:inherit;font-weight:bold;border:1px solid #9fb0b9;border-radius:6px;padding:8px 11px;max-width:100%;cursor:pointer}
+select{color:#17232b;font-weight:500}button:hover{background:#e2f1f3}button[aria-pressed=true],.primary{background:#0b6777;color:white;border-color:#0b6777}button:disabled{opacity:.56;cursor:default}button:focus-visible,select:focus-visible{outline:3px solid #3976bd;outline-offset:2px}
+nav{border-bottom:1px solid #bdcdd3;padding-bottom:14px}#panels{display:flex;gap:18px;flex-wrap:wrap;justify-content:center;margin:18px 0}article{width:var(--width,360px);max-width:100%}
+article>h2{margin-bottom:8px}article>h2 span{color:#0b6777;margin-right:10px;font-size:14px}
+section{background:#f5f8f9;border:1px solid #c6d6db;border-radius:12px;overflow:hidden;box-shadow:0 4px 12px #203d4809}
+.title,footer{padding:12px;background:white;border-bottom:1px solid #d3dde2}footer{border:0;border-top:1px solid #d3dde2}
+.box{background:white;border:1px solid #cedde2;border-radius:8px;margin:10px;padding:11px}
+.band,.warn,.info{padding:8px 10px;border-radius:6px;margin-top:8px;font-size:13px}
+.band{color:#075966;background:#e2f1f3}.warn{color:#883c10;background:#fdeee4}.info{color:#373d91;background:#eef0fd}
+i{font:700 13px/24px Arial;display:inline-block;text-align:center;background:#51626d;color:white;width:24px;border-radius:50%;margin-right:5px}
+.item{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,55%);align-items:center;gap:6px;padding:9px 0;border-bottom:1px solid #e1e8eb}.item:last-child{border:0}.item select{width:100%;padding:7px 3px}
+.auto,.changed,.missing{display:block;font-size:12px;font-weight:600}.auto{color:#166672}.changed{color:#4146a1}.missing{color:#963b12}
+.unset{border-color:#b86130;color:#883c10;background:#fff9f5}
+table{width:100%;border-collapse:collapse;text-align:left;font-size:13px}th,td{padding:7px 4px;border-bottom:1px solid #dce5ea}th{color:#51626d;font-size:12px}td:last-child{font-weight:bold}tr.skip{color:#883c10;background:#fff3e9}tr.ok td:last-child{color:#0b6777}
+.wide{width:100%;margin-top:8px}label{cursor:pointer}input{accent-color:#0b6777;vertical-align:middle;width:16px;height:16px}
+.big{font-size:24px;font-weight:bold;color:#0b6777}.muted{font-size:12px;color:#51626d}
+.link{border:0;background:transparent;text-decoration:underline;padding:4px 0;font-size:13px}summary{cursor:pointer;font-weight:bold;color:#0b6777}
+#demo{margin:6px 0 0}#demo strong{color:#075966}.note{max-width:78ch;margin:auto;text-align:center}
+@media(max-width:650px){main{padding:15px 8px}h1{font-size:21px}article{margin-bottom:8px}}
+</style>
+<main>
+<header><div><b>csvbroin　 /　 #122　設計案</b><h1>表の言葉を、どう入力しますか？</h1><p id="demo"></p></div>
+<div class="buttons"><select id="width" aria-label="パネルの幅"><option>360px</option><option>280px</option></select><button id="reset">この例をリセット</button></div></header>
+<nav><div class="buttons"><button id="check">チェックボックス</button><button id="radio">ラジオボタン</button></div>
+<label>試す場面　<select id="scene" aria-label="試す場面"></select></label></nav>
+<div id="panels"></div>
+<p class="sub note">架空データの画面見本です。左から同じパネルの設定、確認、行別の内訳を並べています。実際の入力・保存・送信は行いません。</p>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const scenes=['初めて設定する','表を入れ替える','空のセルがある','保存した対応を開く','選択肢が変わった','転記先がまだ表示されていない'];
+let touched=new Set(),radio=false,mode=0,values,choices,map,auto,blank,enabled;
+function reset(){
+  touched.clear();blank=false;enabled=true;
+  $('check').setAttribute('aria-pressed',!radio);$('radio').setAttribute('aria-pressed',radio);
+  $('scene').innerHTML=scenes.slice(0,radio?6:4).map((s,i)=>'<option value="'+i+'">'+s+'</option>').join('');
+  $('scene').value=mode;
+  choices=radio?(mode===5?[]:mode===4?['郵送','窓口']:['郵送','メール']):['オン','オフ'];
+  values=radio?['郵送','メール','E','郵送','E','郵送']:['あり','なし','済','あり','済','なし'];
+  auto=new Map(radio?[['郵送','郵送'],['メール','メール']]:[['あり','オン'],['なし','オフ'],['','オフ']]);
+  map=new Map(auto);
+  if(mode===1){values[2]=radio?'窓口希望':'有';values[4]=values[0]}
+  if(mode===2){values[2]=values[4]=''}
+  if(mode===3){values[2]=values[4]=values[0];map.set(values[1],choices[0])}
+  if(mode>=4)map.set('E','メール');
+  render();
+}
+const label=v=>v||'（空欄）';
+const panel=(n,title,body)=>'<article><h2><span>0'+n+'</span>'+title+'</h2><section>'+body+'</section></article>';
+function render(focus){
+  const field=radio?'連絡方法':'同意する',col=radio?'C列 連絡':'B列 同意',words=[...new Set(values)];
+  const status=v=>{
+    if(blank&&v==='')return '入力しない';
+    const a=enabled?map.get(v):(auto.has(v)&&!['あり','なし'].includes(v)?auto.get(v):null);
+    if(a==='行を飛ばす')return a;
+    if(!a)return enabled?'未選択':'合わない値';
+    if(mode===5)return '未確認';
+    if(!choices.includes(a))return '選び直し';
+    return a;
+  };
+  const skip=v=>['未選択','合わない値','行を飛ばす','選び直し'].includes(status(v));
+  const omitted=values.filter(skip).length, pending=values.filter(v=>status(v)==='未確認').length;
+  const count=v=>values.filter(x=>x===v).length;
+  const reason=v=>status(v)==='行を飛ばす'?'飛ばす設定':status(v)==='選び直し'?'選択肢が変更':status(v);
+  const wordsRow=(v,i)=>{
+    const selected=map.get(v),inactive=blank&&v==='',manual=auto.get(v)!==selected;
+    let tag=inactive?'今回は入力しない':!selected?'！ 未選択':status(v)==='選び直し'?'！ 選び直し':mode===5?'？ 未確認':touched.has(v)?'手動':mode===3?'保存済み':manual?'手動':'自動';
+    const options=mode===5?['','行を飛ばす']:['',...choices,'行を飛ばす'];
+    return '<div class="item"><label for="word'+i+'"><b>'+label(v)+'</b> <small>'+count(v)+'件</small><span class="'+(tag.startsWith('！')?'missing':manual?'changed':'auto')+'">'+tag+'</span></label><select id="word'+i+'" data-index="'+i+'" '+(inactive||mode===5?'disabled ':'')+'class="'+(tag.startsWith('！')?'unset':'')+'">'+options.map(x=>'<option value="'+x+'" '+(selected===x?'selected':'')+'>'+(x||(mode===5?'未確認':'未選択'))+'</option>').join('')+'</select></div>'
+  };
+  const badWords=words.filter(skip);
+  const inputRows=values.map((v,i)=>'<tr class="'+(skip(v)?'skip':'ok')+'"><td>'+(i+1)+'</td><td>'+label(v)+'</td><td>'+(skip(v)?'飛ばす':status(v))+'</td></tr>').join('');
+  const first=values.find(v=>!skip(v));
+  const info=mode===5?'転記先に「連絡方法」が表示されたら、選択肢を調べ直します。':mode===4?'以前の選択肢が見つかりません。今の選択肢から選び直してください。':mode===1?'新しい言葉は自動で決めません。対応を未選択。':mode===3?'今の表にない保存済みの言葉が1種類あります。':mode===2?'空欄に対する設定は、確認画面で今回だけ変更できます。':'自動で選んだ対応も変更できます。';
+  $('demo').innerHTML=mode===0?'「<strong>'+(radio?'E':'済')+'</strong>」に対応する入力先を選び、実行予定の件数を確認してください。':info;
+  $('panels').innerHTML=panel(1,'手順で対応を選ぶ','<div class="title"><h3><i>2</i>'+col+' → '+field+'</h3></div><div class="box"><label><input id="enabled" type="checkbox" '+(enabled?'checked':'')+'> <b>表の言葉ごとに指定する</b></label>'+(enabled?'<div class="info">'+info+'</div>'+words.map(wordsRow).join(''):'<p class="band">これまでの入力規則で調べます。</p>')+'</div><footer><small>元の表は書き換えません。</small><button id="next" class="primary wide">実行前の確認へ</button></footer>')+
+  panel(2,'実行前に確認する','<div class="title"><h3 id="confirm" tabindex="-1">実行前の確認</h3><small>架空の受付フォーム　全6行</small></div><div class="box"><div class="row"><b>実行予定 <span class="big">'+(6-omitted-pending)+'</span> 件</b><b>飛ばす '+omitted+'件</b></div>'+(pending?'<p class="info">？ 未確認 '+pending+'件。入力先が表示されたら再確認します。</p>':'')+(mode===2?'<hr><label><input id="blank" type="checkbox" '+(blank?'checked':'')+'> 空のセルは入力しない</label><p class="muted">この欄の元の値を残し、ほかの手順は続けます。</p>':'')+'</div><div class="box"><h3>最初の対象行に入る値</h3><p class="band">'+(first===undefined?'実行できる行はありません。':field+' ← <b>'+status(first)+'</b><br>表の値　'+label(first))+'</p></div><div class="box"><h3>飛ばす行</h3>'+(badWords.length?badWords.map(v=>'<div class="warn"><b>'+values.flatMap((x,j)=>x===v?[j+1]:[]).join('、')+'行目　'+label(v)+'</b><br>'+reason(v)+'。この行には何も入力しません。<br><button class="link" data-fix="'+words.indexOf(v)+'">対応を見直す ›</button></div>').join(''):'<p class="band">ありません。</p>')+'</div><footer><button id="all" class="wide">対応と行ごとの内訳を見る</button></footer>')+
+  panel(3,'入力先と元の表を照合する','<div class="title"><h3 id="detail" tabindex="-1">'+field+'の対応一覧</h3></div><div class="box">'+words.map(v=>'<p class="'+(skip(v)?'warn':status(v)==='未確認'?'info':'band')+'"><b>'+label(v)+' → '+status(v)+'</b>　'+count(v)+'件</p>').join('')+'</div><div class="box"><h3>行ごとの内訳</h3><table><thead><tr><th>行</th><th>表の値</th><th>今回の操作</th></tr></thead><tbody>'+inputRows+'</tbody></table></div><footer><button class="wide" id="back">手順に戻る</button></footer>');
+  if(focus)$(focus)?.focus({preventScroll:true});
+}
+$('panels').onchange=e=>{
+  const t=e.target;
+  if(t.id==='blank')blank=t.checked;
+  else if(t.id==='enabled')enabled=t.checked;
+  else if(t.dataset.index!=null){const word=[...new Set(values)][+t.dataset.index];map.set(word,t.value);touched.add(word)}
+  render(t.id);
+};
+$('panels').onclick=e=>{
+  const t=e.target.closest('button');if(!t)return;
+  const target=t.id==='next'?'confirm':t.id==='all'?'detail':t.id==='back'||!enabled?'enabled':'word'+t.dataset.fix;
+  $(target)?.focus();$(target)?.scrollIntoView({block:'center'});
+};
+$('width').onchange=e=>document.documentElement.style.setProperty('--width',e.target.value);
+$('check').onclick=()=>{radio=false;mode=0;reset()};
+$('radio').onclick=()=>{radio=true;mode=0;reset()};
+$('scene').onchange=e=>{mode=+e.target.value;reset()};
+$('reset').onclick=reset;reset();
+</script></html>
