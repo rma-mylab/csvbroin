@@ -145,7 +145,7 @@ export function createOutcomeView({ $, node, get, count, size, rowNumber, stepNa
         if (stateOf(id)!=='skipped') continue;
         const open=resultCell(id);
         if (!open) continue;
-        const link=node('button','表の'+(i+1)+'行目を開く ›','web-correct');
+        const link=node('button',['unset','skip'].includes(get(id).code) ? (i+1)+'行目の対応を見直す ›' : '表の'+(i+1)+'行目を開く ›','web-correct');
         link.type='button';
         link.onclick=open;
         links.push(link);

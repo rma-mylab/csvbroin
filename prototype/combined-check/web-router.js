@@ -429,6 +429,13 @@ function createComboWebRouter({ panelScope }) {
   }
   // Something told that the screen of the last click is over: a text came that the user waits for, or that tells a success.
   const lastOver = ({ plan }) => { if (plan.last) plan.last.over = true; };
+  // Only the checkbox sees the translation. Blocked rows get no executable value.
+  function inputCell(op,row) {
+    const raw=row.get(op.column);
+    if (!op.mapping) return raw;
+    const action=checkboxAction(op.mapping,raw);
+    return action==='on' ? '1' : action==='off' ? '0' : null;
+  }
   async function check(s, m) {
     const turn = ++s.turn;
     s.stage = 'preflight';
@@ -439,6 +446,12 @@ function createComboWebRouter({ panelScope }) {
     if (!plan.ok) return refuse({ code: plan.code });
     for (const [index, op] of plan.steps.entries()) {
       if (!['input', 'click', 'scroll'].includes(op.kind)) continue;
+      const mapping=m.steps[index].mapping;
+      if (mapping!==undefined) {
+        if (op.kind!=='input' || targetOf(s,op)?.type!=='checkbox' || !validCheckboxMap(mapping))
+          return refuse({code:'target',step:index+1});
+        op.mapping=mapping;
+      }
       if (targetOf(s, op)?.role !== op.kind) return refuse({ code: 'target', step: index + 1 });
     }
     const home = m.home ?? null;
@@ -447,7 +460,7 @@ function createComboWebRouter({ panelScope }) {
     if (mark && waitProblem({ mode: 'seconds', seconds: markSeconds })) return refuse({ code: 'target' });
     const rows = plan.rows.map(row => new Map(row));
     const steps = plan.steps.map(op => ({ target: targetOf(s, op) ?? null,
-      ...(op.kind === 'input' ? { values: rows.map(row => row.get(op.column)) } : {}) }));
+      ...(op.kind === 'input' ? { values: rows.map(row => inputCell(op,row) ?? '') } : {}) }));
     let found, url, page;
     try {
       do {
@@ -538,7 +551,7 @@ function createComboWebRouter({ panelScope }) {
   async function sameChoices(s, skip) {
     const { plan: { steps, rows, choices }, run: { position } } = s;
     const fields = steps.flatMap((op, i) => choices.get(i + 1)?.has(position) && !skip(op) ?
-      [{ step: i + 1, target: targetOf(s, op), value: rows[position - 1].get(op.column) }] : []);
+      [{ step: i + 1, target: targetOf(s, op), value: inputCell(op,rows[position - 1]) }] : []);
     if (!fields.length) return 'same';
     const now = await ask(s, { action: 'choices', fields });
     if (now.kind !== 'choices' || !Array.isArray(now.choices)) return now.kind === 'moved' ? 'moved' : 'unknown';
@@ -840,7 +853,7 @@ function createComboWebRouter({ panelScope }) {
     for (let tries = 0; tries < 30; tries++) {
       if (!await linked(s, turn)) return 0;
       const found = await ask(s, { action: 'check', rows: 1, home: true, steps: steps.map(op => ({ target: targetOf(s, op) ?? null,
-        ...(op.kind === 'input' ? { values: [row.get(op.column)] } : {}) })) });
+        ...(op.kind === 'input' ? { values: [keepBlank && row.get(op.column)==='' ? '' : inputCell(op,row) ?? ''] } : {}) })) });
       if (found.kind === 'moved') continue;
       const bad = found.kind === 'refused' && found.code === 'value' ? found : found.bad?.[0];
       return bad ? count(keepBlank ? bad.filled ?? bad.step : bad.step, steps.length) : 0;
@@ -878,6 +891,8 @@ function createComboWebRouter({ panelScope }) {
       tell(s, { kind: 'review', code, position, step, done, touched, unsure });
     };
     try {
+      if (steps.some(op=>op.mapping && !isBlank(op) && inputCell(op,rows[position-1])===null))
+        return stopped(s,'value');
       if (!begun) {
         if (!await linked(s, turn)) return;
         const currentUrl = s.origin === practicePage.origin ? practicePage.href : (await chrome.tabs.get(s.tabId)).url;
@@ -907,7 +922,7 @@ function createComboWebRouter({ panelScope }) {
         }
         const at = progress.current(), op = steps[at];
         const code = op.kind === 'wait' ? await waitStep(s, turn, op) :
-          await perform(s, turn, op, rows[position - 1].get(op.column), progress, { mark: at === last ? mark : null,
+          await perform(s, turn, op, inputCell(op,rows[position - 1]), progress, { mark: at === last ? mark : null,
             blank: isBlank(op), skip: isBlank, clickDelay: op.kind === 'click' ? delay : 0 });
         if (over()) return;
         const { touched, unsure, step } = progress.state();

@@ -1305,6 +1305,57 @@ export const fieldsCsv = 'メール,電話,数量,希望日,検索語,参考URL,
   'two@example.invalid,03-0000-0002,２５,2026年12月19日,みかん,https://two.example.invalid/,0,いいえ,標準,西日本,20\n' +
   'bad@example.invalid,03-0000-0003,3,1/5/2026,なし,https://bad.example.invalid/,1,はい,標準,東日本,営業\n' +
   'last@example.invalid,,,,,,○,,急ぎ,西日本,総務\n';
+export async function verifyCheckboxWords(scope) {
+  const {page,choose,act,view,panelUrl,sendFixture,until}=scope;
+  const from=sendFixture.posts().length;
+  await choose(page,{index:0,kind:'fill',column:'A'},'#word',1);
+  await choose(page,{index:1,kind:'fill',column:'B'},'#agree',2);
+  const set=mode=>view.evaluate(([url,mode])=>{
+    const side=chrome.extension.getViews().find(x=>x!==window && x.location.href===url);
+    const doc=side.document, editor=()=>doc.querySelector('.word-editor');
+    if (!editor()) doc.querySelectorAll('[data-workflow-selected]')[1].click();
+    if (mode==='enable') editor().querySelector('input').click();
+    const blank=()=>editor().querySelectorAll('input')[1];
+    if (mode==='blank') blank().click();
+    if (mode==='skip') {
+      const select=editor().querySelector('[aria-label="除外の対応"]');
+      select.value='skip';
+      select.dispatchEvent(new side.Event('change',{bubbles:true}));
+    }
+    return [...editor().querySelectorAll('select')].map(x=>x.selectedOptions[0].textContent);
+  },[panelUrl(),mode]);
+  assert.deepEqual(await set('enable'),['未選択','オン','未選択','オフ','オフ']);
+  assert.equal((await set('blank')).at(-1),'入力しない');
+  assert.equal((await set('blank')).at(-1),'オフ');
+  assert.equal((await set('skip'))[2],'行を飛ばす');
+  const [saved]=await savedPlans(scope);
+  assert.equal(saved.version,4);
+  assert(!/あり|なし|除外|不明/.test(JSON.stringify(saved.steps[1].mapping)));
+  await look(scope,'122-words');
+  await choose(page,{index:2,kind:'click'},'#send',3);
+  await act('configure',{webMark:'受付番号'});
+  const {prepare,says}=tools(scope);
+  const preview=await prepare('all');
+  for (const label of ['未選択','行を飛ばす','対応を見直す','空欄の扱い','オン（表：あり）']) assert(preview.includes(label),preview);
+  assert(!(await act()).boxes.includes('webBlank'));
+  await view.evaluate(url=>{
+    const doc=chrome.extension.getViews().find(x=>x!==window && x.location.href===url).document;
+    [...doc.querySelectorAll('#webPreview button')].find(x=>x.textContent==='手順に戻る').click();
+  },panelUrl());
+  await until(()=>view.evaluate(url=>{
+    const doc=chrome.extension.getViews().find(x=>x!==window && x.location.href===url).document;
+    return doc.activeElement===doc.querySelectorAll('.word-editor input')[1];
+  },panelUrl()),'blank setting did not regain focus');
+  await prepare('all');
+  await act('click','webStart');
+  await says('最後の行まで終わりました。成功3件・飛ばした2件。');
+  assert.deepEqual(sendFixture.posts().slice(from).map(([,body])=>{
+    const {word,agree}=Object.fromEntries(new URLSearchParams(body));
+    return [word,agree];
+  }),[['B','1'],['D','0'],['E','0']]);
+  await until(async()=>/対応を見直す/.test((await act()).outcome?.more),'missing correction');
+  console.log('COMBO_CHECKBOX_MAPPING_PASS');
+}
 export async function verifyCombinedFields(scope) {
   const { page, act, choose, until, sendFixture } = scope, { says, prepare } = tools(scope), from = sendFixture.posts().length;
   const targets = ['#mail', '#tel', '[name=count]', '#day', '#word', '#site', '#agree', 'label.switch', 'label.card:nth-of-type(2)', '#west', '#dept'];
@@ -1815,10 +1866,10 @@ export async function verifyCombinedRepeatedClicks(scope) {
       guide: $('about').textContent.includes('使い方：同梱の README.txt と くわしい説明.txt') && $('about').textContent.includes('最新版：github.com/rma-mylab/csvbroin') && !$('about').querySelector('a'),
       trial: /検証版|技術検証|正式版ではありません/.test(side.document.body.textContent) };
   }, panelUrl());
-  assert.deepEqual(about, { title: 'このアプリについて', shown: true, version: '0.13.0', manifest: '0.13.0',
+  assert.deepEqual(about, { title: 'このアプリについて', shown: true, version: '0.14.0', manifest: '0.14.0',
     icon: ['author-icon.webp', 48, 96], guide: true, trial: false });
   await look(scope, '13-about-version');
-  console.log('COMBO_WEB_VERSION_PASS: このアプリについて shows 0.13.0 in the ordinary Web panel');
+  console.log('COMBO_WEB_VERSION_PASS: このアプリについて shows 0.14.0 in the ordinary Web panel');
 }
 
 export async function verifyCombinedSaved(scope) {

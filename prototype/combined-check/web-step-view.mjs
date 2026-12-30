@@ -1,4 +1,4 @@
-import { fitValue, foldText, switchValue } from './web-values.mjs';
+import { checkboxAction, fitValue, foldText, switchValue } from './web-values.mjs';
 
 export const kindWords = Object.freeze({ input:'入力', click:'クリック', scroll:'スクロール', wait:'待機' });
 // text is what the user typed into the step, value what the row has in the column of the step. Both are shown as text only.
@@ -62,7 +62,10 @@ export function createStepView({ node, targetKind, columnName, clueFor }) {
     const same=op.kind==='click' ? sameClickStep(view,step) : 0;
     if (same) text.append(node('span','（手順'+same+'と同じ対象）','web-plan-note'));
     if (op.kind==='input' && row) {
-      const { value, note }=written(entry.field,row.cells.find(([col])=>col===op.column)[1],view.worded.get(step)?.has(at),view.keepBlank);
+      const raw=cellOf(op,row);
+      const { value, note }=op.mapping && !leftAlone(op,row,view.keepBlank) ?
+        {value:({on:'オン',off:'オフ',skip:'行を飛ばす',unset:'未選択'})[checkboxAction(op.mapping,raw)],note:'（表：'+(raw||'空欄')+'）'} :
+        written(entry.field,raw,view.worded.get(step)?.has(at),view.keepBlank);
       text.append(node('span','：'));
       if (value) text.append(node('span',value,'web-plan-value'));
       if (note && !(running && leftAlone(op,row,view.keepBlank))) text.append(node('span',note,'web-plan-note'));

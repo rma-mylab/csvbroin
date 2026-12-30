@@ -187,3 +187,28 @@ test('a wait for the value of a column has a version of its own, so that an olde
   assert.deepEqual(makePlan({ ...raw, steps: [{ kind: 'wait', mode: 'value', column: 'x', header: 5, seconds: 0 }] }).steps, [{ kind: 'wait', mode: 'value', column: null, header: null, seconds: 30 }]);
   assert(!samePlan(plan, makePlan({ ...raw, steps: raw.steps.map(step => step.mode ? { ...step, column: 4 } : step) })));
 });
+
+test('checkbox words require v4, exact entries and a checkbox target (#122)',()=>{
+  const base=whole(), step=base.steps[0];
+  step.target.type='checkbox';
+  const entry={source:42,action:'on'};
+  step.mapping={kind:'checkbox',entries:[entry,{source:0,action:'skip'}]};
+  for (const version of [1,2,3,5]) assert(!acceptPlan({...base,version}).plan);
+  const plan=makePlan(base);
+  assert.equal(plan.version,4);
+  assert.equal(plan.steps[0].mapping.entries[0].source,0);
+  assert.deepEqual(acceptPlansFile(plansFile([plan])).plans,[plan]);
+  const other=structuredClone(plan);
+  other.steps[0].mapping.entries=[];
+  assert(!samePlan(plan,other));
+  assert.deepEqual(acceptPlan(other).plan,other);
+  for (const entries of [[entry,entry],[{...entry,raw:'x'}],[{...entry,source:-1}],[{...entry,source:2**53}],
+    [{...entry,action:'choose'}],Array.from({length:101},(_,source)=>({...entry,source}))]) {
+    step.mapping.entries=entries;
+    assert(!acceptPlansFile(plansFile([whole(),{...base,version:4}])).plans);
+  }
+  step.mapping.entries=step.mapping.entries.slice(1);
+  assert(makePlan(base));
+  step.target.type='radio';
+  assert.equal(makePlan(base),null);
+});
