@@ -692,7 +692,16 @@
   }
   // What a cell means for a field: { text } to write, { on } for a checkbox, or { option, worded }
   // to choose; null if it does not fit. find: from finderOf, when many values are looked at.
-  function aim(found, type, value, find) {
+  function availableRadios(found) {
+    if (!found.options || (found.why && found.why!=='blocked')) return null;
+    return radioOptions(found.options.filter(option=>usable(option,'input'))
+      .map(option=>({option,text:found.words(option)})));
+  }
+  function aim(found, type, value, find, candidates) {
+    if (type==='radio' && Number.isSafeInteger(value?.option)) {
+      const match=(candidates??availableRadios(found))?.find(x=>x.key===value.option);
+      return match ? {option:match.option} : null;
+    }
     if (invalidCellText(type,value)) return null;
     if (type === 'checkbox') {
       const on = switchValue(value);
@@ -765,7 +774,8 @@
   // A written field may be reformatted by the page. It must not be empty, or back to what it
   // held before, unless that is only another way of writing the data.
   // A checkbox or a radio button has no other way of writing.
-  function lost(found, { target: { type }, value, before, checkLength, numericMode }) {
+  function lost(found, { target: { type }, value, before, checkLength, numericMode, raw }) {
+    if (type==='radio' && raw?.option!==undefined && !aim(found,type,raw)?.option.checked) return true;
     const now = stateOf(found, type);
     if (now === value) return false;
     if (isPressed(type) || now === '') return true;
@@ -807,11 +817,14 @@
   // told: filled is the step that does not fit when they are (0: none), if it differs.
   // worded: the rows for which a choice of a list is found by its words, by place only.
   function check(s, m) {
+    const radioSets=[];
     const later = [], ambiguous = [], blocked = [], here = [], bad = [], holds = [], placed = [], renamed = [], shifted = [], view = pageView();
     let first = true, away = false;
     for (const [index, op] of m.steps.entries()) {
       if (!op.target) continue;
       const step = index + 1, { target: { type } } = op, found = resolve(op.target, view), { why } = found;
+      const available=op.mappedRadio && type==='radio' ? availableRadios(found) : null;
+      if (available) radioSets.push({step,keys:available.map(x=>x.key)});
       const absent = why === 'missing' || why === 'changed' || (Boolean(found.loose) && !first);
       if (byPlace(op.target, found)) placed.push(step);
       if (found.renamed) renamed.push(step);
@@ -824,12 +837,12 @@
       else if (why) (why === 'shifted' ? shifted : later).push(step);
       else if (op.values) {
         const find = finderOf(found, type);
-        here.push({ step, found, type, values: op.values, find, rows: [], choices: [] });
+        if (!op.mappedRadio) here.push({ step, found, type, values: op.values, find, rows: [], choices: [] });
         // Never what it holds. A box that is pressed only where it differs is not written over otherwise.
         const now = stateOf(found, type);
         if (now !== '' && (!isPressed(type) || op.values.some(value => {
-          const aimed = aim(found, type, value, find);
-          return aimed && goalOf(found, type, aimed) !== now;
+          const aimed = aim(found, type, value, find, available);
+          return aimed && (op.mappedRadio ? !aimed.option.checked : goalOf(found, type, aimed) !== now);
         }))) holds.push(step);
       }
     }
@@ -849,7 +862,7 @@
     if (bad.length === m.rows && bad.every(x => x.filled !== 0)) return answer(s, m, 'refused', { code: 'value', ...bad[0] });
     const worded = here.filter(({ rows }) => rows.length).map(({ step, rows }) => ({ step, rows }));
     const choices = here.filter(x => x.choices.length).map(({ step, choices }) => ({ step, choices }));
-    answer(s, m, 'checked', { overwrite: holds.length, ...(holds.length ? { holds } : {}), later, blocked, ...(ambiguous.length ? { ambiguous } : {}), ...(bad.length ? { bad } : {}), ...(away ? { away } : {}), ...(worded.length ? { worded } : {}), ...(placed.length ? { placed } : {}),
+    answer(s, m, 'checked', { ...(radioSets.length?{radioSets}:{}), overwrite: holds.length, ...(holds.length ? { holds } : {}), later, blocked, ...(ambiguous.length ? { ambiguous } : {}), ...(bad.length ? { bad } : {}), ...(away ? { away } : {}), ...(worded.length ? { worded } : {}), ...(placed.length ? { placed } : {}),
       ...(renamed.length ? { renamed } : {}), ...(shifted.length ? { shifted } : {}), ...(choices.length ? { choices } : {}),
       ...(m.mark && showsText(m.mark) ? { shown: true } : {}) });
   }
@@ -1045,7 +1058,7 @@
       const view = pageView(), found = fields.map(field => {
         const { target: { type }, value } = field, now = leftOver(field.target, view), el = now.el;
         const goal = el ? goalFor(now, type, value) : undefined, state = el ? stateOf(now, type) : undefined;
-        return { ...field, el, goal, off: now.why === 'many' || (state !== goal && (goal === null || isPressed(type) || unformatted(state) !== unformatted(goal))) };
+        return { ...field, el, goal, off: (el && type==='radio' && value?.option!==undefined && !aim(now,type,value)?.option.checked) || now.why === 'many' || (state !== goal && (goal === null || isPressed(type) || unformatted(state) !== unformatted(goal))) };
       });
       if (found.some(({ off }) => off)) {
         off ??= spent;
@@ -1279,12 +1292,12 @@
       }
       aimed = afterFocus;
     }
-    const entry = { target, el, value: goalOf(found, type, aimed), before: stateOf(found, type),
+    const entry = { target, el, raw:m.value, value: goalOf(found, type, aimed), before: stateOf(found, type),
       checkLength: textInput, numericMode: textInput && decimalInput(el) };
     s.written.set(target.mark, entry);
     if (isPressed(type)) {
       // As the user does it: one press, with every event that belongs to it. Not if it is so already.
-      if (entry.before !== entry.value) el.click();
+      if (type==='radio' && m.value?.option!==undefined ? !el.checked : entry.before !== entry.value) el.click();
     } else {
       const { prototype } = type === 'textarea' ? HTMLTextAreaElement : type === 'select' ? HTMLSelectElement : HTMLInputElement;
       const [key, next] = type === 'select' ? ['selectedIndex', Array.from(el.options).indexOf(aimed.option)] : ['value', aimed.text];
@@ -1362,6 +1375,21 @@
             return s.marksOff ? undefined : renderMarks(s); // During a run only the frame of a slow step may be there.
           case 'select': return pointing(s, m);
           case 'cancel-pick': s.choice = null; return releasePick(s);
+          case 'radio-options': {
+            const list=availableRadios(resolve(m.target));
+            return answer(s,null,'radio-options',{ticket:m.ticket,mark:m.target.mark,
+              labels:list?.filter(x=>!m.keys || m.keys.includes(x.key)).map(x=>x.text) ?? null});
+          }
+          case 'radio-check': {
+            const view=pageView();
+            for (const {step,target,value,confirmed} of m.fields) {
+              const found=resolve(target,view);
+              const options=availableRadios(found);
+              if (options ? !aim(found,'radio',value,null,options) : confirmed || found.why==='many')
+                return answer(s,m,'radio-check',{step});
+            }
+            return answer(s,m,'radio-check',{step:0});
+          }
           case 'check': return check(s, m);
           case 'choices': return choicesNow(s, m);
           case 'pace': operate(s, m); return void pace(s, m).catch(failed);

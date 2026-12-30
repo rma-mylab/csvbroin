@@ -5,7 +5,7 @@ import { verifyCombinedPages } from './combined-web-pages.mjs';
 import { verifyCombinedCompletionDialog } from './combined-web-dialog.mjs';
 import { verifyCombinedNewTab, verifyCombinedRows, verifyCombinedReopen, verifyCombinedManyRows, verifyCombinedPaste, verifyCombinedCells, verifyCombinedSameTable, verifyCombinedMark, verifyCombinedMarkMoves,
   verifyCombinedSelfReload, verifyCombinedAnswers, verifyCombinedLook, verifyCombinedLongTable, verifyCombinedBlankCells,
-  verifyCheckboxWords, verifyCombinedFields, fieldsCsv, keepCombinedShots, look,
+  verifyRadioWords, verifyCheckboxWords, verifyCombinedFields, fieldsCsv, keepCombinedShots, look,
   verifyCombinedOldForm, oldCsv, verifyCombinedShiftingIds, shiftCsv, verifyCombinedPassedOnIds, verifyCombinedSaved, verifyCombinedSharedColumns,
   verifyCombinedNumbers, verifyCombinedRepeatedClicks, verifyCombinedSameWords, verifyCombinedSameButtons, verifyCombinedSameFields, verifyCombinedSlowScreens, verifyCombinedValueWait,
   verifyCombinedForgottenWayBack, verifyCombinedUnansweredStop } from './combined-web-rows.mjs';
@@ -410,8 +410,10 @@ async function verifyScreens(kit) {
   const { context, grantedOrigin, shots, newScope, rowTools, panelTools } = kit;
   let c;
   const entry=comboSites[0]+'/entry';
-  c=await newScope(c,entry,'name,kind\nLOOK-1,N\nLOOK-2,S\n,N\nLOOK-4,OUTSIDE\n');
   const pictures={...panelTools,context,origin:grantedOrigin,shots};
+  c=await newScope(c,comboSites[0]+'/fields','名前,配送\nA,不明\nB,標準\nC,F\n');
+  await verifyRadioWords({...pictures,page:c});
+  c=await newScope(c,entry,'name,kind\nLOOK-1,N\nLOOK-2,S\n,N\nLOOK-4,OUTSIDE\n');
   await verifyCombinedLook({...pictures,page:c});
   await verifyCombinedAnswers({...pictures,open:async seed=>(c=await newScope(c,comboSites[0]+'/fictional-demo',seed))});
   c=await newScope(c,comboSites[0]+'/fields','名前,同意\nA,不明\nB,あり\nC,除外\nD,なし\nE,\n');

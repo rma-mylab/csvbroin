@@ -212,3 +212,21 @@ test('checkbox words require v4, exact entries and a checkbox target (#122)',()=
   step.target.type='radio';
   assert.equal(makePlan(base),null);
 });
+
+test('radio mappings round trip by number, without a source or option label (#122)',()=>{
+  const base=whole(), step=base.steps[0];
+  step.target={...field,type:'radio',form:'',name:'plan',id:'',heading:undefined};
+  const one={source:1,action:'choose',option:4};
+  step.mapping={kind:'radio',entries:[one,{source:3,action:'skip'}]};
+  const plan=makePlan(base);
+  assert.equal(plan.version,4);
+  assert.deepEqual(acceptPlansFile(JSON.parse(JSON.stringify(plansFile([plan])))).plans,[plan]);
+  for (const entry of [{...one,option:-1},{...one,option:1.1},{...one,text:'急ぎ'},
+      {...one,action:'skip'},{source:1,action:'choose'},{source:1,action:'off'}]) {
+    step.mapping.entries=[entry];
+    assert(!acceptPlansFile(plansFile([whole(),{...base,version:4}])).plans);
+  }
+  step.mapping.entries=[one];
+  step.target={...field,type:'checkbox'};
+  assert.equal(makePlan(base),null);
+});

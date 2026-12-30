@@ -193,6 +193,10 @@ function createComboWebRouter({ panelScope }) {
   function left(s, page) {
     if (!live.has(s) || s.page !== page) return;
     s.page = null;
+    if (s.optionRequests?.size && ['mapping','ready'].includes(s.stage)) {
+      s.optionRequests.clear();
+      tell(s,{kind:'radio-clear'});
+    }
     settle(s, 'moved');
     if (s.stage === 'selecting' && s.pick.sent) cancelled(s, 'moved');
     void restore(s);
@@ -262,6 +266,13 @@ function createComboWebRouter({ panelScope }) {
   const count = (n, most) => Number.isSafeInteger(n) && n > 0 && n <= most ? n : 0;
   function receive(s, m) {
     if (!live.has(s)) return;
+    if (m?.kind==='radio-options') {
+      const request=s.optionRequests?.get(m.mark);
+      if (!request || request.ticket!==m.ticket || request.page!==s.page || request.stage!==s.stage ||
+          s.targets.get(keyOf(request.slot,'input'))!==request.target) return;
+      if (m.labels!==null && (!Array.isArray(m.labels) || !m.labels.every(x=>typeof x==='string'))) return;
+      return tell(s,{kind:'radio-options',ticket:m.ticket,mark:m.mark,labels:m.labels});
+    }
     if (m?.kind === 'present') {
       const known = [...s.targets.values()].map(x => x.mark);
       const among = list => Array.isArray(list) ? list.filter(x => known.includes(x)) : [];
@@ -433,12 +444,17 @@ function createComboWebRouter({ panelScope }) {
   function inputCell(op,row) {
     const raw=row.get(op.column);
     if (!op.mapping) return raw;
+    if (op.mapping.kind==='radio') {
+      const entry=mappedEntry(op.mapping,raw);
+      return entry?.action==='choose' ? {option:entry.option} : null;
+    }
     const action=checkboxAction(op.mapping,raw);
     return action==='on' ? '1' : action==='off' ? '0' : null;
   }
   async function check(s, m) {
     const turn = ++s.turn;
     s.stage = 'preflight';
+    s.optionRequests?.clear();
     s.noted = null;
     s.undo = null;
     const refuse = issue => { settings(s); tell(s, { kind: 'refused', ...issue }); };
@@ -448,7 +464,7 @@ function createComboWebRouter({ panelScope }) {
       if (!['input', 'click', 'scroll'].includes(op.kind)) continue;
       const mapping=m.steps[index].mapping;
       if (mapping!==undefined) {
-        if (op.kind!=='input' || targetOf(s,op)?.type!=='checkbox' || !validCheckboxMap(mapping))
+        if (op.kind!=='input' || !validMapping(mapping,targetOf(s,op)?.type))
           return refuse({code:'target',step:index+1});
         op.mapping=mapping;
       }
@@ -460,6 +476,7 @@ function createComboWebRouter({ panelScope }) {
     if (mark && waitProblem({ mode: 'seconds', seconds: markSeconds })) return refuse({ code: 'target' });
     const rows = plan.rows.map(row => new Map(row));
     const steps = plan.steps.map(op => ({ target: targetOf(s, op) ?? null,
+      ...(op.mapping?.kind==='radio'?{mappedRadio:true}:{}),
       ...(op.kind === 'input' ? { values: rows.map(row => inputCell(op,row) ?? '') } : {}) }));
     let found, url, page;
     try {
@@ -484,6 +501,14 @@ function createComboWebRouter({ panelScope }) {
         ...(found.code === 'value' && columnId && position ? { position, columnId } : {}) });
     }
     if (found.kind !== 'checked') return finish(s, 'context');
+    const radioSets=[];
+    for (const item of found.radioSets??[]) {
+      const op=plan.steps[item.step-1];
+      if (op?.mapping?.kind!=='radio' || !Array.isArray(item.keys) || !item.keys.every(Number.isSafeInteger))
+        return finish(s,'context');
+      op.available=new Set(item.keys);
+      radioSets.push({step:item.step,keys:item.keys});
+    }
     const places = list => Array.isArray(list) ? list.filter(x => count(x, steps.length)) : [];
     const bad = (Array.isArray(found.bad) ? found.bad : []).filter(x => count(x?.position, rows.length) && count(x.step, steps.length))
       .map(({ position, step, filled }) => ({ position, step, ...(filled === undefined ? {} : { filled: count(filled, steps.length) }) }));
@@ -514,7 +539,7 @@ function createComboWebRouter({ panelScope }) {
       // showed the value of each wait, in the row before and in this one, and on which screens the steps after it were done.
       thing: null, sureThen: new Map(), sureNow: new Map(), doneOn: new Map() };
     const path = url === practicePage.href ? practicePage.pathname : new URL(url).pathname;
-    tell(s, { kind: 'checked', ...(away ? {} : { path, ...(pageAddress(s.origin, path) === url ? {} : { canReopen: false }) }),
+    tell(s, { kind: 'checked', ...(radioSets.length?{radioSets}:{}), ...(away ? {} : { path, ...(pageAddress(s.origin, path) === url ? {} : { canReopen: false }) }),
       overwrite: count(found.overwrite, 30), ...(found.holds ? { holds: places(found.holds) } : {}), later: places(found.later),
       ...(found.ambiguous ? { ambiguous: places(found.ambiguous) } : {}), blocked: places(found.blocked),
       ...(bad.length ? { bad } : {}), ...(worded.length ? { worded } : {}), ...(found.placed ? { placed: places(found.placed) } : {}),
@@ -891,7 +916,11 @@ function createComboWebRouter({ panelScope }) {
       tell(s, { kind: 'review', code, position, step, done, touched, unsure });
     };
     try {
-      if (steps.some(op=>op.mapping && !isBlank(op) && inputCell(op,rows[position-1])===null))
+      if (steps.some(op=>{
+        if (!op.mapping || isBlank(op)) return false;
+        const value=inputCell(op,rows[position-1]);
+        return value===null || (op.available && !op.available.has(value.option));
+      }))
         return stopped(s,'value');
       if (!begun) {
         if (!await linked(s, turn)) return;
@@ -914,6 +943,16 @@ function createComboWebRouter({ panelScope }) {
           if (over()) return;
           if (step) return pass(step);
         }
+      }
+      const radios=steps.flatMap((op,i)=>op.mapping?.kind==='radio' && !isBlank(op)
+        ? [{step:i+1,target:targetOf(s,op),confirmed:!away && !!op.available,value:inputCell(op,rows[position-1])}] : []);
+      if (radios.length) {
+        const result=await ask(s,{action:'radio-check',fields:radios});
+        if (over()) return;
+        if (result.kind!=='radio-check') return stopped(s,'page-changed');
+        if (!Number.isInteger(result.step) || (result.step!==0 && !radios.some(x=>x.step===result.step)))
+          return stopped(s,'context');
+        if (result.step) return pass(result.step);
       }
       while (progress.current() !== null) {
         if (run.pause) {
@@ -1046,6 +1085,15 @@ function createComboWebRouter({ panelScope }) {
           takeNumbers(s, m.numbers);
           s.stage = 'binding';
           await bind(s, m);
+        } else if (m?.action==='radio-options' && ['mapping','ready'].includes(s.stage)) {
+          const target=s.targets.get(keyOf(m.target,'input'));
+          if (target?.type!=='radio' || target.mark!==m.mark || !Number.isSafeInteger(m.ticket)) return;
+          if (!s.page) return tell(s,{kind:'radio-options',ticket:m.ticket,mark:m.mark,labels:null});
+          s.optionRequests??=new Map();
+          s.optionRequests.set(m.mark,{target,slot:m.target,page:s.page,ticket:m.ticket,stage:s.stage});
+          const op=s.plan?.steps.find(x=>x.kind==='input' && x.target===m.target);
+          const keys=s.stage==='ready'?op?.mapping?.entries.filter(e=>e.action==='choose').map(e=>e.option)??[]:null;
+          post(s,{action:'radio-options',ticket:m.ticket,target,keys});
         } else if (m?.action === 'numbers' && s.stage !== 'initial') {
           takeNumbers(s, m.numbers);
         } else if (m?.action === 'select' && s.stage === 'mapping' &&

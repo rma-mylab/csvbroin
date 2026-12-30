@@ -58,6 +58,7 @@ class Field extends Node {
   getAttribute(name) { return super.getAttribute(name); }
   dispatchEvent(event) { this.events.push(event.type); this.effect?.(event.type); return true; }
   matches(selector) {
+    if (this.disabled && selector.includes(':disabled')) return true;
     return this.hasAttribute('readonly') && selector.split(',').some(part => part.trim() === '[readonly]');
   }
   scrollIntoView() { this.scrolls++; const by = this.rect.top - 290; for (const field of onPage) field.rect = { ...field.rect, top: field.rect.top - by }; }
@@ -1576,5 +1577,22 @@ test('while a text is waited for, the time that is left is told', async () => {
   const left = port.sent.filter(x => x.kind === 'waiting').map(x => x.left);
   assert.equal(left[0], 1300);
   assert(left.length === 2 && left[1] >= 0 && left[1] <= 300, String(left));
+  close(port);
+});
+
+test('mapped radios select by unique enabled words even with a checked disabled namesake (#122)',async()=>{
+  const options=group('plan',['標準','急ぎ 便','急ぎ\n 便']),port=connect();
+  onPage=options;
+  port.choose(1,'input',options[0]);
+  const value={option:numberOf('急ぎ 便')};
+  assert.equal(port.check([1],[[value]]).kind,'refused');
+  options[1].disabled=true;
+  options[1].checked=true;
+  const checked=await port.ask('check',{steps:[{target:port.targets.get(1),mappedRadio:true,values:[value]}],rows:1});
+  assert.deepEqual(checked.holds,[1]);
+  assert.equal((await port.run([1],[value])).kind,'filled');
+  assert.deepEqual(options.map(x=>x.checked),[false,false,true]);
+  options[2].disabled=true;
+  assert.equal(port.check([1],[[value]]).kind,'refused');
   close(port);
 });

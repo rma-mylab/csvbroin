@@ -334,7 +334,9 @@ export function mountWorkflowUI(root, actions = {}, bar = null, tail = null) {
     return step.kind === 'wait' && Boolean(problemOf(step));
   }
   let wordFocus;
-  function wordEditor(step,config,item,locked) {
+  function wordEditor(step,config,item,locked,isOpen) {
+    const {radio,request}=config;
+    const fields=[];
     const {choices,box,words,keep,change}=config;
     const area=el('div',undefined,'word-editor');
     const focus=model.focusWord?.id===step.id ? model.focusWord.key : null;
@@ -361,7 +363,10 @@ export function mountWorkflowUI(root, actions = {}, bar = null, tail = null) {
         }
         step.wordLimit=10;
         step.onlyUnset=false;
-        change(choices?'disable':'enable');
+        if (radio && !choices) {
+          input.disabled=true;
+          request(area,list=>change('enable',new Set(list?.map(x=>x.key))));
+        } else change(choices?'disable':'enable');
       });
       if (typeof focus==='string' && focus!=='blank') wordFocus=input;
     }
@@ -392,7 +397,8 @@ export function mountWorkflowUI(root, actions = {}, bar = null, tail = null) {
       const choice=!w.ambiguous && choices.get(w.source);
       label.append(el('strong',name),el('small',w.count+'件・'+(left(w)?'今回のみ':choice?.origin||'未選択')));
       select.setAttribute('aria-label',name+'の対応');
-      for (const [value,text] of left(w)?[['','入力しない']]:[['','未選択'],['on','オン'],['off','オフ'],['skip','行を飛ばす']]) {
+      if (radio && !left(w)) fields.push({line,select,choice});
+      else for (const [value,text] of left(w)?[['','入力しない']]:[['','未選択'],['on','オン'],['off','オフ'],['skip','行を飛ばす']]) {
         const option=el('option',text);
         option.value=value;
         option.selected=value===(left(w)?'':choice?.action||'');
@@ -405,6 +411,34 @@ export function mountWorkflowUI(root, actions = {}, bar = null, tail = null) {
       area.append(line);
       if (w.ambiguous) area.append(el('p','同じ番号の言葉が複数あるため、適用できません。','web-hint'));
       if (w.text==='') blank();
+    }
+    if (radio && isOpen && fields.length && !locked) {
+      const note=el('p','選択肢を確認中…','web-unchecked');
+      area.append(note);
+      request(area,options=>{
+        note.textContent=options===null?'入力先が表示されたら再確認します。':
+          options.length?'同じ名前が複数ある候補や無効な候補は選べません。':'選べる候補がありません。';
+        for (const {line,select,choice} of fields) {
+          const picked=options?.find(x=>x.key===choice?.option);
+          const missing=choice?.action==='choose' && !picked;
+          const label=options===null?'未確認':'選び直し';
+          const group=el('optgroup');
+          group.label='入力先の候補';
+          const add=(value,title,selected,disabled=false,parent=select)=>{
+            const option=el('option',title);
+            option.value=value;
+            option.selected=selected;
+            option.disabled=disabled;
+            parent.append(option);
+          };
+          if (missing) add('missing',label,true,true);
+          add('','未選択',!choice);
+          if (options?.length) select.append(group);
+          for (const opt of options??[]) add(String(opt.key),'候補：'+opt.text,opt===picked,false,group);
+          add('skip','行を飛ばす',choice?.action==='skip');
+          if (missing || picked) line.after(el('small',missing?label:'選択先：'+picked.text,missing?'web-hint':'workflow-note'));
+        }
+      });
     }
     if (list.length>limit) area.append(button('さらに表示（残り'+(list.length-limit)+'種類）',()=>{ step.wordLimit=limit+10; update(); },locked));
     return area;
@@ -452,10 +486,10 @@ export function mountWorkflowUI(root, actions = {}, bar = null, tail = null) {
       item.append(status);
     }
     const config=model.wordOptions?.get(step.id);
-    const editor=config && wordEditor(step,config,item,locked);
+    const editor=config && wordEditor(step,config,item,locked,isOpen);
     if (config?.box && !config.choices && hint?.count) item.append(button('対応を設定する',()=>{
       open=step.id;
-      config.change('enable');
+      if (config.radio) update(); else config.change('enable');
     },locked));
     if (!isOpen) return item;
     const body = el('div', undefined, 'workflow-step-body');
@@ -588,6 +622,7 @@ export function mountWorkflowUI(root, actions = {}, bar = null, tail = null) {
   let stale = false;
   const typing = () => doc.activeElement?.dataset?.workflowTyping !== undefined;
   function paint() {
+    wordFocus=null;
     stale = false;
     const body = el('div');
     if (model.problem) {
