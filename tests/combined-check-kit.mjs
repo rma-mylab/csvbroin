@@ -183,6 +183,13 @@ export async function buildCombinedCheck(root) {
   await writeFile(join(root, 'tutorial-data.csv'), await readText(new URL('tutorial-data.csv', local)));
   for (const name of ['README.txt', 'くわしい説明.txt'])
     await writeFile(join(root, name), await readText(new URL(name, local)));
+  const manual = new URL('../docs/guide/', import.meta.url);
+  let html = await readText(new URL('README.html', manual));
+  for (const name of ['start', 'lesson', 'pick', 'radio', 'confirm', 'run', 'result', 'review']) {
+    const png = await readFile(new URL(name + '.png', manual));
+    html = swap(html, 'src="' + name + '.png"', 'src="data:image/png;base64,' + png.toString('base64') + '"');
+  }
+  await writeFile(join(root, 'README.html'), swap(html, "img-src data: 'self'", 'img-src data:'));
   return { root, extension };
 }
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {

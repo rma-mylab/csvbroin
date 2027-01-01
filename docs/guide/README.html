@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>csvbroin｜画面でわかる使い方</title>
+<style>
+*{box-sizing:border-box}html{background:#f3f6f6;color:#153144;font:16px/1.85 "Yu Gothic UI",Meiryo,sans-serif;overflow-wrap:anywhere}body{margin:auto;max-width:1120px;padding:0 4%}a{color:#056675;text-underline-offset:4px}header,footer{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;padding:18px 0}header b{font:bold 24px Arial;letter-spacing:-1px}header b:before{content:"";display:inline-block;width:14px;height:16px;border-left:7px solid #107582;border-right:7px solid #f3ba52;margin-right:9px}
+nav{display:flex;flex-wrap:wrap;gap:.4em 1em;font-size:14px}section{background:white;border:1px solid #d6e1e4;border-radius:18px;margin-bottom:28px;padding:clamp(18px,4vw,48px);display:grid;grid-template-columns:1fr minmax(285px,39%);align-items:start;gap:5%}
+h1,h2,h3{line-height:1.45;text-wrap:balance}h1{font-size:clamp(26px,3vw,38px);margin:12px 0 18px}h2{font-size:clamp(23px,2.5vw,31px);margin:8px 0 24px}h3{font-size:18px;margin:24px 0 4px}p{margin:8px 0 14px}strong{color:#075965}small,.tag{color:#086877;font-weight:bold;letter-spacing:.07em}.tag{display:inline-block;border-bottom:3px solid #e6ae4c;padding-bottom:4px;font-size:14px}ol,ul{padding-left:1.5em}li{margin:10px 0}li::marker{color:#067887;font-weight:bold}
+aside{padding:14px 17px;background:#eaf5f4;margin:20px 0;border-radius:5px}aside.warn{background:#fff1df;border-left:4px solid #bf6319;color:#71310c}figure{margin:0}img{display:block;width:100%;max-width:360px;height:auto;border:1px solid #c9d7dc;border-radius:10px;margin:auto}figcaption{font-size:14px;color:#425c6b;margin:8px 0}code,kbd{font:inherit;font-family:Consolas,monospace;background:#eef3f6;padding:.1em .25em}dt{font-weight:bold;margin-top:12px;color:#095e68}dd{margin:0}section:first-of-type{border-top:6px solid #096b78}
+@media(max-width:780px){section{display:block}figure{margin:24px auto 0;max-width:360px}}
+@page{size:A4;margin:14mm}
+@media print{html{font-size:10.5pt;background:white}body{padding:0}header,footer,nav{display:none}section{display:grid;grid-template-columns:1fr 64mm;gap:8mm;break-before:page;padding:0;margin:0;border:0!important}section:first-of-type{break-before:auto}figure{margin:0}img{max-height:244mm;object-fit:contain;border-radius:0}h1,h2{font-size:19pt}h3{font-size:13pt}aside{border:1px solid #789}figcaption{font-size:9pt}}
+</style>
+<header id="top"><b>csvbroin</b><nav><a href="#practice">練習</a><a href="#pick">転記先</a><a href="#words">対応設定</a><a href="#check">実行前</a><a href="#run">連続実行</a><a href="#result">結果</a><a href="#help">要確認</a></nav></header>
+<main>
+<section id="install"><div><span class="tag">01　はじめに　／　Chrome 版 0.15.0</span>
+<h1>表の1行をWebページに転記する</h1>
+<aside class="warn">通常のWebページでは「1行だけ試す」でも「開始」を押すと実際に入力・登録します。登録できたか分からないときは、転記先で確認するまでやり直さないでください。</aside>
+<p>CSVやExcelの各列をどの欄に入力するか一度決めると、次の行も同じ手順で入力できます。まずは外部にデータを送らない<a href="#practice">練習ページ</a>を使いましょう。</p>
+<h3>初めて導入する方</h3>
+<ol><li>配布されたZIPを右クリックし、<b>すべて展開</b>を選びます。csvbroinを使っている間は、展開したフォルダーを削除しないでください。</li>
+<li>Chromeのアドレス欄に <code>chrome://extensions</code> と入力します。組織で許可されている場合のみ、デベロッパーモードをオンにします。</li>
+<li><b>パッケージ化されていない拡張機能を読み込む</b>を押し、展開先の <code>extension</code> フォルダーを選びます。</li>
+<li>Webページを開き、ツールバーのcsvbroinアイコンを押します。見つからなければパズル形のメニューを開きます。</li></ol>
+<aside>組織で導入が禁止されている場合は、設定を変えずに管理者に相談してください。版番号はパネル下部の「このアプリについて」で確認できます。</aside>
+<h3>更新する方</h3><p>新しいZIPを別のフォルダーに展開し、その中の <code>extension</code> を読み込みます。Chromeで「削除」を押すと保存した手順も消えます。0.1.12以前からの更新は README.txt の手順をご覧ください。</p>
+</div><figure><img src="start.png" alt="初期画面。上に許可ボタン、下にチュートリアルを開くリンク"><figcaption>練習を始めるときは、パネル下部の「チュートリアル（練習ページ）を開く」を選びます。</figcaption></figure></section>
+<section id="practice"><div><span class="tag">02　チュートリアル</span><h2>データを送信せずに最後まで練習する</h2>
+<p>練習にはインターネット接続も、Webページへのアクセス許可も必要ありません。</p>
+<ol><li>パネルで「<b>チュートリアル（練習ページ）を開く</b>」を押します。</li><li>練習ページで「<b>練習用のパネルを開く</b>」を押します。</li><li>「ここ」の枠で囲まれた「<b>CSVを読み込む</b>」を押します。展開先で <code>extension</code> と同じ場所にある <code>tutorial-data.csv</code> を選びます。</li><li>パネル上部の案内に沿って氏名・数量・区分の欄を選びます。まず1行だけ試してから、残りの行に進みます。</li></ol>
+<aside><b>3行目で「要確認」が出れば予定どおりです。</b><br>3行目の数量は500です。画面の案内に沿って、どの行で止まったかを確認し、続きから再開してみましょう。</aside>
+<p>最初から練習するには「最初からやり直す」を押します。練習ページで作った手順は保存されません。</p>
+<h3>通常のWebページへ進む前に</h3><p>ここからは架空のサイトを例に説明します。実際に使うサイトによって欄やボタンの名前は変わります。</p></div><figure><img src="lesson.png" alt="練習1／6。ここ、と示されたCSVを読み込むボタン"><figcaption>次に押す場所を色枠と「ここ」で示します。</figcaption></figure></section>
+<section id="pick"><div><span class="tag">03　編集</span><h2>表の列と入力先を結び付ける</h2>
+<aside class="warn">使用を許可された画面で操作してください。通常のWebページでは、入力やクリックが実際の登録につながります。</aside>
+<p>転記先のタブでパネルを開きます。初回は「ChromeでHTTP(S)を許可」の内容を確認します。許可はすべてのHTTP(S)ページに適用されます。csvbroinが操作するのは、パネルを開いたタブです。</p>
+<h3>表を入れる</h3><ul><li><b>CSV</b>　「CSVを読み込む」でファイルを選びます。UTF-8で読めないときは「Shift_JISで読み直す」を押し、文字化けが直ったか確かめます。</li><li><b>Excel</b>　見出しを含む範囲をコピーし、「Excelから貼り付ける」で <kbd>Ctrl</kbd> + <kbd>V</kbd> を押します。列がずれていないことを確かめて「手順に戻る」を押します。</li></ul>
+<h3>対応する欄を選ぶ</h3><p>「連続で選ぶ」を押し、列の順にページの入力欄をクリックします。使わない列は「この列を飛ばす」、間違えたら「1つ戻す」を選びます。</p>
+<p>例ではA列の <code>name</code> を「氏名」に割り当てました。次にB列の <code>kind</code> の入力先として、ページの「区分」をクリックします。欄に付いた番号で入力順を確かめます。</p>
+<p>登録ボタンも押す場合だけ「＋追加」から「クリック」を選び、ページの登録ボタンを指定します。ここでボタンを選んでも登録はされません。</p></div><figure><img src="pick.png" alt="A列は氏名に割り当て済み。B列は対象を選択中"><figcaption>対象の選択中にやめるときは「対象選択を取り消す」か Esc を使います。</figcaption></figure></section>
+<section id="words"><div><span class="tag">04　編集　／　必要な場合だけ</span><h2>表の値が「F」なら「急ぎ」を選ぶ</h2>
+<p>表の値ごとに、サイトでどの選択肢を選ぶかを決められます。元の表を書き換える必要はありません。チェックボックスかラジオボタンの手順を開き、「<strong>表の言葉ごとに指定する</strong>」を選びます。</p>
+<dl><dt>自動</dt><dd>自動で選ぶのは初回だけです。ラジオボタンでは、表の値と同じ名前で選べる候補が1つだけあれば、その候補を選びます。チェックボックスは「あり」「有」がオン、「なし」「無」と空欄がオフです。</dd>
+<dt>手動</dt><dd>例では「F」の横で「候補：急ぎ」を選びます。何を選んだかは、確認画面の「対応一覧」でその手順を開くと分かります。</dd>
+<dt>未選択・行を飛ばす</dt><dd>どちらの場合も、その行を丸ごと飛ばします。後から表に追加した言葉は「未選択」になります。</dd>
+<dt>選び直し・未確認</dt><dd>候補が消えたり、同じ名前の候補が複数になったり、選べなくなったりしたら選び直します。次のページ以降にある「未確認」の欄は、そのページが開いたときにcsvbroinが候補を確かめます。</dd></dl>
+<aside><b>空欄で元の値を残すとき</b><br>「空のセルは入力しない」を選ぶと、表のセルが空欄のときは入力先の値をそのまま残し、ほかの手順を続けます。今回の実行に限り、すべての手順でこの指定が空欄の個別設定より優先されます。</aside>
+<p>対応は手順と一緒に保存されます。古い版で使う場合は、変更前に手順を書き出してください。</p></div><figure><img src="radio.png" alt="配送の対応。標準は自動、Fは手動で急ぎ、不明は未選択"><figcaption>「不明」の行も実行するには、「不明」の右側で配送方法を選びます。</figcaption></figure></section>
+
+<section id="check"><div><span class="tag">05　確認</span><h2>「開始」を押す前に1件分の入力内容を確かめる</h2>
+<p>最初の入力欄があるページに戻り、◀ ▶ で開始行を選んで<b>「1行だけ試す」</b>を押します。確認画面が開きます。この時点ではまだ入力されません。</p>
+<aside class="warn"><b>「開始」を押すと実際に入力します。</b><br>登録ボタンを手順に入れていれば、そのボタンも押します。すでに値が入った欄は上書きされることがあります。</aside>
+<h3>画面例で確認する4点</h3>
+<ol><li><b>サイトと行</b>　転記先のタブと表の行は合っていますか。見出しを使う場合、見出しの次が「1行目」です。</li>
+<li><b>欄と値</b>　例では氏名に「LOOK-1」、区分に「N」が入ります。欄の番号と入力順、空欄の扱いも確かめます。</li>
+<li><b>待機とクリック</b>　例では1秒待って「登録する」を押します。必要な手順だけが並んでいますか。</li>
+<li><b>注意と飛ばす行</b>　選び直す必要がある欄や、実行から外れる行がないか確かめます。修正するときは「戻って修正する」を押し、もう一度確認します。</li></ol>
+<p>登録後にだけ表示される言葉があれば、編集画面で「成功の目印」に指定できます。例では「受付しました」が出るのを最大30秒待ちます。</p></div><figure><img src="confirm.png" alt="実行前の確認。対象サイト、1行目の値、待機、登録ボタンと成功の目印"><figcaption>「開始」は画面の下にあります。見えないときはパネルを縦に広げます。</figcaption></figure></section>
+<section id="run"><div><span class="tag">06　実行</span><h2>最初の1件を確認してから残りの行に進む</h2>
+<p><strong>転記先で、登録が1件だけで内容も正しいことを確かめ</strong>ます。問題がなければ「最後まで実行」を押します。どの行から何件を実行するか確認し、「開始」を押します。</p>
+<h3>登録後に別の画面に移る場合</h3>
+<p>「次の行への戻り方」を聞かれたら「ページ内のボタンやリンクで戻る」を選び、サイトの「続けて登録」などを指定します。該当するリンクがなければ「最初のページを開き直す」を検討します。</p>
+<h3>途中で止める場合</h3><dl><dt>一時停止</dt><dd>一度止めて状況を確認したいときに使います。再開する前に、パネルに表示された行と転記先の内容を見比べます。</dd>
+<dt>中止</dt><dd>これ以上進めたくないときに押します。すでに行った入力や登録は取り消されません。登録途中なら<a href="#help">要確認の対処</a>に進みます。</dd></dl>
+<aside class="warn">同じ名前のボタンが続くときや、同じ画面で検索と登録をするとき、画面の切り替えが遅いときは注意してください。同じ行を二重に登録したり、前の検索結果を登録したりするおそれがあります。行が増減すると別の欄に入力することもあります。先に「くわしい説明.txt」の11〜13を読み、少ない件数で試してください。</aside>
+</div><figure><img src="run.png" alt="2行目を実行中。登録結果を待っています。下部に一時停止と中止"><figcaption>実行中の手順に色が付きます。待機中に自分で登録ボタンを重ねて押さないでください。</figcaption></figure></section>
+<section id="result"><div><span class="tag">07　結果</span><h2>どの行まで進んだかを確認する</h2>
+<p>「最後の行まで終わりました」と表示されても、すべての登録が確認できたとは限りません。行ごとの結果を見ます。</p>
+<dl><dt>成功</dt><dd>設定した「成功の目印」が表示されました。</dd><dt>実行済み（未確認）</dt><dd>手順は最後まで進みました。登録できたかどうかは転記先で確かめます。</dd><dt>飛ばした</dt><dd>その行は入力せずに飛ばしました。表の値を直すには「表の○行目を開く」を、選択肢との対応を直すには「対応を見直す」を押します。修正しただけでは再実行されません。</dd><dt><a href="#help">要確認</a></dt><dd>登録の有無が分かりません。転記先を確認するまでやり直さないでください。</dd><dt>未実行</dt><dd>まだ入力を始めていない行です。どの行から再開するかを決める目安になります。</dd></dl>
+<aside><b>パネルを閉じる前に「結果をCSVで保存」</b><br>CSVには行番号、結果、止まった手順、理由、時刻が記録されます。入力した値は含まれません。別の表に切り替えると結果は消えます。同じ表を読み直すと、実行済みの行も「未実行」に戻ります。</aside>
+</div><figure><img src="result.png" alt="最後の行まで終了。4件が実行済み（未確認）。下部に結果をCSVで保存"><figcaption>この例では、4件ともサイト側で登録を確認する必要があります。</figcaption></figure></section>
+<section id="help"><div><span class="tag">08　困ったとき</span><h2>「要確認」が出たら転記先で登録を確かめる</h2>
+<aside class="warn"><b>登録できたか分かるまで、同じ行をやり直さないでください。</b><br>結果を保存し、転記先で受付番号や履歴を照合してください。判断できなければ管理者に相談します。</aside>
+<p>例では2行目の「LOOK-2」で止まりました。転記先で「LOOK-2」を探し、登録状況に合わせて次のいずれかを選びます。</p>
+<dl><dt>登録されていた</dt><dd>その行はやり直さず、次の行から続けます。</dd>
+<dt>登録されていない</dt><dd>登録されていないことを確かめます。止まった原因を取り除いてから、その行の最初の手順に戻ってやり直します。</dd>
+<dt>登録しないまま、次の行へ進む</dt><dd>未登録と分かっていて、その行を飛ばしたいときに選びます。</dd></dl>
+<p>どれを選んでも確認画面が開きます。再開する行を確かめて「開始」を押します。選択しただけでは元の「要確認」は消えません。</p>
+<h3>使い終わったら</h3>
+<p>結果を保存します。しばらく使わない場合は「許可と注意」で「許可を取り消す」を押し、Chromeの拡張機能画面でオフにできます。</p>
+<p>保存した手順を複数のタブで同時に編集すると上書きされることがあります。対応を設定した言葉は数値に変えて保存します。短い言葉は、その数値から元の言葉を推測できることがあります。</p>
+</div><figure><img src="review.png" alt="2行目で要確認。成功1件、要確認1件、未実行2件と再開の選択肢"><figcaption>止まった手順と理由を確認します。詳しい対処は「くわしい説明.txt」の11をご覧ください。</figcaption></figure></section>
+</main><footer><small>csvbroin　／　画面は架空のデータを使った操作例です。</small><a href="#top">先頭へ戻る ↑</a></footer></html>

@@ -69,7 +69,12 @@ async function main() {
   if (!packed) execFileSync('python', [archiver, 'pack', source, zip], { stdio: 'inherit' });
   execFileSync('python', [archiver, 'extract', extract, zip], { stdio: 'inherit' });
   const root = join(extract, 'csvbroin-registration-check'), extension = join(root, 'extension');
-  const modeFiles = combined ? ['tutorial-data.csv', 'くわしい説明.txt'] : ['demo-data.csv', 'trial-plan.json'];
+  const modeFiles = combined ? ['README.html', 'tutorial-data.csv', 'くわしい説明.txt'] : ['demo-data.csv', 'trial-plan.json'];
+  if (combined) {
+    const manual = await readFile(join(root, 'README.html'), 'utf8');
+    assert.doesNotMatch(manual, /<(script|iframe|object|embed|form)\b|\bon\w+\s*=|url\(|href=(?!"#)|src=(?!"data:image\/png;base64,)/i);
+    assert.equal(manual.match(/<img src="data:image\/png;base64,iVBORw0KGgo/g)?.length, 8);
+  }
   assert.deepEqual((await readdir(root)).sort(), ['LICENSE', 'README.txt', 'extension', ...modeFiles].sort());
   const runtimeFiles = (await readdir(extension)).sort();
   assert(!runtimeFiles.some(name => /playwright|fixture-client\.js|content\.js$|test|node_modules/.test(name) &&
