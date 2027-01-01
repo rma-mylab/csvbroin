@@ -12,7 +12,7 @@
 
 対象は図解入りの `csvbroin-0.15.0.zip` です。同じ版番号の旧 ZIP もあります。展開前に PowerShell で `Get-FileHash .\csvbroin-0.15.0.zip -Algorithm SHA256` を実行し、次の値と異なる場合は導入せず配布元に確認します。
 
-`39e7fc5b26482407b88ee4fc1013d8c647a1d382f989b208cd40c9d0ad9b75bf`
+`982d49a2042e8a087045cc9a53adc211c08e869b5f188ec437ead5bc88255d12`
 
 ## 確認方法
 
