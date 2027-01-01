@@ -9,6 +9,7 @@ on:
       - 'tests/**'
       - 'src/**'
       - 'prototype/**'
+      - 'docs/guide/**'
       - 'scripts/**'
       - 'manifest.json'
   workflow_dispatch:
