@@ -64,7 +64,7 @@ export function createStepView({ node, targetKind, columnName, clueFor }) {
     if (op.kind==='input' && row) {
       const raw=cellOf(op,row);
       const { value, note }=op.mapping && !leftAlone(op,row,view.keepBlank) ?
-        {value:({on:'オン',off:'オフ',skip:'行を飛ばす',unset:'未選択'})[checkboxAction(op.mapping,raw)],note:'（表：'+(raw||'空欄')+'）'} :
+        {value:({choose:op.available?'照合済み':'入力先で確認',on:'オン',off:'オフ',skip:'行を飛ばす',unset:'未選択'})[checkboxAction(op.mapping,raw)],note:'（表：'+(raw||'空欄')+'）'} :
         written(entry.field,raw,view.worded.get(step)?.has(at),view.keepBlank);
       text.append(node('span','：'));
       if (value) text.append(node('span',value,'web-plan-value'));

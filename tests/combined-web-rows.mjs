@@ -1305,6 +1305,58 @@ export const fieldsCsv = 'メール,電話,数量,希望日,検索語,参考URL,
   'two@example.invalid,03-0000-0002,２５,2026年12月19日,みかん,https://two.example.invalid/,0,いいえ,標準,西日本,20\n' +
   'bad@example.invalid,03-0000-0003,3,1/5/2026,なし,https://bad.example.invalid/,1,はい,標準,東日本,営業\n' +
   'last@example.invalid,,,,,,○,,急ぎ,西日本,総務\n';
+export async function verifyRadioWords(scope) {
+  const {page,choose,act,view,panelUrl,sendFixture,until}=scope;
+  const from=sendFixture.posts().length;
+  await choose(page,{index:0,kind:'fill',column:'A'},'#word',1);
+  await choose(page,{index:1,kind:'fill',column:'B'},'label.card:nth-of-type(2)',2);
+  const panel=mode=>view.evaluate(([url,mode])=>{
+    const side=chrome.extension.getViews().find(x=>x!==window && x.location.href===url);
+    const doc=side.document, editor=()=>doc.querySelector('.word-editor');
+    if (mode==='enable') {
+      if (!editor()) doc.querySelectorAll('[data-workflow-selected]')[1].click();
+      editor().querySelector('input').click();
+    }
+    if (mode==='map') {
+      const select=editor().querySelector('[aria-label="Fの対応"]');
+      select.value=[...select.options].find(x=>x.textContent==='候補：急ぎ').value;
+      select.dispatchEvent(new side.Event('change',{bubbles:true}));
+    }
+    if (mode==='close') doc.querySelectorAll('[data-workflow-selected]')[1].click();
+    if (mode==='show'||mode==='hide') {
+      const d=doc.querySelector('#webPreview details');
+      d.open=true;
+      d.querySelector('details').open=mode==='show';
+    }
+    if (mode==='preview') return doc.querySelector('#webPreview').textContent;
+    return [...doc.querySelectorAll('.word-editor select')].map(x=>x.selectedOptions[0]?.textContent);
+  },[panelUrl(),mode]);
+  await panel('enable');
+  await until(async()=>(await panel())[1]==='候補：標準','missing radio options');
+  assert.deepEqual(await panel(),['未選択','候補：標準','未選択']);
+  await panel('map');
+  await until(async()=>(await panel())[2]==='候補：急ぎ','manual radio');
+  await look(scope,'122-radio');
+  assert.deepEqual(await panel('close'),[]);
+  const [saved]=await savedPlans(scope);
+  assert.equal(saved.steps[1].mapping.kind,'radio');
+  assert(!/急ぎ|標準|不明/.test(JSON.stringify(saved)));
+  await choose(page,{index:2,kind:'click'},'#send',3);
+  await act('configure',{webMark:'受付番号'});
+  const {prepare,says}=tools(scope);
+  assert(!(await prepare('all')).includes('急ぎ'));
+  await panel('show');
+  await until(async()=>(await panel('preview')).includes('急ぎ'),'reopen option');
+  await panel('hide');
+  await until(async()=>!(await panel('preview')).includes('急ぎ'),'clear option');
+  await act('click','webStart');
+  await says('最後の行まで終わりました。成功2件・飛ばした1件。');
+  assert.deepEqual(sendFixture.posts().slice(from).map(([,body])=>{
+    const {word,plan}=Object.fromEntries(new URLSearchParams(body));
+    return [word,plan];
+  }),[['B','normal'],['C','fast']]);
+  console.log('COMBO_RADIO_MAPPING_PASS');
+}
 export async function verifyCheckboxWords(scope) {
   const {page,choose,act,view,panelUrl,sendFixture,until}=scope;
   const from=sendFixture.posts().length;
@@ -1866,10 +1918,10 @@ export async function verifyCombinedRepeatedClicks(scope) {
       guide: $('about').textContent.includes('使い方：同梱の README.txt と くわしい説明.txt') && $('about').textContent.includes('最新版：github.com/rma-mylab/csvbroin') && !$('about').querySelector('a'),
       trial: /検証版|技術検証|正式版ではありません/.test(side.document.body.textContent) };
   }, panelUrl());
-  assert.deepEqual(about, { title: 'このアプリについて', shown: true, version: '0.14.0', manifest: '0.14.0',
+  assert.deepEqual(about, { title: 'このアプリについて', shown: true, version: '0.15.0', manifest: '0.15.0',
     icon: ['author-icon.webp', 48, 96], guide: true, trial: false });
   await look(scope, '13-about-version');
-  console.log('COMBO_WEB_VERSION_PASS: このアプリについて shows 0.14.0 in the ordinary Web panel');
+  console.log('COMBO_WEB_VERSION_PASS: このアプリについて shows 0.15.0 in the ordinary Web panel');
 }
 
 export async function verifyCombinedSaved(scope) {

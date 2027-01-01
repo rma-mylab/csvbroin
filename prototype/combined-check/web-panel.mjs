@@ -1,4 +1,4 @@
-import { initialCheckbox, checkboxGroups, checkboxAction, numberOf, hintChecker, hintRule, valueForm } from './web-values.mjs';
+import { radioOptions, mappedEntry, foldText, initialCheckbox, checkboxGroups, checkboxAction, numberOf, hintChecker, hintRule, valueForm } from './web-values.mjs';
 import { webCheckSource, openWebTable, setWebTableLocked, focusWebDataCell, scenarioTableView, setWebNote, webMarkRun, setWebReplace, webMoveRow, webRetry, webRowIds, webRowInfo, webRunRows, webShowRow } from './data.mjs';
 import { mountSource } from './web-table.mjs';
 import { compareTables } from './web-reload.mjs';
@@ -196,7 +196,24 @@ const tutorial=mountTutorial(document,Number(ownTab),{ facts:tutorialFacts, rest
 let nextPending=pendingFrom, replacing=false;
 const tableShape=table=>table && ({ columns:table.columns, width:table.columns.length, names:table.header ? table.rows[0].values : null });
 // #122. Keep the words in the table view only. Saved steps contain numbers and actions.
-let groupCache, focusWord;
+let groupCache, focusWord, nextTicket=0;
+const optionRequests=new Map();
+const canMap=e=>['checkbox','radio'].includes(e.field);
+// Labels travel only to an attached, expanded editor. Never put them in a step.
+function requestOptions(entry,host,done) {
+  const s=live;
+  if (!s || !['mapping','ready'].includes(s.stage) || !s.entries.includes(entry)) return;
+  const ticket=++nextTicket;
+  optionRequests.set(entry.mark,{ticket,stage:s.stage,entry,host,done});
+  post(s,{action:'radio-options',ticket,target:entry.target,mark:entry.mark});
+}
+function receiveOptions(s,{ticket,mark,labels}) {
+  const req=optionRequests.get(mark);
+  if (req?.ticket!==ticket || !req || s.stage!==req.stage || !s.entries.includes(req.entry)) return;
+  optionRequests.delete(mark);
+  if (!req.host.isConnected) return;
+  req.done(labels===null?null:radioOptions(labels.map(text=>({text}))));
+}
 const resultSteps=new WeakMap();
 function groupsFor(columnId) {
   const source=webCheckSource(), col=source?.columns.indexOf(columnId);
@@ -215,19 +232,20 @@ function mappingFor(id,words) {
   const choices=own.maps.get(id);
   if (!choices) return;
   const ambiguous=new Set(words.filter(w=>w.ambiguous).map(w=>w.source));
-  return {kind:'checkbox',entries:[...choices].filter(([key])=>!ambiguous.has(key))
-    .map(([source,{action}])=>({source,action}))};
+  return {kind:choices.kind??'checkbox',entries:[...choices].filter(([key])=>!ambiguous.has(key))
+    .map(([source,{action,option}])=>({source,action,...(action==='choose'?{option}:{})}))};
 }
 function wordOptions(entries) {
   const options=new Map();
-  if (!entries.some(e=>e.field==='checkbox')) groupCache=null;
+  if ($('webPane').hidden || screenNow()!=='edit') return options;
+  if (!entries.some(canMap)) groupCache=null;
   if (live && live.stage!=='mapping') return options;
-  const hasBox=entries.some(e=>e.field==='checkbox');
+  const hasBox=entries.some(canMap);
   if (!hasBox) return options;
   for (const step of listedSteps) {
     const {id,columnId}=step, entry=entries.find(e=>e.id===id);
     if (entry?.kind!=='input' || !columnId) continue;
-    const box=entry.field==='checkbox', words=groupsFor(columnId), choices=own.maps.get(id);
+    const radio=entry.field==='radio', box=canMap(entry), words=groupsFor(columnId), choices=own.maps.get(id);
     if (!words.length || (!box && !words.some(w=>w.text===''))) continue;
     const plan=own, keep=$('webBlank').checked;
     const change=(key,action)=>{
@@ -237,8 +255,15 @@ function wordOptions(entries) {
       if (key==='blank') $('webBlank').checked=action;
       else if (key==='enable') {
         const map=new Map();
+        map.kind=entry.field;
+        const keys=action;
         for (const w of words) {
           if (map.size===100) break;
+          if (radio) {
+            const option=numberOf(foldText(w.text));
+            if (!w.ambiguous && keys?.has(option)) map.set(w.source,{action:'choose',option,origin:'自動'});
+            continue;
+          }
           const action=initialCheckbox(w.text);
           if (action && !w.ambiguous) map.set(w.source,{action,origin:'自動'});
         }
@@ -248,12 +273,12 @@ function wordOptions(entries) {
         const used=new Set(words.map(w=>w.source));
         for (const k of choices.keys()) if (!used.has(k)) choices.delete(k);
       } else if (!action) choices.delete(key);
-      else if (choices.size<100 || choices.has(key)) choices.set(key,{action,origin:'手動'});
+      else if (choices.size<100 || choices.has(key)) choices.set(key,{...(radio && action!=='skip'?{action:'choose',option:Number(action)}:{action}),origin:'手動'});
       focusWord={id,key};
       scan=null;
       state();
     };
-    options.set(id,{words,choices,box,keep,change});
+    options.set(id,{words,choices,box,keep,change,radio,request:(host,done)=>requestOptions(entry,host,done)});
   }
   return options;
 }
@@ -322,7 +347,11 @@ function openPlan({ id, plan }) {
   };
   listedSteps=plan.steps.map((step,i)=>{
     const stepId='saved-'+(i+1);
-    if (step.mapping) own.maps.set(stepId,new Map(step.mapping.entries.map(e=>[e.source,{action:e.action,origin:'保存済み'}])));
+    if (step.mapping) {
+      const choices=new Map(step.mapping.entries.map(e=>[e.source,{...e,origin:'保存済み'}]));
+      choices.kind=step.mapping.kind;
+      own.maps.set(stepId,choices);
+    }
     const columnId=usesColumn(step) ? ++nextPending : undefined;
     if (columnId) own.columns.set(stepId,{ column:step.column, header:step.header });
     if (step.kind==='wait') return { id:stepId, kind:'wait', mode:step.mode, ...(columnId ? { columnId } : step.mode==='seconds' ? {} : { text:step.text }), seconds:step.seconds };
@@ -658,10 +687,16 @@ const rowList = rows => rows.length+'件（'+rows.slice(0,5).map(row=>row.number
 const keepBlank = s => s.keepBlank ?? $('webBlank').checked;
 const includeAgain = s => s.again ?? $('webAgain').checked;
 // The step whose value does not fit in this row, or 0.
+function mappedStatus(s,op,text) {
+  const action=checkboxAction(op.mapping,text,keepBlank(s));
+  if (action!=='choose') return action;
+  if (!op.available) return 'pending';
+  return op.available.has(mappedEntry(op.mapping,text).option)?'choose':'reselect';
+}
 function mappingIssue(s,op,row) {
   if (!op.mapping) return;
-  const action=checkboxAction(op.mapping,cellOf(op,row),keepBlank(s));
-  if (action==='unset' || action==='skip') return action;
+  const action=mappedStatus(s,op,cellOf(op,row));
+  if (['unset','skip','reselect'].includes(action)) return action;
 }
 const badStep = (s, at) => {
   const mapped=s.plan.findIndex(op=>mappingIssue(s,op,s.rows[at-1]));
@@ -683,7 +718,7 @@ function skip(s, row, step) {
   ++s.sum.skipped;
   noticed.delete(row.id); // Its value may have been corrected in the table before this one, too, and sent then.
   if (row.id===null || results.settled(row.id)) return;
-  const op=s.plan[step-1], code=mappingIssue(s,op,row);
+  const op=s.plan[step-1], code=mappingIssue(s,op,row) || (op.mapping?.kind==='radio'?'reselect':null);
   noteResult(row.id,{state:'skipped',step,columnId:op.column,code:code || (op.kind==='wait' ? 'empty' : 'value'),at:Date.now(),revision:row.revision});
   if (code) resultSteps.set(results.get(row.id),{entry:s.entries.find(e=>e.target===op.target),key:numberOf(cellOf(op,row))});
 }
@@ -709,6 +744,7 @@ function mappingPreview(s) {
   const parts=[], details=node('details'), blank=node('section',undefined,'web-facts');
   details.append(node('summary','対応一覧'));
   let hasBlank=false, hasMapping=false;
+  const pending=new Set();
   const back=(id,key,label)=>{
     const link=node('button',label,'web-correct');
     link.type='button';
@@ -719,7 +755,7 @@ function mappingPreview(s) {
     };
     return link;
   };
-  const labels={on:'オン',off:'オフ',skip:'行を飛ばす',unset:'未選択（行を飛ばす）',keep:'入力しない（転記先の値を残す）'};
+  const labels={choose:'照合済み',pending:'未確認（入力先で確認）',reselect:'選び直し（行を飛ばす）',on:'オン',off:'オフ',skip:'行を飛ばす',unset:'未選択（行を飛ばす）',keep:'入力しない（転記先の値を残す）'};
   for (const [i,op] of s.plan.entries()) {
     if (op.kind!=='input' || !s.hasBox) continue;
     const entry=s.entries.find(e=>e.target===op.target);
@@ -734,26 +770,57 @@ function mappingPreview(s) {
     const words=checkboxGroups(groups.keys());
     if (words.some(w=>w.text==='')) {
       if (!hasBlank) blank.append(node('h3','空欄の扱い'));
-      const action=keepBlank(s)?'keep':op.mapping?checkboxAction(op.mapping,''):entry.field==='checkbox'?'off':null;
+      const action=keepBlank(s)?'keep':op.mapping?mappedStatus(s,op,''):entry.field==='checkbox'?'off':null;
       blank.append(node('p',title+' → '+(labels[action]||'空欄を入力')),back(entry.id,'blank','手順に戻る'));
       hasBlank=true;
     }
     if (!op.mapping) continue;
     hasMapping=true;
-    details.append(node('h3',title));
+    const radio=op.mapping.kind==='radio', section=radio?node('details'):details;
+    section.append(node(radio?'summary':'h3',title));
+    if (radio) details.append(section);
+    const targets=[];
     for (const w of words) {
-      const action=checkboxAction(op.mapping,w.text,keepBlank(s));
+      const action=mappedStatus(s,op,w.text);
       const lines=groups.get(w.text);
+      if (action==='pending') for (const row of lines) pending.add(row);
       const text=(w.text===''?'（空欄）':w.text.trim()?w.text:'（空白のみ）')+' '+lines.length+'件 → '+labels[action];
-      details.append(node('p',text));
-      if (['unset','skip'].includes(action)) {
+      const line=node('p',text);
+      section.append(line);
+      if (radio && ['choose','pending','reselect'].includes(action))
+        targets.push({line,text,action,key:mappedEntry(op.mapping,w.text).option});
+      if (['unset','skip','reselect'].includes(action)) {
         parts.push(node('p',title+'・'+text+'（'+rowList(lines)+'）','web-hint'),back(entry.id,w.source,'対応を見直す'));
       }
     }
-    details.append(back(entry.id,words[0]?.source,'対応を見直す'));
+    section.append(back(entry.id,words[0]?.source,'対応を見直す'));
+    if (radio) {
+      const close=()=>{
+        optionRequests.delete(entry.mark);
+        for (const t of targets) t.line.textContent=t.text;
+      };
+      details.addEventListener?.('toggle',()=>{
+        if (!details.open) { section.open=false; close(); }
+      });
+      section.ontoggle=()=>{
+        close();
+        if (!details.open || !section.open || !section.isConnected || live!==s || s.stage!=='ready') return;
+        requestOptions(entry,section,list=>{
+          if (!details.open || !section.open) return;
+          const options=list && new Map(list.map(x=>[x.key,x.text]));
+          for (const t of targets) {
+            const action=!options?'pending':options.has(t.key)?'choose':'reselect';
+            if (action!==t.action) return backToSettings(s,'選択肢が変わりました。対応を見直してもう一度確認してください。');
+            if (action==='choose') t.line.textContent=t.text+'（'+options.get(t.key)+'）';
+          }
+        });
+      };
+    }
   }
   if (hasMapping) {
     const skipped=s.rows.filter((row,i)=>!passed(s,row) && badStep(s,i+1));
+    for (const row of skipped) pending.delete(row);
+    if (pending.size) parts.unshift(node('p','実行予定のうち未確認 '+pending.size+'件。入力先が表示されたら再確認します。','web-unchecked'));
     parts.unshift(node('p','飛ばす行：'+(skipped.length?rowList(skipped):'0件'),'web-plan-rows'));
   }
   return [...(hasBlank?[blank]:[]),...parts,...(hasMapping?[details]:[])];
@@ -769,7 +836,7 @@ function preview(s) {
     const op=s.plan[step-1];
     // A checkbox in holds was checked. Only an executable off changes it.
     return op && s.rows.some(x=>!invalidStep.get(x) && !passed(s,x) &&
-      (op.mapping ? checkboxAction(op.mapping,cellOf(op,x),keepBlank(s))==='off' : !leftAlone(op,x,keepBlank(s))));
+      (op.mapping?.kind==='checkbox' ? checkboxAction(op.mapping,cellOf(op,x),keepBlank(s))==='off' : !leftAlone(op,x,keepBlank(s))));
   }).length;
   const inState=state=>left.filter(x=>results.get(x.id).state===state);
   const { later, shifted, renamed, placedSteps, origin, shown, away, blocked, mark, markSeconds, home }=s;
@@ -965,6 +1032,7 @@ function paintRun(s) {
 }
 let shownStage = null, shownScreen = null;
 function state() {
+  optionRequests.clear();
   const s = live, stage = s?.stage;
   lock(Boolean(s && stage !== 'mapping'));
   showRow(Boolean(s && stage !== 'mapping'));
@@ -1090,6 +1158,12 @@ function post(s, command) {
 }
 function read(s, message) {
   if (s !== live) return;
+  if (message?.kind==='radio-options') return receiveOptions(s,message);
+  if (message?.kind==='radio-clear') {
+    optionRequests.clear();
+    if (s.stage==='ready') return edit();
+    return state();
+  }
   if (message?.kind === 'end') return s.stopTimer!==undefined ? lostStop(s) : finish(message.code);
   if (message?.kind === 'place') return place(s, message);
   if (message?.kind === 'progress') return progress(s, message);
@@ -1209,7 +1283,7 @@ function read(s, message) {
     nextMark=Math.max(nextMark,s.mark+1);
     const entry={id:s.pickingId,kind:s.pickRole,target:message.target,...info};
     if (own.maps.has(entry.id)) {
-      if (entry.field==='checkbox') own.maps.set(entry.id,new Map());
+      if (canMap(entry)) own.maps.set(entry.id,Object.assign(new Map(),{kind:entry.field}));
       else own.maps.delete(entry.id);
     }
     if (clueValid(message.clue,s.pickRole)) own.clues.set(entry.id,message.clue); else own.clues.delete(entry.id);
@@ -1240,6 +1314,10 @@ function read(s, message) {
     s.later = message.later ?? []; s.blocked = message.blocked ?? [];
     s.bad = new Map((message.bad ?? []).map(({ position, step, filled=step })=>[position,{ step, filled }]));
     s.holds = message.holds ?? [];
+    for (const {step,keys} of message.radioSets??[]) {
+      const op=s.plan[step-1];
+      if (op?.mapping?.kind==='radio') op.available=new Set(keys);
+    }
     s.placedSteps = message.placed ?? [];
     s.renamed = message.renamed ?? []; s.shifted = message.shifted ?? [];
     s.worded = new Map((message.worded ?? []).map(({ step, rows })=>[step,new Set(rows)]));
@@ -1345,6 +1423,18 @@ function place(s, { at, missing, ambiguous, placed, named, rules }) {
       if (checked) s.hints.set(entry,checked);
     }
   }
+  if (s.stage==='ready' && s.plan.some(op=>op.mapping?.kind==='radio')) {
+    for (const op of s.plan) {
+      if (op.mapping?.kind!=='radio') continue;
+      const entry=s.entries.find(x=>x.target===op.target);
+      const items=s.hints.get(entry)?.items;
+      const counts=new Map();
+      for (const item of items??[]) counts.set(item.words,(counts.get(item.words)??0)+1);
+      if (at!=='page' || (op.available && missing?.includes(entry?.mark)) ||
+          (items && op.mapping.entries.some(e=>e.action==='choose' && (counts.get(e.option)===1)!==op.available?.has(e.option))))
+        return backToSettings(s,'入力先が変わりました。対応を見直してもう一度確認してください。');
+    }
+  }
   const former=s.elsewhere;
   s.elsewhere=at==='page' ? null : at;
   s.ambiguous=at==='page' && Array.isArray(ambiguous) ? ambiguous : [];
@@ -1372,7 +1462,7 @@ const { showResults, paintRows, showOutcome, showStatusFix } = createOutcomeView
   resultCell(id) {
     const result=results.get(id), source=webCheckSource();
     if (!source?.columns.includes(result?.columnId) || result.state!=='skipped') return;
-    if (['unset','skip'].includes(result.code)) {
+    if (['unset','skip','reselect'].includes(result.code)) {
       const ref=resultSteps.get(result);
       if (!ref || !live?.entries.includes(ref.entry) || !listedSteps.some(x=>x.id===ref.entry.id && x.columnId===result.columnId)) return;
       return ()=>showResult && results.get(id)===result && live?.entries.includes(ref.entry) && revisit(ref.entry.id,ref.key);
@@ -1583,7 +1673,7 @@ function review(steps, mode='one', force=null){
   catch { return refuse('データ行と列を確認してください。'); }
   if (rows.some(row=>columns.some(id=>!row.columns.includes(id)))) return refuse('データ行と列を確認してください。');
   const back=s.home==='button' ? returnEntry(s) : null;
-  s.hasBox=updated.some(x=>x.field==='checkbox');
+  s.hasBox=updated.some(canMap);
   if (!s.hasBox) $('webBlank').checked=false;
   $('webAgain').checked=$('webOnward').checked=false;
   $('webSpeed').value='fast';
@@ -1669,7 +1759,7 @@ function syncSteps(steps) {
   for (const id of own.maps.keys()) {
     const step=steps.find(x=>x.id===id);
     if (!step) own.maps.delete(id);
-    else if (step.columnId!==former.get(id)) own.maps.set(id,new Map());
+    else if (step.columnId!==former.get(id)) own.maps.get(id).clear();
   }
   begun=true; // Nobody edits what is not shown.
   listedSteps=steps; preflightProblem=null; reviewNotice=''; pickFeedback=null; freshTable=false;
@@ -1899,6 +1989,12 @@ chrome.permissions.onRemoved.addListener(() => {
   void permissionText();
 });
 if (ownTab) chrome.tabs.onUpdated.addListener((id, change) => { if (id === Number(ownTab) && (change.status || change.url)) void lookAtSite(); });
+document.addEventListener('web-table-show',()=>{
+  if (live?.entries.some(entry=>entry.field==='radio')) {
+    optionRequests.clear();
+    emitted();
+  }
+});
 document.addEventListener('combo-web-show', ()=>{
   state();
   const step=returnStep;

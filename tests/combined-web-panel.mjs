@@ -4227,3 +4227,30 @@ test('only a row that will turn a checked box off warns about overwriting it (#1
     assert.equal(sheet(ui).includes('上書きします'),value==='なし');
   }
 });
+
+test('radio mapping separates missing choices from a later group and excludes them before typing (#122)',async()=>{
+  const ui=await open([['A','不明'],['B','郵送'],['C','メール']]);
+  ui.add('fill',0);
+  ui.choose('first');
+  ui.add('fill',1);
+  ui.choose('plan','radio',{shape:'input',name:'連絡'});
+  ui.rows()[1].select;
+  const editor=ui.all().find(x=>x.className==='word-editor');
+  editor.isConnected=true;
+  const toggle=descendants(editor).find(x=>x.type==='checkbox');
+  toggle.checked=true;
+  toggle.onchange();
+  const {ticket,mark}=ui.page.sent.findLast(x=>x.action==='radio-options');
+  ui.reply({kind:'radio-options',ticket,mark,labels:['郵送','メール']});
+  ui.press('最後まで実行');
+  const op=ui.page.sent.findLast(x=>x.action==='workflow').steps[1];
+  assert.equal(op.mapping.entries.length,2);
+  ui.reply({kind:'checked',later:[2]});
+  assert.match(sheet(ui),/未確認 2件/);
+  ui.press('戻って修正する');
+  ui.press('最後まで実行');
+  ui.reply({kind:'checked',radioSets:[{step:2,keys:[op.mapping.entries[1].option]}]});
+  assert.match(sheet(ui),/選び直し/);
+  ui.$('webStart').onclick();
+  assert.equal(ui.page.sent.findLast(x=>x.action==='fill').position,3);
+});

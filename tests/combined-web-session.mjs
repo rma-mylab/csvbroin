@@ -1728,3 +1728,31 @@ test('a later unmapped checkbox blocks even the return click, except when keepin
     assert.deepEqual(acts(w),['','first=x','go']);
   }
 });
+
+import { numberOf } from '../prototype/combined-check/web-values.mjs';
+test('a changed mapped radio is skipped before the first text field (#122)',async()=>{
+  const last={...chosen('last','input'),field:'radio',clue:{role:'input',type:'radio',name:'plan',id:'',form:'',label:0}};
+  const command=structuredClone(plan);
+  command.steps[2].mapping={kind:'radio',entries:[{source:numberOf('z'),action:'choose',option:42}]};
+  const w=world(),kit=await ready(w,command,1,last);
+  await kit.panel.say(start);
+  assert.equal(asks(kit).action,'radio-check');
+  assert.deepEqual(asks(kit).fields[0].value,{option:42});
+  await kit.answer({kind:'radio-check',step:3});
+  assert.deepEqual(kit.last(),{kind:'skipped',step:3,position:1});
+  assert.deepEqual(acts(w),[]);
+});
+
+test('a radio checked on a later screen may be absent after returning home (#122)',async()=>{
+  const last={...chosen('last','input'),field:'radio',clue:{role:'input',type:'radio',name:'plan',id:'',form:'',label:0}};
+  const command=structuredClone(plan);
+  command.steps[2].mapping={kind:'radio',entries:[{source:numberOf('z'),action:'choose',option:42}]};
+  const w=world(),kit=await withReturn(w,command,last);
+  await kit.begin(kit.home,{away:true,later:[1],radioSets:[{step:3,keys:[42]}]});
+  for (const reply of [{kind:'ready',at:'back'},{kind:'ready'},{kind:'done'},{kind:'ready',at:'first'},{kind:'checked',later:[3]}]) await kit.answer(reply);
+  assert.equal(asks(kit).action,'radio-check');
+  assert.equal(asks(kit).fields[0].confirmed,false);
+  await kit.answer({kind:'radio-check',step:0});
+  await go(kit);
+  assert.equal(kit.last().kind,'filled');
+});

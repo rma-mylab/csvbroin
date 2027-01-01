@@ -70,6 +70,15 @@ export function freePlanName(name, taken) {
 const planSeconds = (value, other) => Number.isSafeInteger(value) && value >= 1 && value <= 300 ? value : other;
 const hasDialog = (steps, home) => steps.some(step => step?.target?.dialog !== undefined) ||
   (home?.how === 'button' && home.target?.dialog !== undefined);
+export function validMapping(map,type) {
+  if (type==='checkbox') return validCheckboxMap(map);
+  return type==='radio' && map?.kind==='radio' && Object.keys(map).length===2 &&
+    Array.isArray(map.entries) && map.entries.length<=100 &&
+    map.entries.every(e=>Number.isSafeInteger(e?.source) && e.source>=0 &&
+      (e.action==='skip' ? Object.keys(e).length===2 :
+       e.action==='choose' && Number.isSafeInteger(e.option) && e.option>=0 && Object.keys(e).length===3)) &&
+    new Set(map.entries.map(e=>e.source)).size===map.entries.length;
+}
 export function validCheckboxMap(map) {
   return map?.kind==='checkbox' && Object.keys(map).length===2 && Array.isArray(map.entries) &&
     map.entries.length<=100 && map.entries.every(e=>Number.isSafeInteger(e?.source) && e.source>=0 &&
@@ -92,7 +101,7 @@ export function acceptPlan(raw) {
   const steps = [];
   for (const step of raw.steps) {
     if (step && Object.hasOwn(step,'mapping') && (raw.version!==checkboxPlanVersion || step.kind!=='fill' ||
-        step.target?.type!=='checkbox' || !validCheckboxMap(step.mapping))) return bad;
+        !validMapping(step.mapping,step.target?.type))) return bad;
     if (step?.kind === 'wait') {
       if (step.mode === 'value') {
         steps.push({ kind: 'wait', mode: 'value', ...columnOf(step), seconds: planSeconds(step.seconds, 30) });
@@ -109,7 +118,7 @@ export function acceptPlan(raw) {
     const target = step.target == null ? null : clueOf(step.target);
     if (role !== 'input') { steps.push({ kind: step.kind, target }); continue; }
     steps.push({ kind: 'fill', ...columnOf(step), target, ...(step.mapping ? {
-      mapping:{kind:'checkbox',entries:step.mapping.entries.map(({source,action})=>({source,action})).sort((a,b)=>a.source-b.source)}
+      mapping:{kind:step.mapping.kind,entries:step.mapping.entries.map(({source,action,option})=>({source,action,...(action==='choose'?{option}:{})})).sort((a,b)=>a.source-b.source)}
     } : {}) });
   }
   const { home, success } = raw;

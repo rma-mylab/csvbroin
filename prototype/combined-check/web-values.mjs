@@ -53,10 +53,24 @@ export function initialCheckbox(text) {
   if (value!==null) return value ? 'on' : 'off';
   return ['あり','有'].includes(text) ? 'on' : ['なし','無'].includes(text) ? 'off' : '';
 }
+// A label is selectable only when it identifies one enabled option in the entire group.
+export function radioOptions(items) {
+  const options=new Map();
+  for (const item of items) {
+    const text=foldText(item.text);
+    if (!text) continue;
+    const key=numberOf(text);
+    options.set(key,options.has(key)?null:{...item,text,key});
+  }
+  return [...options.values()].filter(Boolean);
+}
+export function mappedEntry(mapping,text) {
+  const source=numberOf(text);
+  return mapping.entries.find(e=>e.source===source);
+}
 export function checkboxAction(mapping,text,keep=false) {
   if (keep && text==='') return 'keep';
-  const source=numberOf(text);
-  return mapping.entries.find(e=>e.source===source)?.action ?? 'unset';
+  return mappedEntry(mapping,text)?.action ?? 'unset';
 }
 export function checkboxGroups(values) {
   const words=new Map(), sources=new Map();
